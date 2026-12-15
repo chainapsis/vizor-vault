@@ -315,6 +315,31 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
     cases
 }
 
+fn sapling_input_sources(value: &Value) -> Vec<Mutation> {
+    let path = "/content/members/0/review/inputs";
+    let inputs = value.pointer(path).unwrap().as_array().unwrap();
+    let mut cases = Vec::new();
+    for (index, input) in inputs.iter().enumerate() {
+        if input["pool"] != "sapling" {
+            continue;
+        }
+        assert_eq!(input["authorization"], "required");
+        assert_eq!(input["address_source"], "standard");
+        for source in ["one_time", "refund"] {
+            cases.push(leaf(
+                &format!("{path}/{index}/address_source"),
+                json!(source),
+            ));
+        }
+    }
+    assert_eq!(
+        cases.len(),
+        4,
+        "two mutations for each of two Sapling inputs"
+    );
+    cases
+}
+
 fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
     let c = "/content";
     let m = "/content/members/0";
@@ -986,7 +1011,10 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
     ));
     assert_eq!(abort_prepared(&good.candidate), Ok(true));
     assert_eq!(test_activity::counts(), activity_before);
-    let cases = matrix(row, voting, &value);
+    let cases = match (row, control) {
+        (7, PaymentControl::Sapling) => sapling_input_sources(&value),
+        _ => matrix(row, voting, &value),
+    };
     let count = cases.len();
     // Deduplicate only within this exact request/control/test. Executions from
     // different source requests are not claimed to be globally unique values.
@@ -1096,6 +1124,10 @@ row_test!(producer_row_07_payment_inputs, 7, false);
 #[test]
 fn producer_row_07_payment_one_time_input_relations() {
     prove_control(7, false, false, PaymentControl::OneTime);
+}
+#[test]
+fn producer_row_07_payment_sapling_input_sources() {
+    prove_control(7, false, false, PaymentControl::Sapling);
 }
 row_test!(producer_row_08_payment_opaque_outputs, 8, false);
 row_test!(producer_row_09_payment_fee_warning, 9, false);
