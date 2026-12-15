@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -114,7 +116,19 @@ void main() {
       tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
       ResultTone.neutral,
     );
-    expect(tester.getTopLeft(find.byWidget(capacity.actions.single)).dx, 24);
+    final frame = tester.getRect(find.byType(ResultScaffold));
+    expect(frame.width, 680);
+    expect(frame.center.dx, tester.getCenter(find.byType(WalletFullScreen)).dx);
+    final dock = tester.getRect(find.byWidget(capacity.actions.single));
+    expect(dock.left - frame.left, 24);
+    expect(frame.right - dock.right, 24);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    final phone = tester.widget<ResultScaffold>(find.byType(ResultScaffold));
+    expect(tester.getTopLeft(find.byWidget(phone.actions.single)).dx, 24);
     expect(
       find.text('This phone holds up to 5 vaults. Remove one first.'),
       findsOneWidget,
@@ -122,6 +136,82 @@ void main() {
     await tester.tap(find.text('Done'));
     expect(closed, 1);
   });
+
+  for (final systemBack in [false, true]) {
+    testWidgets(
+      'folded wallet limit scrolls at large text and returns to Settings via ${systemBack ? 'Back' : 'Done'}',
+      (tester) async {
+        const hinge = Rect.fromLTWH(420, 0, 24, 420);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 420)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        await rig.app.addWallet();
+        rig.vault.capacityReachedValue = true;
+        await rig.app.begin();
+        expect(rig.app.stage, AppStage.walletFull);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = find.text('Can’t add a vault');
+        final detail = find.text(
+          'This phone holds up to 5 vaults. Remove one first.',
+        );
+        final action = tester
+            .widget<ResultScaffold>(find.byType(ResultScaffold))
+            .actions
+            .single;
+        final done = find.byWidget(action);
+        for (final target in [find.byType(ResultBadge), title, detail, done]) {
+          expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+        }
+        expect(
+          find.ancestor(of: title, matching: find.byType(VaultTaskFrame)),
+          findsOneWidget,
+        );
+        final dock = tester.getRect(done);
+        await tester.ensureVisible(detail);
+        await tester.pumpAndSettle();
+        expect(
+          Scrollable.of(tester.element(detail)).position.pixels,
+          greaterThan(0),
+        );
+        expect(tester.getRect(detail).bottom, lessThanOrEqualTo(dock.top));
+        expect(tester.getRect(done), dock);
+        expect(find.text('Done').hitTestable(), findsOneWidget);
+        if (systemBack) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(find.text('Done'));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.section, AppSection.settings);
+        expect(rig.vault.walletLocks, 0);
+        expect(rig.vault.authenticatedInspections, 1);
+        expect(rig.recovery.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   testWidgets('manual Settings keeps lock and native security actions', (
     tester,
   ) async {
