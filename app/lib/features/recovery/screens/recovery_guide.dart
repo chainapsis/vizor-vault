@@ -16,6 +16,7 @@ import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 
 /// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
 /// the device. Ordinary device faults and possible word exposure stay distinct.
@@ -53,7 +54,11 @@ class RecoveryGuide extends StatelessWidget {
               ScreenCopy.verifyRecoveryStepDetail,
             ),
           ];
-    return Semantics(
+    final support =
+        controller.guideFromStorage && controller.guideProblem != null
+        ? VaultProblemDetails.content(controller.guideProblem!)
+        : null;
+    final page = Semantics(
       identifier: VaultSemanticIds.screenRecovery,
       container: true,
       child: Scaffold(
@@ -205,9 +210,7 @@ class RecoveryGuide extends StatelessWidget {
         bottomNavigationBar: controller.guideFromStorage
             ? VaultActionDock(
                 child: VaultSupportActions(
-                  details: controller.guideProblem == null
-                      ? null
-                      : VaultProblemDetails.content(controller.guideProblem!),
+                  details: support,
                   actions: [
                     VaultButton(
                       label: ScreenCopy.backToWalletCheck,
@@ -219,6 +222,18 @@ class RecoveryGuide extends StatelessWidget {
               )
             : null,
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      // Reserve the header, storage actions when present and one step.
+      minimum: Size(
+        272,
+        52 +
+            (controller.guideFromStorage ? 74 : 0) +
+            (support == null ? 0 : 64) +
+            MediaQuery.textScalerOf(context).scale(54),
+      ),
+      child: page,
     );
   }
 }
