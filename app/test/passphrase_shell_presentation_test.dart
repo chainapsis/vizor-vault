@@ -3,6 +3,7 @@ import 'support/wallet_display_lookup_fake.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,7 @@ import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
 import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
@@ -188,6 +190,80 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'extra word stays in one pane while the keyboard resizes the form',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final input = _ExtraInput();
+      final opened = app.extraWords.run('public-shell-input', input);
+      app.extraWords.admit();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byType(VaultSecretTextField);
+      final open = find.byWidgetPredicate(
+        (widget) => widget is VaultButton && widget.label == 'Open',
+      );
+      void checkPane(double bottom) {
+        for (final target in [
+          find.text('Open with extra word'),
+          fields.first,
+          fields.last,
+          open,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        expect(tester.getRect(open).bottom, lessThanOrEqualTo(bottom));
+      }
+
+      checkPane(800);
+      expect(tester.widget<VaultButton>(open).onPressed, isNull);
+      await tester.tap(find.bySemanticsLabel('Extra word'));
+      tester.testTextInput.enterText('Public fixture');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 460);
+      await tester.pumpAndSettle();
+      checkPane(340);
+      await tester.ensureVisible(fields.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+      tester.testTextInput.enterText('Public fixture');
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(fields.last).bottom,
+        lessThanOrEqualTo(tester.getRect(open).top),
+      );
+      expect(open.hitTestable(), findsOneWidget);
+      expect(tester.widget<VaultButton>(open).onPressed, isNotNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      checkPane(800);
+      expect(tester.widget<VaultButton>(open).onPressed, isNotNull);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      input.terminal.complete(false);
+      expect(await opened, false);
+      expect(input.cancels, 1);
+      app.extraWords.release();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final checking in [false, true]) {
     testWidgets('shell system Back fences extra word checking=$checking', (

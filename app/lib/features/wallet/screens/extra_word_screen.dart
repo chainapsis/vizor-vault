@@ -10,6 +10,7 @@ import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/retired_secret_field.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/secret_payload.dart';
 import '../native/extra_word_contract.dart';
 import '../state/extra_word_route_controller.dart';
@@ -194,7 +195,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
     final inputs = _inputs;
     final editing =
         widget.controller.inputEnabled && inputs != null && !inputs.retired;
-    return frame(
+    final page = frame(
       context,
       widget.controller,
       [
@@ -239,6 +240,12 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
           editing &&
           (!inputs.first.extraWordWithinLimit ||
               !inputs.confirmation.extraWordWithinLimit),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Keep the bar, Open dock and one scrollable field above the keyboard.
+      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(76)),
+      child: page,
     );
   }
 
