@@ -124,7 +124,10 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     // Keep the compact plate visible between the header and the action dock.
     minimum: Size(
       _compactPlate,
-      52 + 74 + _scrollPadding.top + _switchHeight + _compactPlate,
+      VaultTaskMinimum.barAndDock +
+          _scrollPadding.top +
+          _switchHeight +
+          _compactPlate,
     ),
     child: _buildPage(),
   );

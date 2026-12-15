@@ -45,7 +45,7 @@ class SetupLockScreen extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Reserve the progress bar, Continue dock and one scrollable choice.
-    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(100)),
+    minimum: VaultTaskMinimum.withContent(context, 100),
     child: _page(),
   );
 

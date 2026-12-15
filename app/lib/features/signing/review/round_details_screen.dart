@@ -258,7 +258,7 @@ class RoundDetailsScreen extends StatelessWidget {
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
       // Reserve the title bar, Back dock and a visible row of details.
-      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      minimum: VaultTaskMinimum.withContent(context, 54),
       child: page,
     );
   }

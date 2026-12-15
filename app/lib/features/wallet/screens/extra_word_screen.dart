@@ -244,7 +244,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
       // Keep the bar, Open dock and one scrollable field above the keyboard.
-      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(76)),
+      minimum: VaultTaskMinimum.withContent(context, 76),
       child: page,
     );
   }

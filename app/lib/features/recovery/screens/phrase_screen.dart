@@ -192,9 +192,10 @@ class _PhraseScreenState extends State<PhraseScreen>
         result.secondaryActions.isNotEmpty || result.supportDetails != null;
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
-      minimum: Size(
-        272,
-        52 + 74 + (extra ? 56 : 0) + MediaQuery.textScalerOf(context).scale(22),
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        22,
+        fixedHeight: VaultTaskMinimum.barAndDock + (extra ? 56 : 0),
       ),
       child: Semantics(
         identifier: VaultSemanticIds.screenPhrase,

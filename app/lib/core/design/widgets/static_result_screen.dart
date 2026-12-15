@@ -50,9 +50,11 @@ class StaticResultScreen extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // A disabled action still occupies its dock.
-    minimum: Size(
-      272,
-      52 + (_hasAction ? 74 : 0) + MediaQuery.textScalerOf(context).scale(22),
+    minimum: VaultTaskMinimum.withContent(
+      context,
+      22,
+      fixedHeight:
+          VaultTaskMinimum.bar + (_hasAction ? VaultTaskMinimum.dock : 0),
     ),
     child: identifier == null
         ? _result

@@ -271,7 +271,7 @@ class _PaymentCollectionItem extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Reserve the title bar, Back dock and one visible row.
-    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+    minimum: VaultTaskMinimum.withContent(context, 54),
     child: _page(),
   );
 

@@ -184,9 +184,10 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
       // Keep the progress bar and one scrollable option in a clear pane.
-      minimum: Size(
-        272,
-        52 + 2 * VaultSpacing.md + MediaQuery.textScalerOf(context).scale(58),
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        58,
+        fixedHeight: VaultTaskMinimum.bar + 2 * VaultSpacing.md,
       ),
       child: page,
     );

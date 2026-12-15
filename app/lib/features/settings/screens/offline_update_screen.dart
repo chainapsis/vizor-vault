@@ -98,7 +98,7 @@ class OfflineUpdateScreen extends StatelessWidget {
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
       // Reserve the Back bar, Done dock and a scrollable part of the guide.
-      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      minimum: VaultTaskMinimum.withContent(context, 54),
       child: page,
     );
   }

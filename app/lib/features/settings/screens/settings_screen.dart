@@ -1040,7 +1040,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return VaultTaskFrame(
         backgroundColor: c.canvas,
         // Reserve the title bar and a visible row of the scrolling list.
-        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(60)),
+        minimum: VaultTaskMinimum.withoutDock(context, 60),
         child: page,
       );
     },
@@ -1256,7 +1256,7 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // Keep the title bar and a scrollable delay option in a clear pane.
-        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(60)),
+        minimum: VaultTaskMinimum.withoutDock(context, 60),
         child: page,
       );
     },
@@ -2194,7 +2194,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // Keep the title bar and one scrollable settings row in a clear pane.
-        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(60)),
+        minimum: VaultTaskMinimum.withoutDock(context, 60),
         child: page,
       );
     },
@@ -2327,7 +2327,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
       // Reserve the navigation bar, Done dock and one visible check.
-      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      minimum: VaultTaskMinimum.withContent(context, 54),
       child: page,
     );
   }

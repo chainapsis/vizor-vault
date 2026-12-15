@@ -110,7 +110,7 @@ class SharedScanPresentation extends StatelessWidget {
     backgroundColor: VaultColors.dark.canvas,
     // Prefer a compact phone width and room for the viewfinder, status and
     // Cancel. Keep the same camera and torch owner when the pane changes.
-    minimum: const Size(272, 320),
+    minimum: const Size(VaultTaskMinimum.width, 320),
     child: QrCameraTorchHost(builder: _buildPresentation),
   );
 

@@ -246,6 +246,30 @@ class VaultWindowLayout {
   }
 }
 
+/// Minimum space for a compact task before the window is split into panes.
+abstract final class VaultTaskMinimum {
+  static const width = 272.0;
+  static const bar = 52.0;
+  static const dock = 74.0;
+  static const barAndDock = bar + dock;
+  static const barAndTwoActions =
+      barAndDock + VaultSizing.primaryAction + VaultSpacing.sm;
+  static const extraAction = VaultSizing.primaryAction + VaultSpacing.sm;
+
+  static Size withoutDock(BuildContext context, double contentHeight) =>
+      withContent(context, contentHeight, fixedHeight: bar);
+
+  /// Scale the visible content as a single unit, leaving controls and gaps fixed.
+  static Size withContent(
+    BuildContext context,
+    double contentHeight, {
+    double fixedHeight = barAndDock,
+  }) => Size(
+    width,
+    fixedHeight + MediaQuery.textScalerOf(context).scale(contentHeight),
+  );
+}
+
 /// Confine a single scaffold to one clear region without replacing its state.
 /// Place inside the route so window-wide overlays retain the full MediaQuery.
 class VaultTaskFrame extends StatelessWidget {

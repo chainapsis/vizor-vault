@@ -30,7 +30,7 @@ class HowItWorksScreen extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Fit the avatar row between the page gutters and keep the body scrollable.
-    minimum: const Size(260, 52 + 74 + 56),
+    minimum: const Size(260, VaultTaskMinimum.barAndDock + 56),
     child: _page(),
   );
 

@@ -251,6 +251,10 @@ header rather than leaving a partially clipped line.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
 
+VaultTaskMinimum reserves 272 points of width for a standard task. Add the
+scaled height of the visible content to the fixed controls, normally a
+52-point bar and a 74-point action dock. Scale the content once as a unit.
+
 Measure the usable window before a scaffold consumes insets. Count overlapping
 keyboard and safe-area insets once. Separate regions at hinges and half-open
 creases, then avoid cutouts. A flat crease with no thickness leaves one region.

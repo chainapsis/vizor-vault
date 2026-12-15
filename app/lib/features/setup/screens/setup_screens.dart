@@ -48,7 +48,7 @@ class SetupPreparationScreen extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     // Allow for the progress bar, action dock and a visible scroll row.
     backgroundColor: context.colors.canvas,
-    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+    minimum: VaultTaskMinimum.withContent(context, 54),
     child: _Preparation(
       key: ValueKey(checking),
       controller: controller,
