@@ -2,6 +2,7 @@ import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
@@ -1143,6 +1144,9 @@ void main() {
           find.text(ScreenCopy.androidOfflineUpdateSource),
           findsOneWidget,
         );
+        final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
+        expect(tester.getRect(done).right, lessThanOrEqualTo(420));
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.text(title), findsOneWidget);
