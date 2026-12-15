@@ -5,6 +5,7 @@ import '../../../core/design/motion/credential_page_motion.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../widgets/credential_heading_layout.dart';
 import '../widgets/credential_pin_layout.dart';
 import '../widgets/pin_entry_widgets.dart';
@@ -134,18 +135,23 @@ class _PendingUnlockScreenState extends State<PendingUnlockScreen> {
       ),
     );
     final progress = widget.entryProgress;
-    if (progress == null) return page;
-    // The protective canvas stays opaque while only empty public PIN paint moves.
-    return ColoredBox(
-      color: context.colors.canvas,
-      child: CredentialPagePose(
-        opacity: progress,
-        offset: Tween(
-          begin: CredentialPageMotion.travel,
-          end: 0.0,
-        ).animate(progress),
-        child: page,
-      ),
+    // Keep the whole canvas opaque and the unused mark still. Only the empty
+    // public keypad page follows the existing Lock animation.
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Three 44-point keys and two gaps. Reserve the bar, logo, status,
+      // four keypad rows and password switch plus the scaled heading.
+      minimum: Size(180, 574 + MediaQuery.textScalerOf(context).scale(54)),
+      child: progress == null
+          ? page
+          : CredentialPagePose(
+              opacity: progress,
+              offset: Tween(
+                begin: CredentialPageMotion.travel,
+                end: 0.0,
+              ).animate(progress),
+              child: page,
+            ),
     );
   }
 }

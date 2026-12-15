@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -55,6 +56,126 @@ void main() {
       await native.dispose();
     },
   );
+  testWidgets(
+    'hinged Lock keeps one inert pane through the presenter handoff',
+    (tester) async {
+      const size = Size(864, 800);
+      const hinge = Rect.fromLTWH(420, 0, 24, 800);
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.resetDisplayFeatures);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final native = CredentialOperationActor();
+      final credentials = CredentialRouteController(native);
+      final privacy = PrivacyCoverController(
+        native,
+        clearInput: credentials.clearForPrivacy,
+      );
+      const tuple = PrivacyCover(1, 1, PrivacyState.open);
+      native.covers.add(tuple);
+      await privacy.acknowledgeFrame(tuple);
+      final admission = Completer<CredentialStep>();
+      final operation = '1'.padLeft(64, '0');
+      final pending = credentials.run(
+        operation,
+        CredentialFlow.unlock,
+        () => admission.future,
+      );
+      var painted = 0, taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ListenableBuilder(
+            listenable: credentials,
+            builder: (_, _) => AppPrivacyHost(
+              privacy: privacy,
+              lockFailure: false,
+              preparingExplicitLock: !credentials.hasOpaquePresentation,
+              onExplicitLockPresented: () => painted++,
+              child: CredentialRoutePresenter(
+                credentials: credentials,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => taps++,
+                  child: const Text('Fixture action'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final page = find.byType(PendingUnlockScreen);
+      final pose = find.descendant(
+        of: page,
+        matching: find.byType(CredentialPagePose),
+      );
+      Future<void> checkCover() async {
+        expect(tester.getRect(page), Offset.zero & size);
+        final canvas = find
+            .ancestor(of: pose, matching: find.byType(ColoredBox))
+            .first;
+        expect(tester.getRect(canvas), Offset.zero & size);
+        expect(tester.widget<ColoredBox>(canvas).color.a, 1);
+        expect(find.bySemanticsLabel('Fixture action'), findsNothing);
+        expect(find.bySemanticsLabel('1'), findsNothing);
+        expect(find.byType(EditableText), findsNothing);
+        expect(find.byType(CredentialRouteForm), findsNothing);
+        final dots = find.byType(VaultPinDots);
+        final keys = find.byType(VaultPinKeypad);
+        expect(tester.widget<VaultPinDots>(dots).length, 0);
+        expect(tester.widget<VaultPinKeypad>(keys).enabled, isFalse);
+        for (final part in [
+          find.text('Vizor Vault'),
+          dots,
+          keys,
+          find.text('Use a password'),
+        ]) {
+          expect(tester.getRect(part).right, lessThanOrEqualTo(hinge.left));
+        }
+        await tester.tapAt(tester.getCenter(keys));
+        await tester.tapAt(const Offset(654, 400));
+        expect(taps, 0);
+        expect(native.issued, 0);
+        expect(native.submissions, isEmpty);
+        expect(painted, 1);
+      }
+
+      expect(painted, 0);
+      await tester.pump(const Duration(milliseconds: 64));
+      final clock = tester.widget<CredentialPagePose>(pose).opacity;
+      expect(clock.value, inExclusiveRange(.2, 1.0));
+      await checkCover();
+      credentials.setForeground(false);
+      await tester.pump();
+      expect(
+        find.ancestor(
+          of: page,
+          matching: find.byType(CredentialRoutePresenter),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<CredentialPagePose>(pose).opacity, same(clock));
+      await tester.pump(CredentialPageMotion.duration);
+      expect(clock.value, 1);
+      await checkCover();
+      await tester.pumpWidget(const SizedBox.shrink());
+      admission.complete(CredentialDone(operation, native.terminal));
+      await pending;
+      credentials.dispose();
+      privacy.dispose();
+      await native.dispose();
+    },
+  );
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       testWidgets(
