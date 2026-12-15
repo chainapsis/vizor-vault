@@ -449,8 +449,15 @@ void main() {
       await tester.runAsync(_flush);
       await controller.approve();
       await controller.hideResponse(completedNormally: true);
+      service.transformReply = (method, value) => method == 'cancelSigningScan'
+          ? {...value as Map, 'retained': true}
+          : value;
       await controller.start();
+      final id = controller.operationId!;
       await controller.close();
+      expect(service.cancelCalls.single.id, id);
+      expect(controller.operationId, id);
+      expect(controller.hasCleanupFault, isFalse);
       expect(controller.hasOwner, isTrue);
       expect(controller.canRedisplayResponse, isFalse);
       var notifications = 0;

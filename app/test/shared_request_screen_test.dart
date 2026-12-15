@@ -678,6 +678,7 @@ final class _ScreenRig {
         'version': 1,
         'id': operationId,
         'status': 'revoked',
+        'retained': false,
       },
       'cancelSharedSpendReview' => {
         'version': 1,
@@ -3260,6 +3261,8 @@ void main() {
         'error': 'camera_start_failed',
       });
       await _pumpFrames(tester);
+      expect(value.controller.hasCleanupFault, isFalse);
+      expect(value.controller.hasOwner, isFalse);
       expect(value.controller.phase, RequestPhase.idle);
       expect(
         value.controller.message?.code,
@@ -4085,6 +4088,9 @@ void main() {
         if (method == 'acknowledgeSigningScanHidden') {
           throw PlatformException(code: 'vault_mixed_purpose');
         }
+        if (method == 'cancelSigningScan') {
+          return {...reply as Map, 'retained': true};
+        }
         return reply;
       };
       await controller.start();
@@ -4092,6 +4098,7 @@ void main() {
       await _pumpFrames(tester);
       expect(controller.message, SharedRequestController.mixedPurposeMessage);
 
+      expect(controller.hasCleanupFault, isFalse);
       expect(controller.canRedisplayResponse, isTrue);
       expect(controller.hasOwner, isTrue);
       await tester.pumpWidget(
@@ -6164,6 +6171,8 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 6);
 
+      expect(value.controller.hasCleanupFault, isFalse);
+      expect(value.controller.hasOwner, isFalse);
       expect(
         find.text('Some of these funds are in the older Sapling pool.'),
         findsOneWidget,
@@ -6241,6 +6250,8 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 6);
 
+      expect(value.controller.hasCleanupFault, isFalse);
+      expect(value.controller.hasOwner, isFalse);
       expect(find.text(ScreenCopy.oneTimeOffRefusal), findsOneWidget);
       expect(find.text(ScreenCopy.oneTimeOffRefusalDetail), findsOneWidget);
       expect(find.byType(SlideToApprove), findsNothing);
