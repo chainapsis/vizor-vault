@@ -6,6 +6,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 
 /// Presentation only. Neither state confirms native Lock or wallet access.
 enum WalletEntryPublicState { waiting, lockFailure }
@@ -77,19 +78,33 @@ class WalletEntryPublicScreen extends StatelessWidget {
                   : Scaffold(
                       backgroundColor: colors.canvas,
                       resizeToAvoidBottomInset: false,
-                      body: Center(
-                        child: ExcludeSemantics(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: Image.asset(
-                              'assets/marks/vault-lock.webp',
-                              width: 88,
-                              height: 88,
-                            ),
-                          ),
-                        ),
-                      ),
+                      body: _waitingTile(context),
                     ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _waitingTile(BuildContext context) {
+    const tileSize = 88.0;
+    // Keep the opaque scaffold window-wide. A retiring keyboard must not
+    // change which pane holds the tile while the cover is visible.
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(viewInsets: EdgeInsets.zero),
+      child: VaultTaskFrame(
+        minimum: const Size.square(tileSize),
+        backgroundColor: context.colors.canvas,
+        child: Center(
+          child: ExcludeSemantics(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Image.asset(
+                'assets/marks/vault-lock.webp',
+                width: tileSize,
+                height: tileSize,
+              ),
             ),
           ),
         ),
