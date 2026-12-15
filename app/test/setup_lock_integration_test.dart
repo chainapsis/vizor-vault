@@ -1,6 +1,7 @@
 import 'support/credential_terminal_fixture.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,7 +33,7 @@ void main() {
           ? 'native interruption settles without user action'
           : back
           ? 'Back drains owner'
-          : 'Continue records exact choices'}',
+          : 'Continue records exact choices after folding'}',
       (tester) async {
         final rig = RetirementRig(
           recoveryClient: PlatformRecoveryClient(
@@ -144,6 +145,39 @@ void main() {
             same(lockElement),
             reason: 'Choice edits retain the page',
           );
+
+          // Fold between selection and submission without reopening the flow.
+          const hinge = Rect.fromLTWH(420, 0, 24, 800);
+          addTearDown(tester.view.reset);
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = const Size(864, 800)
+            ..displayFeatures = const [
+              ui.DisplayFeature(
+                bounds: hinge,
+                type: ui.DisplayFeatureType.hinge,
+                state: ui.DisplayFeatureState.postureHalfOpened,
+              ),
+            ];
+          await tester.pumpAndSettle();
+          expect(
+            tester.element(find.byType(StepScaffold)),
+            same(scaffoldElement),
+          );
+          for (final id in [
+            VaultSemanticIds.actionBack,
+            VaultSemanticIds.setupLockMethodPin,
+            VaultSemanticIds.setupLockMethodPassword,
+            VaultSemanticIds.setupLockBiometricsSwitch,
+            VaultSemanticIds.setupLockContinue,
+          ]) {
+            final control = vaultControl(id);
+            expect(control.hitTestable(), findsOneWidget);
+            expect(
+              tester.getRect(control).right,
+              lessThanOrEqualTo(hinge.left),
+            );
+          }
           await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
         }
         await tester.pump();
