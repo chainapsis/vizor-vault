@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../recovery/widgets/word_display_surface.dart';
 import '../widgets/setup_commit_action.dart';
 
@@ -67,19 +69,24 @@ class SetupBackupConfirmedScreen extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
-  Widget build(BuildContext context) => ResultScaffold(
-    progress: SetupStage.backup.at(1),
-    title: 'Backup confirmed',
-    hero: const ResultBadge(tone: ResultTone.ok),
-    detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
-    showBack: !saving && onBack != null,
-    onBack: saving ? null : onBack,
-    handlesSystemBack: false,
-    actions: [
-      _PublicWidth(
-        child: SetupCommitAction.save(busy: saving, onPressed: onSave),
-      ),
-    ],
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the progress bar, save action and one line of guidance.
+    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(22)),
+    child: ResultScaffold(
+      progress: SetupStage.backup.at(1),
+      title: 'Backup confirmed',
+      hero: const ResultBadge(tone: ResultTone.ok),
+      detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
+      showBack: !saving && onBack != null,
+      onBack: saving ? null : onBack,
+      handlesSystemBack: false,
+      actions: [
+        _PublicWidth(
+          child: SetupCommitAction.save(busy: saving, onPressed: onSave),
+        ),
+      ],
+    ),
   );
 }
 

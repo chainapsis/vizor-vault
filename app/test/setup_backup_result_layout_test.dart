@@ -1,10 +1,13 @@
 import 'dart:ui' show SemanticsAction, Tristate;
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
@@ -14,7 +17,10 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast.dart';
 import 'package:vizor_vault/features/setup/screens/setup_backup_screens.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'setup_backup_flow_test.dart' show BackupClient, completeBackupQuiz;
 import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
 import 'support/material_symbols_test_font.dart';
 
 void main() {
@@ -28,6 +34,90 @@ void main() {
         await font.load();
       }
     }
+  });
+
+  testWidgets('split backup confirmation stays in one pane while saving', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    addTearDown(tester.view.reset);
+    final client = BackupClient();
+    final rig = RetirementRig(recoveryClient: client)..empty();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    await rig.app.begin();
+    rig.app.continueSetupIntroduction();
+    await rig.app.inspectProtection();
+    final launched = rig.app.launchRecovery(RecoveryMode.create);
+    await tester.pumpAndSettle();
+    // Advance only public phase receipts. No word display is mounted.
+    final flow = rig.app.setupFlow;
+    client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
+    await flow.continueFlow();
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
+    await flow.continueBackup(SetupBackupAction.revealWords);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupConfirmed);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final save = vaultControl(VaultSemanticIds.setupBackupSave);
+    final back = vaultControl(VaultSemanticIds.actionBack);
+    void checkPane(Finder action) {
+      for (final target in [
+        find.byType(StepProgress),
+        find.byType(ResultBadge),
+        find.text('Backup confirmed'),
+        find.textContaining('Protect your vault'),
+        action,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      final progress = tester
+          .widget<StepScaffold>(find.byType(StepScaffold))
+          .progress!;
+      expect(progress.index, SetupStage.backup.index);
+      expect(progress.fraction, 1);
+    }
+
+    checkPane(save);
+    expect(back.hitTestable(), findsOneWidget);
+    client.next = client.receipt(SetupFlowPhase.saving, 7);
+    await tester.tap(save);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final busy = vaultControl(VaultSemanticIds.setupCommitBusy);
+    checkPane(busy);
+    expect(back, findsNothing);
+    expect(save, findsNothing);
+    await tester.tapAt(tester.getCenter(busy));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(
+      client.actions.where((action) => action == SetupBackupAction.save),
+      hasLength(1),
+    );
+    expect(client.waits, 1);
+    expect(client.cancellations, 0);
+    expect(flow.saving, isTrue);
+    client.completion.complete(client.receipt(SetupFlowPhase.cancelled, 8));
+    await tester.pumpAndSettle();
+    await launched;
+    expect(flow.active, isFalse);
   });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
