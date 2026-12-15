@@ -13,13 +13,18 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35])
 class E2ECameraPaymentReviewTest {
     private fun fixture(): E2ECameraFixtures {
-        val root = File(checkNotNull(System.getProperty("vault.camera.fixtureRoot")))
-        val core = JSONObject(File(root, "review.json").readText())
-        // Poisoned retired fields isolate regressions back to the old actor schema.
-        val retired = JSONObject(File(root, "native-review.json").readText())
-        core.put("external", retired.getJSONObject("external"))
-        return E2ECameraFixtures(core, core.getString("request_digest"), core.getString("review_hash"),
-            core.getString("effect_hash"), "public-fixture", 1)
+        val fixture = ZipFile(checkNotNull(System.getProperty("vault.camera.targetApk"))).use { apk ->
+            E2ECameraFixtures.read { path ->
+                apk.getInputStream(checkNotNull(apk.getEntry("assets/$path")))
+            }
+        }
+        // Poison the retired shortcut. Only the role-tagged outputs are authoritative.
+        check(!fixture.review.has("external"))
+        fixture.review.put("external", JSONObject()
+            .put("address", "retired-address")
+            .put("amount_zat", 1)
+            .put("memo", "retired memo"))
+        return fixture
     }
 
     private class Ui(val strictSurface: Boolean = false, val missingAddress: String? = null) : E2ECameraPaymentUi {
@@ -358,7 +363,7 @@ class E2ECameraPaymentReviewTest {
 
     @Test fun detailsArePoppedBeforeLateFrameReadiness() {
         val ui = Ui()
-        runCatching { E2ECameraPaymentReview.verify(fixture(), "TAZ", "Camera fixture vault\nVault ID A B C D", ui) }
+        E2ECameraPaymentReview.verify(fixture(), "TAZ", "Camera fixture vault\nVault ID A B C D", ui)
         assertFalse("Actor must return from the pushed details route", ui.details)
     }
 
@@ -368,7 +373,7 @@ class E2ECameraPaymentReviewTest {
         val external = (0 until outputs.length()).map(outputs::getJSONObject).single { it.getString("role") == "external_payment" }
         val change = (0 until outputs.length()).map(outputs::getJSONObject).single { it.getString("role") == "owned_internal" }
         val ui = Ui()
-        runCatching { E2ECameraPaymentReview.verify(source, "TAZ", "Camera fixture vault\nVault ID A B C D", ui) }
+        E2ECameraPaymentReview.verify(source, "TAZ", "Camera fixture vault\nVault ID A B C D", ui)
         for (text in listOf("1 note · Ironwood", "0.01 TAZ", external.getString("address"),
             "0.002 TAZ", "Change", "0.0079 TAZ", change.getString("address"), "Expires at block", "4,134,060")) {
             assertTrue("Missing visible value-flow assertion", text in ui.seen)
