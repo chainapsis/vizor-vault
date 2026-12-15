@@ -20,6 +20,7 @@ import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
@@ -242,7 +243,9 @@ void main() {
             find.byType(ResultScaffold),
           );
           final action = find.byWidget(result.actions.single);
-          expect(tester.getTopLeft(action).dx, 24);
+          final frame = tester.getRect(find.byType(Scaffold));
+          expect(frame.width, 680);
+          expect(tester.getTopLeft(action).dx, frame.left + 24);
           expect(
             tester.widget<Text>(find.text(body)).textAlign,
             TextAlign.center,
@@ -383,6 +386,7 @@ void main() {
           ),
         ];
         await tester.pumpAndSettle();
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
         expect(controller.verification, same(result));
         for (final target in [find.text(title), address, done]) {
           final rect = tester.getRect(target);

@@ -209,10 +209,9 @@ class AddressScreen extends StatelessWidget {
                 ),
         ),
       );
-      if (result == null) return page;
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
-        // Keep the result badge, header and Done dock in one clear pane.
+        // Keep verification, outcomes and their controls in the same pane.
         minimum: const Size(
           272,
           kToolbarHeight + 72 + VaultSizing.primaryAction + 2 * VaultSpacing.lg,
