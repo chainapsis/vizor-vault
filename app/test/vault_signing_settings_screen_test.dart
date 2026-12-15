@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:ui' show CheckedState;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -108,6 +109,91 @@ void main() {
         find.descendant(of: bodyReveal(), matching: find.byType(Opacity)).first,
       )
       .opacity;
+
+  testWidgets(
+    'split signing settings retain the pane through Unlock and Save',
+    (tester) async {
+      tester.view.displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      addTearDown(tester.view.resetDisplayFeatures);
+      final (rig, _) = await mount(
+        tester,
+        viewport: const (
+          name: 'fold',
+          size: Size(864, 800),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        ),
+        settings: const VaultSigningSettings(
+          usesPassword: false,
+          biometricName: 'Face ID',
+          biometricEnabled: false,
+          biometricAvailable: true,
+          policy: VaultSigningPolicy.credential,
+        ),
+      );
+      await open(tester);
+      final save = vaultControl(VaultSemanticIds.settingsSigningSave);
+      final link = vaultControl(VaultSemanticIds.settingsSigningUnlockMethod);
+      final credential = vaultControl(
+        VaultSemanticIds.settingsSigningCredential,
+      );
+      final both = vaultControl(VaultSemanticIds.settingsSigningBiometrics);
+      for (final target in [
+        find.byType(BackChevron),
+        find.text('Ask before signing'),
+        credential,
+        both,
+        link,
+        save,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      final bounds = tester.getRect(save);
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock method'), findsOneWidget);
+      rig.vault.signingSettings = _pin;
+      await tester.tap(find.byType(BackChevron));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(save), bounds);
+      expect(link, findsNothing);
+      final reply = Completer<VaultSigningConfigurationOutcome>();
+      rig.vault.onConfigureSigningSettings = (_) => reply.future;
+      await chooseBoth(tester);
+      await tester.tap(save);
+      await tester.pump();
+      for (final target in [credential, both, save]) {
+        expect(tester.widget<Semantics>(target).properties.enabled, isFalse);
+      }
+      await tester.tapAt(bounds.center);
+      await tester.pump();
+      expect(rig.vault.signingSettingsChanges, [
+        VaultSigningPolicy.credentialThenBiometrics,
+      ]);
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+      expect(save, findsNothing);
+      expect(credential, findsNothing);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      reply.complete(VaultSigningConfigurationOutcome.configured);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(save), bounds);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(vaultControl(VaultSemanticIds.settingsSigning), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Save is enabled only when the selected signing policy differs from the applied policy',
