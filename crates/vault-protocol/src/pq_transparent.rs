@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Post-quantum inputs in one request, and so signatures in one response.
-pub const MAX_PQ_INPUTS: usize = crate::ACTIVE_SIGNING.pq_inputs;
+pub const MAX_PQ_INPUTS: usize = crate::PRODUCT_SIGNING.pq_inputs;
 /// Ordinary transparent inputs in one request, and so signatures in one response.
 pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
 /// Each post-quantum input is funded by one transaction, which may fund others too.

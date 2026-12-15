@@ -1,8 +1,0 @@
-#include "Generated.xcconfig"
-BENCH_TARGET[sdk=iphonesimulator*] = aarch64-apple-ios-sim
-BENCH_TARGET[sdk=iphoneos*] = aarch64-apple-ios
-OTHER_LDFLAGS = $(inherited) -Wl,-u,_qr_bench -Wl,-u,_qr_bench_free $(SRCROOT)/../native/target/$(BENCH_TARGET)/debug/libvault_qr_bench.a -framework Security -framework SystemConfiguration -lc++ -lz
-
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) QR_BENCH_DEBUG
-
-EXCLUDED_ARCHS[sdk=iphonesimulator*] = i386 x86_64
