@@ -1,21 +1,23 @@
 // Generated from fixtures/mobile/response-limits.json by response_limits_fixture_matches_rust.
 enum IOSSigningRoundLimits {
+  static let compactResponseFrames = 40
+  static let compactResponseUniqueFragments = 256
   static let maximumAccountedReviewBytes = 2787347
   static let maximumActionsPerPool = 64
   static let maximumBallots = 168000000
   static let maximumCoarserCycles = 2
   static let maximumCycleFrames = 128
-  static let maximumEnvelopeBytes = 71680
+  static let maximumEnvelopeBytes = 131072
   static let maximumFacts = 5120
   static let maximumFirstOfPair = 64
-  static let maximumFrames = 40
+  static let maximumFrames = 219
   static let maximumIntermediates = 64
   static let maximumMemberJsonBytes = 131072
   static let maximumMembers = 40
   static let maximumMetadataBytes = 4096
   static let maximumMoney = 2100000000000000
-  static let maximumPlaybackFrames = 128
-  static let maximumPqInputs = 3
+  static let maximumPlaybackFrames = 219
+  static let maximumPqInputs = 16
   static let maximumPqOutputs = 16
   static let maximumRequiredSignatures = 64
   static let maximumResponseSlots = 512
@@ -32,12 +34,12 @@ enum IOSSigningRoundLimits {
   static let maximumTotalActions = 128
   static let ordinaryResponseBytes = 12800
   static let ordinaryResponseFrames = 32
-  static let pqResponseBytes = 24000
-  static let pqResponseFrames = 40
+  static let pqResponseBytes = 131072
+  static let pqResponseFrames = 219
   static let repairSlotsPerFragment = 2
-  static let requestSourceParts = 180
+  static let requestSourceParts = 256
   static let requestUniqueFragments = 512
   static let responseFragmentBytes = 600
-  static let responseUniqueFragments = 256
+  static let responseUniqueFragments = 512
   static let votingUnitZat = 12500000
 }

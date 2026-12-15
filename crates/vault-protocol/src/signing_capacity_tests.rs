@@ -77,7 +77,6 @@ fn payment(parents: &[&[u8]]) -> Result<PqTransparentRequest, Error> {
 
 #[test]
 fn pq_payment_sixteen_from_narrow_request_through_wide_response() {
-    let _policy = measure();
     let parents = (0..16).map(|i| vec![i; 1024]).collect::<Vec<_>>();
     let request = payment(&parents.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap();
     assert_eq!(request.encode().unwrap().len(), 24703);
@@ -123,7 +122,6 @@ fn pq_payment_sixteen_from_narrow_request_through_wide_response() {
 
 #[test]
 fn shared_and_distinct_parent_counts_do_not_determine_pq_reply_size() {
-    let _policy = measure();
     let parents: Vec<_> = (0..16).map(|i| vec![i; 1024]).collect();
     let slices: Vec<_> = parents.iter().map(Vec::as_slice).collect();
     for n in 1..=16 {
@@ -160,7 +158,6 @@ fn shared_and_distinct_parent_counts_do_not_determine_pq_reply_size() {
 
 #[test]
 fn exact_parent_envelopes_and_one_byte_overflow() {
-    let _policy = measure();
     for (size, limit, piece, count) in [(68481, 76800, 300, 256), (122753, 131072, 600, 219)] {
         let mut parents = (0..16).map(|i| vec![i; size / 16]).collect::<Vec<_>>();
         parents[0].extend(vec![0; size % 16]);
@@ -343,12 +340,12 @@ fn independent_response_signature_and_byte_limits_are_separate() {
 fn measurement_does_not_change_product_or_account_admission() {
     assert!(ordinary(&[1; 41]).is_err());
     assert!(response(97, 0).is_err());
-    assert!(payment(&[&[1][..]; 4]).is_err());
+    assert!(payment(&[&[1][..]; 17]).is_err());
     {
         let _policy = measure();
         assert!(ordinary(&[1; 41]).is_ok());
         assert!(response(97, 0).is_ok());
-        assert!(payment(&[&[1][..]; 4]).is_ok());
+        assert!(payment(&[&[1][..]; 16]).is_ok());
         let kind = UrMessageType::Account;
         let mut encoder = ur::Encoder::new(&[42; 1290], 10, kind.as_str()).unwrap();
         let mut receiver = UrReassembler::new();
@@ -387,7 +384,7 @@ fn measurement_does_not_change_product_or_account_admission() {
     }
     assert!(ordinary(&[1; 41]).is_err());
     assert!(response(97, 0).is_err());
-    assert!(payment(&[&[1][..]; 4]).is_err());
+    assert!(payment(&[&[1][..]; 17]).is_err());
 }
 
 #[test]
@@ -452,7 +449,6 @@ fn family_specific_metadata_and_duplicate_budgets() {
 
 #[test]
 fn oversized_pq_arrays_and_indices_fail_before_transport() {
-    let _policy = measure();
     assert!(matches!(
         payment(&[&[1][..]; 17]),
         Err(Error::ResourceLimit)
@@ -696,12 +692,15 @@ fn unified_profile_is_scoped_to_signing_and_requires_device_qualification() {
     assert_eq!(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, 180);
     assert_eq!(MAX_SIGNING_ENVELOPE_BYTES, 71_680);
     assert_eq!(MAX_SIGNING_TOTAL_PCZT_BYTES, 65_536);
-    assert_eq!(MAX_SIGNING_RESPONSE_SOURCE_PARTS, 128);
-    assert_eq!(MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS, 256);
+    assert_eq!(UrMessageType::RoundResponse.admission().source_parts, 128);
+    assert_eq!(
+        UrMessageType::RoundResponse.admission().unique_fragments,
+        256
+    );
     assert_eq!(MAX_SIGNING_RESPONSE_SLOTS, 512);
     assert_eq!(MAX_SIGNING_ROUND_MEMBERS, 40);
     assert_eq!(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, 96);
-    assert_eq!(pq_transparent::MAX_PQ_FUNDING_TRANSACTIONS, 3);
+    assert_eq!(pq_transparent::MAX_PQ_FUNDING_TRANSACTIONS, 16);
     let _policy = measure();
     for kind in [
         UrMessageType::RoundRequest,

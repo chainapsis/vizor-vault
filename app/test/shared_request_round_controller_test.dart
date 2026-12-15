@@ -403,7 +403,8 @@ void main() {
         final player = tester.widget<LazyQrFramePlayer>(
           find.byType(LazyQrFramePlayer),
         );
-        expect(player.maximumFrameCount, 128);
+        expect(ResponseLimits.maximumCycleFrames, 128);
+        expect(player.maximumFrameCount, 219);
         expect(player.frameInterval, const Duration(milliseconds: 167));
         expect(player.source.frameCount, primaryCount);
         expect(service.frameRequests.single.index, 0);

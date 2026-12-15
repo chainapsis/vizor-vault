@@ -28,8 +28,10 @@ Map<String, Object> _frameOf() => {
   'modules': List.generate(21 * 21, (i) => i.isEven ? '1' : '0').join(),
 };
 
-String _quantumSafe(String seed) => '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
-String _shielded(String seed) => '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 76}';
+String _quantumSafe(String seed) =>
+    '${kSignerNetwork == 'mainnet' ? 'tu1' : 'tutest1'}${seed * 88}';
+String _shielded(String seed) =>
+    '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${seed * 76}';
 
 Map<String, Object> _quantumSafeReceipt(String seed) => {
   'ok': true,
@@ -208,14 +210,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Mainnet offers the prepared Quantum-Safe address', (tester) async {
+  testWidgets('Mainnet offers the prepared Quantum-Safe address', (
+    tester,
+  ) async {
     await _selectNetwork(1);
     final h = await _open(tester);
     expect(h.controller.quantumSafeReceiveAvailable, isTrue);
     await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafe));
     await tester.pumpAndSettle();
     expect(h.account.quantumSafeReveals, isEmpty);
-    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal));
+    await tester.tap(
+      vaultControl(VaultSemanticIds.receiveAddressQuantumSafeSeal),
+    );
     await tester.pumpAndSettle();
     expect(h.account.quantumSafeReveals, hasLength(1));
     expect(h.controller.accountDisplay!.receiveAddress, startsWith('tu1'));

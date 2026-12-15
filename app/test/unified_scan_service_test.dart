@@ -285,7 +285,7 @@ void main() {
       expect(parsed.phase, SelectedScanPhase.scanReady);
       expect(parsed.progress!.uniqueFragments, 2);
       expect(parsed.progress!.expectedFragments, 5);
-      for (final counters in [(0, 0), (0, 5), (2, 0), (513, 5), (2, 181)]) {
+      for (final counters in [(0, 0), (0, 5), (2, 0), (513, 5), (2, 257)]) {
         expect(
           () => SelectedScanState.fromReply({
             ...ready,

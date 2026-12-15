@@ -166,7 +166,7 @@ class SelectedScanStateTest {
             Triple(SelectedScanTransportBounds.SPEND, 257, 128),
             Triple(SelectedScanTransportBounds.SPEND, 256, 129),
             Triple(SelectedScanTransportBounds.ROUND, 513, 180),
-            Triple(SelectedScanTransportBounds.ROUND, 512, 181),
+            Triple(SelectedScanTransportBounds.ROUND, 512, 257),
         )) {
             try { mailbox(bounds = bounds).progress(key, unique, expected); fail("Bound widened") }
             catch (_: VaultFailure) { }

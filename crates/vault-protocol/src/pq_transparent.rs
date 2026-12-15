@@ -40,7 +40,7 @@ fn encode_exact(
     let writer: &mut dyn Write<Error = ()> = &mut counter;
     body(&mut Encoder::new(writer))?;
     let length = counter.len();
-    if length > signing_limits().response_and_pq.envelope_bytes {
+    if length > signing_limits::PQ_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(length));
     }
     let mut output = SensitiveWriter::try_with_capacity(length)?;
@@ -457,7 +457,7 @@ fn read_pq_signatures(bytes: &[u8]) -> Result<Vec<PqInputSignature>, Error> {
 }
 
 fn check_envelope(body: &[u8]) -> Result<(), Error> {
-    if body.is_empty() || body.len() > signing_limits().response_and_pq.envelope_bytes {
+    if body.is_empty() || body.len() > signing_limits::PQ_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     Ok(())

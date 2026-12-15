@@ -950,7 +950,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
             Ok(())
         );
     }
-    for (limit, frames) in [(ordinary, 32), (pq, 40)] {
+    for (limit, frames) in [(ordinary, 32), (pq, 219)] {
         assert_eq!(
             validate_projected_response_fragment_count(frames, limit),
             Ok(())
@@ -966,7 +966,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
-    for (limit, bytes, frames) in [(ordinary, 12_800, 22), (pq, 24_000, 40)] {
+    for (limit, bytes, frames) in [(ordinary, 12_800, 22), (pq, 131_072, 219)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),
             Ok(())
@@ -1673,6 +1673,52 @@ fn release_cleanup_pause(pause: &'static OnceLock<(Mutex<SigningPauseState>, std
     let (state, wake) = pause.get().unwrap();
     state.lock().unwrap().released = true;
     wake.notify_all();
+}
+
+// A failed assertion must release the paused worker before the process-owner
+// guard is dropped. In particular, a hidden close holds the network read lock.
+type CleanupPause = &'static OnceLock<(Mutex<SigningPauseState>, std::sync::Condvar)>;
+
+struct PausedWorker<T> {
+    pause: CleanupPause,
+    worker: Option<std::thread::JoinHandle<T>>,
+}
+
+impl<T: Send + 'static> PausedWorker<T> {
+    fn start(pause: CleanupPause, work: impl FnOnce() -> T + Send + 'static) -> Self {
+        arm_cleanup_pause(pause);
+        let worker = Self {
+            pause,
+            worker: Some(std::thread::spawn(work)),
+        };
+        let (state, wake) = pause.get().unwrap();
+        let (state, _) = wake
+            .wait_timeout_while(
+                state.lock().unwrap(),
+                std::time::Duration::from_secs(10),
+                |state| !state.reached,
+            )
+            .unwrap();
+        let reached = state.reached;
+        drop(state);
+        assert!(reached, "cleanup worker did not reach its pause");
+        worker
+    }
+
+    fn resume(mut self) -> T {
+        release_cleanup_pause(self.pause);
+        self.worker.take().unwrap().join().unwrap()
+    }
+}
+
+impl<T> Drop for PausedWorker<T> {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            release_cleanup_pause(self.pause);
+            // Preserve the triggering panic even if cleanup also fails.
+            let _ = worker.join();
+        }
+    }
 }
 
 fn reset_worker_drain_probe() {
@@ -3289,17 +3335,17 @@ fn next_request_hidden_close_retires_promoted_continuation_and_anchors() {
     let _active = prepare_next_request_through_intake(&next);
     assert!(redisplay(&response).is_err());
     let context = selection.hidden_context.unwrap();
-    arm_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
-    let close_worker = std::thread::spawn(crate::vault_passphrase_context_close_begin);
-    wait_for_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
+    let close_worker = PausedWorker::start(
+        &LIFECYCLE_RETIREMENT_DROP_PAUSE,
+        crate::vault_passphrase_context_close_begin,
+    );
     assert!(prefix.upgrade().is_some());
     assert!(identity.upgrade().is_some());
     assert_eq!(
         crate::vault_passphrase_context_close_commit(context),
         VaultNativeStatus::Pending
     );
-    release_cleanup_pause(&LIFECYCLE_RETIREMENT_DROP_PAUSE);
-    let close = close_worker.join().unwrap();
+    let close = close_worker.resume();
     assert_eq!(close.status, VaultNativeStatus::Ok);
     assert_eq!(
         crate::vault_passphrase_context_close_commit(close.close),
@@ -3802,9 +3848,9 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
         };
         match action {
             0 => {
-                arm_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-                let worker = std::thread::spawn(move || cancel_intake(&scan.scan));
-                wait_for_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
+                let worker = PausedWorker::start(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE, move || {
+                    cancel_intake(&scan.scan)
+                });
                 assert!(old_wrapper.upgrade().is_some());
                 assert!(old_response.upgrade().is_some());
                 assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
@@ -3816,8 +3862,7 @@ fn next_request_promoted_continuation_phase_fences_reject_stale_authority() {
                     .err(),
                     Some(VaultNativeStatus::ViewingStale)
                 );
-                release_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-                worker.join().unwrap().unwrap();
+                worker.resume().unwrap();
             }
             1 => conceal_request(&request_retire).unwrap(),
             _ => unreachable!(),
@@ -4638,9 +4683,7 @@ fn next_request_failed_successor_guard_preserves_prior_and_escalation() {
     let binding = snapshot.review_binding();
     drop(snapshot);
     let lease = approve(second.review(), binding).unwrap().lease;
-    arm_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
-    let failed = std::thread::spawn(move || finish(lease, &[]));
-    wait_for_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
+    let failed = PausedWorker::start(&EXACT_GUARD_FINAL_FENCE_PAUSE, move || finish(lease, &[]));
     {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
@@ -4658,23 +4701,17 @@ fn next_request_failed_successor_guard_preserves_prior_and_escalation() {
             ClosingIntent::RequestLoss
         );
     }
-    arm_cleanup_pause(&RETIREMENT_DROP_PAUSE);
     let token = second.terminal_cancel().clone();
-    let terminal = std::thread::spawn(move || terminal_cancel(&token));
-    wait_for_cleanup_pause(&RETIREMENT_DROP_PAUSE);
-    release_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
-    assert_eq!(
-        failed.join().unwrap().err(),
-        Some(VaultNativeStatus::InvalidInput)
-    );
+    let terminal = PausedWorker::start(&RETIREMENT_DROP_PAUSE, move || terminal_cancel(&token));
+
+    assert_eq!(failed.resume().err(), Some(VaultNativeStatus::InvalidInput));
     assert_eq!(
         closing_identity(&viewing_api::owner().lock().unwrap())
             .unwrap()
             .intent,
         ClosingIntent::Terminal
     );
-    release_cleanup_pause(&RETIREMENT_DROP_PAUSE);
-    terminal.join().unwrap().unwrap();
+    terminal.resume().unwrap();
     assert!(prior.upgrade().is_none());
     assert!(identity.upgrade().is_some());
 }

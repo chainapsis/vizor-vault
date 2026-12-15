@@ -21,7 +21,7 @@ fn the_debug_target_alone_selects_the_exploratory_profile() {
         if QR_SIGNING_BENCH {
             (131072, 130843, 1683, 1896, 16)
         } else {
-            (71680, 65536, 40, 96, 3)
+            (71680, 65536, 40, 96, 16)
         }
     );
 }

@@ -1671,7 +1671,7 @@ class SigningRoundAdapterTest {
 
 
     @Test fun `expanded round receive progress remains distinct from generic scans`() {
-        for ((unique, expected, valid) in listOf(Triple(512, 180, true), Triple(513, 180, false), Triple(512, 181, false))) {
+        for ((unique, expected, valid) in listOf(Triple(512, 180, true), Triple(513, 180, false), Triple(512, 256, true), Triple(512, 257, false))) {
             val f = Fixture()
             f.native.frameState = 1
             f.native.uniqueOverride = unique

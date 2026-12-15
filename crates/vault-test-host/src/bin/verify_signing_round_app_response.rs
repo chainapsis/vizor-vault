@@ -7,7 +7,9 @@ use vault_protocol::{
     MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
     signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
-use vault_test_host::signing_round_verification_fixture::verify_captured_signing_round_response;
+use vault_test_host::signing_round_verification_fixture::{
+    CapturedSigningRoundVerification, verify_captured_signing_round_response,
+};
 
 /// The frames JSON may hold at most the cumulative UR bytes plus quoting and separators.
 const MAX_FRAMES_JSON_BYTES: usize = MAX_CUMULATIVE_UR_BYTES + MAX_INGEST_ATTEMPTS * 4 + 2;
@@ -44,7 +46,12 @@ fn run() -> Result<()> {
         "usage: verify_signing_round_app_response <case> <round> <decoded-frames.json>"
     );
     let frames = read_frames(Path::new(&frames_path))?;
-    let receipt = verify_frames(&case, round, &frames)?;
+    let receipt = verify_frames(
+        &case,
+        round,
+        &frames,
+        verify_captured_signing_round_response,
+    )?;
     println!("{}", serde_json::to_string(&receipt)?);
     Ok(())
 }
@@ -88,7 +95,8 @@ fn verify_frames(
     case: &str,
     round: u32,
     frames: &[String],
-) -> Result<vault_test_host::signing_round_verification_fixture::CapturedSigningRoundVerification> {
+    verify_capture: impl FnOnce(&str, u32, &[u8]) -> Result<CapturedSigningRoundVerification>,
+) -> Result<CapturedSigningRoundVerification> {
     ensure!(!frames.is_empty(), "decoded response frames are empty");
     check_frame_bounds(frames)?;
     let mut reassembler = SigningRoundResponseReassembler::new();
@@ -135,13 +143,16 @@ fn verify_frames(
         ensure!(round == 0, "voting app fixture has one round");
         vault_test_host::governance_app_fixture::verify_response(case, &canonical)
     } else {
-        verify_captured_signing_round_response(case, round, &canonical)
+        verify_capture(case, round, &canonical)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::fs;
+    use vault_test_host::signing_round_verification_fixture::{
+        InjectedFailure, generate_to_absent_destination, verify_captured_signing_round_response_at,
+    };
 
     use vault_protocol::{UrFragmentEncoder, signing_round::SigningRoundResponse};
 
@@ -149,9 +160,16 @@ mod tests {
 
     #[test]
     fn decoded_frames_reassemble_before_original_bound_verification() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("fixtures/signing-round-v1");
+        // Use the same current authority as the app packager. The checked-in
+        // corpus predates independent requests and cannot be decoded directly.
+        let stage = tempfile::tempdir().unwrap();
+        let root = stage.path().join("capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
+        let verify = |frames: &[String]| {
+            verify_frames("base-ordinary-ironwood", 0, frames, |case, round, bytes| {
+                verify_captured_signing_round_response_at(&root, case, round, bytes)
+            })
+        };
         let bytes =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
         let response = SigningRoundResponse::decode(&bytes).unwrap();
@@ -159,12 +177,12 @@ mod tests {
         let frames = (0..encoder.fragment_count())
             .map(|_| encoder.next_fragment().unwrap())
             .collect::<Vec<_>>();
-        let receipt = verify_frames("base-ordinary-ironwood", 0, &frames).unwrap();
+        let receipt = verify(&frames).unwrap();
         assert_eq!(receipt.signature_count, 1);
 
         let mut duplicate = frames.clone();
         duplicate.insert(1, duplicate[0].clone());
-        assert!(verify_frames("base-ordinary-ironwood", 0, &duplicate).is_err());
+        assert!(verify(&duplicate).is_err());
     }
 
     #[test]

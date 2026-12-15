@@ -201,7 +201,7 @@ class UnifiedScanContractTest {
             try { UnifiedSpendAdoption.consume(packet).close(); fail("Spend bound widened") }
             catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
         }
-        for (packet in listOf(round(unique = 513, expected = 180), round(unique = 512, expected = 181))) {
+        for (packet in listOf(round(unique = 513, expected = 180), round(unique = 512, expected = 257))) {
             try { UnifiedRoundAdoption.consume(packet).close(); fail("Round bound widened") }
             catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
         }

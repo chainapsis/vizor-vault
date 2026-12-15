@@ -22,28 +22,28 @@ class RoundResponseFrameTest {
         "itemCount" to 4, "canonicalBytes" to 4000, "frameCount" to 12, "maxSide" to 117,
         "coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 368)
 
-    @Test fun metadataIsExactAndKeepsTheRoundOnlyFortyFrameLimit() {
+    @Test fun metadataIsExactAndKeepsTheResponseFrameLimit() {
         val facts = facts()
         assertEquals(metadata, RoundResponseMetadata.parse(facts, operation))
         for (key in facts.keys) rejected { RoundResponseMetadata.parse(facts - key, operation) }
-        for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 41,
-            "canonicalBytes" to 0, "canonicalBytes" to 70 * 1024 + 1, "maxSide" to 22, "maxSide" to 121,
+        for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 220,
+            "canonicalBytes" to 0, "canonicalBytes" to 128 * 1024 + 1, "maxSide" to 22, "maxSide" to 121,
             "maxSide" to null, "itemCount" to 41, "requestDigest" to "private", "roundIndex" to 1)) {
             rejected { RoundResponseMetadata.parse(facts + (key to value), operation) }
         }
         rejected { RoundResponseMetadata.parse(facts, "55".repeat(32)) }
     }
 
-    @Test fun roundMetadataAcceptsUpToFortyFrames() {
+    @Test fun roundMetadataAcceptsLargePqResponses() {
         // No coarser cycle or repair tail, which every frame count admits.
         val unscheduled = facts() + mapOf("coarserFrameCounts" to emptyList<Int>(), "repairFrameCount" to 0)
-        for (count in listOf(1, 12, 13, 32, 40)) {
+        for (count in listOf(1, 12, 13, 32, 40, 209, 219)) {
             val parsed = RoundResponseMetadata.parse(unscheduled + mapOf("frameCount" to count, "itemCount" to 40), operation)
             assertEquals(count, parsed.frameCount)
             assertEquals(40, parsed.itemCount)
             assertTrue(signingRoundResponseFrameCountAllowed(count))
         }
-        for (count in listOf(-1, 0, 41)) {
+        for (count in listOf(-1, 0, 220)) {
             assertFalse(signingRoundResponseFrameCountAllowed(count))
             rejected { RoundResponseMetadata.parse(unscheduled + ("frameCount" to count), operation) }
         }
@@ -63,7 +63,7 @@ class RoundResponseFrameTest {
             packet(index = 39, count = 41), packet(index = 39, count = 40, side = 121))) {
             rejected { parseRoundResponseFrame(bad, 39, full) }
         }
-        rejected { parseRoundResponseFrame(packet(index = 40, count = 41), 40, full.copy(frameCount = 41)) }
+        rejected { parseRoundResponseFrame(packet(index = 219, count = 220), 219, full.copy(frameCount = 220)) }
         rejected { parseRoundResponseFrame(packet(index = 39, count = 40, side = 121), 39, full.copy(maxSide = 121)) }
     }
 

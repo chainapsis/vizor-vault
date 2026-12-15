@@ -27,7 +27,9 @@ def response_slots(metadata):
         previous = cycle
     if len(coarser) == 2:
         assert coarser[0] <= LIMITS["maximumFirstOfPair"]
-    budget = LIMITS["responseUniqueFragments"] - count - sum(coarser)
+    unique = (LIMITS["compactResponseUniqueFragments"] if count <= LIMITS["compactResponseFrames"]
+              else LIMITS["responseUniqueFragments"])
+    budget = unique - count - sum(coarser)
     assert type(repair) is int and 0 <= repair <= LIMITS["repairSlotsPerFragment"] * budget
     assert count + sum(coarser) + repair <= LIMITS["maximumResponseSlots"]
     return [count] * count + [cycle for cycle in coarser for _ in range(cycle)] + [count] * repair

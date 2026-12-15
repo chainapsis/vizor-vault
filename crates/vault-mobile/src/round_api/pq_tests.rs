@@ -369,7 +369,7 @@ fn displayed_in(
     }
     // The primary playback continues with its repair tail.
     let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, cycles[0].0).unwrap();
-    let slot = assert_repair_tail_shows(&handle, slot, &encoder);
+    let slot = assert_repair_tail_shows(&handle, slot, &encoder, cycles);
     assert_ne!(
         crate::vault_round_response_frame(handle, slot).status,
         VaultNativeStatus::Ok
@@ -383,10 +383,17 @@ pub(super) fn assert_repair_tail_shows(
     handle: &VaultRoundResponseHandle,
     start: u32,
     encoder: &UrFragmentEncoder,
+    cycles: &[(usize, usize)],
 ) -> u32 {
     let count = encoder.fragment_count();
     let tail = encoder
-        .repair_tail(vault_protocol::MAX_UNIQUE_FRAGMENTS - start as usize)
+        .repair_tail(
+            vault_protocol::signing_response_repair_budget(
+                count,
+                &cycles[1..].iter().map(|cycle| cycle.1).collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )
         .unwrap();
     let interval = vault_protocol::repair_interval(count);
     let checked =
@@ -1396,8 +1403,34 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     }
 }
 
-/// The response display holds up to three post-quantum signatures. Their responses leave
-/// out the 100-byte cycle, which would exceed the fragment cap.
+#[test]
+fn sixteen_coins_are_reviewed_signed_displayed_and_reassembled() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let wallet = wallet();
+    let mut payment = wallet.payment().unwrap();
+    payment.inputs = vec![wallet.input(0).unwrap(); 16];
+    let unsigned = wallet.build(&payment).unwrap();
+    let request = request(0x51, &unsigned);
+    let reviewed = review(&request).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+    let geometry = &shown["projected_response_geometry"];
+    assert_eq!(geometry["canonical_bytes"], 125_145);
+    assert_eq!(geometry["fragment_count"], 209);
+    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let (metadata, response) = displayed_in(handle, &[(600, 209)]);
+    assert_eq!(metadata["canonicalBytes"], 125_145);
+    assert_eq!(response.signatures().len(), 16);
+    response.verify_binding(&request).unwrap();
+    completes(&unsigned, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+/// The 100-byte cycle would exceed the fragment cap.
 #[test]
 fn two_and_three_coins_are_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();

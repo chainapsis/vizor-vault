@@ -566,9 +566,16 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
         MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
     );
     assert_eq!(SigningRoundRequest::decode(&bytes).unwrap(), request);
+    // The manifest pins field 4 of the retained CBOR. The independent
+    // request uses the current account domain for the same public wallet.
+    assert_eq!(&REQUEST[38..41], &[4, 0x58, 0x20]);
+    assert_eq!(manifest["accountCommitment"], hex::encode(&REQUEST[41..73]));
     assert_eq!(
-        manifest["accountCommitment"],
-        hex::encode(request.account_commitment().as_bytes())
+        request.account_commitment(),
+        fixture_tests::public_bip39_vault(request.network())
+            .account_export()
+            .unwrap()
+            .account_commitment
     );
     let mut reassembler =
         vault_protocol::UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);

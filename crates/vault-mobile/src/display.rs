@@ -847,8 +847,8 @@ mod tests {
         }
         assert_eq!(signing_round_response_slot(bytes, 277), None);
         // Past it the 100-byte cycle would exceed the fragment cap and is left out. The
-        // largest response has two cycles, then 114 slots of repair tail.
-        let bytes = PQ_TRANSPARENT_RESPONSE_LIMIT.bytes;
+        // 24,000-byte response has two cycles, then 114 slots of repair tail.
+        let bytes = 24_000;
         for (start, size, count) in [(0, 600, 40), (40, 200, 120)] {
             assert_eq!(
                 signing_round_response_slot(bytes, start),
@@ -867,7 +867,7 @@ mod tests {
         );
         assert_eq!(signing_round_response_slot(bytes, 274), None);
         // A receiver admits every unique frame of any response in one scan.
-        for bytes in 1..=PQ_TRANSPARENT_RESPONSE_LIMIT.bytes {
+        for bytes in 1usize..=24_000 {
             let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
             let schedule = ResponseSchedule::new(bytes).unwrap();
             let cycles: usize = primary + schedule.coarser_frame_counts().sum::<usize>();
@@ -1015,11 +1015,11 @@ mod tests {
 
     /// The schedules that native code and Dart test their slot lookups against. Each shape is a
     /// response Rust shows: one frame; an ordinary round of 13 frames with both coarser cycles
-    /// and of 22 frames, its byte limit; and post-quantum responses of one, two and three
+    /// and of 22 frames, its byte limit; and post-quantum responses of one, two, three and sixteen
     /// signatures. A slot not listed shows the count of the listed slot before it.
     #[test]
     fn the_schedule_fixture_is_what_rust_shows() {
-        let shapes = [600, 7_266, 12_800, 7_890, 15_707, 23_524];
+        let shapes = [600, 7_266, 12_800, 7_890, 15_707, 23_524, 125_145];
         let cases: Vec<_> = shapes
             .into_iter()
             .map(|bytes| {
