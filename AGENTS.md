@@ -57,7 +57,7 @@ through QR only. Run `bash scripts/verify.sh host` as the everyday gate.
 
 Match cost to the changed boundary. UI/copy/layout changes use affected
 Flutter/JVM tests and analysis. Signing, custody, authentication and QR changes
-run native compile preflight and the full host, iOS native and six-case signing
+run native compile preflight and the full host, iOS native and eight-case signing
 UI gates once on integrated source before develop. A missing, skipped or unbuilt
 target is not a pass. Preserve and classify the first runtime failure before
 retrying. When copy, steps or routes change, update affected expectations in

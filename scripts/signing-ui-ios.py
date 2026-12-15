@@ -59,6 +59,11 @@ CASES = {
                          "two-round", (("base-owned-transparent-two-round", 0, "round-0-response"),
                                        ("base-owned-transparent-two-round", 1, "round-1-response"))),),
     },
+    "ios-pq16-completion": {
+        "flow": "pq16", "completion": "Done then locked Home",
+        "invocations": (("pq16", "testCanonicalSigningRoundPq16Done", "pq16",
+                         (("pq16", 0, "signed-response"),)),),
+    },
     "ios-voting-completion": {
         "flow": "voting", "completion": "Done then locked Home",
         "invocations": (
@@ -77,6 +82,7 @@ EXPECTED_FIXTURE_CASES = {
     "nfkd-hidden-owned-transparent-two-round": 2,
     "voting-single": 1,
     "voting-multi": 1,
+    "pq16": 1,
 }
 
 
@@ -553,15 +559,17 @@ def packaged_fixture_contract(app: Path) -> dict:
         if (not isinstance(frames, dict)
                 or set(frames) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
                 or frames["schema"] != "vault.signing-round-app-e2e-frames.v1"
-                or frames["message"] != "SigningRoundRequest"
-                or frames["urType"] != ur_types["roundRequest"]
+                or frames["message"] != ("PqTransparentRequest" if case == "pq16" else "SigningRoundRequest")
+                or frames["urType"] != ("vv-pq-request" if case == "pq16" else ur_types["roundRequest"])
                 or type(frames["fragmentDataBytes"]) is not int
                 or not 1 <= frames["fragmentDataBytes"] <= 1536
                 or not isinstance(frames["frames"], list) or not frames["frames"]
                 or any(not isinstance(frame, str)
-                       or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                       or not frame.startswith(f"ur:{'vv-pq-request' if case == 'pq16' else ur_types['roundRequest']}/")
                        or len(frame.encode()) > 4096 for frame in frames["frames"])):
             raise AdapterError("shared request-frame fixture is not typed vv round-request UR")
+        if case == "pq16" and len(frames["frames"]) != 23:
+            raise AdapterError("expected 23 PQ16 request frames")
         counts[case, round_index] = len(frames["frames"])
     return {"requestCounts": counts, "urTypes": ur_types}
 
@@ -857,7 +865,7 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
         if match:
             selected.append((int(match.group(1)), row))
     selected.sort(key=lambda item: item[0])
-    if (not 1 <= len(selected) <= 12
+    if (not (len(selected) == 209 if profile == "pq16" else 1 <= len(selected) <= 12)
             or [index for index, _ in selected] != list(range(1, len(selected) + 1))
             or any(row.get("isAssociatedWithFailure") is not False
                    or row.get("deviceId") != simulator for _, row in selected)):
@@ -911,6 +919,8 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
             or type(receipt.get("childCount")) is not int or receipt["childCount"] < 1
             or type(receipt.get("signatureCount")) is not int or receipt["signatureCount"] < 1):
         raise AdapterError("original-PCZT verifier receipt changed or is incomplete")
+    if case == "pq16" and (receipt["childCount"], receipt["signatureCount"]) != (1, 16):
+        raise AdapterError("expected one payment with sixteen PQ signatures")
     if case in {"base-owned-sapling-ironwood", "base-external-sapling-ironwood"} and (receipt["childCount"] != 1 or receipt["signatureCount"] != 2):
         raise AdapterError("Sapling response requires exactly two original signatures")
     receipt_path = output / "original-pczt-verification.json"
@@ -1168,7 +1178,7 @@ def run_case(args: argparse.Namespace) -> dict:
             verification.append(verify_response_cycle(
                 response_rows(rows, f"signing-round-{profile}" if profile in {"ordinary", "two-round"} else profile,
                               suffix, simulator), exported, cycle, fixture_case, round_index, verifier,
-                fixture_contract["urTypes"]["roundResponse"]))
+                "vv-pq-response" if fixture_case == "pq16" else fixture_contract["urTypes"]["roundResponse"]))
         actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
         validate_app_evidence(
             actual_evidence, profile,

@@ -87,6 +87,28 @@
         }
       ],
       "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "android-pq16-completion",
+      "platform": "android", "flow": "pq16", "implemented": true,
+      "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+      "invocations": [{
+        "id": "pq16", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "pq16", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
+        "forbiddenArguments": [], "completion": "Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "ios-pq16-completion",
+      "platform": "ios", "flow": "pq16", "implemented": true,
+      "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
+      "invocations": [{
+        "id": "pq16", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundPq16Done",
+        "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundPq16Done"],
+        "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true
     }
   ]
 }

@@ -63,8 +63,8 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   }
 fi
 if [[ "$lane" == signing-ui || "$lane" == all ]]; then
-  : "${VAULT_SIGNING_UI_CONFIG:?Set the six-case platform adapter run configuration.}"
-  : "${VAULT_SIGNING_UI_RECEIPTS:?Set a new directory for the six signing UI execution receipts.}"
+  : "${VAULT_SIGNING_UI_CONFIG:?Set the eight-case platform adapter run configuration.}"
+  : "${VAULT_SIGNING_UI_RECEIPTS:?Set a new directory for the eight signing UI execution receipts.}"
 fi
 
 
@@ -168,7 +168,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   run_check ios.pairing-verifier swift scripts/verify-ios-pairing-qr.swift "$task_test_result"
 fi
 if [[ "$lane" == signing-ui || "$lane" == all ]]; then
-  run_check signing-ui.six-case python3 scripts/verify-signing-ui-gate.py run-all \
+  run_check signing-ui.eight-case python3 scripts/verify-signing-ui-gate.py run-all \
     --config "$VAULT_SIGNING_UI_CONFIG" \
     --output "$VAULT_SIGNING_UI_RECEIPTS"
 fi

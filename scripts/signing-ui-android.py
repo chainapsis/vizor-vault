@@ -54,6 +54,11 @@ CASES = {
         "invocations": ("ordinary",),
         "completion": "Done then locked Home",
     },
+    "android-pq16-completion": {
+        "flow": "pq16",
+        "invocations": ("pq16",),
+        "completion": "Done then locked Home",
+    },
     "android-batch-completion": {
         "flow": "batch",
         "invocations": ("independent",),
@@ -67,11 +72,13 @@ CASES = {
 }
 PROFILES = {
     "ordinary": None,
+    "pq16": "pq16",
     "independent": "independent",
     "voting-single": "voting-single",
     "voting-multi": "voting-multi",
 }
 EXPECTED_ROUNDS = {
+    "pq16": (("pq16", 0),),
     "ordinary": (
         ("base-ordinary-ironwood", 0),
         ("base-owned-transparent-two-round", 0),
@@ -94,6 +101,7 @@ EXPECTED_FIXTURE_CASES = {
     "nfkd-hidden-owned-transparent-two-round": 2,
     "voting-single": 1,
     "voting-multi": 1,
+    "pq16": 1,
 }
 
 
@@ -485,17 +493,19 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     if (not isinstance(frame_manifest, dict)
             or set(frame_manifest) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
             or frame_manifest["schema"] != "vault.signing-round-app-e2e-frames.v1"
-            or frame_manifest["message"] != "SigningRoundRequest"
-            or frame_manifest["urType"] != ur_types["roundRequest"]
+            or frame_manifest["message"] != ("PqTransparentRequest" if case == "pq16" else "SigningRoundRequest")
+            or frame_manifest["urType"] != ("vv-pq-request" if case == "pq16" else ur_types["roundRequest"])
             or type(frame_manifest["fragmentDataBytes"]) is not int
             or not 1 <= frame_manifest["fragmentDataBytes"] <= 1536
             or not isinstance(frame_manifest["frames"], list)
             or not frame_manifest["frames"]
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                   or not frame.startswith(f"ur:{'vv-pq-request' if case == 'pq16' else ur_types['roundRequest']}/")
                    or len(frame.encode()) > 4096 for frame in frame_manifest["frames"])):
         raise AdapterError("installed app APK request-frame fixture changed")
     request_count = len(frame_manifest["frames"])
+    if case == "pq16" and request_count != 23:
+        raise AdapterError("expected 23 PQ16 request frames")
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
             or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
@@ -515,9 +525,9 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or value["responseCryptographicVerification"] != "pending-independent-host-verifier"):
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
-    if (not isinstance(decoded, list) or not 1 <= len(decoded) <= LIMITS["maximumFrames"]
+    if (not isinstance(decoded, list) or not (len(decoded) == 209 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{ur_types['roundResponse']}/")
+                   or not frame.startswith(f"ur:{'vv-pq-response' if case == 'pq16' else ur_types['roundResponse']}/")
                    or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
         raise AdapterError("Android decoded response frames are invalid")
     matrices = value["responseMatrices"]
@@ -790,13 +800,17 @@ def verify_original_pczt(rounds: list[dict], output: Path) -> tuple[list[dict], 
         if result.returncode:
             raise AdapterError("Independent original-PCZT verifier failed")
         receipt = bounded_json(stdout, 64 * 1024)
+        expected_signatures = {
+            "base-owned-sapling-ironwood": 2, "base-external-sapling-ironwood": 2, "pq16": 16,
+        }.get(item["case"])
         if (set(receipt) != {"case", "roundIndex", "responseSha256", "childCount", "signatureCount"}
                 or receipt["case"] != item["case"]
                 or receipt["roundIndex"] != item["round"]
                 or type(receipt["roundIndex"]) is not int
                 or type(receipt["childCount"]) is not int or receipt["childCount"] <= 0
-                or receipt["signatureCount"] != (2 if item["case"] in {"base-owned-sapling-ironwood", "base-external-sapling-ironwood"} else receipt["childCount"])
-                or (item["case"] in {"base-owned-sapling-ironwood", "base-external-sapling-ironwood"} and receipt["childCount"] != 1)
+                or (expected_signatures is not None and receipt["childCount"] != 1)
+                or receipt["signatureCount"] != (expected_signatures or receipt["childCount"])
+                or (item["case"] == "pq16" and receipt["responseSha256"] != item["acceptedFixtureResponseSha256"])
                 or type(receipt["signatureCount"]) is not int):
             raise AdapterError("Independent original-PCZT verifier receipt changed")
         require_sha(receipt["responseSha256"], "verified response digest")
@@ -822,6 +836,20 @@ def run_instrumentation(target: list[object], invocation: str, output: Path,
     if result.returncode:
         raise AdapterError(f"Android instrumentation exited {result.returncode}")
     evidence = parse_instrumentation(result.stdout)
+    if invocation == "pq16":
+        # Full QR matrices exceed the instrumentation Binder transaction limit.
+        if set(evidence) != {"pq16Sha256"}:
+            raise AdapterError("missing PQ16 evidence commitment")
+        require_sha(evidence["pq16Sha256"], "PQ16 evidence")
+        local = output / "pq16-evidence.json"
+        with local.open("xb") as stream:
+            subprocess.run([str(item) for item in target + [
+                "exec-out", "run-as", PACKAGE, "cat", "files/pq16-evidence.json",
+            ]], cwd=ROOT, stdout=stream, timeout=60, check=True)
+        bounded_regular(local, 16 * 1024 * 1024, "PQ16 evidence")
+        if digest(local) != evidence["pq16Sha256"]:
+            raise AdapterError("PQ16 evidence commitment mismatch")
+        evidence = bounded_json(local, 16 * 1024 * 1024)
     rounds = validate_evidence(evidence, invocation, app_apk, build["appSha256"])
     pngs = capture_pngs(target, rounds, output)
     pczt_receipts, pczt_sha = verify_original_pczt(rounds, output)

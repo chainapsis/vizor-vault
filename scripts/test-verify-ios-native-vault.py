@@ -273,7 +273,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             reports = list(root.rglob("*.json")); self.assertEqual(len(reports), 3)
             for path in reports:
                 report = json.loads(path.read_text())
-                self.assertEqual(report["original_pczt_verification"], "separate mandatory signing-UI gate, eight exact executions")
+                self.assertEqual(report["original_pczt_verification"], "separate mandatory signing-UI gate, ten exact executions")
                 self.assertNotIn("response_sha256", report)
 
     def test_response_verification_checks_fixture_integrity_then_selected_network(self):
