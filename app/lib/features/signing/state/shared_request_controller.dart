@@ -15,7 +15,6 @@ import '../response/shared_response_frame_source.dart';
 import '../native/signing_round_client.dart';
 import '../../scanning/native/unified_scan_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/qr/response_limits.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/copy/controller_messages.dart';
 import 'request_phase.dart';
@@ -1049,15 +1048,11 @@ final class SharedRequestController extends ChangeNotifier {
       throw const NativeFailure('invalid_shared_spend_response');
     }
 
-    const piece = ResponseLimits.responseFragmentBytes;
     final presentedReview = review ?? _review;
     if (presentedReview is! SharedRoundReviewReady ||
         !pending.isSigningRound ||
         pending.frameCount !=
-            presentedReview.review.projectedResponseFragments ||
-        pending.frameCount !=
-            (presentedReview.review.projectedResponseBytes + piece - 1) ~/
-                piece) {
+            presentedReview.review.projectedResponseFragments) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
     current.responseReview = presentedReview;

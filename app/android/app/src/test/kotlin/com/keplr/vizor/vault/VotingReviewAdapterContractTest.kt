@@ -93,8 +93,8 @@ class VotingReviewAdapterContractTest {
     @Test fun conflictingRoundContextIsRejected() = runCase("round_context_conflict", false)
     @Test fun conflictingSnapshotIsRejected() = runCase("snapshot_conflict", false)
     @Test fun conflictingHotkeyIsRejected() = runCase("hotkey_conflict", false)
-    @Test fun conflictingRawTotalIsRejected() = runCase("raw_total_conflict", false)
-    @Test fun conflictingDelegatedTotalIsRejected() = runCase("delegated_total_conflict", false)
+    @Test fun conflictingRawTotalIsRejected() = runCase("raw_total_conflict", false, "producer_row_23_voting_totals")
+    @Test fun conflictingDelegatedTotalIsRejected() = runCase("delegated_total_conflict", false, "producer_row_23_voting_totals")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
     @Test fun status30KeepsTheExistingShortPacketFailure() = runCase("status_30", false)
 }

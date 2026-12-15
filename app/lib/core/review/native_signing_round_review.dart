@@ -8,9 +8,8 @@ import 'review_projection_failure.dart';
 const _maximumMoney = ResponseLimits.maximumMoney;
 const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
 const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
-const _votingUnitZat = ResponseLimits.votingUnitZat;
 const _maximumPqOutputs = ResponseLimits.maximumPqOutputs;
-const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
+const _maximumBallots = ResponseLimits.maximumBallots;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
 enum NativeSigningRoundPurpose { payment, votingDelegation, pqTransparent }
@@ -219,9 +218,9 @@ final class NativeSigningRoundReview {
         'projected_response_geometry',
         'content',
       });
-      final encoded = utf8.encode(jsonEncode(map));
-      if (encoded.isEmpty ||
-          encoded.length > ResponseLimits.maximumReviewBytes ||
+      // A member cannot exceed the encoded envelope that contains it.
+      final byteCount = JsonUtf8Encoder().convert(map).length;
+      if (byteCount > ResponseLimits.maximumReviewBytes ||
           _uint(map['schema_version'], 1) != 1 ||
           map['profile'] != 'signing_request') {
         throw const FormatException();
@@ -268,7 +267,11 @@ final class NativeSigningRoundReview {
         throw const FormatException();
       }
       final parsed = switch (map['purpose']) {
-        'payment' => _payment(content, memberCount: memberCount),
+        'payment' => _payment(
+          content,
+          memberCount: memberCount,
+          envelopeBytes: byteCount,
+        ),
         'voting_delegation' => _voting(content, memberCount: memberCount),
         'pq_transparent' when memberCount == 1 => _pqTransparent(content),
         _ => throw const FormatException(),
@@ -474,6 +477,7 @@ final class _PaymentContent extends NativeSigningRoundContent {
 
 _PaymentContent _payment(
   Map<String, dynamic> content, {
+  required int envelopeBytes,
   required int memberCount,
 }) {
   _keys(content, const {
@@ -504,8 +508,8 @@ _PaymentContent _payment(
         );
       })
       .toList(growable: false);
-  if (pools.map((pool) => pool.pool).toSet().length != pools.length ||
-      pools.any((pool) => pool.inputZat - pool.ownedOutputZat != pool.netZat)) {
+  if (pools.isEmpty ||
+      pools.map((pool) => pool.pool).toSet().length != pools.length) {
     throw const FormatException();
   }
   final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
@@ -515,7 +519,6 @@ _PaymentContent _payment(
   final members = <NativeSigningRoundMember>[];
   SpendNetwork? network;
   String? accountCommitment;
-  var memberFee = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
     _keys(envelope, const {'ordinal', 'change_index_unusual', 'review'});
@@ -524,26 +527,19 @@ _PaymentContent _payment(
     final terminalChangeIndexUnusual = envelope['change_index_unusual'];
     if (terminalChangeIndexUnusual is! bool) throw const FormatException();
     final member = _object(envelope['review']);
-    final reviewHash = _hex(member['review_hash'], 32);
-    final decoded = NativeSpendReview.decodeRoundMemberJson(
-      jsonEncode(member),
-      identity: NativeSpendReviewIdentity(
-        requestId: _hexBytes(member['request_id'], 32),
-        requestDigest: _hexBytes(member['request_digest'], 32),
-        accountCommitment: _hexBytes(member['account_commitment'], 32),
-        reviewHash: _hexBytes(reviewHash, 32),
-        effectHash: _hexBytes(member['effect_hash'], 32),
-        shieldedSighash: _hexBytes(member['shielded_sighash'], 32),
-      ),
-    );
+    if (envelopeBytes > ResponseLimits.maximumMemberJsonBytes &&
+        JsonUtf8Encoder().convert(member).length >
+            ResponseLimits.maximumMemberJsonBytes) {
+      throw const FormatException();
+    }
+    final decoded = NativeSpendReview.fromRoundMember(member);
+    final reviewHash = member['review_hash'] as String;
     network ??= decoded.review.network;
     accountCommitment ??= member['account_commitment'] as String;
     if (decoded.review.network != network ||
         member['account_commitment'] != accountCommitment) {
       throw const FormatException();
     }
-    memberFee += decoded.review.feeZat;
-    if (memberFee > _maximumMoney) throw const FormatException();
     members.add(
       NativeSigningRoundMember._(
         ordinal: ordinal,
@@ -554,21 +550,6 @@ _PaymentContent _payment(
     );
   }
   final fee = _uint(content['fee_zat'], _maximumMoney);
-  final expectedPools = <SpendPool>{
-    SpendPool.transparent,
-    SpendPool.orchard,
-    SpendPool.ironwood,
-    if (members.any(
-      (member) => member.review.review.actionCounts.any(
-        (count) => count.pool == SpendPool.sapling,
-      ),
-    ))
-      SpendPool.sapling,
-  };
-  if (pools.length != expectedPools.length ||
-      !pools.map((pool) => pool.pool).toSet().containsAll(expectedPools)) {
-    throw const FormatException();
-  }
   final feeAboveStandard = content['fee_above_standard'];
   if (feeAboveStandard is! bool ||
       members.any((member) => member.review.review.feeAboveStandard) !=
@@ -584,15 +565,6 @@ _PaymentContent _payment(
     throw const FormatException();
   }
   final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
-  final external = pools.fold<int>(
-    0,
-    (sum, pool) => sum + pool.externalOutputZat,
-  );
-  if (memberFee != fee ||
-      external + fee != leaving ||
-      pools.fold<int>(0, (sum, pool) => sum + pool.netZat) != leaving) {
-    throw const FormatException();
-  }
   final intermediates = <NativeSigningRoundIntermediate>[];
   for (final value in _list(
     content['verified_intermediates'],
@@ -652,9 +624,6 @@ NativeVotingRoundContent _voting(
   final raw = _positiveMoney(content['raw_amount_zat']);
   final delegated = _positiveMoney(content['delegated_amount_zat']);
   final ballots = _positiveUint(content['ballot_count'], _maximumBallots);
-  if (delegated != ballots * _votingUnitZat || raw < delegated) {
-    throw const FormatException();
-  }
   final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
   if (rawMembers.isEmpty || memberCount != rawMembers.length) {
     throw const FormatException();
@@ -663,7 +632,6 @@ NativeVotingRoundContent _voting(
   SpendNetwork? network;
   String? account;
   int? consensusBranchId;
-  var rawSum = 0, delegatedSum = 0, ballotSum = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
     _keys(envelope, const {'ordinal', 'review'});
@@ -707,14 +675,12 @@ NativeVotingRoundContent _voting(
       member['ballot_count'],
       _maximumBallots,
     );
-    _quantized(memberRaw, memberDelegated, memberBallots);
     final signatures = _list(member['required_signatures'], 1);
     if (signatures.length != 1) throw const FormatException();
     final signature = _object(signatures.single);
     _keys(signature, const {'pool', 'action_index'});
-    if (signature['pool'] != 'ironwood' || signature['action_index'] != 0) {
-      throw const FormatException();
-    }
+    _pool(signature['pool']);
+    _uint(signature['action_index'], 0xffffffff);
     final memberRound = _hex(member['round_id'], 32);
     final memberName = _roundName(member['round_name']);
     final memberSnapshot = _uint(member['snapshot_height'], 0xffffffff);
@@ -731,14 +697,6 @@ NativeVotingRoundContent _voting(
         memberSnapshot != snapshot ||
         memberAddress != address ||
         memberReceiver != receiver) {
-      throw const FormatException();
-    }
-    rawSum += memberRaw;
-    delegatedSum += memberDelegated;
-    ballotSum += memberBallots;
-    if (rawSum > _maximumMoney ||
-        delegatedSum > _maximumMoney ||
-        ballotSum > _maximumMoney) {
       throw const FormatException();
     }
     members.add(
@@ -763,9 +721,6 @@ NativeVotingRoundContent _voting(
         contextDigestHex: _hex(member['context_digest'], 32),
       ),
     );
-  }
-  if (rawSum != raw || delegatedSum != delegated || ballotSum != ballots) {
-    throw const FormatException();
   }
   return NativeVotingRoundContent._(
     roundIdHex: roundId,
@@ -902,14 +857,6 @@ String _hex(Object? value, int bytes) {
   return value;
 }
 
-List<int> _hexBytes(Object? value, int bytes) {
-  final source = _hex(value, bytes);
-  return List.unmodifiable([
-    for (var i = 0; i < source.length; i += 2)
-      int.parse(source.substring(i, i + 2), radix: 16),
-  ]);
-}
-
 String _boundedText(Object? value, int maximumBytes) {
   if (value is! String ||
       value.isEmpty ||
@@ -940,14 +887,6 @@ String _roundName(Object? value) {
     throw const FormatException();
   }
   return name;
-}
-
-void _quantized(int raw, int delegated, int ballots) {
-  if (delegated != ballots * _votingUnitZat ||
-      raw < delegated ||
-      raw - delegated >= _votingUnitZat) {
-    throw const FormatException();
-  }
 }
 
 SpendNetwork _network(Object? value) => switch (value) {

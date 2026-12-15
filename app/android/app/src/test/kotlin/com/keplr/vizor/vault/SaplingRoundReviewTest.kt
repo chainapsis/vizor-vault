@@ -21,7 +21,7 @@ class SaplingRoundReviewTest {
         assertFalse(validSigningRoundReview(source, source["review_binding"] as String) { "testnet" })
     }
 
-    @Test fun actualRustSaplingReviewRetainsPendingInputSourceChecksWithoutRepeatingPoolProofs() {
+    @Test fun actualRustSaplingReviewChecksClosedTypesWithoutRepeatingPoolProofs() {
         val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
         payment.assertSapling()
         assertEquals(listOf("ironwood", "ironwood", "sapling", "sapling"), payment.outputs.map { it["pool"] })
@@ -35,7 +35,7 @@ class SaplingRoundReviewTest {
             val changed = inputs.mapIndexed { i, input ->
                 if (i == saplingInput) input + ("address_source" to addressSource) else input
             }
-            assertFalse(payment.acceptsTestnetMutation(inputs = changed))
+            assertTrue(payment.acceptsTestnetMutation(inputs = changed))
         }
         val unknownInputs = inputs.map { input -> if (input["pool"] == "sapling") input + ("pool" to "sprout") else input }
         val withoutSapling = pools.filter { it["pool"] != "sapling" }

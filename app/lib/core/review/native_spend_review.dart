@@ -90,7 +90,31 @@ final class NativeSpendReview {
       if (encoded.isEmpty || encoded.length > _maximumReviewJsonBytes) {
         throw const FormatException();
       }
-      final native = _object(jsonDecode(source));
+      return NativeSpendReview._fromMap(
+        _object(jsonDecode(source)),
+        identity: identity,
+        expectedSchemaVersion: expectedSchemaVersion,
+      );
+    } on ReviewProjectionFailure {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('Invalid native spend review');
+    }
+  }
+
+  /// The enclosing native round has already bounded the member and owns its binding.
+  factory NativeSpendReview.fromRoundMember(Map<String, dynamic> member) =>
+      NativeSpendReview._fromMap(
+        member,
+        expectedSchemaVersion: _roundMemberSchemaVersion,
+      );
+
+  factory NativeSpendReview._fromMap(
+    Map<String, dynamic> native, {
+    NativeSpendReviewIdentity? identity,
+    required int expectedSchemaVersion,
+  }) {
+    try {
       _requireKeys(
         native,
         expectedSchemaVersion == _roundMemberSchemaVersion
@@ -178,18 +202,28 @@ final class NativeSpendReview {
       };
 
       final review = SpendReview.fromVerifiedFacts(normalized);
-      if (!_sameBytes(requestId, identity.requestId) ||
-          !_sameBytes(requestDigest, identity.requestDigest) ||
-          !_sameBytes(accountCommitment, identity.accountCommitment) ||
-          !_sameBytes(reviewHash, identity.reviewHash) ||
-          !_sameBytes(effectHash, identity.effectHash) ||
-          !_sameBytes(shieldedSighash, identity.shieldedSighash)) {
+      if (identity != null &&
+          (!_sameBytes(requestId, identity.requestId) ||
+              !_sameBytes(requestDigest, identity.requestDigest) ||
+              !_sameBytes(accountCommitment, identity.accountCommitment) ||
+              !_sameBytes(reviewHash, identity.reviewHash) ||
+              !_sameBytes(effectHash, identity.effectHash) ||
+              !_sameBytes(shieldedSighash, identity.shieldedSighash))) {
         throw const FormatException();
       }
       return NativeSpendReview._(
         review: review,
         reviewHash: List<int>.unmodifiable(reviewHash),
-        identity: identity,
+        identity:
+            identity ??
+            NativeSpendReviewIdentity._(
+              requestId: requestId,
+              requestDigest: requestDigest,
+              accountCommitment: accountCommitment,
+              reviewHash: reviewHash,
+              effectHash: effectHash,
+              shieldedSighash: shieldedSighash,
+            ),
       );
     } on ReviewProjectionFailure {
       rethrow;

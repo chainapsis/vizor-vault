@@ -197,7 +197,6 @@ enum IOSSigningRoundValidation {
             let source = input["address_source"] as? String,
             ["standard", "one_time", "refund"].contains(source)
       else { return false }
-      guard source == "standard" || pool == "ironwood" else { return false }
       return authorization != "preauthorized_dummy" || (amount == 0 && source == "standard")
     }
   }
@@ -505,11 +504,9 @@ final class IOSSigningRoundReview {
           }), uint(content["snapshot_height"], maximum: 0xffff_ffff) != nil,
           let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= IOSSigningRoundLimits.maximumRoundAddressBytes,
           let receiver = content["hotkey_receiver"] as? String, receiver.count == 86, receiver.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-          let raw = uint(content["raw_amount_zat"]), let delegated = uint(content["delegated_amount_zat"]), let ballots = uint(content["ballot_count"], maximum: IOSSigningRoundLimits.maximumBallots), ballots > 0,
-          delegated == ballots * IOSSigningRoundLimits.votingUnitZat else { return false }
+          boundedVotingAmounts(content) else { return false }
     let memberFields: Set<String> = ["schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures"]
-    var rawSum = 0; var delegatedSum = 0; var ballotSum = 0
-    var account: String?; var branch: Int?
+    var branch: Int?
     for envelope in members {
       guard let member = envelope["review"] as? [String: Any], Set(member.keys) == memberFields,
             integer(member["schema_version"]) == 2, member["network"] as? String == IOSVaultNetwork.selected.label,
@@ -517,24 +514,31 @@ final class IOSSigningRoundReview {
             let memberBranch = uint(member["consensus_branch_id"], maximum: 0xffff_ffff),
             member["round_id"] as? String == content["round_id"] as? String, member["round_name"] as? String == title,
             integer(member["snapshot_height"]) == integer(content["snapshot_height"]), member["hotkey_address"] as? String == address, member["hotkey_receiver"] as? String == receiver,
-            let memberRaw = uint(member["raw_amount_zat"]), let memberDelegated = uint(member["delegated_amount_zat"]), let memberBallots = uint(member["ballot_count"], maximum: IOSSigningRoundLimits.maximumBallots), memberBallots > 0,
-            memberRaw / IOSSigningRoundLimits.votingUnitZat == memberBallots, memberDelegated == memberBallots * IOSSigningRoundLimits.votingUnitZat,
+            boundedVotingAmounts(member),
             let signatures = member["required_signatures"] as? [[String: Any]], signatures.count == 1,
-            Set(signatures[0].keys) == ["pool", "action_index"], signatures[0]["pool"] as? String == "ironwood", integer(signatures[0]["action_index"]) == 0
+            Set(signatures[0].keys) == ["pool", "action_index"],
+            knownPool(signatures[0]["pool"]), uint(signatures[0]["action_index"], maximum: 0xffff_ffff) != nil
       else { return false }
-      let nextAccount = member["account_commitment"] as? String
-      if let account, account != nextAccount { return false }; account = nextAccount
-      if let branch, branch != memberBranch { return false }; branch = memberBranch
-      let (r, ro) = rawSum.addingReportingOverflow(memberRaw); let (d, dover) = delegatedSum.addingReportingOverflow(memberDelegated); let (b, bo) = ballotSum.addingReportingOverflow(memberBallots)
-      if ro || dover || bo { return false }; rawSum = r; delegatedSum = d; ballotSum = b
+      if let branch, branch != memberBranch { return false }
+      branch = memberBranch
     }
-    return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
+    return true
+  }
+
+  // Rust verifies quantization, totals and signature positions before export.
+  private static func boundedVotingAmounts(_ value: [String: Any]) -> Bool {
+    uint(value["raw_amount_zat"]) != nil && uint(value["delegated_amount_zat"]) != nil &&
+      (uint(value["ballot_count"], maximum: IOSSigningRoundLimits.maximumBallots) ?? 0) > 0
+  }
+
+  private static func knownPool(_ value: Any?) -> Bool {
+    guard let pool = value as? String else { return false }
+    return ["transparent", "sapling", "orchard", "ironwood"].contains(pool)
   }
 
   private static func validPool(_ value: [String: Any]) -> Bool {
     guard Set(value.keys) == ["pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat"],
-          let pool = value["pool"] as? String,
-          ["transparent", "sapling", "orchard", "ironwood"].contains(pool),
+          knownPool(value["pool"]),
           integer(value["input_zat"]) != nil, integer(value["owned_output_zat"]) != nil,
           integer(value["external_output_zat"]) != nil,
           let net = value["net_zat"] as? String, !net.isEmpty,
@@ -547,8 +551,7 @@ final class IOSSigningRoundReview {
           integer(value["parent_ordinal"]) != nil,
           integer(value["action_index"]) != nil,
           integer(value["value_zat"]) != nil,
-          let pool = value["pool"] as? String,
-          ["transparent", "sapling", "orchard", "ironwood"].contains(pool) else { return false }
+          knownPool(value["pool"]) else { return false }
     return true
   }
 }

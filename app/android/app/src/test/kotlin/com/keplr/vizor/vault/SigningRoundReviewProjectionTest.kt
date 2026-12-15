@@ -28,8 +28,12 @@ class SigningRoundReviewProjectionTest {
     }
     private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, votingBinding) { "mainnet" }
 
-    @Test fun acceptsClosedVotingProjectionWithPerBundleRounding() {
-        assertTrue(valid(projection()))
+    @Test fun leavesVotingArithmeticToRust() {
+        val root = projection()
+        root["content"] = (root["content"] as Map<*, *>).toMutableMap().apply {
+            put("delegated_amount_zat", 37_500_000)
+        }
+        assertTrue(valid(root))
     }
 
     @Test fun rejectsTheHistoricalPresentationDtoWithoutRewritingItsPinnedBytes() {
@@ -179,8 +183,8 @@ class SigningRoundReviewProjectionTest {
             assertFalse(key, valid(projection().also { it[key] = value }))
         }
     }
-    @Test fun rejectsAggregateRoundingOverflowAndPrivateContextFields() {
-        for ((key, value) in listOf("delegated_amount_zat" to 37_500_000, "ballot_count" to Long.MAX_VALUE,
+    @Test fun rejectsOverflowAndPrivateContextFields() {
+        for ((key, value) in listOf("delegated_amount_zat" to true, "ballot_count" to Long.MAX_VALUE,
             "real_notes" to emptyList<Any>(), "round_name" to "A\nB", "raw_amount_zat" to 38_000_000.0)) {
             val root = projection()
             @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()

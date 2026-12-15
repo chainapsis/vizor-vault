@@ -1290,7 +1290,9 @@ private fun validateShieldedInputAddressSource(input: Map<*, *>): Boolean =
     input["pool"] in setOf("sapling", "orchard", "ironwood") &&
     input["address_source"] in setOf("standard", "one_time", "refund") &&
         (input["address_source"] == "standard" ||
-            (input["pool"] == "ironwood" && input["authorization"] == "required"))
+            input["authorization"] == "required")
+
+private val reviewPools = setOf("transparent", "sapling", "orchard", "ironwood")
 
 internal fun validSigningRoundReview(
     root: Map<String, Any?>,
@@ -1356,7 +1358,7 @@ internal fun validSigningRoundReview(
             if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members")) return false
             val intermediates = objects(content["verified_intermediates"], ResponseLimits.maximumIntermediates) ?: return false
             return intermediates.all { it.keys == setOf("parent_ordinal", "pool", "action_index", "value_zat") &&
-                uint(it["parent_ordinal"], 0xffff_ffffL) != null && uint(it["action_index"], 0xffff_ffffL) != null && uint(it["value_zat"]) != null && it["pool"] in setOf("transparent", "sapling", "orchard", "ironwood") }
+                uint(it["parent_ordinal"], 0xffff_ffffL) != null && uint(it["action_index"], 0xffff_ffffL) != null && uint(it["value_zat"]) != null && it["pool"] in reviewPools }
         }
         "voting_delegation" -> {
             if (content.keys != setOf("round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members") || !digest(content["round_id"]) || !digest(content["hotkey_receiver"], 43)) return false
@@ -1367,32 +1369,27 @@ internal fun validSigningRoundReview(
             val snapshot = uint(content["snapshot_height"], 0xffff_ffffL) ?: return false
             val address = content["hotkey_address"] as? String ?: return false
             if (address.isEmpty() || address.toByteArray(Charsets.UTF_8).size > ResponseLimits.maximumRoundAddressBytes) return false
-            val raw = uint(content["raw_amount_zat"]) ?: return false
-            val delegated = uint(content["delegated_amount_zat"]) ?: return false
-            val ballots = uint(content["ballot_count"], ResponseLimits.maximumBallots.toLong()) ?: return false
-            if (ballots == 0L || delegated != ballots * ResponseLimits.votingUnitZat) return false
+            // Rust binds amounts and signature positions to the verified voting request.
+            fun boundedAmounts(value: Map<*, *>) =
+                uint(value["raw_amount_zat"]) != null && uint(value["delegated_amount_zat"]) != null &&
+                    uint(value["ballot_count"], ResponseLimits.maximumBallots.toLong())?.let { it > 0 } == true
+            if (!boundedAmounts(content)) return false
             val memberFields = setOf("schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures")
-            var account: Any? = null
             var branch: Long? = null
-            var rawSum = 0L; var delegatedSum = 0L; var ballotSum = 0L
             for (envelope in members) {
                 val member = obj(envelope["review"]) ?: return false
                 if (member.keys != memberFields || uint(member["schema_version"]) != 2L || member["network"] != network ||
                     listOf("request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest").any { !digest(member[it]) } ||
                     member["round_id"] != content["round_id"] || member["round_name"] != title || uint(member["snapshot_height"], 0xffff_ffffL) != snapshot || member["hotkey_address"] != address || member["hotkey_receiver"] != content["hotkey_receiver"]) return false
                 val nextBranch = uint(member["consensus_branch_id"], 0xffff_ffffL) ?: return false
-                if (account != null && account != member["account_commitment"] || branch != null && branch != nextBranch) return false
-                account = member["account_commitment"]; branch = nextBranch
-                val memberRaw = uint(member["raw_amount_zat"]) ?: return false
-                val memberDelegated = uint(member["delegated_amount_zat"]) ?: return false
-                val memberBallots = uint(member["ballot_count"], ResponseLimits.maximumBallots.toLong()) ?: return false
-                if (memberBallots == 0L || memberRaw / ResponseLimits.votingUnitZat != memberBallots || memberDelegated != memberBallots * ResponseLimits.votingUnitZat) return false
+                if ((branch != null && branch != nextBranch) || !boundedAmounts(member)) return false
+                branch = nextBranch
                 val signatures = objects(member["required_signatures"], 1) ?: return false
-                if (signatures.size != 1 || signatures[0].keys != setOf("pool", "action_index") || signatures[0]["pool"] != "ironwood" || uint(signatures[0]["action_index"]) != 0L) return false
-                if (rawSum > money - memberRaw || delegatedSum > money - memberDelegated || ballotSum > ResponseLimits.maximumBallots.toLong() - memberBallots) return false
-                rawSum += memberRaw; delegatedSum += memberDelegated; ballotSum += memberBallots
+                val signature = signatures.singleOrNull() ?: return false
+                if (signature.keys != setOf("pool", "action_index") || signature["pool"] !in reviewPools ||
+                    uint(signature["action_index"], 0xffff_ffffL) == null) return false
             }
-            return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
+            return true
         }
         else -> return false
     }
