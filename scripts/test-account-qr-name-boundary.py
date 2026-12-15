@@ -16,6 +16,22 @@ def production(path):
 
 
 class NameBoundary(unittest.TestCase):
+    def test_account_name_reference_matches_the_wire_key(self):
+        protocol = ROOT / 'crates/vault-protocol/PROTOCOL.md'
+        _, _, section = protocol.read_text().partition('### `vv-account`')
+        schema = section.partition('\n#')[0]
+        self.assertRegex(schema, r'(?m)^\| 21 \| text \| account name\b')
+
+        codec = production('crates/vault-protocol/src/map_codec.rs')
+        self.assertRegex(codec, r'\.display_name\s*\{\s*key\(e, 21\)')
+
+        architecture = ' '.join((ROOT / 'docs/ARCHITECTURE.md').read_text().split())
+        self.assertIn(
+            'Vault includes the [account name (key 21)]'
+            '(../crates/vault-protocol/PROTOCOL.md#vv-account) in every account QR',
+            architecture,
+        )
+
     def test_persona_derivation_has_no_persistence_or_extra_entropy_read(self):
         source=production('crates/vault-store/src/multi_wallet/name.rs')
         for token in ('std::fs', 'write_all', 'serde', 'getrandom', 'from_protected', 'derive_seed', 'persist', 'println!', 'dbg!'):
