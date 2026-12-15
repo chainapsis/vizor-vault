@@ -290,6 +290,22 @@ def verify_apk_package(aapt: Path, apk: Path, expected: str) -> None:
         raise AdapterError(f"APK is outside isolated package {expected}")
 
 
+def pull_error_context(stderr: bytes) -> str:
+    # adb may quote device identifiers and local or remote paths. Emit fixed labels only.
+    if not stderr:
+        return "no stderr"
+    message = stderr.lower()
+    for pattern, label in (
+        (b"no such file or directory", "missing file"),
+        (b"permission denied", "permission denied"),
+        (b"device offline", "device offline"),
+        (b"no space left on device", "no space"),
+    ):
+        if pattern in message:
+            return label
+    return "unclassified"
+
+
 def installed_apk(target: list[object], package: str, destination: Path,
                   expected_sha: str) -> dict:
     paths = command(target + ["shell", "pm", "path", package]).splitlines()
@@ -302,7 +318,10 @@ def installed_apk(target: list[object], package: str, destination: Path,
         cwd=ROOT, capture_output=True, timeout=180,
     )
     if pull.returncode:
-        raise AdapterError(f"failed to capture installed artifact for {package}")
+        raise AdapterError(
+            f"failed to capture installed artifact for {package} "
+            f"(adb pull exit {pull.returncode}, {pull_error_context(pull.stderr)})"
+        )
     bounded_regular(destination, 512 * 1024 * 1024, "installed APK")
     if digest(destination) != expected_sha:
         raise AdapterError(f"installed APK differs from selected artifact for {package}")
