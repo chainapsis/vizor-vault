@@ -5467,6 +5467,67 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets(
+    'Payment details keep the warning, facts and back controls in one pane',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final value = rig(
+        nativeReview: _nativeMigrationReview('transparent-output'),
+      );
+      await _reachReview(tester, value);
+      final frozen = value.controller.review;
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      final footer = find.text('Back to review');
+      final warning = find.text('1 output is transparent');
+      final expiry = find.text('Expires at block');
+      for (final target in [
+        back,
+        find.text(ScreenCopy.transactionDetails),
+        find.text(ScreenCopy.signingWith),
+        warning,
+        find.text('Fee'),
+        expiry,
+        footer,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      expect(warning.hitTestable(), findsOneWidget);
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(expiry);
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(0));
+      expect(expiry.hitTestable(), findsOneWidget);
+      expect(back.hitTestable(), findsOneWidget);
+      expect(footer.hitTestable(), findsOneWidget);
+      await tester.tap(footer);
+      await tester.pumpAndSettle();
+      expect(find.byType(PaymentDetailsScreen), findsNothing);
+      expect(value.controller.review, same(frozen));
+      expect(value.finishCalls, 0);
+      await _closeController(tester, value.controller);
+    },
+  );
+
   for (final back in ['header', 'footer', 'system']) {
     testWidgets('Details page returns to its frozen review through $back', (
       tester,
