@@ -178,10 +178,8 @@ fn assert_no_hidden_payload(
     }
 }
 
-fn tolerant_intake(
-    fragments: &[String],
-    reverse: bool,
-) -> crate::VaultRoundHiddenAcknowledgeResult {
+fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAcknowledgeResult {
+    let fragments = fragments(&setup.request);
     let begun = crate::vault_custody_round_scan_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let scan = begun.scan;
@@ -239,7 +237,11 @@ fn tolerant_intake(
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let reviewed = crate::vault_round_acknowledge_hidden(hidden.hidden.clone());
     assert_eq!(reviewed.status, VaultNativeStatus::Ok);
-    assert_eq!(reviewed.outcome, 1);
+    if setup.predecessor.is_some() {
+        assert_eq!(reviewed.outcome, 3, "replacement review");
+    } else {
+        assert_eq!(reviewed.outcome, 1, "first review");
+    }
     assert_no_hidden_payload(
         crate::vault_round_acknowledge_hidden(hidden.hidden),
         VaultNativeStatus::InvalidHandle,
@@ -262,7 +264,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
             let _guard = crate::lock_process_owner_for_test();
             let setup = setup(case);
             let expected = setup.request.identity().unwrap();
-            let reviewed = tolerant_intake(&fragments(&setup.request), reverse);
+            let reviewed = tolerant_intake(&setup, reverse);
             let review = crate::vault_custody_round_review(reviewed.review.clone());
             let bytes = Buffer(review.review_json);
             assert_eq!(review.status, VaultNativeStatus::Ok);
