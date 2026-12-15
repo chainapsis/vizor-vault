@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart'
     show formatZat, formatBlockHeight;
@@ -34,7 +36,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StepScaffold(
+    final page = StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
       content: [
@@ -94,6 +96,12 @@ class PqTransparentDetailsScreen extends StatelessWidget {
       actions: [
         VaultButton.secondary(label: 'Back to review', onPressed: onBack),
       ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Allow for the title bar, Back dock and one visible fact.
+      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      child: page,
     );
   }
 }
