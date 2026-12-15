@@ -210,7 +210,11 @@ fn account_bytes_display_for_network(
     let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    SigningAccountContext::from_account_export(account).map_err(|_| StableError::InvalidAccount)?;
+    let account_index = SigningAccountContext::from_account_export(account)
+        .map_err(|_| StableError::InvalidAccount)?
+        .account_context()
+        .account_index()
+        .value();
     let quantum_storage = account.pq_keys.is_some();
     if account.network != network {
         return Err(StableError::WrongNetwork);
@@ -218,7 +222,7 @@ fn account_bytes_display_for_network(
     let canonical = message
         .encode_sensitive()
         .map_err(|_| StableError::InvalidAccount)?;
-    if account.account_index != 0 || canonical.as_slice() != bytes {
+    if canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
     let [frames, medium_frames, coarse_frames] = account_density_frames(&message, bytes.len())?;
@@ -230,7 +234,7 @@ fn account_bytes_display_for_network(
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
         },
-        account_index: account.account_index,
+        account_index,
         frames,
         coarser_frames: [medium_frames, coarse_frames],
         quantum_storage,
@@ -1869,6 +1873,23 @@ mod tests {
                 let after_commitment = account.account_commitment;
                 assert_eq!(after_commitment, before_commitment);
             }
+        }
+    }
+
+    #[test]
+    fn display_checks_wire_account_before_rendering() {
+        let _process_owner = crate::global_c_abi_test_guard();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let mut bytes = public_account_message(network).encode().unwrap();
+            let display = account_bytes_display_for_network(&bytes, network).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&display).unwrap();
+            assert_eq!(value["accountIndex"], 0);
+            let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
+            bytes[offset + 1] = 1;
+            assert!(matches!(
+                account_bytes_display_for_network(&bytes, network),
+                Err(StableError::InvalidAccount)
+            ));
         }
     }
 

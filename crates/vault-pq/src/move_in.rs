@@ -25,10 +25,9 @@ use zcash_primitives::transaction::{
 };
 use zcash_protocol::{consensus::BranchId, value::ZatBalance};
 use zeroize::Zeroize as _;
-use zip32::AccountId;
 
 use crate::{
-    Claim, Network, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
 
@@ -203,13 +202,18 @@ impl Drop for AccountKeySlot {
 /// Signs every input. The caller has proven every claim.
 pub(crate) fn sign(
     seed: &[u8],
-    params: Network,
+    selected: &PqAccount,
     request: &PqTransparentRequest,
     inputs: &[Input],
 ) -> Result<PqTransparentResponse, PqError> {
     let mut slot = AccountKeySlot(MaybeUninit::uninit());
     let account = slot.hold(
-        AccountPrivKey::from_seed(&params, seed, AccountId::ZERO).map_err(|_| PqError::Signing)?,
+        AccountPrivKey::from_seed(
+            &selected.params(),
+            seed,
+            vault_core::zip32_account(selected.account_index),
+        )
+        .map_err(|_| PqError::Signing)?,
     );
     // Growing the vector would leave copies of its signatures behind.
     let mut signatures = Vec::with_capacity(inputs.len());
@@ -255,6 +259,7 @@ mod tests {
 
     fn account(wallet: &PqWallet) -> PqAccount {
         PqAccount {
+            account_index: vault_protocol::VaultAccountIndex::SELECTED,
             network: NetworkId::Testnet,
             commitment: COMMITMENT,
             seed_fingerprint: wallet.origin(0).unwrap().seed_fingerprint,
@@ -329,7 +334,7 @@ mod tests {
         let first = inputs[0].key.public_key;
         inputs[1].key.public_key = first;
         let (signed, held, erased) =
-            slots(|| sign(wallet.seed(), account(&wallet).params(), &request, &inputs));
+            slots(|| sign(wallet.seed(), &account(&wallet), &request, &inputs));
         assert_eq!(signed.unwrap_err(), PqError::NotOwned);
         assert_eq!((held, erased), (1, 1));
     }

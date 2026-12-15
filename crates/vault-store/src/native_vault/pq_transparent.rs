@@ -62,6 +62,7 @@ impl VaultProcessViewingIdentity {
 
     fn pq_account(&self) -> vault_pq::PqAccount {
         vault_pq::PqAccount {
+            account_index: self.binding.account_index,
             network: self.binding.network,
             commitment: self.binding.account_commitment,
             seed_fingerprint: self.binding.seed_fingerprint,

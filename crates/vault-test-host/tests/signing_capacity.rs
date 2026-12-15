@@ -544,6 +544,7 @@ fn measure_pq(
 fn pq_shared_and_distinct() {
     let context = account();
     let account = PqAccount {
+        account_index: context.account_context().account_index(),
         network: NETWORK,
         commitment: context.account_export().account_commitment,
         seed_fingerprint: *context.account_export().seed_fingerprint.as_bytes(),

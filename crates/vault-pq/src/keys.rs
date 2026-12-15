@@ -7,23 +7,28 @@ use std::ops::Range;
 
 use secrecy::{ExposeSecret as _, SecretVec};
 
+use vault_protocol::VaultAccountIndex;
 use vault_protocol::pq_keys::{
     ACCOUNT_QR_PQ_KEYS, AccountPqKeys, PQ_PROFILE_REGULAR, PQ_PUBLIC_KEY_BYTES, PQ_SCHEME_BONSAI,
 };
 use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSigner as _};
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::{Network, NetworkType, Parameters};
-use zip32::{AccountId, fingerprint::SeedFingerprint};
+use zip32::fingerprint::SeedFingerprint;
 
 use crate::{PqAccount, PqError, commitment, signer};
 
 /// The origin of the account's post-quantum key `index`: account 0, the first
 /// key policy and the external scope. Every key the crate exports, claims or proves is
 /// one of these.
-pub(crate) fn origin(network: NetworkType, index: PqKeyIndex) -> PqKeyOrigin {
+pub(crate) fn origin(
+    network: NetworkType,
+    account_index: VaultAccountIndex,
+    index: PqKeyIndex,
+) -> PqKeyOrigin {
     PqKeyOrigin {
         network,
-        account: AccountId::ZERO,
+        account: vault_core::zip32_account(account_index),
         policy: PqKeyPolicy::first_slice(),
         scope: PqKeyScope::External,
         index,
@@ -35,6 +40,7 @@ pub(crate) fn origin(network: NetworkType, index: PqKeyIndex) -> PqKeyOrigin {
 pub(crate) struct OwnSeed<'a> {
     seed: &'a SecretVec<u8>,
     params: Network,
+    account_index: VaultAccountIndex,
 }
 
 impl<'a> OwnSeed<'a> {
@@ -47,6 +53,7 @@ impl<'a> OwnSeed<'a> {
         Ok(Self {
             seed,
             params: account.params(),
+            account_index: account.account_index,
         })
     }
 
@@ -55,7 +62,7 @@ impl<'a> OwnSeed<'a> {
         &self,
         range: Range<PqKeyIndex>,
     ) -> Result<Vec<[u8; PQ_PUBLIC_KEY_BYTES]>, PqError> {
-        let first = origin(self.params.network_type(), range.start);
+        let first = origin(self.params.network_type(), self.account_index, range.start);
         let keys = signer(self.seed, self.params)?
             .keygen_public(first.account, first.policy, range)
             .map_err(|_| PqError::Signing)?;

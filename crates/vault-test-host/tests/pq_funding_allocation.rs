@@ -50,6 +50,7 @@ fn claimed_lengths_reserve_no_more_than_the_request_limit() {
     let wallet = PqWallet::public("").unwrap();
     let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
     let account = vault_pq::PqAccount {
+        account_index: vault_protocol::VaultAccountIndex::SELECTED,
         network: NetworkId::Testnet,
         commitment: AccountCommitment::new([7; 32]),
         seed_fingerprint: wallet.origin(0).unwrap().seed_fingerprint,

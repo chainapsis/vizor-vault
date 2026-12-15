@@ -59,6 +59,7 @@ use zcash_protocol::{
     constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
 };
 use zeroize::{Zeroize as _, Zeroizing};
+#[cfg(test)]
 use zip32::AccountId;
 
 /// The ZIP that defines the single-key tree this account's keys derive in.
@@ -102,6 +103,7 @@ pub enum PqError {
 /// The signing account. Review takes it from viewing data; signing from the seed.
 #[derive(Clone, Copy)]
 pub struct PqAccount {
+    pub account_index: vault_protocol::VaultAccountIndex,
     pub network: NetworkId,
     pub commitment: AccountCommitment,
     pub seed_fingerprint: [u8; 32],
@@ -359,9 +361,7 @@ pub fn sign(
     prove_ownership(&seed, &account, &checked.claims)?;
     match checked.signing {
         Signing::PqCoins(coins) => sign_pq_coins(&seed, account.params(), request, &coins),
-        Signing::MoveIn(inputs) => {
-            move_in::sign(seed.expose_secret(), account.params(), request, &inputs)
-        }
+        Signing::MoveIn(inputs) => move_in::sign(seed.expose_secret(), &account, request, &inputs),
     }
 }
 
@@ -732,7 +732,7 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
     if *origin.seed_fingerprint() != account.seed_fingerprint
         || origin.zip_number() != ZIP_333
         || *coin_type != network.coin_type()
-        || *account_id != u32::from(AccountId::ZERO)
+        || *account_id != account.account_index.value()
         || *scope != u32::from(PqKeyScope::External.code())
         || origin.scheme() != policy.scheme.code()
         || origin.mode() != policy.profile.code()
@@ -744,7 +744,7 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
         .filter(|index| *index != PqKeyIndex::MAX)
         .ok_or(PqError::KeyOrigin)?;
     Ok(Claim {
-        key: keys::origin(network, index),
+        key: keys::origin(network, account.account_index, index),
         commitment,
     })
 }
