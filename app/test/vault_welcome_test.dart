@@ -1,7 +1,12 @@
+import 'dart:ui' as ui;
+
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
@@ -12,12 +17,75 @@ import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:flutter/rendering.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
 
 import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+
+  testWidgets('Welcome keeps both setup routes on one side of a hinge', (
+    t,
+  ) async {
+    configureCaptureViewport(t, (
+      name: 'fold',
+      size: const Size(864, 800),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ));
+    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    t.view.displayFeatures = const [
+      ui.DisplayFeature(
+        bounds: hinge,
+        type: ui.DisplayFeatureType.hinge,
+        state: ui.DisplayFeatureState.postureHalfOpened,
+      ),
+    ];
+    addTearDown(t.view.resetDisplayFeatures);
+    final rig = RetirementRig()..empty();
+    addTearDown(() async {
+      await t.pumpWidget(const SizedBox.shrink());
+      await rig.dispose();
+    });
+    await rig.app.refreshInventory();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    final create = find.byKey(const ValueKey('welcome-create'));
+    final restore = find.byKey(const ValueKey('welcome-restore'));
+    for (final target in [
+      create,
+      restore,
+      find.byType(AsciiField),
+      find.byType(VaultLogoMetal),
+      find.text('Vizor Vault'),
+      find.text('Offline transaction signer for Vizor Wallet'),
+    ]) {
+      expect(t.getRect(target).right, lessThanOrEqualTo(hinge.left));
+    }
+    expect(t.getRect(create).bottom, lessThan(t.getRect(restore).top));
+    for (final (button, mode) in [
+      (create, RecoveryMode.create),
+      (restore, RecoveryMode.restore),
+    ]) {
+      expect(button.hitTestable(), findsOneWidget);
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(rig.app.setupIntroductionPending, isTrue);
+      expect(rig.app.setupMode, mode);
+      expect(rig.recovery.calls, isEmpty);
+      await rig.app.goBack();
+      await t.pumpAndSettle();
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+    }
+  });
+
   for (final viewport in [
     ...captureViewports,
     (

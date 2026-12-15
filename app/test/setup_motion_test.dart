@@ -139,7 +139,8 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: MediaQuery(
-            data: MediaQueryData(disableAnimations: reduced),
+            data: MediaQueryData.fromView(tester.view)
+                .copyWith(disableAnimations: reduced),
             child: SetupProgressScope(
               listenable: app,
               shouldReset: () => app.stage == AppStage.welcome,

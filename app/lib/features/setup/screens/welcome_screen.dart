@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/app_theme.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultSizing;
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/widgets/vault_logo.dart';
@@ -16,6 +17,7 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -76,7 +78,19 @@ class WelcomeScreen extends StatelessWidget {
         ),
       );
     }
-    return _brandedWelcome(context);
+    final page = _brandedWelcome(context);
+    if (onBack != null) return page;
+    return VaultTaskFrame(
+      backgroundColor: VaultColors.dark.canvas,
+      // Prefer room for both actions and a line of the scrollable heading.
+      minimum: Size(
+        272,
+        2 * VaultSizing.primaryAction +
+            Dock.gap +
+            MediaQuery.textScalerOf(context).scale(54),
+      ),
+      child: page,
+    );
   }
 
   Widget _brandedWelcome(BuildContext context) => Theme(
