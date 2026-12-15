@@ -25,12 +25,15 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../widgets/quantum_safe_seal.dart';
+
+const _compactPlate = 200.0;
 
 class ReceiveAddressScreen extends StatefulWidget {
   const ReceiveAddressScreen({
@@ -55,11 +58,10 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   // switching does not move the address.
   static const _scrollPadding = EdgeInsets.fromLTRB(24, 16, 24, 16);
   static const _switchGap = 12.0;
+  double get _switchHeight =>
+      controller.quantumSafeReceiveAvailable ? 48 + _switchGap : 0;
   double get _nonAddressBodyHeight =>
-      _scrollPadding.vertical +
-      (controller.quantumSafeReceiveAvailable ? 48 + _switchGap : 0) +
-      8 +
-      48;
+      _scrollPadding.vertical + _switchHeight + 8 + 48;
   AppController get controller => widget.controller;
   int _turns = 0;
   final _bodyKey = GlobalKey();
@@ -117,7 +119,17 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Keep the compact plate visible between the header and the action dock.
+    minimum: Size(
+      _compactPlate,
+      52 + 74 + _scrollPadding.top + _switchHeight + _compactPlate,
+    ),
+    child: _buildPage(),
+  );
+
+  Widget _buildPage() {
     // A controller-driven close (including system Back) clears private pixels
     // immediately. Retain only their layout size during the exact cleanup wait.
     _rememberBodySize();
@@ -198,6 +210,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                     // The view being left shows only its geometry: closing
                     // conceals its address at once.
                     concealed: (quantumSafe) => _addressBody(
+                      context,
                       null,
                       wallet,
                       opacity: 0,
@@ -227,6 +240,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                                   child: TickerMode(
                                     enabled: false,
                                     child: _addressBody(
+                                      context,
                                       display,
                                       wallet,
                                       opacity: 0,
@@ -261,6 +275,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                                     : VaultMotion.entrance,
                                 curve: VaultMotion.easeOut,
                                 builder: (_, opacity, _) => _addressBody(
+                                  context,
                                   display,
                                   wallet,
                                   opacity: opacity,
@@ -274,6 +289,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                             message == null &&
                             !blocked)
                           _addressBody(
+                            context,
                             null,
                             wallet,
                             opacity: 0,
@@ -292,6 +308,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                             _concealedSize != null)
                           // Keep only public surfaces and geometry after retirement.
                           _addressBody(
+                            context,
                             null,
                             wallet,
                             opacity: 0,
@@ -343,6 +360,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   }
 
   Widget _addressBody(
+    BuildContext context,
     AccountDisplay? display,
     String wallet, {
     required double opacity,
@@ -358,7 +376,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
           MediaQuery.sizeOf(context).width >= 375 &&
               MediaQuery.textScalerOf(context).scale(16) <= 16
           ? _largePlate
-          : 200,
+          : _compactPlate,
       qr: quantumSafe
           ? _sealedQr(display, opacity)
           : display != null
@@ -792,7 +810,7 @@ class _ReceiveAddressLayoutBox extends RenderBox
     details.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
     final largest = math.min(_maxSide, width);
     final side = (_availableHeight - details.size.height)
-        .clamp(math.min(200.0, largest), largest)
+        .clamp(math.min(_compactPlate, largest), largest)
         .toDouble();
     qr.layout(
       BoxConstraints.tightFor(width: side, height: side),

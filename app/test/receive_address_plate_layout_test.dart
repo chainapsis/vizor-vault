@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
@@ -20,6 +22,41 @@ class _Presentation implements QrPresentationClient {
   Future<void> begin(String id, {bool boostBrightness = true}) async {}
   @override
   Future<void> end(String id) async {}
+}
+
+Future<RetirementRig> _open(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  final rig = RetirementRig();
+  await rig.app.refreshInventory();
+  rig.account.onReceiveAddressReveal = () async =>
+      AccountDisplay.fromReceiveAddress({
+        'ok': true,
+        'kind': 'receiveAddress',
+        'network': kSignerNetwork,
+        'address':
+            '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',
+        'frame': {'size': 41, 'modules': '0' * (41 * 41)},
+      });
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await rig.app.closeAccountReveal();
+    rig.dispose();
+  });
+  rig.app.openReceiveAddress();
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: ListenableBuilder(
+        listenable: rig.app,
+        builder: (_, _) => ReceiveAddressScreen(
+          controller: rig.app,
+          presentationService: _Presentation(),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return rig;
 }
 
 void main() {
@@ -55,37 +92,7 @@ void main() {
       ), safeArea: true);
       debugDefaultTargetPlatformOverride = platform;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final rig = RetirementRig();
-      await rig.app.refreshInventory();
-      rig.account.onReceiveAddressReveal = () async =>
-          AccountDisplay.fromReceiveAddress({
-            'ok': true,
-            'kind': 'receiveAddress',
-            'network': kSignerNetwork,
-            'address':
-                '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',
-            'frame': {'size': 41, 'modules': '0' * (41 * 41)},
-          });
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
-        await rig.app.closeAccountReveal();
-        rig.dispose();
-      });
-      rig.app.openReceiveAddress();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: ListenableBuilder(
-            listenable: rig.app,
-            builder: (_, _) => ReceiveAddressScreen(
-              controller: rig.app,
-              presentationService: _Presentation(),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      await _open(tester);
       final plate = tester.getRect(
         find.byKey(const ValueKey('qr-plate-square')),
       );
@@ -110,4 +117,90 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'Receive keeps the same QR and controls in one clear pane on resize',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final qr = vaultControl(VaultSemanticIds.receiveAddressQr);
+      final rotate = vaultControl(VaultSemanticIds.receiveAddressRotate);
+      final done = find.text(ScreenCopy.done);
+      final rig = await _open(tester);
+      final displayId = rig.app.accountDisplayId!;
+
+      for (final (size, hinge, pane) in [
+        (
+          const Size(864, 800),
+          const Rect.fromLTWH(420, 0, 24, 800),
+          const Rect.fromLTWH(0, 0, 420, 800),
+        ),
+        (
+          const Size(1114, 720),
+          const Rect.fromLTWH(540, 0, 34, 720),
+          const Rect.fromLTWH(0, 0, 540, 720),
+        ),
+        (
+          const Size(704, 800),
+          const Rect.fromLTWH(320, 0, 24, 800),
+          const Rect.fromLTWH(344, 0, 360, 800),
+        ),
+        (
+          const Size(900, 900),
+          const Rect.fromLTWH(0, 438, 900, 24),
+          const Rect.fromLTWH(0, 0, 900, 438),
+        ),
+      ]) {
+        tester.view
+          ..physicalSize = size
+          ..displayFeatures = [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        await tester.pumpAndSettle();
+        for (final target in [
+          qr,
+          vaultControl(VaultSemanticIds.receiveAddressShielded),
+          vaultControl(VaultSemanticIds.receiveAddressQuantumSafe),
+          vaultControl(VaultSemanticIds.actionClose),
+          vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+          done,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.intersect(pane), rect, reason: target.toString());
+        }
+        final plate = tester.getSize(qr);
+        expect(plate.width, plate.height);
+        expect(
+          plate.width,
+          pane.width < 375 ? equals(200) : greaterThanOrEqualTo(200),
+        );
+        // The address and Rotate scroll on a short horizontal pane.
+        for (final target in [
+          vaultControl(VaultSemanticIds.receiveAddressValue),
+          rotate,
+        ]) {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          final rect = tester.getRect(target);
+          expect(rect.intersect(pane), rect);
+        }
+        expect(rotate.hitTestable(), findsOneWidget);
+        expect(done.hitTestable(), findsOneWidget);
+        expect(rig.app.accountDisplayId, displayId);
+        expect(rig.account.receiveAddressReveals, [displayId]);
+        expect(rig.account.reveals, isEmpty);
+        expect(rig.account.cancellations, isEmpty);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(done);
+      await tester.pumpAndSettle();
+      expect(rig.account.cancellations, [displayId]);
+    },
+  );
 }
