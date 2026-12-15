@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +48,68 @@ void main() {
         ),
         home: child,
       );
+
+  testWidgets('waiting keeps the tile clear and covers both panes', (
+    tester,
+  ) async {
+    const size = Size(864, 800);
+    configureCaptureViewport(tester, (
+      name: 'fold',
+      size: size,
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ));
+    addTearDown(tester.view.resetDisplayFeatures);
+    addTearDown(tester.view.resetViewInsets);
+    var taps = 0;
+    await tester.pumpWidget(
+      host(
+        TargetPlatform.android,
+        Brightness.light,
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => taps++,
+              child: const Text('Fixture underlay'),
+            ),
+            const WalletEntryPublicScreen(
+              state: WalletEntryPublicState.waiting,
+            ),
+          ],
+        ),
+      ),
+    );
+    final tile = find.byType(Image);
+    for (final (hinge, keyboard, center) in [
+      (const Rect.fromLTWH(420, 0, 24, 800), 0.0, const Offset(210, 400)),
+      (const Rect.fromLTWH(0, 360, 864, 24), 100.0, const Offset(432, 592)),
+      (const Rect.fromLTWH(0, 360, 864, 24), 0.0, const Offset(432, 592)),
+      (null, 0.0, const Offset(432, 400)),
+    ]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      tester.view.displayFeatures = [
+        if (hinge != null)
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+      ];
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(Scaffold)), Offset.zero & size);
+      expect(
+        tester.getRect(tile),
+        Rect.fromCenter(center: center, width: 88, height: 88),
+      );
+      expect(find.bySemanticsLabel('Fixture underlay'), findsNothing);
+      await tester.tapAt(const Offset(100, 100));
+      await tester.tapAt(const Offset(750, 700));
+      expect(taps, 0);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
