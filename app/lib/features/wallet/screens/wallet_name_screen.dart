@@ -17,6 +17,7 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/native_client.dart' show NativeFailure;
 import '../native/account_avatar_client.dart';
 import '../state/account_display_name_controller.dart';
@@ -181,7 +182,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
       fontWeight: FontWeight.w600,
       letterSpacing: -.4,
     );
-    return StepScaffold(
+    final page = StepScaffold(
       onBack: () {
         if (!_saving) Navigator.of(context).pop();
       },
@@ -369,6 +370,12 @@ class _WalletNamePageState extends State<WalletNamePage> {
               : _save,
         ),
       ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: c.canvas,
+      // Reserve the title bar, Save dock and space for the name field.
+      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(76)),
+      child: page,
     );
   }
 }
