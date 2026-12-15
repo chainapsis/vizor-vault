@@ -13,15 +13,20 @@ class WalletRemovedScreen extends StatelessWidget {
   const WalletRemovedScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: 'vault.screen.wallet_removed',
-    container: true,
-    child: const ResultScaffold(
-      hero: ResultBadge(tone: ResultTone.ok),
-      title: ShellCopy.walletRemoved,
-      detail: ShellCopy.closeVaultAndOpenAgain,
-      handlesSystemBack: false,
-      actions: [],
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the top bar and one line of the scrollable guidance.
+    minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(22)),
+    child: Semantics(
+      identifier: 'vault.screen.wallet_removed',
+      container: true,
+      child: const ResultScaffold(
+        hero: ResultBadge(tone: ResultTone.ok),
+        title: ShellCopy.walletRemoved,
+        detail: ShellCopy.closeVaultAndOpenAgain,
+        handlesSystemBack: false,
+        actions: [],
+      ),
     ),
   );
 }
