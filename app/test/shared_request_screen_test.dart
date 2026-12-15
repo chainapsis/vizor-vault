@@ -4866,6 +4866,56 @@ void main() {
     expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
   });
 
+  testWidgets('review and both decisions stay in one pane on resize', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final value = rig();
+    await _reachReview(tester, value);
+    final frozen = value.controller.review;
+    final approve = vaultControl(VaultSemanticIds.reviewApprove);
+    final cancel = vaultControl(VaultSemanticIds.requestCancel);
+    final scroll = find.byKey(const ValueKey('shared-request-scroll'));
+    final element = tester.element(scroll);
+
+    tester.view
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    await _pumpFrames(tester);
+    expect(tester.element(scroll), same(element));
+    expect(value.controller.review, same(frozen));
+    expect(value.controller.canApprove, isTrue);
+    for (final target in [
+      scroll,
+      find.byKey(const ValueKey('review-action-amount')),
+      approve,
+      cancel,
+    ]) {
+      final rect = tester.getRect(target);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(420));
+    }
+    final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+    await tester.ensureVisible(details);
+    await _pumpFrames(tester);
+    expect(details.hitTestable(), findsOneWidget);
+    expect(approve.hitTestable(), findsOneWidget);
+    expect(cancel.hitTestable(), findsOneWidget);
+    await tester.tap(cancel);
+    await _pumpFrames(tester);
+    expect(value.exitCalls, 1);
+    expect(value.finishCalls, 0);
+  });
+
   testWidgets('signed response stays in one window segment on resize', (
     tester,
   ) async {

@@ -1359,8 +1359,9 @@ design and keep their recovery presentation.
   Offer the labelled flashlight toggle when available and show
   **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.
-- Build review from verified facts and keep the selected wallet name in
-  context. Present ordinary payments, multiple recipients, batches,
+- Keep the scrollable review, Close and the approval slider in one clear
+  window segment. Build review from verified facts and keep the selected
+  wallet name in context. Present ordinary payments, multiple recipients, batches,
   votes, shielding and pool moves with their matching review sections.
   Keep the fee, recipient amounts, change and external debit distinct.
   Use the complete verified address and decision facts in Details. Exclude zero padding from

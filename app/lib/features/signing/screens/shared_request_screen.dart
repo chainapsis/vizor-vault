@@ -1325,15 +1325,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ),
           ),
         );
-        if (!showingResponse) return page;
-        // Keep the plate and Done in one pane. The heading, help and
-        // instructions can scroll when the window is short.
         return VaultTaskFrame(
           backgroundColor: context.colors.canvas,
-          minimum: const Size(
-            VaultQrPlate.responseSide,
-            VaultQrPlate.responseSide + kToolbarHeight + VaultSizing.action,
-          ),
+          minimum: showingResponse
+              ? const Size(
+                  VaultQrPlate.responseSide,
+                  VaultQrPlate.responseSide +
+                      kToolbarHeight +
+                      VaultSizing.action,
+                )
+              // Reserve the compact review width, bar, slider and one visible row.
+              : Size(
+                  272,
+                  kToolbarHeight +
+                      VaultSizing.slider +
+                      VaultSpacing.md +
+                      MediaQuery.textScalerOf(context).scale(54),
+                ),
           child: page,
         );
       });
