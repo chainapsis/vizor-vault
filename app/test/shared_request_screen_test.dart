@@ -1053,6 +1053,107 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
 
+  for (final (code, title, reason) in [
+    (
+      'invalid_input',
+      ScreenCopy.unreadableQrRefusal,
+      ScreenCopy.unreadableQrRefusalDetail,
+    ),
+    (
+      'resource_limit',
+      ScreenCopy.requestSizeRefusal,
+      ScreenCopy.requestSizeRefusalDetail,
+    ),
+    (
+      'unsupported_version',
+      ScreenCopy.updateRequestRefusal,
+      ScreenCopy.androidUpdateRequestRefusalDetail,
+    ),
+  ]) {
+    testWidgets('split refusal keeps $code and its actions together', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      var exits = 0;
+      final service = RecordingSharedSpendService();
+      service.onStart = (_) async => throw NativeFailure(code);
+      service.installChannel();
+      final controller = SharedRequestController(
+        service,
+        camera: _AllowedCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(service.dispose);
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: () async {
+              exits++;
+              await controller.close();
+            },
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      final starting = controller.start();
+      await _pumpFrames(tester, count: 12);
+      await starting;
+      await tester.pumpAndSettle();
+      final close = vaultControl(VaultSemanticIds.actionCloseRequest);
+      final rescan = vaultControl(VaultSemanticIds.actionRetry);
+      final guide = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
+      for (final target in [
+        find.text(title),
+        find.text(reason),
+        find.text(ScreenCopy.nothingWasSigned),
+        close,
+        if (code == 'invalid_input') rescan,
+        if (code == 'unsupported_version') guide,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      expect(close.hitTestable(), findsOneWidget);
+      if (code == 'invalid_input') {
+        await tester.tap(rescan);
+        await tester.pumpAndSettle();
+        expect(service.starts, hasLength(2));
+      } else {
+        expect(rescan, findsNothing);
+        expect(service.starts, hasLength(1));
+      }
+      if (code == 'unsupported_version') {
+        await tester.tap(guide);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(ScreenCopy.androidOfflineUpdateSource),
+          findsOneWidget,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text(title), findsOneWidget);
+      }
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(exits, 1);
+      expect(service.approvals, isEmpty);
+    });
+  }
+
   for (final (code, title, body, retry) in [
     (
       'invalid_input',

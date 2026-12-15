@@ -12,6 +12,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/task_components.dart'
     show VaultInlineDetails;
 import '../../settings/screens/offline_update_screen.dart';
@@ -159,7 +160,17 @@ class RequestRefusalPage extends StatelessWidget {
   final bool shellHandlesBack;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the bar, a two-action dock and one visible line of guidance.
+    minimum: Size(
+      272,
+      52 + 74 + 54 + 12 + MediaQuery.textScalerOf(context).scale(22),
+    ),
+    child: _buildRefusal(context),
+  );
+
+  Widget _buildRefusal(BuildContext context) {
     final action = presentation.action;
     if (action == RefusalAction.update) return _updateBuild(context);
     final correction = action == RefusalAction.update
