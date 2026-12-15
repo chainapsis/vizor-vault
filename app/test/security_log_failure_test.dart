@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
@@ -195,6 +197,64 @@ void main() {
   });
 
   for (final openingFailure in [false, true]) {
+    testWidgets(
+      'split log ${openingFailure ? 'open' : 'read'} error stays in one frame through close and retry',
+      (tester) async {
+        configureCaptureViewport(tester, const (
+          name: 'fold',
+          size: Size(864, 800),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        tester.view.displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+        addTearDown(tester.view.resetDisplayFeatures);
+        final log = FailingLog()..failRead = !openingFailure;
+        await mount(tester, log);
+        failCapture = openingFailure;
+        await tapLog(tester);
+        await tester.pumpAndSettle();
+        final retry = find.text('Try again');
+        final close = vaultControl(VaultSemanticIds.actionPageClose);
+        final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+        expect(log.reads, openingFailure ? 0 : 1);
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        for (final target in [
+          find.text('Security log couldn’t be loaded'),
+          find.text('Local events only. No amounts or addresses stored.'),
+          retry,
+          close,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+        expect(row.hitTestable(), findsOneWidget);
+        await tapLog(tester);
+        await tester.pumpAndSettle();
+        final previousCalls = captureCalls;
+        final previousReads = log.reads;
+        failCapture = false;
+        log.failRead = false;
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(captureCalls, previousCalls + (openingFailure ? 1 : 0));
+        expect(log.reads, previousReads + 1);
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        expect(find.text('No events yet.'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(row.hitTestable(), findsOneWidget);
+      },
+    );
+
     testWidgets(
       'Security log retry clears the ${openingFailure ? 'open' : 'read'} failure',
       (tester) async {

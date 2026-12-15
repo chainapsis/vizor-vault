@@ -174,25 +174,33 @@ class SecurityLogFailure extends StatelessWidget {
   final VoidCallback onClose, onRetry;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: VaultSemanticIds.screenSecurityLog,
-    container: true,
-    child: VaultResult(
-      variant: VaultResultVariant.retry,
-      title: ScreenCopy.securityLogCouldNotBeLoaded,
-      detail: 'Local events only. No amounts or addresses stored.',
-      onClose: onClose,
-      primaryAction: VaultResultAction(
-        label: ScreenCopy.tryAgain,
-        onPressed: onRetry,
-      ),
-      secondaryActions: [
-        VaultResultAction(
-          label: ScreenCopy.close,
-          onPressed: onClose,
-          identifier: VaultSemanticIds.actionPageClose,
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the bar, both actions and one line of guidance.
+    minimum: Size(
+      272,
+      52 + 74 + 54 + 12 + MediaQuery.textScalerOf(context).scale(22),
+    ),
+    child: Semantics(
+      identifier: VaultSemanticIds.screenSecurityLog,
+      container: true,
+      child: VaultResult(
+        variant: VaultResultVariant.retry,
+        title: ScreenCopy.securityLogCouldNotBeLoaded,
+        detail: 'Local events only. No amounts or addresses stored.',
+        onClose: onClose,
+        primaryAction: VaultResultAction(
+          label: ScreenCopy.tryAgain,
+          onPressed: onRetry,
         ),
-      ],
+        secondaryActions: [
+          VaultResultAction(
+            label: ScreenCopy.close,
+            onPressed: onClose,
+            identifier: VaultSemanticIds.actionPageClose,
+          ),
+        ],
+      ),
     ),
   );
 }
