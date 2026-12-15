@@ -409,7 +409,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final beforeApproval =
         controller.phase == RequestPhase.idle &&
         controller.approvalAttempt == 0 &&
-        !controller.hasUnconfirmedResponse;
+        !controller.hasUnconfirmedResponse &&
+        !(controller.canRedisplayResponse &&
+            controller.message == SharedRequestController.mixedPurposeMessage);
     final refusalPresentation = beforeApproval
         ? requestRefusalPresentation(
             controller.message,
