@@ -1,11 +1,13 @@
 import 'dart:async';
-import 'dart:ui' show Tristate;
+import 'dart:ui'
+    show DisplayFeature, DisplayFeatureState, DisplayFeatureType, Tristate;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/motion/shaker.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/tokens.dart';
@@ -102,6 +104,57 @@ void main() {
   setUpAll(() async {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
+  });
+
+  testWidgets('folding keeps quiz controls together through a retry and Back', (
+    tester,
+  ) async {
+    final rig = QuizRig();
+    addTearDown(() => rig.dispose(tester));
+    await mountQuiz(tester, rig, TargetPlatform.android);
+    final first = rig.quiz.choices!;
+    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    addTearDown(tester.view.reset);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        DisplayFeature(
+          bounds: hinge,
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    await tester.pumpAndSettle();
+    expect(rig.quiz.choices, same(first));
+    final back = find.bySemanticsIdentifier(VaultSemanticIds.actionBack);
+    final tries = find.byKey(const ValueKey('vault.quizDisplay.tries'));
+    for (final target in [
+      back,
+      find.byKey(const ValueKey('vault.quizDisplay.heading')),
+      for (var slot = 1; slot <= 5; slot++) option(slot),
+      tries,
+    ]) {
+      expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+    }
+    await tester.tap(option(1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 520));
+    await tester.pumpAndSettle();
+    expect(first.disposed, isTrue);
+    expect(
+      tester.widget<Semantics>(tries).properties.label,
+      '2 wrong picks left',
+    );
+    expect(rig.quiz.isWrongPick(5), isTrue);
+    expect(tester.getRect(option(5)).right, lessThanOrEqualTo(hinge.left));
+    final retry = rig.quiz.choices!;
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(retry.disposed, isTrue);
+    expect(option(1), findsNothing);
+    expect(rig.native.answers, 1);
+    expect(rig.native.cancellations, 1);
   });
 
   testWidgets('wrong pick retains the current five options through feedback', (

@@ -13,6 +13,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/quiz_display_contract.dart';
@@ -152,7 +153,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
     if (!VaultMotion.reduced(context)) {
       options = Shaker(trigger: _shake, child: options);
     }
-    return Semantics(
+    final page = Semantics(
       identifier: controller.canChoose
           ? 'vault.quizDisplay.ready'
           : answer == null
@@ -179,6 +180,15 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
           ),
         ],
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Keep the progress bar and one scrollable option in a clear pane.
+      minimum: Size(
+        272,
+        52 + 2 * VaultSpacing.md + MediaQuery.textScalerOf(context).scale(58),
+      ),
+      child: page,
     );
   }
 }
