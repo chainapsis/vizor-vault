@@ -51,12 +51,14 @@ mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
 
 pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 1;
-pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
-pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize = 64;
-pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
-pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = 64;
-pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = 128;
-pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = vault_protocol::MAX_PCZT_BYTES;
+pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize =
+    vault_protocol::signing_limits::MAX_ACTIONS_PER_POOL;
+pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = vault_protocol::signing_limits::MAX_TOTAL_ACTIONS;
+pub const PROVISIONAL_MAX_REQUIRED_SIGNATURES: usize = vault_protocol::MAX_ACTION_SIGNATURES;
+pub const PROVISIONAL_MAX_REVIEW_ITEMS: usize = vault_protocol::signing_limits::MAX_REVIEW_ITEMS;
+pub const PROVISIONAL_MAX_REVIEW_CBOR_BYTES: usize =
+    vault_protocol::signing_limits::MAX_REVIEW_CBOR_BYTES;
 /// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
 pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;

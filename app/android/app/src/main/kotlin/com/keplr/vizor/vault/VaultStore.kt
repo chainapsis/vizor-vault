@@ -22,7 +22,6 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
-private const val MAX_SHARED_SPEND_RESPONSE_BYTES = 64 * 1024
 
 internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
     if (failure is android.security.keystore.KeyPermanentlyInvalidatedException) {

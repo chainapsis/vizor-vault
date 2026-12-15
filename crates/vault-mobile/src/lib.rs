@@ -113,7 +113,7 @@ use vault_protocol::{Message, NetworkId, UrMessageType};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
-pub(crate) const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = vault_protocol::signing_limits::REVIEW_JSON_BYTES;
 const HANDLE_BYTES: usize = 32;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 

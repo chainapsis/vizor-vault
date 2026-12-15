@@ -37,7 +37,7 @@ pub struct Nu8Signed {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 5120, 96, 2_787_347, 40).unwrap()
+    SigningRoundLimits::for_signing_request().unwrap()
 }
 
 /// Signs `original` with the public BIP-39 test vault, verifies the response against

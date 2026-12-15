@@ -125,6 +125,8 @@ struct SigningLimits {
     signatures: usize,
     total_pczt: usize,
     pq_inputs: usize,
+    ordinary_response: ResponseLimit,
+    pq_response: ResponseLimit,
 }
 
 const UNIFIED_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
@@ -135,6 +137,20 @@ const UNIFIED_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
     cumulative_ur_bytes: 1_572_864,
 };
 
+/// Display ceilings for the canonical response and its primary cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResponseLimit {
+    pub frames: usize,
+    pub bytes: usize,
+}
+
+const UNIFIED_RESPONSE: ResponseLimit = ResponseLimit {
+    bytes: UNIFIED_TRANSPORT.envelope_bytes,
+    frames: UNIFIED_TRANSPORT
+        .envelope_bytes
+        .div_ceil(signing_limits::RESPONSE_FRAGMENT_BYTES),
+};
+
 const UNIFIED_SIGNING: SigningLimits = SigningLimits {
     request: UNIFIED_TRANSPORT,
     response_and_pq: UNIFIED_TRANSPORT,
@@ -143,6 +159,8 @@ const UNIFIED_SIGNING: SigningLimits = SigningLimits {
     signatures: 1_896,
     total_pczt: 130_843,
     pq_inputs: 16,
+    ordinary_response: UNIFIED_RESPONSE,
+    pq_response: UNIFIED_RESPONSE,
 };
 
 /// Source-only release gate. Requires device qualification of both directions
@@ -166,6 +184,14 @@ const PRODUCT_SIGNING: SigningLimits = if UNIFIED_SIGNING_QUALIFIED {
         signatures: 96,
         total_pczt: MAX_PCZT_BYTES,
         pq_inputs: 3,
+        ordinary_response: ResponseLimit {
+            frames: 32,
+            bytes: 12_800,
+        },
+        pq_response: ResponseLimit {
+            frames: 40,
+            bytes: 24_000,
+        },
     }
 };
 
@@ -180,6 +206,51 @@ const ACTIVE_SIGNING: SigningLimits = if QR_SIGNING_BENCH {
 } else {
     PRODUCT_SIGNING
 };
+
+/// Shared signing policy for SDK consumers and the generated mobile adapters.
+pub mod signing_limits {
+    use super::{ACTIVE_SIGNING, ResponseLimit};
+
+    pub use super::{
+        MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
+        pq_transparent::MAX_PQ_INPUTS,
+    };
+    /// All originals in a Wallet plan, possibly split across multiple requests.
+    pub const MAX_PLAN_ORIGINALS: usize = {
+        const PLAN_CAPACITY: usize = 64;
+        if MEMBERS > PLAN_CAPACITY {
+            MEMBERS
+        } else {
+            PLAN_CAPACITY
+        }
+    };
+
+    // Independent up-front reservation. Do not scale with structural member counts.
+    pub const FACTS: usize = 5_120;
+    pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
+    pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
+    pub const MEMBER_JSON_BYTES: usize = 128 * 1024;
+
+    pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
+    pub const ORDINARY_RESPONSE: ResponseLimit = ACTIVE_SIGNING.ordinary_response;
+    pub const PQ_RESPONSE: ResponseLimit = ACTIVE_SIGNING.pq_response;
+    pub const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
+    pub const MAX_SIDE: usize = 117;
+    pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
+
+    pub const MAX_ACTIONS_PER_POOL: usize = 64;
+    pub const MAX_TOTAL_ACTIONS: usize = 128;
+    pub const MAX_REVIEW_ITEMS: usize = 128;
+    pub const MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+    pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
+    pub const MAX_INTERMEDIATES: usize = 64;
+    pub const MAX_PQ_OUTPUTS: usize = 16;
+    pub const MAX_ROUND_NAME_BYTES: usize = 384;
+    pub const MAX_ROUND_ADDRESS_BYTES: usize = 128;
+    pub const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
+    pub const BALLOT_DIVISOR: u64 = 12_500_000;
+    pub const MAX_VOTING_BALLOTS: u64 = MAX_MONEY / BALLOT_DIVISOR;
+}
 
 fn signing_limits() -> SigningLimits {
     #[cfg(test)]

@@ -18,32 +18,15 @@ const NATIVE_DISPLAY_SCHEMA_VERSION: u8 = 1;
 const ACCOUNT_DISPLAY_SCHEMA_VERSION: u8 = 1;
 
 pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
-pub(super) const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 600;
+pub(crate) use vault_protocol::ResponseLimit;
+use vault_protocol::signing_limits::COARSER_PIECE_BYTES;
+pub(crate) use vault_protocol::signing_limits::{
+    MAX_RESPONSE_METADATA_BYTES, MAX_SIDE, ORDINARY_RESPONSE as SIGNING_ROUND_RESPONSE_LIMIT,
+    PQ_RESPONSE as PQ_TRANSPARENT_RESPONSE_LIMIT,
+    RESPONSE_FRAGMENT_BYTES as SPEND_RESPONSE_FRAGMENT_BYTES,
+};
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
-/// The largest response one kind of round may show: its primary frames and canonical bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ResponseLimit {
-    pub(crate) frames: usize,
-    pub(crate) bytes: usize,
-}
-
-// Both response families always display 600-byte primaries, including
-// replies to narrow requests. Coarser cycles retain their independent cap.
-const fn response_limit(frames: usize, bytes: usize) -> ResponseLimit {
-    if vault_protocol::UNIFIED_SIGNING_QUALIFIED {
-        ResponseLimit {
-            frames: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES
-                .div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES),
-            bytes: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
-        }
-    } else {
-        ResponseLimit { frames, bytes }
-    }
-}
-
-pub(crate) const SIGNING_ROUND_RESPONSE_LIMIT: ResponseLimit = response_limit(32, 12_800);
-pub(crate) const PQ_TRANSPARENT_RESPONSE_LIMIT: ResponseLimit = response_limit(40, 24_000);
 pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
     let coarse = vault_protocol::MAX_FRAGMENT_COUNT as usize;
     let primary = SIGNING_ROUND_RESPONSE_LIMIT.frames;
@@ -53,9 +36,6 @@ pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
 };
 const _: () =
     assert!(MAX_PLAYBACK_FRAMES <= vault_protocol::MAX_SIGNING_RESPONSE_SOURCE_PARTS as usize);
-pub(super) const MAX_SIDE: usize = 117;
-pub(super) const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
-const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 
 #[derive(Serialize)]

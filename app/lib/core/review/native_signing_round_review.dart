@@ -5,11 +5,11 @@ import 'native_spend_review.dart';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
-const _maximumMoney = 2100000000000000;
-const _maximumRoundNameBytes = 384;
-const _maximumAddressBytes = 128;
-const _votingUnitZat = 12500000;
-const _maximumPqOutputs = 16;
+const _maximumMoney = ResponseLimits.maximumMoney;
+const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
+const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
+const _votingUnitZat = ResponseLimits.votingUnitZat;
+const _maximumPqOutputs = ResponseLimits.maximumPqOutputs;
 const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
@@ -239,8 +239,14 @@ final class NativeSigningRoundReview {
       );
       if (memberCount == 0) throw const FormatException();
       final (maximumBytes, maximumFrames) = switch (map['purpose']) {
-        'payment' || 'voting_delegation' => (12_800, 32),
-        'pq_transparent' => (24_000, 40),
+        'payment' || 'voting_delegation' => (
+          ResponseLimits.ordinaryResponseBytes,
+          ResponseLimits.ordinaryResponseFrames,
+        ),
+        'pq_transparent' => (
+          ResponseLimits.pqResponseBytes,
+          ResponseLimits.pqResponseFrames,
+        ),
         _ => throw const FormatException(),
       };
       final geometry = _object(map['projected_response_geometry']);
@@ -588,7 +594,10 @@ _PaymentContent _payment(
     throw const FormatException();
   }
   final intermediates = <NativeSigningRoundIntermediate>[];
-  for (final value in _list(content['verified_intermediates'], 64)) {
+  for (final value in _list(
+    content['verified_intermediates'],
+    ResponseLimits.maximumIntermediates,
+  )) {
     final item = _object(value);
     _keys(item, const {'parent_ordinal', 'pool', 'action_index', 'value_zat'});
     final parent = _uint(item['parent_ordinal'], 0xffffffff);

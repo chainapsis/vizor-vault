@@ -291,7 +291,10 @@ side is informational and may differ from real maximum side. Response metadata
 is at most 4 KiB of JSON and has no frame list. No eager flat/batch/linked
 response is a product fallback.
 
-Rust generates the [response limits](../fixtures/mobile/response-limits.json)
+The Rust SDK exposes `vault_protocol::signing_limits`. Wallet plans use
+`MAX_PLAN_ORIGINALS` across requests and `MEMBERS` within one request.
+`ACCOUNTED_REVIEW_BYTES` covers the reservation, while `REVIEW_JSON_BYTES`
+bounds serialization. The SDK generates the [response limits](../fixtures/mobile/response-limits.json)
 and the Kotlin, Swift and Dart constants compiled into the app and test targets.
 The ABI and signing UI scripts read the same fixture. After a limit changes, run
 `VAULT_WRITE_RESPONSE_LIMITS_FIXTURE=1 cargo test -p vault-mobile response_limits_fixture_matches_rust`

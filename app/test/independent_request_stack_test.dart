@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
@@ -97,7 +98,10 @@ void main() {
             );
             expect(
               decoded.projectedResponseFragments,
-              (decoded.projectedResponseBytes + 599) ~/ 600,
+              (decoded.projectedResponseBytes +
+                      ResponseLimits.responseFragmentBytes -
+                      1) ~/
+                  ResponseLimits.responseFragmentBytes,
             );
             expect(
               () => SharedRoundReviewReady.fromNativeReply({

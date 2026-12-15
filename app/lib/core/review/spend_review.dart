@@ -1,16 +1,17 @@
+import '../qr/response_limits.dart';
 import 'review_memo.dart';
 import 'supported_consensus_branches.dart';
 
 const int _standaloneSchemaVersion = 2;
 const int _roundMemberSchemaVersion = 1;
-const int _maximumMoney = 2100000000000000;
+const int _maximumMoney = ResponseLimits.maximumMoney;
 const int _maximumUint32 = 0xffffffff;
-const int _maximumSignerPcztBytes = 64 * 1024;
-const int _maximumReviewCborBytes = 64 * 1024;
-const int _maximumActionsPerPool = 64;
-const int _maximumTotalActions = 128;
-const int _maximumRequiredSignatures = 64;
-const int _maximumReviewItems = 128;
+const int _maximumSignerPcztBytes = ResponseLimits.maximumSignerPcztBytes;
+const int _maximumReviewCborBytes = ResponseLimits.maximumReviewCborBytes;
+const int _maximumActionsPerPool = ResponseLimits.maximumActionsPerPool;
+const int _maximumTotalActions = ResponseLimits.maximumTotalActions;
+const int _maximumRequiredSignatures = ResponseLimits.maximumRequiredSignatures;
+const int _maximumReviewItems = ResponseLimits.maximumReviewItems;
 
 enum SpendNetwork { mainnet, testnet }
 
@@ -694,7 +695,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
   final address = map['address'];
   if (address is! String ||
       address.isEmpty ||
-      address.length > 512 ||
+      address.length > ResponseLimits.maximumReviewAddressBytes ||
       address.codeUnits.any((codeUnit) => codeUnit < 0x21 || codeUnit > 0x7e)) {
     throw const FormatException();
   }

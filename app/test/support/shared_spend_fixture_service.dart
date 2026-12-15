@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
 const sharedSpendFixtureHandle =
@@ -425,7 +426,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
             'round_name': 'Community grants round 9',
             'snapshot_height': 3000000,
             'raw_amount_zat': 13000000,
-            'delegated_amount_zat': 12500000,
+            'delegated_amount_zat': ResponseLimits.votingUnitZat,
             'ballot_count': 1,
             'hotkey_address': address,
             'hotkey_receiver': receiver,
@@ -449,7 +450,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
       'member_count': memberCount,
       'review_binding': sharedSpendFixtureHandle,
       'projected_response_geometry': {
-        'canonical_bytes': 601,
+        'canonical_bytes': ResponseLimits.responseFragmentBytes + 1,
         'fragment_count': 2,
         'max_qr_side': null,
         'qr_payload_bytes': null,
@@ -461,7 +462,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'hotkey_address': address,
         'hotkey_receiver': receiver,
         'raw_amount_zat': 13000000 * memberCount,
-        'delegated_amount_zat': 12500000 * memberCount,
+        'delegated_amount_zat': ResponseLimits.votingUnitZat * memberCount,
         'ballot_count': memberCount,
         'members': members,
       },
@@ -542,7 +543,8 @@ Map<String, dynamic> signingRoundReviewFixture(
     'member_count': 1,
     'review_binding': sharedSpendFixtureHandle,
     'projected_response_geometry': {
-      'canonical_bytes': (responseFrames - 1) * 600 + 1,
+      'canonical_bytes':
+          (responseFrames - 1) * ResponseLimits.responseFragmentBytes + 1,
       'fragment_count': responseFrames,
       'max_qr_side': null,
       'qr_payload_bytes': null,

@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Outputs to review: transparent, post-quantum, and one for each Ironwood action.
-pub(crate) const MAX_OUTPUTS: usize = 16;
+pub(crate) const MAX_OUTPUTS: usize = vault_protocol::signing_limits::MAX_PQ_OUTPUTS;
 const PQ_INPUTS: u64 = MAX_PQ_INPUTS as u64;
 // Standard P2PKH and P2SH scripts are 25 and 23 bytes.
 const MAX_SCRIPT_BYTES: usize = 25;

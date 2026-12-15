@@ -1,10 +1,11 @@
 import 'dart:convert';
 
+import '../qr/response_limits.dart';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
 const int _roundMemberSchemaVersion = 1;
-const int _maximumReviewJsonBytes = 128 * 1024;
+const int _maximumReviewJsonBytes = ResponseLimits.maximumMemberJsonBytes;
 final RegExp _lowerHex = RegExp(r'^[0-9a-f]+$');
 
 /// The six public review identities within a native spend binding.
