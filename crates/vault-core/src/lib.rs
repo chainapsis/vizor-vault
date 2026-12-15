@@ -63,11 +63,17 @@ use zeroize::Zeroizing;
 
 pub use vault_protocol::{
     AccountCommitment, ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash,
-    SigningRequest, SigningResponse,
+    SigningRequest, SigningResponse, VaultAccountIndex,
 };
 
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
-pub const ACCOUNT_INDEX: u32 = 0;
+pub const ACCOUNT_INDEX: u32 = VaultAccountIndex::SELECTED.value();
+
+pub fn zip32_account(index: VaultAccountIndex) -> zip32::AccountId {
+    match index {
+        VaultAccountIndex::Zero => zip32::AccountId::ZERO,
+    }
+}
 /// Maximum encoded printable-ASCII address retained in a transaction review.
 pub const MAX_REVIEW_ADDRESS_BYTES: usize =
     vault_protocol::signing_limits::MAX_REVIEW_ADDRESS_BYTES;
@@ -132,6 +138,7 @@ impl From<NetworkId> for ReviewNetwork {
 
 #[derive(Clone)]
 pub struct AccountContext {
+    account_index: VaultAccountIndex,
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
@@ -142,6 +149,10 @@ pub struct AccountContext {
 }
 
 impl AccountContext {
+    pub fn account_index(&self) -> VaultAccountIndex {
+        self.account_index
+    }
+
     /// The immutable network bound to this canonical viewing-key context.
     pub fn network(&self) -> NetworkId {
         self.network
@@ -157,12 +168,29 @@ impl AccountContext {
         canonical_ufvk: &str,
         expected_commitment: AccountCommitment,
     ) -> Result<Self, Error> {
+        Self::from_indexed_ufvk(
+            network,
+            VaultAccountIndex::SELECTED,
+            canonical_ufvk,
+            expected_commitment,
+        )
+    }
+
+    fn from_indexed_ufvk(
+        network: NetworkId,
+        account_index: VaultAccountIndex,
+        canonical_ufvk: &str,
+        expected_commitment: AccountCommitment,
+    ) -> Result<Self, Error> {
         let params = network_params(network);
         // Reuse the protocol boundary's ASCII and 1024-byte UFVK limits before
         // invoking the key decoder on local adapter input.
-        let actual =
-            vault_protocol::compute_account_commitment(network, ACCOUNT_INDEX, canonical_ufvk)
-                .map_err(|e| Error::Protocol(format!("{e}")))?;
+        let actual = vault_protocol::compute_account_commitment(
+            network,
+            account_index.value(),
+            canonical_ufvk,
+        )
+        .map_err(|e| Error::Protocol(format!("{e}")))?;
         if actual != expected_commitment {
             return Err(Error::AccountCommitmentMismatch);
         }
@@ -213,6 +241,7 @@ impl AccountContext {
         }
         Ok(Self {
             network,
+            account_index,
             account_commitment: actual,
             orchard_fvk,
             sapling_dfvk,
@@ -226,13 +255,12 @@ impl AccountContext {
     /// account export. Only semantic account fields grant authority; no QR
     /// wrapper or encoded-byte hash participates in this binding.
     pub fn from_account_export(export: &vault_protocol::AccountExport) -> Result<Self, Error> {
-        if export.account_index != ACCOUNT_INDEX {
-            return Err(Error::InvalidAccountContext(
-                "account export is not for account zero".to_owned(),
-            ));
-        }
-        let context = Self::from_ufvk(
+        let index = export.checked_index().map_err(|_| {
+            Error::InvalidAccountContext("account export is not for account zero".to_owned())
+        })?;
+        let context = Self::from_indexed_ufvk(
             export.network,
+            index,
             &export.canonical_ufvk,
             export.account_commitment,
         )?;

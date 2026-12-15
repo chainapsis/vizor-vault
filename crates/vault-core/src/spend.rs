@@ -2125,7 +2125,7 @@ pub(crate) fn validate_fixture_member(
 ) -> Result<ValidatedSpend, SpendError> {
     let transparent = TransparentAccountContext::new(
         account,
-        crate::ACCOUNT_INDEX,
+        account.account_index().value(),
         account.fixture_seed_fingerprint.ok_or_else(|| {
             SpendError::TransparentInput("fixture requires a complete account export".to_owned())
         })?,
