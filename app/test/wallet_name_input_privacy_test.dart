@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,96 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
+
+  for (final (size, hinge, saveChanges) in const [
+    (Size(864, 800), Rect.fromLTWH(420, 0, 24, 800), true),
+    (Size(1114, 720), Rect.fromLTWH(540, 0, 34, 720), false),
+  ]) {
+    testWidgets(
+      'split name editor keeps focus and returns after ${saveChanges ? 'save' : 'cancel'}',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size
+          ..displayFeatures = [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        addTearDown(tester.view.reset);
+        final names = product.ProductAccountDisplayNameStore(
+          stored: AccountDisplayName.fromLocalInput('Public Vault'),
+        );
+        await product.pumpLockedProduct(tester, names);
+        await product.openAccountNameEditor(tester);
+        final input = vaultControlDescendant<TextField>(
+          VaultSemanticIds.settingsNameInput,
+        );
+        final save = vaultControl(VaultSemanticIds.settingsNameSave);
+        final back = vaultControl(VaultSemanticIds.actionBack);
+        final last = vaultControl(
+          VaultSemanticIds.settingsProfileImageOption('15'),
+        );
+        void checkPane() {
+          for (final target in [
+            back,
+            find.text('Name and picture'),
+            input,
+            last,
+            save,
+          ]) {
+            final rect = tester.getRect(target);
+            expect(rect.left, greaterThanOrEqualTo(0));
+            expect(rect.right, lessThanOrEqualTo(hinge.left));
+          }
+        }
+
+        checkPane();
+        final before = tester.getRect(save);
+        await tester.enterText(input, 'Public renamed');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+        await announceKeyboardFrame(tester, startInset: 0, endInset: 320);
+        await tester.pumpAndSettle();
+        checkPane();
+        expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
+        expect(
+          tester.getRect(input).bottom,
+          lessThanOrEqualTo(tester.getRect(save).top),
+        );
+        expect(
+          tester.getRect(save).bottom,
+          lessThanOrEqualTo(size.height - 320),
+        );
+        expect(last.hitTestable(), findsNothing);
+        await tester.ensureVisible(last);
+        await tester.pumpAndSettle();
+        expect(last.hitTestable(), findsOneWidget);
+        expect(save.hitTestable(), findsOneWidget);
+        await tester.ensureVisible(input);
+        await tester.pumpAndSettle();
+        if (saveChanges) {
+          await tester.tap(save);
+        } else {
+          await tester.tap(find.text('Name and picture'));
+          tester.view.resetViewInsets();
+          await announceKeyboardFrame(tester, startInset: 320, endInset: 0);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(save), before);
+          await tester.tap(back);
+        }
+        await product.pumpProductFrames(tester);
+        expect(find.byType(WalletNamePage), findsNothing);
+        expect(vaultControl(VaultSemanticIds.settingsName), findsOneWidget);
+        expect(names.saves, saveChanges ? 1 : 0);
+        expect(
+          names.stored?.customLabel,
+          saveChanges ? 'Public renamed' : 'Public Vault',
+        );
+      },
+    );
+  }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     testWidgets(
