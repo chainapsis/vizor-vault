@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,6 +208,75 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} split password keeps focus and actions through a PIN round trip',
+      (tester) async {
+        tester.view.displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+        final (actor, controller) = await mount(
+          tester,
+          platform,
+          size: const Size(864, 800),
+        );
+        await tester.pumpAndSettle();
+        final keypad = find.byType(VaultPinKeypad);
+        final start = tester.getRect(keypad);
+        await tester.tap(find.text('Use a password'));
+        await _paint(tester);
+        await tester.pumpAndSettle();
+        expect(controller.frame!.method, CredentialMethod.password);
+        final field = find.byType(VaultSecretTextField);
+        final submit = find.byType(VaultButton);
+        final switcher = find.text('Use a 6-digit PIN');
+        final focus = tester.widget<VaultSecretTextField>(field).focusNode!;
+        expect(focus.hasFocus, isTrue);
+        expect(tester.widget<VaultButton>(submit).onPressed, isNull);
+        final scroll = Scrollable.of(tester.element(field)).position;
+        expect(scroll.pixels, 0);
+        await announceKeyboardFrame(tester, startInset: 0, endInset: 400);
+        for (final bottom in [0.0, 200.0, 400.0]) {
+          await inset(tester, bottom);
+          await tester.pumpAndSettle();
+          for (final control in [field, submit, switcher]) {
+            final rect = tester.getRect(control);
+            expect(rect.left, greaterThanOrEqualTo(0));
+            expect(rect.right, lessThanOrEqualTo(420));
+            expect(rect.bottom, lessThanOrEqualTo(800 - bottom));
+          }
+          expect(focus.hasFocus, isTrue);
+        }
+        expect(
+          tester.getRect(field).bottom,
+          lessThanOrEqualTo(tester.getRect(submit).top),
+        );
+        expect(scroll.pixels, greaterThan(0));
+        expect(field.hitTestable(), findsOneWidget);
+        tester.testTextInput.enterText('PublicFixture1!');
+        await tester.pumpAndSettle();
+        expect(tester.widget<VaultButton>(submit).onPressed, isNotNull);
+        expect(submit.hitTestable(), findsOneWidget);
+        await tester.tap(switcher);
+        await _paint(tester);
+        await tester.pumpAndSettle();
+        expect(controller.frame!.method, CredentialMethod.pin);
+        expect(tester.getRect(keypad), start);
+        await announceKeyboardFrame(tester, startInset: 400, endInset: 0);
+        await inset(tester, 0);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(keypad), start);
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          0,
+        );
+        expect(actor.comparisons, 0);
+      },
+    );
+
     for (final method in CredentialMethod.values) {
       testWidgets(
         '${platform.name} $method switch clears painted and spoken error',

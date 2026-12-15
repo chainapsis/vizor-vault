@@ -1329,6 +1329,23 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   }
 
   Widget _buildForm(BuildContext context) {
+    if (frame.method == CredentialMethod.password &&
+        MediaQuery.displayFeaturesOf(context).isNotEmpty) {
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Allow for the bar, action dock, method switch and one focused field.
+        minimum: Size(
+          272,
+          52 + 74 + 56 + MediaQuery.textScalerOf(context).scale(76),
+        ),
+        // Measure the keyboard fit against the pane before laying out the form.
+        child: Builder(builder: _buildPage),
+      );
+    }
+    return _buildPage(context);
+  }
+
+  Widget _buildPage(BuildContext context) {
     _remainingMs = widget.controller.remainingDelayMs;
     if (_concealmentGeneration != widget.controller.concealmentGeneration) {
       _concealmentGeneration = widget.controller.concealmentGeneration;
