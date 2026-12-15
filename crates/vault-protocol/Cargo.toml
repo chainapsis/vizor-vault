@@ -7,6 +7,10 @@ publish.workspace = true
 license.workspace = true
 
 # Exact versions are pinned in Cargo.lock. Vizor depends on the same crates.
+[features]
+# Only the separate debug signing applications opt in.
+qr-signing-bench = []
+
 [dependencies]
 # Uniform Resources (BCR-2020-005) fountain encoding for multi-part QR.
 # KeystoneHQ fork of dspicher/ur-rs; MIT.
