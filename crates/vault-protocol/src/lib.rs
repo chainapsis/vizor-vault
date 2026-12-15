@@ -384,6 +384,32 @@ digest_type!(RequestDigest);
 digest_type!(ReviewHash);
 digest_type!(SeedFingerprint);
 
+/// The account supported by Vault. Receiver and child indices are independent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VaultAccountIndex {
+    Zero = 0,
+}
+
+impl VaultAccountIndex {
+    pub const SELECTED: Self = Self::Zero;
+
+    pub const fn value(self) -> u32 {
+        self as u32
+    }
+}
+
+impl TryFrom<u32> for VaultAccountIndex {
+    type Error = Error;
+
+    fn try_from(value: u32) -> Result<Self, Error> {
+        if value == Self::SELECTED.value() {
+            Ok(Self::SELECTED)
+        } else {
+            Err(Error::InvalidAccountIndex(value))
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AccountExport {
     pub network: NetworkId,
@@ -448,6 +474,11 @@ impl PartialEq for AccountExport {
 impl Eq for AccountExport {}
 
 impl AccountExport {
+    /// Recheck the public wire field on every admission.
+    pub fn checked_index(&self) -> Result<VaultAccountIndex, Error> {
+        self.account_index.try_into()
+    }
+
     pub fn new(
         network: NetworkId,
         account_index: u32,
@@ -456,9 +487,7 @@ impl AccountExport {
     ) -> Result<Self, Error> {
         let mut canonical_ufvk = Zeroizing::new(canonical_ufvk);
         let account_commitment = match (|| {
-            if account_index != 0 {
-                return Err(Error::InvalidAccountIndex(account_index));
-            }
+            VaultAccountIndex::try_from(account_index)?;
             validate_ufvk(&canonical_ufvk)?;
             compute_account_commitment(network, account_index, &canonical_ufvk)
         })() {
@@ -797,9 +826,7 @@ impl Message {
     fn validate_for_encode(&self) -> Result<(), Error> {
         match self {
             Self::AccountExport(a) => {
-                if a.account_index != 0 {
-                    return Err(Error::InvalidAccountIndex(a.account_index));
-                }
+                a.checked_index()?;
                 if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
                     return Err(Error::ResourceLimit);
                 }

@@ -209,7 +209,7 @@ pub fn validate_delegation(
         .validate()
         .map_err(|_| GovernanceValidationError::Resource)?;
     let export = context.account_export();
-    if export.account_index != 0
+    if export.account_index != context.account_context().account_index().value()
         || request.network != policy.network
         || request.network != export.network
         || request.account_commitment != export.account_commitment

@@ -24,6 +24,27 @@ fn decode(bytes: &[u8]) -> Result<Message, Error> {
 }
 
 #[test]
+fn account_index_is_checked_on_import_and_reencoding() {
+    let mut bytes = account_body(NetworkId::Testnet, false);
+    let Message::AccountExport(mut export) = decode(&bytes).unwrap() else {
+        panic!()
+    };
+    assert_eq!(export.checked_index().unwrap().value(), 0);
+    assert_eq!(
+        Message::AccountExport(export.clone()).encode().unwrap(),
+        bytes
+    );
+    export.account_index = 1;
+    assert!(matches!(
+        Message::AccountExport(export).encode(),
+        Err(Error::InvalidAccountIndex(1))
+    ));
+    let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
+    bytes[offset + 1] = 1;
+    assert!(matches!(decode(&bytes), Err(Error::InvalidAccountIndex(1))));
+}
+
+#[test]
 fn single_account_producers_match_the_receiver_data_limit() {
     // The review's structural fixture: a 961-byte UFVK, 64-byte name and ten
     // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
