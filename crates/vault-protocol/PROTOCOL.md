@@ -549,7 +549,7 @@ domain version 1 is independent of the message and review schema versions.
   `1` own-address payment or `2` verified return; the address length counts UTF-8
   bytes. This hash stays on the device.
 - **Spend review**: `SHA256("vizor-vault/spend-review/v1" || NUL ||
-  encode_review_cbor(review))`. Schema 3 is the only review schema.
+  encode_review_cbor(review))`. The spend review schema is 1. The hash domain is independent of the schema number.
   The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a
   fixed 22-element canonical CBOR array without the review-schema
   version. It binds the request and account, transaction policy, scope, effects, sighash,
@@ -575,7 +575,7 @@ domain version 1 is independent of the message and review schema versions.
   in derived edge order. Flags are `[[ordinal,terminal_change_unusual],...]` in
   local order. Compute terminal flags after verified current-request consumption;
   retain raw member `change_index_unusual` separately. That display-only raw flag
-  remains excluded from the unchanged schema-3 member CBOR/hash.
+  remains excluded from the unchanged schema-1 member CBOR/hash.
   Voting aggregate is `[election_round_id,round_name,snapshot_height,
   hotkey_address,hotkey_receiver,raw_amount_zat,delegated_amount_zat,ballot_count]`.
   All members share verified election/hotkey context, network and account; reject

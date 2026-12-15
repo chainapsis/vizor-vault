@@ -489,7 +489,7 @@ fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
             .unwrap();
         let (_, review, _) = prepared.member_reviews_with_hashes().next().unwrap();
         let review = review.payment().unwrap();
-        assert_eq!(review.schema_version, 3);
+        assert_eq!(review.schema_version, 1);
         assert_eq!(
             review
                 .inputs

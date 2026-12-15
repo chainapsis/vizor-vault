@@ -437,7 +437,7 @@ struct NativeDisplayBuffer(VaultNativeDisplayResult);
 impl Drop for NativeDisplayBuffer {
     fn drop(&mut self) {
         let buffer = std::mem::replace(&mut self.0.display, VaultMobileBuffer::empty());
-        // SAFETY: The schema-2 display entry point allocated this buffer once.
+        // SAFETY: The account display entry point allocated this buffer once.
         unsafe { vault_mobile_free(buffer) };
     }
 }

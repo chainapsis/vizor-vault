@@ -16,7 +16,7 @@ const independentNativeReviewPaths = [
 
 const _root = '../fixtures/independent-native-reviews';
 const _manifestHash =
-    'ffca3423e292034bbc8c007ae6b04edf5531bf8e343a51b5b41e23f7c067046d';
+    '025c5e6d30ef5d0f41ad85a6dcccd9479d709a4bd218632b2d92df2c6e77f8d9';
 
 String _pinnedText(String path, String checksum, {int? length}) {
   final file = File(path);

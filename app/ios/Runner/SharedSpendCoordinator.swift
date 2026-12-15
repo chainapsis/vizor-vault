@@ -338,7 +338,7 @@ final class IOSSigningRoundReview {
           Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let review = object as? [String: Any], Set(review.keys) == Self.fields,
-          Self.integer(review["schema_version"]) == 3,
+          Self.integer(review["schema_version"]) == 1,
           review["profile"] as? String == "signing_request",
           Self.digest(review["operation_id"]), Self.digest(review["request_digest"]),
           Self.digest(review["account_commitment"]),

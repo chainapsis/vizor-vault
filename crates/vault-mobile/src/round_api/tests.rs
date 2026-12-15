@@ -216,13 +216,13 @@ struct CapturedRoundReview {
     request: Vec<u8>,
 }
 
-fn capture_actual_schema2_round_review(
+fn capture_actual_round_review(
     request_override: Option<SigningRoundRequest>,
 ) -> CapturedRoundReview {
-    capture_schema2_review_with_authority_faults(request_override, false)
+    capture_review_with_authority_faults(request_override, false)
 }
 
-fn capture_schema2_review_with_authority_faults(
+fn capture_review_with_authority_faults(
     request_override: Option<SigningRoundRequest>,
     authority_faults: bool,
 ) -> CapturedRoundReview {
@@ -274,7 +274,7 @@ fn capture_live_payment(
         NetworkId::Testnet => "testnet",
     };
     let parsed: serde_json::Value = serde_json::from_slice(review.review_json()).unwrap();
-    assert_eq!(parsed["schema_version"].as_u64(), Some(3));
+    assert_eq!(parsed["schema_version"].as_u64(), Some(1));
     assert_eq!(parsed["profile"].as_str(), Some("signing_request"));
     assert_eq!(parsed["purpose"].as_str(), Some("payment"));
     assert_eq!(parsed["network"], network);
@@ -370,7 +370,7 @@ fn capture_live_payment(
                 projected["change_index_unusual"],
                 payment.change_index_unusual
             );
-            assert_eq!(projected["schema_version"], 3);
+            assert_eq!(projected["schema_version"], 1);
             assert_eq!(projected["network"], network);
             assert_eq!(original.network, account.network);
             assert!(original.account_commitment == account.account_commitment);
@@ -446,14 +446,14 @@ impl CapturedRoundReview {
 }
 
 #[test]
-#[ignore = "writes an explicit public schema-2 review artifact"]
-fn export_actual_schema2_round_review_artifact() {
+#[ignore = "writes an explicit public signing review artifact"]
+fn export_actual_round_review_artifact() {
     let output = std::env::var_os("VAULT_ROUND_REVIEW_EXPORT_PATH")
         .map(std::path::PathBuf::from)
         .expect("VAULT_ROUND_REVIEW_EXPORT_PATH");
     let request = std::env::var_os("VAULT_ROUND_REVIEW_REQUEST_PATH")
         .map(|path| SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
-    let captured = capture_actual_schema2_round_review(request);
+    let captured = capture_actual_round_review(request);
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }
@@ -469,7 +469,7 @@ fn export_actual_schema2_round_review_artifact() {
 
 fn ordinary_send_adapter_contract() -> serde_json::Value {
     use serde_json::json;
-    let captured = capture_actual_schema2_round_review(None);
+    let captured = capture_actual_round_review(None);
     let original: serde_json::Value = serde_json::from_slice(&captured.review).unwrap();
     let mut schema = original.clone();
     schema["content"]["members"][0]["review"]["schema_version"] = json!(99);
@@ -548,7 +548,7 @@ fn ordinary_send_adapter_contract_matches_the_live_rust_owner() {
 
 #[test]
 fn ordinary_review_rejects_foreign_owner_context_and_binding_without_consumption() {
-    capture_schema2_review_with_authority_faults(None, true);
+    capture_review_with_authority_faults(None, true);
 }
 
 fn assert_output(member: &serde_json::Value, pool: &str, role: &str, amount: u64) {

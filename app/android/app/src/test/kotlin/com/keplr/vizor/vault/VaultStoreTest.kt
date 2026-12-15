@@ -25,7 +25,7 @@ internal fun syntheticPqAddressDisplay(): ByteArray = (
 
 /** Rust's account display for a QR that carries Quantum storage keys; the frame is a placeholder. */
 internal fun syntheticPqAccountQrDisplay(): ByteArray = (
-    "{\"ok\":true,\"kind\":\"account\",\"protocolVersion\":2,\"network\":\"testnet\",\"accountIndex\":0," +
+    "{\"ok\":true,\"kind\":\"account\",\"protocolVersion\":1,\"network\":\"testnet\",\"accountIndex\":0," +
         "\"frames\":[{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}],\"coarserFrames\":[[],[]]," +
         "\"quantumStorage\":true}"
     ).encodeToByteArray()

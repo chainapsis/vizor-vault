@@ -248,13 +248,13 @@ internal class RoundNativeFake : SigningRoundNative {
         cancelledRounds.add(terminal.copyOf())
     }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) reviewProjectionOverride ?: mapOf(
-        "schema_version" to 3, "profile" to "signing_request", "purpose" to "payment", "review_binding" to binding.hex(),
+        "schema_version" to 1, "profile" to "signing_request", "purpose" to "payment", "review_binding" to binding.hex(),
         "operation_id" to nativeId, "request_digest" to "12".repeat(32), "network" to paymentNetworks.first(),
         "account_commitment" to "23".repeat(32), "member_count" to memberCount,
         "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
         "content" to mapOf("fee_zat" to 10_000, "fee_above_standard" to false, "change_index_unusual" to false, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
-            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("ordinal" to it, "change_index_unusual" to false, "review" to mapOf("schema_version" to 3, "network" to paymentNetworks[it % paymentNetworks.size], "account_commitment" to "23".repeat(32), "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
+            "verified_intermediates" to emptyList<Any>(), "members" to List(memberCount) { mapOf("ordinal" to it, "change_index_unusual" to false, "review" to mapOf("schema_version" to 1, "network" to paymentNetworks[it % paymentNetworks.size], "account_commitment" to "23".repeat(32), "inputs" to emptyList<Any>(), "opaque_zero_outputs" to emptyList<Any>(), "fee_above_standard" to false, "change_index_unusual" to false)) }),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "requestDigest" to responseRequestDigest,

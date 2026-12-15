@@ -142,7 +142,7 @@ fn capture_voting_with_authority_faults(
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
     assert_eq!(projected["purpose"], "voting_delegation");
-    assert_eq!(projected["schema_version"], 3);
+    assert_eq!(projected["schema_version"], 1);
     assert_eq!(projected["member_count"], request.children().len());
     let proof = {
         let owner = OWNER.get().unwrap().lock().unwrap();

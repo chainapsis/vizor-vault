@@ -143,7 +143,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -264,7 +264,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -313,7 +313,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -559,7 +559,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -608,7 +608,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -733,7 +733,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -854,7 +854,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -903,7 +903,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "0e073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -1028,7 +1028,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1077,7 +1077,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -1202,7 +1202,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1323,7 +1323,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1372,7 +1372,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -1497,7 +1497,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1618,7 +1618,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1667,7 +1667,7 @@
         "purpose": "payment",
         "request_digest": "07ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -1792,7 +1792,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1913,7 +1913,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -1962,7 +1962,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -2087,7 +2087,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -2208,7 +2208,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -2257,7 +2257,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     },
@@ -2382,7 +2382,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "a58f1611e4e6019f7f0819e7a754a5dfbfd2fafd297918691ec984f852b14961",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -2503,7 +2503,7 @@
                   "total_actions": 2
                 },
                 "review_hash": "3cb448f3d4d20919073db3b29a2bcd2bd3ac46ad214ab39dcc5b3f8a7d8265f2",
-                "schema_version": 3,
+                "schema_version": 1,
                 "scope": {
                   "kind": "single"
                 },
@@ -2552,7 +2552,7 @@
         "purpose": "payment",
         "request_digest": "17ecb046009e784da75c15e896211e45a66c842896096ff5f4024223060c3151",
         "review_binding": "de073c122363bf548f011578486f72c78b8e5513e117202a36343899bf436cf2",
-        "schema_version": 3
+        "schema_version": 1
       },
       "status": 0
     }
@@ -2683,7 +2683,7 @@
               "total_actions": 2
             },
             "review_hash": "3ac82206fa25e663392af70aa41579b1266494a7c943f73bfa40876404e87a10",
-            "schema_version": 3,
+            "schema_version": 1,
             "scope": {
               "kind": "single"
             },
@@ -2732,7 +2732,7 @@
     "purpose": "payment",
     "request_digest": "46b5c9cd7179cd1f441cef634046ead0610069b6a249a9d9fbcd046dfa8ec088",
     "review_binding": "7fbfd4385c59daeec3ed20a9821def16a1274fbc90dc9ec2052c8774a452de85",
-    "schema_version": 3
+    "schema_version": 1
   },
   "producer": "round_api::prepare_request/finish/scan_begin/acknowledge_hidden/review",
   "public_fixture": true,

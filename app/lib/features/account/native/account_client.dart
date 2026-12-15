@@ -149,7 +149,7 @@ class AccountDisplay {
           source['ok'] != true ||
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||
-          source['protocolVersion'] != 2 ||
+          source['protocolVersion'] != 1 ||
           source['network'] != kSignerNetwork ||
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||

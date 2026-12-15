@@ -56,7 +56,7 @@ void main() {
           cases.singleWhere((value) => value['id'] == 'valid')['review'] as Map;
       expect(valid['review_binding'], proof['review_binding']);
       expect(valid['operation_id'], proof['request_id']);
-      expect(valid['schema_version'], 3);
+      expect(valid['schema_version'], 1);
       expect(valid['member_count'], 1);
       expect(valid['network'], 'testnet');
       expect(valid['request_digest'], proof['request_digest']);

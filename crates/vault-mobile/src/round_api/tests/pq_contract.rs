@@ -103,7 +103,7 @@ fn capture_selected_pq(
     let bytes = unsafe { std::slice::from_raw_parts(buffer.0.data, buffer.0.len) };
     assert_eq!(bytes, snapshot.review_json());
     let projected: Value = serde_json::from_slice(bytes).unwrap();
-    assert_eq!(projected["schema_version"], 3);
+    assert_eq!(projected["schema_version"], 1);
     assert_eq!(projected["purpose"], "pq_transparent");
     assert_eq!(projected["profile"], "signing_request");
     assert_eq!(projected["member_count"], 1);

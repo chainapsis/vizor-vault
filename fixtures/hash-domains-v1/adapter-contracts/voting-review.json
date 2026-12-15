@@ -74,7 +74,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -136,7 +136,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -198,7 +198,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "0d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -230,7 +230,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -292,7 +292,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -354,7 +354,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -416,7 +416,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -478,7 +478,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -540,7 +540,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -602,7 +602,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -664,7 +664,7 @@
             "purpose": "voting_delegation",
             "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
             "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 30
         }
@@ -785,7 +785,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -876,7 +876,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -967,7 +967,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "0cdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1029,7 +1029,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1120,7 +1120,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1211,7 +1211,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1302,7 +1302,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1393,7 +1393,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1484,7 +1484,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1575,7 +1575,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1666,7 +1666,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 0
         },
@@ -1757,7 +1757,7 @@
             "purpose": "voting_delegation",
             "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
             "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
-            "schema_version": 3
+            "schema_version": 1
           },
           "status": 30
         }

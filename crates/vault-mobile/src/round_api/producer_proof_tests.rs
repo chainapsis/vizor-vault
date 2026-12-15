@@ -454,7 +454,7 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             ));
         }
         5 => {
-            for schema in [0, 2, 4] {
+            for schema in [0, 2, 3, 4] {
                 cases.push(set(&format!("{r}/schema_version"), json!(schema)));
             }
             for key in ["fee_above_standard", "change_index_unusual"] {

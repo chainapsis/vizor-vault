@@ -49,7 +49,7 @@ Map<String, dynamic> _copyFixture() =>
 
 Map<String, dynamic> _ownedTransparentRoundMember() {
   final value = _copyFixture();
-  value['schema_version'] = 3;
+  value['schema_version'] = 1;
   value['transparent_inputs'] = <Object>[];
   _requiredInput(value)['value_zat'] = 100000;
   value['outputs'] = [
@@ -103,7 +103,7 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
-  for (final schema in [2, 3]) {
+  for (final schema in [2, 1]) {
     NativeSpendReview decodeSource(Map<String, dynamic> native) => schema == 2
         ? NativeSpendReview.decodeJson(
             jsonEncode(native),
@@ -115,7 +115,7 @@ void main() {
           );
     Map<String, dynamic> sourceFixture() {
       final native = _fixture()..['schema_version'] = schema;
-      if (schema == 3) native['transparent_inputs'] = <Object>[];
+      if (schema == 1) native['transparent_inputs'] = <Object>[];
       return native;
     }
 
@@ -168,14 +168,14 @@ void main() {
     );
   }
 
-  test('schema-3 accepts a verified owned transparent output without downgrading it', () {
+  test('schema-1 accepts a verified owned transparent output without downgrading it', () {
     final member = _ownedTransparentRoundMember();
     final decoded = NativeSpendReview.decodeRoundMemberJson(
       jsonEncode(member),
       identity: _identity(member),
     );
 
-    expect(decoded.review.schemaVersion, 3);
+    expect(decoded.review.schemaVersion, 1);
     expect(decoded.review.payments, isEmpty);
     expect(decoded.review.internalOutputs, hasLength(1));
     final output = decoded.review.internalOutputs.single;
@@ -188,7 +188,7 @@ void main() {
     expect(decoded.review.externalDebitZat, 15000);
   });
 
-  test('owned transparent output remains schema-3-only and rejects receiver or pool downgrade', () {
+  test('owned transparent output remains schema-1-only and rejects receiver or pool downgrade', () {
     final schema2 = _ownedTransparentRoundMember()
       ..['schema_version'] = 2
       ..remove('transparent_inputs');

@@ -474,7 +474,7 @@ fn a_scanned_payment_is_reviewed_signed_and_shown() {
 
     // The carrier still owns the same lease, binding and geometry.
     let digest = hex::encode(request.request_digest().as_bytes());
-    assert_eq!(shown["schema_version"], 3);
+    assert_eq!(shown["schema_version"], 1);
     assert_eq!(shown["profile"], "signing_request");
     assert_eq!(shown["purpose"], "pq_transparent");
     assert_eq!(shown["operation_id"], hex::encode([0x51; 32]));
@@ -776,7 +776,7 @@ fn check_candidate(
         .unwrap();
     assert!(binding == prepared.review_binding && binding == *expected.hash().as_bytes());
     let shown: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(shown["schema_version"], 3);
+    assert_eq!(shown["schema_version"], 1);
     assert_eq!(shown["profile"], "signing_request");
     assert_eq!(shown["purpose"], "pq_transparent");
     assert!(shown["operation_id"] == hex::encode(request.request_id().as_bytes()));
@@ -1083,7 +1083,7 @@ fn sign_mainnet_action(
     assert_eq!(reviewed.outcome, 1);
     let (shown, binding) = reviewed.shown().unwrap();
     assert!(binding == *expected.hash().as_bytes());
-    assert_eq!(shown["schema_version"], 3);
+    assert_eq!(shown["schema_version"], 1);
     assert_eq!(shown["profile"], "signing_request");
     assert_eq!(shown["purpose"], "pq_transparent");
     assert_eq!(shown["member_count"], 1);
@@ -1228,7 +1228,7 @@ fn schema_three_rejects_independent_network_field_changes() {
         // Establish a valid projection before arming the one-shot mutation.
         let valid = review(&request).unwrap();
         let (shown, _) = valid.shown().unwrap();
-        assert_eq!(shown["schema_version"], 3);
+        assert_eq!(shown["schema_version"], 1);
         for layer in [&shown, &shown["content"]] {
             assert_eq!(layer["network"], name);
             assert!(layer["account_commitment"] == hex::encode(account.as_bytes()));
@@ -1772,7 +1772,7 @@ fn the_review_fixture_is_what_rust_shows() {
         let reviewed = review(&request).unwrap();
         let (shown, binding) = reviewed.shown().unwrap();
         assert_eq!(shown.as_object().unwrap().len(), 11);
-        assert_eq!(shown["schema_version"], 3);
+        assert_eq!(shown["schema_version"], 1);
         assert_eq!(shown["profile"], "signing_request");
         assert_eq!(shown["purpose"], "pq_transparent");
         assert_eq!(

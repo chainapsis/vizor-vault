@@ -19,7 +19,7 @@ class SigningRoundReviewProjectionTest {
             ),
         )
         return mutableMapOf(
-            "schema_version" to 3, "profile" to "signing_request", "purpose" to "voting_delegation",
+            "schema_version" to 1, "profile" to "signing_request", "purpose" to "voting_delegation",
             "operation_id" to digest, "request_digest" to digest, "network" to "testnet",
             "account_commitment" to digest, "member_count" to memberCount, "review_binding" to digest,
             "projected_response_geometry" to mapOf("canonical_bytes" to 601, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
@@ -176,7 +176,7 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
-        for ((key, value) in listOf("schema_version" to 1, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
+        for ((key, value) in listOf("schema_version" to 3, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
             assertFalse(key, valid(projection().also { it[key] = value }))
         }
     }

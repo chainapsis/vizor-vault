@@ -62,7 +62,7 @@ void main() {
       (v) => v['secret'] = 'forbidden',
       (v) => v['ok'] = 'true',
       (v) => v['kind'] = 'response',
-      (v) => v['protocolVersion'] = 1,
+      (v) => v['protocolVersion'] = 2,
       (v) => v['protocolVersion'] = 1.0,
       (v) => v['network'] = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet',
       (v) => v['accountIndex'] = 1,

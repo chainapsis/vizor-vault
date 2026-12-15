@@ -10,7 +10,7 @@ import 'shared_spend_fixture_service.dart';
 /// ownership or opaque outputs. A mutable display projection must clone it.
 Map<String, dynamic> currentPaymentRound(String path) {
   final fixture = independentNativeReview(path);
-  expect(fixture.review['schema_version'], 3);
+  expect(fixture.review['schema_version'], 1);
   addTearDown(fixture.verifyUnchanged);
   return fixture.review;
 }

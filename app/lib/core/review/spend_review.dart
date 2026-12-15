@@ -1,8 +1,8 @@
 import 'review_memo.dart';
 import 'supported_consensus_branches.dart';
 
-const int _schemaVersion = 2;
-const int _roundMemberSchemaVersion = 3;
+const int _standaloneSchemaVersion = 2;
+const int _roundMemberSchemaVersion = 1;
 const int _maximumMoney = 2100000000000000;
 const int _maximumUint32 = 0xffffffff;
 const int _maximumSignerPcztBytes = 64 * 1024;
@@ -228,7 +228,7 @@ final class SpendResourceUsage {
   final int reviewCborBytes;
 }
 
-/// Immutable presentation adapter for normalized schema-2 verified facts.
+/// Immutable presentation adapter for normalized standalone and round member facts.
 ///
 /// Passing these checks does not authenticate the review or authorize signing.
 /// Native code remains responsible for cryptographic validation and approval
@@ -240,9 +240,9 @@ final class SpendReview {
     try {
       final schemaVersion = _uint(
         value['schema_version'],
-        _roundMemberSchemaVersion,
+        _standaloneSchemaVersion,
       );
-      if (schemaVersion != _schemaVersion &&
+      if (schemaVersion != _standaloneSchemaVersion &&
           schemaVersion != _roundMemberSchemaVersion) {
         throw const FormatException();
       }

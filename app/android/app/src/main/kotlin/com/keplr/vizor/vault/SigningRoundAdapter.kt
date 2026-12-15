@@ -1312,7 +1312,7 @@ internal fun validSigningRoundReview(
     }
     val fields = setOf("schema_version", "profile", "purpose", "operation_id", "request_digest", "network", "account_commitment",
         "member_count", "review_binding", "projected_response_geometry", "content")
-    if (root.keys != fields || uint(root["schema_version"]) != 3L || root["profile"] != "signing_request" || root["review_binding"] != expectedBinding ||
+    if (root.keys != fields || uint(root["schema_version"]) != 1L || root["profile"] != "signing_request" || root["review_binding"] != expectedBinding ||
         listOf("operation_id", "request_digest", "account_commitment", "review_binding").any { !digest(root[it]) }) return false
     val network = root["network"]
     if (network !in setOf("mainnet", "testnet") || network != selectedNetwork()) return false

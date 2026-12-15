@@ -231,7 +231,7 @@ void main() {
         );
     final review = parse(source);
     expect(source.length, 11);
-    expect(source['schema_version'], 3);
+    expect(source['schema_version'], 1);
     expect(source['profile'], 'signing_request');
     expect(review.memberCount, 1);
     expect(review.requestDigest, source['request_digest']);
@@ -368,7 +368,7 @@ void main() {
       final review = ready.review;
       expect(review.operationId, _id);
       expect(review.members, hasLength(1));
-      expect(review.members.single.review.review.schemaVersion, 3);
+      expect(review.members.single.review.review.schemaVersion, 1);
       expect(review.members.single.review.review.transparentInputs, isEmpty);
       expect(review.externalOutgoingZat, 200000);
       expect(review.feeZat, 10000);
@@ -479,7 +479,7 @@ void main() {
     expect(
       () => NativeSigningRoundReview.fromNative({
         ...review,
-        'schema_version': 1,
+        'schema_version': 3,
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );

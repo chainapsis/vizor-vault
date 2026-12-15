@@ -50,7 +50,7 @@ use zeroize::Zeroizing;
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
 
-pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 3;
+pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 1;
 pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
 pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize = 64;
 pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
@@ -282,7 +282,7 @@ pub struct SpendReview {
     pub shielded_sighash: [u8; 32],
     pub inputs: Vec<SpendInput>,
     /// Outpoints and per-input sighashes are distinct from shielded nullifiers.
-    /// Present only in the separately authorized schema-3 operation profile.
+    /// Present only in the separately authorized schema-1 operation profile.
     pub transparent_inputs: Vec<ReviewedTransparentInput>,
     pub outputs: Vec<SpendOutput>,
     pub opaque_zero_outputs: Vec<OpaqueZeroOutputCount>,
@@ -1850,7 +1850,7 @@ fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
 
 type CborError = minicbor::encode::Error<std::convert::Infallible>;
 
-/// Canonical schema-3 review encoding. Fixed arrays avoid map ordering and field-name
+/// Canonical schema-1 review encoding. Fixed arrays avoid map ordering and field-name
 /// ambiguities; enum discriminants are frozen by the schema handoff.
 fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
     if review.schema_version != SPEND_REVIEW_SCHEMA_VERSION {
@@ -2326,14 +2326,14 @@ mod tests {
             "preparation-multi-stage-0",
         ] {
             let validated = fixture(name);
-            assert_eq!(validated.review.schema_version, 3, "{name}");
+            assert_eq!(validated.review.schema_version, 1, "{name}");
         }
     }
 
     #[test]
-    fn obsolete_review_schemas_are_not_reinterpreted_as_schema_three() {
+    fn rejects_unknown_review_schemas() {
         let validated = fixture("ordinary-positive-change");
-        for schema in [0, 1, 2, 4, u8::MAX] {
+        for schema in [0, 2, 3, 4, u8::MAX] {
             let mut review = validated.review().clone();
             review.schema_version = schema;
             assert_eq!(encode_review_cbor(&review), Err(SpendError::ReviewBinding));
@@ -2342,7 +2342,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_three_review_hash_has_a_golden_value() {
+    fn spend_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
         let encoded = encode_review_cbor(review.review()).unwrap();
         assert_eq!(encoded[0], 0x96); // fixed array(22), without a schema-version element
@@ -2428,7 +2428,7 @@ mod tests {
             "transparent zero-value outputs were already part of the frozen v1 preimage",
         );
 
-        display_only.schema_version = 3;
+        display_only.schema_version = 1;
         assert_eq!(encode_review_cbor(&display_only).unwrap()[0], 0x96); // fixed array(22)
     }
 

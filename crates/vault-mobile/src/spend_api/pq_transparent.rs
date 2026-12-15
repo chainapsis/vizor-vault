@@ -114,7 +114,7 @@ fn encode_single_round(
     content: PqContent<'_>,
 ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let source = RoundReviewJson {
-        schema_version: 3,
+        schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
         profile: "signing_request",
         purpose: "pq_transparent",
         operation_id: HexBytes(request_id.as_bytes()),

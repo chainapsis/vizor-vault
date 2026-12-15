@@ -77,7 +77,7 @@ void main() {
         'current $name/${family['family'] ?? 'single'} unmodified capture parses',
         () {
           final review = valid(family);
-          expect(review['schema_version'], 3);
+          expect(review['schema_version'], 1);
           NativeSigningRoundReview.fromNative(
             review,
             expectedBinding: review['review_binding'] as String,
@@ -111,6 +111,7 @@ void main() {
   final envelope = <Object>['content', 'members', 0];
   final common = <Mutation>[
     ('outer schema', ['schema_version'], 2),
+    ('former outer schema', ['schema_version'], 3),
     ('outer profile', ['profile'], 'signing_round_v1'),
     ('outer member count zero', ['member_count'], 0),
     ('outer unknown network', ['network'], 'unknown'),
@@ -142,6 +143,7 @@ void main() {
     ('member envelope unknown field', [...envelope, 'unexpected'], true),
     ('member review unknown field', [...member, 'unexpected'], true),
     ('member schema', [...member, 'schema_version'], 2),
+    ('former member schema', [...member, 'schema_version'], 3),
     ('member count', ['content', 'members'], <Object>[]),
     ('member ordinal', [...envelope, 'ordinal'], 1),
     ('member change flag type', [...envelope, 'change_index_unusual'], 1),
@@ -344,7 +346,7 @@ void main() {
     List<Mutation> mutations,
   ) {
     test('$parent unmodified capture parses', () {
-      expect(review['schema_version'], 3);
+      expect(review['schema_version'], 1);
       NativeSigningRoundReview.fromNative(
         review,
         expectedBinding: review['review_binding'] as String,
