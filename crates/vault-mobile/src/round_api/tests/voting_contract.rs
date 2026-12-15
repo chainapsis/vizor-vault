@@ -332,13 +332,9 @@ fn voting_family_contract(index: usize) -> Value {
         changed["content"][field] = json!(original["content"][field].as_u64().unwrap() + 1);
         add(id, changed);
     }
-    let limits: Value = serde_json::from_slice(include_bytes!(
-        "../../../../../fixtures/mobile/response-limits.json"
-    ))
-    .unwrap();
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(limits["platform"]["maximumFrames"].as_u64().unwrap() + 1);
+        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
     add("oversized_geometry", geometry);
     // Transport characterization only: the valid review did not produce MixedPurpose.
     cases.push(json!({"id": "status_30", "status": VaultNativeStatus::MixedPurpose as u32, "review": original}));
@@ -352,23 +348,6 @@ fn voting_adapter_contract() -> Value {
 }
 
 #[test]
-#[ignore = "exports the public voting adapter contract corpus"]
-fn export_voting_adapter_contract() {
-    let output =
-        std::path::PathBuf::from(std::env::var_os("VAULT_VOTING_CONTRACT_EXPORT_PATH").unwrap());
-    assert!(output.is_absolute());
-    use std::io::Write;
-    let bytes = serde_json::to_vec_pretty(&voting_adapter_contract()).unwrap();
-    std::fs::File::create_new(output)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
-}
-
-#[test]
 fn voting_adapter_contract_matches_live_owner() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/hash-domains-v1/adapter-contracts/voting-review.json");
-    let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(voting_adapter_contract(), expected);
+    crate::adapter_contracts::check("voting-review.json", voting_adapter_contract());
 }

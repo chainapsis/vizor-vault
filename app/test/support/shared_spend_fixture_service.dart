@@ -1,3 +1,4 @@
+import 'independent_adapter_fixtures.dart';
 import 'wallet_context_fixture.dart';
 import 'account_display_native_fake.dart';
 import 'credential_terminal_fixture.dart';
@@ -406,65 +407,56 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     String id, {
     required int memberCount,
   }) {
-    final roundId = '71' * 32;
-    final account = '23' * 32;
-    final receiver = '45' * 43;
-    final address = 'utest1${'q' * 80}';
-    final members = [
-      for (var index = 0; index < memberCount; index++)
-        {
-          'ordinal': index,
-          'review': {
-            'schema_version': 2,
-            'request_id': (index == 0 ? '81' : '82') * 32,
-            'request_digest': (index == 0 ? '83' : '84') * 32,
-            'review_hash': (index == 0 ? '85' : '86') * 32,
-            'network': 'testnet',
-            'account_commitment': account,
-            'consensus_branch_id': 0xc8e71055,
-            'round_id': roundId,
-            'round_name': 'Community grants round 9',
-            'snapshot_height': 3000000,
-            'raw_amount_zat': 13000000,
-            'delegated_amount_zat': ResponseLimits.votingUnitZat,
-            'ballot_count': 1,
-            'hotkey_address': address,
-            'hotkey_receiver': receiver,
-            'effect_hash': (index == 0 ? '87' : '88') * 32,
-            'shielded_sighash': (index == 0 ? '89' : '8a') * 32,
-            'context_digest': (index == 0 ? '8b' : '8c') * 32,
-            'required_signatures': [
-              {'pool': 'ironwood', 'action_index': 0},
-            ],
-          },
-        },
-    ];
+    // Derive the Testnet presentation scenario from the producer's single vote.
+    final sample = independentReviewCapture(
+      'voting-review.json',
+      family: 'single',
+    );
+    final content = sample['content'] as Map<String, dynamic>;
+    final envelope =
+        (content['members'] as List).single as Map<String, dynamic>;
+    final member = envelope['review'] as Map<String, dynamic>;
+    final round = {
+      'round_name': 'Community grants round 9',
+      'snapshot_height': 3000000,
+      'hotkey_address': 'utest1${'q' * 80}',
+      'hotkey_receiver': '45' * 43,
+    };
     return {
-      'schema_version': 1,
-      'profile': 'signing_request',
-      'purpose': 'voting_delegation',
+      ...sample,
       'operation_id': id,
-      'request_digest': '34' * 32,
       'network': 'testnet',
-      'account_commitment': account,
       'member_count': memberCount,
       'review_binding': sharedSpendFixtureHandle,
       'projected_response_geometry': {
+        ...sample['projected_response_geometry'] as Map<String, dynamic>,
         'canonical_bytes': ResponseLimits.responseFragmentBytes + 1,
         'fragment_count': 2,
-        'max_qr_side': null,
-        'qr_payload_bytes': null,
       },
       'content': {
-        'round_id': roundId,
-        'round_name': 'Community grants round 9',
-        'snapshot_height': 3000000,
-        'hotkey_address': address,
-        'hotkey_receiver': receiver,
-        'raw_amount_zat': 13000000 * memberCount,
-        'delegated_amount_zat': ResponseLimits.votingUnitZat * memberCount,
-        'ballot_count': memberCount,
-        'members': members,
+        ...content,
+        ...round,
+        for (final key in [
+          'raw_amount_zat',
+          'delegated_amount_zat',
+          'ballot_count',
+        ])
+          key: (member[key] as int) * memberCount,
+        'members': [
+          for (var index = 0; index < memberCount; index++)
+            {
+              ...envelope,
+              'ordinal': index,
+              'review': {
+                ...member,
+                ...round,
+                'network': 'testnet',
+                'request_id': (index == 0 ? '81' : '82') * 32,
+                'request_digest': (index == 0 ? '83' : '84') * 32,
+                'review_hash': (index == 0 ? '85' : '86') * 32,
+              },
+            },
+        ],
       },
     };
   }
@@ -475,39 +467,15 @@ Map<String, dynamic> signingRoundReviewFixture(
   Map<String, dynamic> source, {
   int responseFrames = 2,
 }) {
-  // Author a synthetic current DTO from public presentation facts. This is not
-  // a producer capture, a schema upgrade of a historical envelope, or proof of
-  // PCZT/hash admission. Real producer tests use independentAdapterCorpus.
+  // Keep UI-specific payment facts while taking the envelope and member
+  // shape from the Rust corpus. This projection is never an admission sample.
+  final sample = independentReviewCapture('ordinary-send-review.json');
+  final content = sample['content'] as Map<String, dynamic>;
+  final envelope = (content['members'] as List).single as Map<String, dynamic>;
+  final template = envelope['review'] as Map<String, dynamic>;
   final member = <String, dynamic>{
-    'schema_version': 1,
-    for (final key in [
-      'request_id',
-      'request_digest',
-      'review_hash',
-      'network',
-      'account_commitment',
-      'transaction_version',
-      'consensus_branch_id',
-      'expiry_height',
-      'scope',
-      'effect_hash',
-      'shielded_sighash',
-      'inputs',
-      'outputs',
-      'opaque_zero_outputs',
-      'pool_balances',
-      'fee_zat',
-      'conventional_fee_zat',
-      'fee_overpay_zat',
-      'fee_above_standard',
-      'change_index_unusual',
-      'external_payment_zat',
-      'external_debit_zat',
-      'required_signatures',
-      'action_counts',
-      'resource_usage',
-    ])
-      key: source[key],
+    for (final key in template.keys) key: source[key],
+    'schema_version': template['schema_version'],
     'transparent_inputs': source['transparent_inputs'] ?? <Object>[],
   };
   final pools = <Map<String, dynamic>>[];
@@ -533,32 +501,28 @@ Map<String, dynamic> signingRoundReviewFixture(
     });
   }
   return {
-    'schema_version': 1,
-    'profile': 'signing_request',
-    'purpose': 'payment',
+    ...sample,
     'operation_id': id,
     'request_digest': '34' * 32,
     'network': member['network'],
     'account_commitment': member['account_commitment'],
-    'member_count': 1,
     'review_binding': sharedSpendFixtureHandle,
     'projected_response_geometry': {
+      ...sample['projected_response_geometry'] as Map<String, dynamic>,
       'canonical_bytes':
           (responseFrames - 1) * ResponseLimits.responseFragmentBytes + 1,
       'fragment_count': responseFrames,
-      'max_qr_side': null,
-      'qr_payload_bytes': null,
     },
     'content': {
+      ...content,
       'fee_zat': source['fee_zat'],
       'fee_above_standard': source['fee_above_standard'],
       'change_index_unusual': source['change_index_unusual'],
       'total_leaving_zat': source['external_debit_zat'],
       'pools': pools,
-      'verified_intermediates': <Object>[],
       'members': [
         {
-          'ordinal': 0,
+          ...envelope,
           'change_index_unusual': source['change_index_unusual'],
           'review': member,
         },

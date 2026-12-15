@@ -344,15 +344,14 @@ fn contract_cases(family: &str, mut capture: Value) -> Value {
     fee["content"]["fee_zat"] = json!("not-an-integer");
     add("wrong_fee_type", fee);
     let mut outputs = original.clone();
-    outputs["content"]["outputs"] = json!(vec![original["content"]["outputs"][0].clone(); 17]);
+    outputs["content"]["outputs"] = json!(vec![
+        original["content"]["outputs"][0].clone();
+        vault_protocol::signing_limits::MAX_PQ_OUTPUTS + 1
+    ]);
     add("oversized_outputs", outputs);
-    let limits: Value = serde_json::from_slice(include_bytes!(
-        "../../../../../fixtures/mobile/response-limits.json"
-    ))
-    .unwrap();
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(limits["platform"]["maximumFrames"].as_u64().unwrap() + 1);
+        json!(vault_protocol::signing_limits::PQ_RESPONSE.frames + 1);
     add("oversized_geometry", geometry);
     // These are existing transport mappings, not refusals from the valid captures.
     cases.push(json!({"id": "status_32", "status": 32, "review": original}));
@@ -385,25 +384,8 @@ fn actual_pq_camera_captures_four_actions() {
 }
 
 #[test]
-#[ignore = "exports the original public PQ adapter corpus"]
-fn export_pq_adapter_contract() {
-    let output =
-        std::path::PathBuf::from(std::env::var_os("VAULT_PQ_CONTRACT_EXPORT_PATH").unwrap());
-    assert!(output.is_absolute());
-    use std::io::Write;
-    let bytes = serde_json::to_vec_pretty(&pq_adapter_contract()).unwrap();
-    std::fs::File::create_new(output)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
-}
-
-#[test]
 fn pq_adapter_contract_matches_live_owner() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json");
-    let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(pq_adapter_contract(), expected);
+    crate::adapter_contracts::check("pq-review.json", pq_adapter_contract());
 }
 
 mod mainnet {

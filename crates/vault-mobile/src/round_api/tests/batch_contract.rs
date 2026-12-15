@@ -256,12 +256,8 @@ fn batch_adapter_contract() -> Value {
     fee["content"]["fee_above_standard"] =
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
     let mut geometry = original.clone();
-    let platform: Value = serde_json::from_slice(include_bytes!(
-        "../../../../../fixtures/mobile/response-limits.json"
-    ))
-    .unwrap();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(platform["platform"]["maximumFrames"].as_u64().unwrap() + 1);
+        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
     capture["cases"] = json!([
         {"id": "valid", "status": 0, "review": original},
         {"id": "wrong_member_schema", "status": 0, "review": schema},
@@ -277,47 +273,31 @@ fn batch_adapter_contract() -> Value {
 }
 
 #[test]
-#[ignore = "exports the public batch adapter contract corpus"]
-fn export_batch_adapter_contract() {
-    if std::env::var("VAULT_BATCH_INPUT_EXPORT").as_deref() == Ok("1") {
-        let directory = batch_input_root();
-        assert!(
-            !directory.exists(),
-            "export public PCZT inputs once; preserve their exact bytes"
-        );
-        std::fs::create_dir_all(&directory).unwrap();
-        for ordinal in 0..3 {
-            let item = vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
-                &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
-                ordinal,
-                true,
-                vault_protocol::NetworkId::Mainnet,
-            )
-            .unwrap();
-            std::fs::write(
-                directory.join(format!("{ordinal:03}.pczt")),
-                item.signer_pczt,
-            )
-            .unwrap();
-        }
-    }
-    let output =
-        std::path::PathBuf::from(std::env::var_os("VAULT_BATCH_CONTRACT_EXPORT_PATH").unwrap());
-    if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    use std::io::Write;
-    let bytes = serde_json::to_vec_pretty(&batch_adapter_contract()).unwrap();
-    std::fs::File::create_new(output)
-        .unwrap()
-        .write_all(&bytes)
+#[ignore = "writes new public PCZT inputs only"]
+fn export_batch_inputs() {
+    let directory = batch_input_root();
+    assert!(
+        !directory.exists(),
+        "export public PCZT inputs once; preserve their exact bytes"
+    );
+    std::fs::create_dir_all(&directory).unwrap();
+    for ordinal in 0..3 {
+        let item = vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            ordinal,
+            true,
+            vault_protocol::NetworkId::Mainnet,
+        )
         .unwrap();
+        std::fs::write(
+            directory.join(format!("{ordinal:03}.pczt")),
+            item.signer_pczt,
+        )
+        .unwrap();
+    }
 }
 
 #[test]
 fn batch_adapter_contract_matches_live_owner() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/hash-domains-v1/adapter-contracts/batch-review.json");
-    let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(batch_adapter_contract(), expected);
+    crate::adapter_contracts::check("batch-review.json", batch_adapter_contract());
 }

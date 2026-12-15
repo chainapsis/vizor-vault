@@ -1,21 +1,16 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/wallet_context_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final corpus = jsonDecode(
-    File('../fixtures/hash-domains-v1/adapter-contracts/pq-review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final corpus = independentAdapterCorpus('pq-review.json');
   final families = (corpus['families'] as List).cast<Map<String, dynamic>>();
   test('PQ corpus retains four actual public camera captures without normalization', () {
     expect(corpus['schema'], 'vault.pq-review-adapter-contract.v1');

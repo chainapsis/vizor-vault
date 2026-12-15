@@ -488,7 +488,7 @@ external post-quantum keys. A request can encode a scope-1 origin, but Vault
 refuses it for this account under ZIP 333; no scope-1 return is proven or
 supported. See [why](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 A post-quantum or shielded output is shown as the unified address of its one receiver.
-The version 2 review hash binds these derived roles, action and totals as well as
+The version 1 review hash binds these derived roles, action and totals as well as
 the request, so an approval under the previous own-key accounting cannot be reused.
 
 ### Refused message types

@@ -50,7 +50,7 @@ internal object IndependentNativeReviews {
         else -> value
     }
 
-    private fun fields(obj: JSONObject): Map<String, Any?> =
+    fun fields(obj: JSONObject): Map<String, Any?> =
         obj.keys().asSequence().associateWith { decoded(obj.get(it)) }
 
     fun decode(bytes: ByteArray) = fields(JSONObject(bytes.toString(Charsets.UTF_8)))

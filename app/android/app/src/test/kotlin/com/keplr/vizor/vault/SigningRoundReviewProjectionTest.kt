@@ -3,33 +3,30 @@ package com.keplr.vizor.vault
 import org.junit.Assert.*
 import org.junit.Test
 
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(manifest = org.robolectric.annotation.Config.NONE, sdk = [35])
 class SigningRoundReviewProjectionTest {
     private fun projection(memberCount: Int = 2): MutableMap<String, Any?> {
-        val digest = "12".repeat(32)
-        fun member(index: Int) = mapOf(
-            "ordinal" to index,
-            "review" to mapOf(
-                "schema_version" to 2, "request_id" to digest, "request_digest" to digest, "review_hash" to digest,
-                "network" to "testnet", "account_commitment" to digest, "consensus_branch_id" to 1L,
-                "round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
-                "raw_amount_zat" to 19_000_000, "delegated_amount_zat" to 12_500_000, "ballot_count" to 1,
-                "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
-                "effect_hash" to digest, "shielded_sighash" to digest, "context_digest" to digest,
-                "required_signatures" to listOf(mapOf("pool" to "ironwood", "action_index" to 0)),
-            ),
-        )
-        return mutableMapOf(
-            "schema_version" to 1, "profile" to "signing_request", "purpose" to "voting_delegation",
-            "operation_id" to digest, "request_digest" to digest, "network" to "testnet",
-            "account_commitment" to digest, "member_count" to memberCount, "review_binding" to digest,
-            "projected_response_geometry" to mapOf("canonical_bytes" to 601, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null),
-            "content" to mapOf("round_id" to digest, "round_name" to "Public synthetic round", "snapshot_height" to 3_500_000,
-                "hotkey_address" to "utest1publicsynthetic", "hotkey_receiver" to "13".repeat(43),
-                "raw_amount_zat" to 19_000_000L * memberCount, "delegated_amount_zat" to 12_500_000L * memberCount, "ballot_count" to memberCount,
-                "members" to List(memberCount) { member(it) }),
-        )
+        // Repeat the captured member with a fractional voting unit to exercise per-member rounding.
+        val root = IndependentAdapterCaptures.review("voting", "single").toMutableMap()
+        val content = root.getValue("content") as Map<*, *>
+        val template = (content["members"] as List<*>).single() as Map<*, *>
+        val review = template["review"] as Map<*, *>
+        val member = review.toMutableMap().apply { put("raw_amount_zat", 19_000_000) }
+        root["member_count"] = memberCount
+        root["content"] = content.toMutableMap().apply {
+            put("raw_amount_zat", 19_000_000L * memberCount)
+            put("delegated_amount_zat", ResponseLimits.votingUnitZat.toLong() * memberCount)
+            put("ballot_count", memberCount)
+            put("members", List(memberCount) { mapOf("ordinal" to it, "review" to member) })
+        }
+        return root
     }
-    private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, "12".repeat(32)) { "testnet" }
+
+    private val votingBinding by lazy {
+        IndependentAdapterCaptures.review("voting", "single").getValue("review_binding") as String
+    }
+    private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, votingBinding) { "mainnet" }
 
     @Test fun acceptsClosedVotingProjectionWithPerBundleRounding() {
         assertTrue(valid(projection()))
@@ -47,7 +44,7 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun paymentFeeWarningSemanticsBelongToThePreparedProducer() {
-        val original = currentIndependentPaymentReviewProjection()
+        val original = IndependentAdapterCaptures.review("ordinary-send")
         fun projected(top: Any?, memberFlag: Any?, omitMember: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
             val content = (original["content"] as Map<String, Any?>).toMutableMap()
@@ -76,7 +73,7 @@ class SigningRoundReviewProjectionTest {
         assertTrue(accepted(projected(false, false, omitMember = true)))
     }
     @Test fun paymentChangeWarningsRemainUnmodifiedWithoutRecomputingProducerSemantics() {
-        val original = currentIndependentPaymentReviewProjection()
+        val original = IndependentAdapterCaptures.review("ordinary-send")
         // Structural parser variants only; never rewrite the stored projection resource, hashes or bindings.
         fun projected(top: Any?, terminalFlag: Any?, candidateFlag: Any?, omitEnvelope: Boolean = false,
             omitCandidate: Boolean = false, extraEnvelopeKey: Boolean = false): Map<String, Any?> {
@@ -118,7 +115,7 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun opaqueOutputSemanticsBelongToThePreparedProducer() {
-        val original = currentIndependentPaymentReviewProjection()
+        val original = IndependentAdapterCaptures.review("ordinary-send")
         fun projected(opaque: Any?, omit: Boolean = false, onEnvelope: Boolean = false,
             onContent: Boolean = false): Map<String, Any?> {
             @Suppress("UNCHECKED_CAST")
@@ -157,7 +154,7 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun paymentAndVotingUseTheirOwnResponseLimits() {
-        for (review in listOf(projection(ResponseLimits.maximumMembers), currentIndependentPaymentReviewProjection())) {
+        for (review in listOf(projection(ResponseLimits.maximumMembers), IndependentAdapterCaptures.review("ordinary-send"))) {
             fun accepts(bytes: Any, frames: Any): Boolean {
                 val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
                     "max_qr_side" to null, "qr_payload_bytes" to null)
@@ -209,18 +206,18 @@ class SigningRoundReviewProjectionTest {
         @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
         @Suppress("UNCHECKED_CAST") val members = (content["members"] as List<Map<String, Any?>>).toMutableList()
         @Suppress("UNCHECKED_CAST") val review = (members[1]["review"] as Map<String, Any?>).toMutableMap()
-        review["network"] = "mainnet"
+        review["network"] = "testnet"
         members[1] = mapOf("ordinal" to 1, "review" to review)
         content["members"] = members; root["content"] = content
         assertFalse(valid(root))
-        review["network"] = "testnet"; members[1] = mapOf("ordinal" to 0, "review" to review)
+        review["network"] = "mainnet"; members[1] = mapOf("ordinal" to 0, "review" to review)
         assertFalse(valid(root))
         members[1] = mapOf("ordinal" to 1, "review" to review)
         assertTrue(valid(root))
         review["account_commitment"] = "34".repeat(32)
         assertFalse(valid(root))
-        review["account_commitment"] = "12".repeat(32)
-        assertFalse(valid(root + ("network" to "mainnet")))
+        review["account_commitment"] = root["account_commitment"]
+        assertFalse(valid(root + ("network" to "testnet")))
     }
     @Test fun boundsResponseEnvelopeAndRejectsRetiredPrefixAuthority() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)

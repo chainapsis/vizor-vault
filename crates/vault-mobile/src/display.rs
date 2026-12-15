@@ -926,6 +926,67 @@ mod tests {
     }
 
     #[test]
+    fn response_metadata_adapter_contract_matches_live_owner() {
+        use serde_json::{Value, json};
+        let round = signing_round_capacity_fixture(SigningRoundCapacityShape::LowIndices).response;
+        let geometry = signing_round_response_geometry(&round).unwrap();
+        let ordinary = signing_round_response_display(&round, geometry).unwrap();
+        let pq = one_signature_response();
+        let quantum = pq_response_display(
+            pq.request_id(),
+            pq.request_digest(),
+            ReviewHash::new([0x42; 32]),
+            pq_transparent_response_geometry(&pq).unwrap(),
+        )
+        .unwrap();
+
+        // Only mutate fields that also cross the native-to-Dart receipt boundary.
+        let mut cases = Vec::new();
+        for (family, bytes) in [("ordinary", ordinary), ("pq", quantum)] {
+            let metadata: Value = serde_json::from_slice(&bytes).unwrap();
+            let mut add = |id: &str, value: Value| {
+                cases.push(json!({"family": family, "id": id, "accepted": id == "valid", "metadata": value}));
+            };
+            add("valid", metadata.clone());
+            for (id, field, value) in [
+                ("zero_frames", "frameCount", json!(0)),
+                (
+                    "too_many_frames",
+                    "frameCount",
+                    json!(
+                        SIGNING_ROUND_RESPONSE_LIMIT
+                            .frames
+                            .max(PQ_TRANSPARENT_RESPONSE_LIMIT.frames)
+                            + 1
+                    ),
+                ),
+                (
+                    "repeated_cycle",
+                    "coarserFrameCounts",
+                    json!([metadata["frameCount"]]),
+                ),
+                ("negative_repair", "repairFrameCount", json!(-1)),
+                (
+                    "too_many_slots",
+                    "repairFrameCount",
+                    json!(vault_protocol::MAX_SIGNING_RESPONSE_SLOTS + 1),
+                ),
+            ] {
+                let mut changed = metadata.clone();
+                changed[field] = value;
+                add(id, changed);
+            }
+        }
+        crate::adapter_contracts::check(
+            "response-metadata.json",
+            json!({
+                "schema": "vault.response-metadata-adapter-contract.v1",
+                "public_fixture": true, "normalized_fields": [], "cases": cases,
+            }),
+        );
+    }
+
+    #[test]
     fn response_metadata_carries_the_slot_schedule() {
         for shape in [
             SigningRoundCapacityShape::LowIndices,

@@ -22,6 +22,30 @@ class ResponseScheduleFixtureTest {
         "repairFrameCount" to case.getInt("repairFrameCount"))
     private fun JSONArray.ints() = List(length()) { getInt(it) }
 
+    @Test fun responseMetadataMatchesRust() {
+        val cases = IndependentAdapterCaptures.load("response-metadata.json").getJSONArray("cases")
+        val accepted = mutableSetOf<String>()
+        for (i in 0 until cases.length()) {
+            val row = cases.getJSONObject(i)
+            val json = row.getJSONObject("metadata")
+            val fields = IndependentNativeReviews.fields(json)
+            val parsed = try {
+                RoundResponseMetadata.parse(fields, json.getString("operationId"))
+            } catch (failure: VaultFailure) {
+                assertEquals(VaultFailureCode.NATIVE, failure.code)
+                null
+            }
+            assertEquals(row.getString("id"), row.getBoolean("accepted"), parsed != null)
+            if (parsed != null) {
+                accepted.add(row.getString("family"))
+                assertEquals(json.getInt("frameCount"), parsed.frameCount)
+                assertEquals(json.getJSONArray("coarserFrameCounts").ints(), parsed.coarserFrameCounts)
+                assertEquals(json.getInt("repairFrameCount"), parsed.repairFrameCount)
+            }
+        }
+        assertEquals(setOf("ordinary", "pq"), accepted)
+    }
+
     @Test fun primaryFrameLimitMatchesRust() {
         val limits = JSONObject(File("../../../fixtures/mobile/response-limits.json").readText()).getJSONObject("platform")
         val maximum = limits.getInt("maximumFrames")

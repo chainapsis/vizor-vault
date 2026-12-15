@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -8,6 +7,7 @@ import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 
 final class _AllowedCamera implements CameraPermissionClient {
@@ -17,10 +17,7 @@ final class _AllowedCamera implements CameraPermissionClient {
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  final corpus = jsonDecode(
-    File('../fixtures/adapter-contracts/ordinary-send-review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final corpus = independentAdapterCorpus('ordinary-send-review.json');
   final cases = (corpus['cases'] as List).cast<Map<String, dynamic>>();
 
   Future<Map<String, Object?>> observe(

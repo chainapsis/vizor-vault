@@ -500,12 +500,8 @@ fn ordinary_send_adapter_contract() -> serde_json::Value {
     fee["content"]["fee_above_standard"] =
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
     let mut geometry = original.clone();
-    let limits: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../../fixtures/mobile/response-limits.json"
-    ))
-    .unwrap();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(limits["platform"]["maximumFrames"].as_u64().unwrap() + 1);
+        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
     json!({"schema": "vault.ordinary-send-adapter-contract.v1", "public_fixture": true,
     "producer": "vault_mobile::round_api::prepare_request/review", "normalized_fields": [],
     "binding_proof": captured.proof, "cases": [
@@ -521,29 +517,11 @@ fn ordinary_send_adapter_contract() -> serde_json::Value {
 }
 
 #[test]
-#[ignore = "writes the public ordinary-send adapter contract corpus"]
-fn export_ordinary_send_adapter_contract() {
-    let output = std::env::var_os("VAULT_ORDINARY_SEND_CONTRACT_EXPORT_PATH")
-        .map(std::path::PathBuf::from)
-        .expect("VAULT_ORDINARY_SEND_CONTRACT_EXPORT_PATH");
-    if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    use std::io::Write;
-    let bytes = serde_json::to_vec_pretty(&ordinary_send_adapter_contract()).unwrap();
-    std::fs::File::create_new(output)
-        .unwrap()
-        .write_all(&bytes)
-        .unwrap();
-}
-
-#[test]
 fn ordinary_send_adapter_contract_matches_the_live_rust_owner() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/hash-domains-v1/adapter-contracts/ordinary-send-review.json");
-    let expected: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(ordinary_send_adapter_contract(), expected);
+    crate::adapter_contracts::check(
+        "ordinary-send-review.json",
+        ordinary_send_adapter_contract(),
+    );
 }
 
 #[test]

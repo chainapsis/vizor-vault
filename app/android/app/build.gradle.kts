@@ -82,7 +82,7 @@ android {
             it.forkEvery = 10
             // Verification must execute tests, not adopt stale XML from a hit.
             it.outputs.upToDateWhen { false }
-            val contracts = rootProject.file("../../fixtures/independent-adapter-contracts")
+            val contracts = rootProject.file("../../fixtures/hash-domains-v1/adapter-contracts")
             it.inputs.dir(contracts)
             it.systemProperty("vault.independentAdapterContracts", contracts.absolutePath)
             val nativeReviews = rootProject.file("../../fixtures/independent-native-reviews")
@@ -169,7 +169,6 @@ android {
     listOf("debug", "profile", "release", "inspection").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
     }
-    sourceSets.getByName("test").resources.srcDir(rootProject.file("../../fixtures/adapter-contracts"))
     if (nativeE2e.get()) {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
