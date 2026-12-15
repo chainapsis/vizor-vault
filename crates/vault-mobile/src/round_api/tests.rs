@@ -950,7 +950,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
             Ok(())
         );
     }
-    for (limit, frames) in [(ordinary, 32), (pq, 40)] {
+    for (limit, frames) in [(ordinary, 32), (pq, 219)] {
         assert_eq!(
             validate_projected_response_fragment_count(frames, limit),
             Ok(())
@@ -966,7 +966,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
-    for (limit, bytes, frames) in [(ordinary, 12_800, 22), (pq, 24_000, 40)] {
+    for (limit, bytes, frames) in [(ordinary, 12_800, 22), (pq, 131_072, 219)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),
             Ok(())

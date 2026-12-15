@@ -60,12 +60,11 @@ pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
     ACTIVE_SIGNING.request.cumulative_ur_bytes;
 pub const MAX_SIGNING_ENVELOPE_BYTES: usize = ACTIVE_SIGNING.request.envelope_bytes;
 pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = ACTIVE_SIGNING.total_pczt;
-pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = ACTIVE_SIGNING.response_and_pq.source_parts;
-pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize =
-    ACTIVE_SIGNING.response_and_pq.unique_fragments;
+/// Shared display ceilings. Typed round admission retains its smaller limits.
+pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
+pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
 /// Counts every displayed slot, including repeated originals.
-pub const MAX_SIGNING_RESPONSE_SLOTS: usize =
-    ACTIVE_SIGNING.response_and_pq.ingest_attempts / ACTIVE_SIGNING.response_passes;
+pub const MAX_SIGNING_RESPONSE_SLOTS: usize = UNIFIED_TRANSPORT.ingest_attempts / 2;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Primary frames mixed into each repair frame that a response display schedules first.
@@ -119,7 +118,7 @@ const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = ACTIVE_SIGNING.req
 #[derive(Clone, Copy)]
 struct SigningLimits {
     request: UrAdmissionLimits,
-    response_and_pq: UrAdmissionLimits,
+    round_response: UrAdmissionLimits,
     response_passes: usize,
     members: usize,
     signatures: usize,
@@ -153,7 +152,7 @@ const UNIFIED_RESPONSE: ResponseLimit = ResponseLimit {
 
 const UNIFIED_SIGNING: SigningLimits = SigningLimits {
     request: UNIFIED_TRANSPORT,
-    response_and_pq: UNIFIED_TRANSPORT,
+    round_response: UNIFIED_TRANSPORT,
     response_passes: 2,
     members: 1_683,
     signatures: 1_896,
@@ -163,7 +162,7 @@ const UNIFIED_SIGNING: SigningLimits = SigningLimits {
     pq_response: UNIFIED_RESPONSE,
 };
 
-/// Source-only release gate. Requires device qualification of both directions
+/// Ordinary signing release gate. Requires device qualification of both directions
 /// and matching platform limits. No request, build flag or runtime setting can
 /// select the larger bounds.
 pub const UNIFIED_SIGNING_QUALIFIED: bool = false;
@@ -178,20 +177,17 @@ const PRODUCT_SIGNING: SigningLimits = if UNIFIED_SIGNING_QUALIFIED {
             ingest_attempts: 2_048,
             cumulative_ur_bytes: 2 * 1024 * 1024,
         },
-        response_and_pq: STANDARD_UR_ADMISSION,
+        round_response: STANDARD_UR_ADMISSION,
         response_passes: 1,
         members: 40,
         signatures: 96,
         total_pczt: MAX_PCZT_BYTES,
-        pq_inputs: 3,
+        pq_inputs: UNIFIED_SIGNING.pq_inputs,
         ordinary_response: ResponseLimit {
             frames: 32,
             bytes: 12_800,
         },
-        pq_response: ResponseLimit {
-            frames: 40,
-            bytes: 24_000,
-        },
+        pq_response: UNIFIED_RESPONSE,
     }
 };
 
@@ -231,6 +227,15 @@ pub mod signing_limits {
     pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
     pub const MEMBER_JSON_BYTES: usize = 128 * 1024;
 
+    // Wallet plans the request with the same limits as the typed PQ decoder.
+    pub const COMPACT_RESPONSE_FRAMES: usize = 24_000 / RESPONSE_FRAGMENT_BYTES;
+    pub const COMPACT_RESPONSE_UNIQUE: usize =
+        super::ACTIVE_SIGNING.round_response.unique_fragments;
+    pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
+    pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
+    pub const PQ_UNIQUE_FRAGMENTS: usize = super::UNIFIED_TRANSPORT.unique_fragments;
+    pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
+    pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
     pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
     pub const ORDINARY_RESPONSE: ResponseLimit = ACTIVE_SIGNING.ordinary_response;
     pub const PQ_RESPONSE: ResponseLimit = ACTIVE_SIGNING.pq_response;
@@ -268,7 +273,13 @@ fn signing_limits() -> SigningLimits {
 /// Only the other slots in the group consume new sequence numbers.
 pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Result<usize, Error> {
     let policy = signing_limits();
-    let limits = policy.response_and_pq;
+    // Preserve the compact playback schedule for all previously supported
+    // responses (up to 24,000 bytes). Only PQ can exceed it in product builds.
+    let (limits, passes) = if primary <= signing_limits::COMPACT_RESPONSE_FRAMES {
+        (policy.round_response, policy.response_passes)
+    } else {
+        (UNIFIED_TRANSPORT, 2)
+    };
     if primary == 0 || primary > limits.source_parts as usize || coarser.len() > 2 {
         return Err(Error::ResourceLimit);
     }
@@ -285,7 +296,7 @@ pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Resu
         .unique_fragments
         .checked_sub(originals)
         .ok_or(Error::UniqueFragmentLimit)?;
-    let slots = (limits.ingest_attempts / policy.response_passes)
+    let slots = (limits.ingest_attempts / passes)
         .checked_sub(originals)
         .ok_or(Error::IngestAttemptLimit)?;
     if primary == 1 {
@@ -301,9 +312,8 @@ impl UrMessageType {
     fn admission(self) -> UrAdmissionLimits {
         match self {
             Self::RoundRequest => signing_limits().request,
-            Self::RoundResponse | Self::PqRequest | Self::PqResponse => {
-                signing_limits().response_and_pq
-            }
+            Self::RoundResponse => signing_limits().round_response,
+            Self::PqRequest | Self::PqResponse => UNIFIED_TRANSPORT,
             Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
         }
     }

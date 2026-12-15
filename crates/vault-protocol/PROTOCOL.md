@@ -42,7 +42,8 @@ Software-version metadata is never emitted. Its former key `20` is reserved
 and invalid on account and round-response bodies. Round children and
 post-quantum messages reject all information keys.
 
-The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
+Ordinary messages allow 70 KiB per body and 64 KiB per PCZT. Post-quantum
+messages allow 128 KiB per body and 8 KiB per PCZT. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
@@ -63,7 +64,8 @@ data defaults to 800 bytes in the SDK; the protocol limit is 1536 bytes. The
 choose their own piece sizes and playback interval. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
-1024, 512, 2048, and 2 MiB respectively. One receive session admits exactly
+1024, 512, 2048, and 2 MiB respectively. Post-quantum requests and responses
+allow 256, 1024, 512, 1024, and 1,572,864 bytes respectively. One receive session admits exactly
 one UR type and one message. For account and response families, a validated
 fragment with the same message length and CRC32 and a different piece size
 restarts partial reassembly with the new geometry. Progress counts only
@@ -74,7 +76,7 @@ session. Signing requests retain one geometry for the entire scan.
 
 Vault round responses start with 600-byte pieces. An ordinary round's response is at most
 12,800 bytes; a [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
-24,000 bytes and 40 frames.
+131,072 bytes and 219 primary frames.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
 when both are present the 200-byte cycle has at most 64. A cycle with the same
 frame count as the preceding cycle is omitted; generation stops at the first
@@ -89,7 +91,7 @@ the display schedule; a repair frame does not guarantee recovery of any one
 missing primary frame. The display tail contains only complete groups of a
 primary repeat followed by repair frames. The coarser
 cycles have none. Every unique frame of a response, repair frames included, fits the
-receiver's 256 unique fragments; see the
+receiver's unique fragment budget. See the
 [display order](../../docs/QR_TRANSPORT.md#native-signed-response-qr-conversion).
 
 ## Message schemas
@@ -369,7 +371,7 @@ unreviewed extra operation.
 
 One experimental post-quantum transparent transaction, available on
 [Mainnet and Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
-A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
+A *payment* spends 1 to 16 post-quantum coins, and may shield value to the account
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
 account itself.
@@ -387,7 +389,7 @@ from them. For a move-in it is empty. Every key is required.
 A wallet may empty the `scriptSig` of every input of a funding transaction. Its
 transaction ID still proves what it created, because a version 7 ID covers no
 `scriptSig`. Each post-quantum `scriptSig` is about 7.9 KB, and a request that has them
-may not fit the 70 KiB envelope.
+may exceed the selected QR profile even with fewer than 16 inputs.
 
 Response: `{2:request_id b32, 3:request_hash b32,
 4?:[[input_index u32, signature b7812]],
@@ -397,8 +399,8 @@ key 5 for a move-in, never both, and never carries the PCZT.
 - Key 4 has one entry per input, in input order. The canonical body is 7,890 bytes for
   one input, 15,707 for two and 23,524 for three. At the round response's 600 and
   200-byte pieces they take 14 and 40, 27 and 79, and 40 and 118 frames; one input also
-  has a 100-byte cycle of 79 frames. All three fit the post-quantum response limit of
-  24,000 bytes and 40 frames.
+  has a 100-byte cycle of 79 frames. Sixteen inputs produce 125,145 bytes and 209
+  primary frames. This response has no coarser cycle.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
   bytes for one input and 1,453 bytes for 20. The 20-input response generates
@@ -407,7 +409,7 @@ key 5 for a move-in, never both, and never carries the PCZT.
   the duplicate 1-frame 200-byte cycle is omitted, so its coarser cycle uses
   100-byte pieces.
 
-Both families use the general message transport limits. A request keeps one
+Both families use the post-quantum transport limits. A request keeps one
 fragment geometry for the entire scan.
 
 Review refuses, without the seed, and signing refuses again:

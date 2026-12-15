@@ -825,13 +825,13 @@ mod tests {
     #[test]
     fn post_quantum_inputs_are_counted() {
         // Inputs alone pay nothing, which is refused only once they are read.
-        for count in 1..=3 {
+        for count in 1..=16 {
             let bytes = testnet(&[pq_inputs(count), NO_OTHER_BUNDLE.to_vec(), vec![0]].concat());
             assert_eq!(pczt(&bytes), Err(PqError::Amounts), "{count}");
             let short = &bytes[..bytes.len() - 2];
             assert_eq!(pczt(short), Err(PqError::Malformed), "{count}");
         }
-        for count in [0, 4] {
+        for count in [0, 17] {
             let bytes = testnet(&[pq_inputs(count), NO_OTHER_BUNDLE.to_vec(), vec![0]].concat());
             assert_eq!(pczt(&bytes), Err(PqError::InputCount), "{count}");
         }

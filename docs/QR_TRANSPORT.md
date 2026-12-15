@@ -133,16 +133,18 @@ The [protocol encoding limits](../crates/vault-protocol/PROTOCOL.md#encoding-and
 and `vault-protocol/src/lib.rs` constants are authoritative. These are software
 caps, not measured device capacity; do not raise them from fixture success.
 
-| Limit | Round request | Account / other protocol families |
-| --- | ---: | ---: |
-| UR text per fragment | 4,096 bytes | 4,096 bytes |
-| Source parts | 180 | 128 |
-| Sequence number | 1,024 | 1,024 |
-| Accepted unique fragments | 512 | 256 |
-| Ingest attempts, including duplicates | 2,048 | 512 |
-| Cumulative UR text | 2 MiB | 512 KiB |
-| Envelope / signer PCZT | 70 KiB / 64 KiB aggregate | 70 KiB / 64 KiB where applicable |
-| QR display retirement | Exact owner exit or revocation | Exact owner exit or revocation |
+| Limit | Round request | PQ request or response | Account or ordinary response |
+| --- | ---: | ---: | ---: |
+| UR text per fragment | 4,096 bytes | 4,096 bytes | 4,096 bytes |
+| Source parts | 180 | 256 | 128 |
+| Sequence number | 1,024 | 1,024 | 1,024 |
+| Accepted unique fragments | 512 | 512 | 256 |
+| Ingest attempts, including duplicates | 2,048 | 1,024 | 512 |
+| Cumulative UR text | 2 MiB | 1.5 MiB | 512 KiB |
+| Envelope / signer PCZT | 70 KiB / 64 KiB aggregate | 128 KiB / 8 KiB | 70 KiB / n/a |
+
+QR displays retire on exact owner exit or revocation. Family-specific body and
+display limits apply inside each envelope.
 
 Native scan results and one-member review are capped at 128 KiB; round review
 at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
@@ -191,18 +193,20 @@ their separate possible-handoff meaning.
 
 ### Wallet request send profiles
 
-On mobile, the online Wallet measures the QR square, including its quiet zone,
-before sending. It selects MobileWide at 320 logical pixels or more and Mobile
-below that. Desktop always uses the Desktop profile. Mobile uses 300-byte
-pieces; Desktop and MobileWide use 600-byte pieces. The Wallet shows the first
-frame as soon as it is ready and schedules the next every 200 ms while the
-request is visible. These product settings are separate from
-the SDK's 800-byte default and the 200-byte calculation example above.
+For a post-quantum payment, the online Wallet chooses MobileWide when the
+available QR square including the quiet zone is at least 320 logical pixels.
+Smaller screens and ordinary mobile requests use Mobile. Desktop always uses
+Desktop. Freeze the profile for the signing session.
 
 | Request family | Mobile | Desktop / MobileWide | Source-part cap |
 | --- | ---: | ---: | ---: |
 | Ordinary round | 300 B | 600 B | 180 |
-| Post-quantum | 300 B | 600 B | 128 |
+| Post-quantum | 300 B | 600 B | 256 |
+
+A post-quantum request must fit both the encoded byte and source-part caps.
+Mobile admits 76,800 bytes. MobileWide and Desktop admit 131,072 bytes.
+A payment spends at most 16 post-quantum coins. A larger payment needs a new
+proposal and review. The response always uses 600-byte primary fragments.
 
 The envelope and family-specific inner limits still apply; the profile is not
 permission to fill every source part or an optical capacity measurement.
@@ -269,17 +273,13 @@ white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercas
 
 Round responses are lazy metadata plus one regenerated indexed frame, with
 600-byte fragment data and 117-module sides. An ordinary round's response is at
-most 12,800 bytes (22 frames); a post-quantum response is at most 24,000 bytes
-and 40 frames. Rust applies each kind's limit before review. Kotlin, Swift and
-Dart bound any round response at 40 frames, and Kotlin and Swift show only the
-response whose geometry was reviewed. The 40-primary-frame evidence at 167 ms
-is one iPhone 12 mini sender / Galaxy A53 receiver pair running separate bench
-apps with a synthetic three-input response. All 12 measured runs (8 normal
-and 4 hard) completed reassembly and recorded `first_pos = 0`. This does not establish arbitrary
-entry, Wallet-to-Vault sending, signature verification or coarser-cycle scan
-capacity. Post-quantum responses above 12,800 bytes have no 100-byte
-cycle, which would exceed the fragment cap, and their 200-byte cycle has 65 to
-120 frames; that cycle was not measured.
+most 12,800 bytes (22 frames). A post-quantum response is at most 131,072 bytes
+(219 frames). Rust applies each family's limit before review. Kotlin, Swift
+and Dart bound shared metadata at 219 frames. Kotlin and Swift show only the
+response whose geometry was reviewed. A 16-input payment produces 209 primary
+frames and no coarser cycle. A 200-byte cycle fits through 25,600 bytes and
+a 100-byte cycle through 12,800 bytes.
+
 Protocol policy caps the round at 40 members, 96 aggregate signatures, 64
 signatures per child and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
 Actual encoder frame count is authoritative; not every maximum-member shape fits.
@@ -309,9 +309,10 @@ are taken from sequences N+1 to 1024 that mix 3 to 5 primary frames, each time
 the one whose primary frames the repair frames before it mixed least per
 primary frame (lowest sequence on a tie), then the rest in sequence order.
 The order depends only on N and the payload CRC32, using upstream's fragment
-choice. Subtract the frames in all density cycles from the receiver's 256
-unique fragments. The repair budget is the smaller of that remainder and
-1024 − N. Use ⌊budget / (m − 1)⌋ groups, then restart playback. The
+choice. Subtract all density cycles from 256 unique fragments for up to
+40 primary frames, or 512 for larger responses. Use at most the remaining
+unique fragments and 1024 − N repairs. Fit complete groups including repeats
+in 512 total slots across all cycles. Restart playback after the last group. The
 `repairFrameCount` includes primary repeats. For example, the 40- and
 120-frame cycles leave a budget of 96. With m = 6, the 19 complete groups
 use 95 repairs and 19 repeats for 114 slots. Finish also renders the

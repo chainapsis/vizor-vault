@@ -78,7 +78,7 @@ pub enum PqError {
     ResourceLimit,
     #[error("the request contains something this signer does not review")]
     Unsupported,
-    #[error("a request must spend one to three post-quantum coins or only ordinary coins")]
+    #[error("a request must spend one to sixteen post-quantum coins or only ordinary coins")]
     InputCount,
     #[error("the spent outpoint is null or duplicated")]
     Outpoint,

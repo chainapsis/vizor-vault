@@ -854,7 +854,10 @@ SharedSpendResponse _response(
     throw const FormatException();
   }
   final originals = coarser.fold(frameCount, (a, b) => a + b);
-  final budget = ResponseLimits.responseUniqueFragments - originals;
+  final unique = frameCount <= ResponseLimits.compactResponseFrames
+      ? ResponseLimits.compactResponseUniqueFragments
+      : ResponseLimits.responseUniqueFragments;
+  final budget = unique - originals;
   if (repair is! int ||
       repair < 0 ||
       repair > ResponseLimits.repairSlotsPerFragment * budget ||

@@ -55,7 +55,7 @@
           35,
           69
         ],
-        "frameCount": 41,
+        "frameCount": 220,
         "itemCount": 40,
         "kind": "signingRoundResponse",
         "maxSide": 109,
@@ -186,7 +186,7 @@
           40,
           79
         ],
-        "frameCount": 41,
+        "frameCount": 220,
         "itemCount": 1,
         "kind": "signingRoundResponse",
         "maxSide": 109,
