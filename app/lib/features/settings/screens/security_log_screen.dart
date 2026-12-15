@@ -10,6 +10,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../native/security_log_client.dart';
 
 /// Only the exact, still-open vault can render these private local events. The
@@ -116,7 +117,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
           onRetry: _read,
         );
       }
-      return Semantics(
+      final page = Semantics(
         identifier: VaultSemanticIds.screenSecurityLog,
         container: true,
         child: StepScaffold(
@@ -152,6 +153,12 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
             ),
           ],
         ),
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the navigation bar and one event with its date visible.
+        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(54)),
+        child: page,
       );
     },
   );
