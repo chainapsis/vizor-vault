@@ -18,6 +18,7 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/widgets/vault_text_action.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
 import 'scan_permission_page.dart';
@@ -105,8 +106,13 @@ class SharedScanPresentation extends StatelessWidget {
   final String cancelLabel, cancelIdentifier;
 
   @override
-  Widget build(BuildContext context) =>
-      QrCameraTorchHost(builder: _buildPresentation);
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: VaultColors.dark.canvas,
+    // Prefer a compact phone width and room for the viewfinder, status and
+    // Cancel. Keep the same camera and torch owner when the pane changes.
+    minimum: const Size(272, 320),
+    child: QrCameraTorchHost(builder: _buildPresentation),
+  );
 
   Widget _buildPresentation(
     BuildContext context,
