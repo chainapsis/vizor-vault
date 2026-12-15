@@ -21,6 +21,7 @@ import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
 
 import 'support/design_capture.dart';
+import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _root = '../fixtures/app/native_fee_reviews';
@@ -56,15 +57,38 @@ NativeSpendReview _spend(Map<String, dynamic> value) =>
 NativeSigningRoundReview _round(Map<String, dynamic> value) =>
     NativeSigningRoundReview.fromNative(
       value,
-      expectedBinding: value['review_binding'] as String,
+      expectedBinding: sharedSpendFixtureHandle,
     );
+
+// Keep the original fee and terminal change facts. Only the standalone
+// spend is a live decoder input. The round is a synthetic display projection.
+Map<String, dynamic> _feeRound(String name) {
+  final retained = _source(name, 'round-review.json');
+  final content = retained['content'] as Map<String, dynamic>;
+  final original = (content['members'] as List).single as Map;
+  final member = original['review'] as Map<String, dynamic>;
+  final round = signingRoundReviewFixture(
+    member['request_id'] as String,
+    member,
+  );
+  final projected = round['content'] as Map<String, dynamic>;
+  final envelope = (projected['members'] as List).single as Map;
+  expect(envelope['ordinal'], original['global_ordinal']);
+  envelope['change_index_unusual'] = original['change_index_unusual'];
+  round['content'] = {
+    ...content,
+    'members': [envelope],
+  };
+  // Start each mutation from a successfully decoded, single-member review.
+  expect(_round(round).members, hasLength(1));
+  return round;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  // Unmodified Builder PCZTs and native owner/serializer outputs. The producer
-  // verifies signatures against the original PCZTs; these adapter tests verify
-  // presentation acceptance, not native cryptography or physical custody.
+  // Verify the retained Builder PCZTs and standalone reviews separately
+  // from the current presentation envelope.
   final provenance =
       jsonDecode(File('$_root/provenance.json').readAsStringSync()) as List;
   for (final record in provenance.cast<Map<String, dynamic>>()) {
@@ -76,7 +100,20 @@ void main() {
       expect(pczt.take(4), ascii.encode('PCZT'));
 
       final direct = _spend(_source(name, 'spend-review.json')).review;
-      final round = _round(_source(name, 'round-review.json'));
+      final retired = _source(name, 'round-review.json');
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          retired,
+          expectedBinding: retired['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      final source = _feeRound(name);
+      final round = _round(source);
+      expect(
+        () => _round({...source, 'review_binding': '00' * 32}),
+        throwsFormatException,
+      );
       final member = round.members.single.review.review;
       for (final review in [direct, member]) {
         expect(review.consensusBranchId, record['branch']);
@@ -132,14 +169,14 @@ void main() {
 
   test('payment aggregate requires the exact any-member boolean', () {
     for (final bad in [null, 0, 1, 'false', true]) {
-      final source = _source('nu7-standard', 'round-review.json');
+      final source = _feeRound('nu7-standard');
       (source['content'] as Map)['fee_above_standard'] = bad;
       expect(() => _round(source), throwsFormatException);
     }
-    final missing = _source('nu7-standard', 'round-review.json');
+    final missing = _feeRound('nu7-standard');
     (missing['content'] as Map).remove('fee_above_standard');
     expect(() => _round(missing), throwsFormatException);
-    final masked = _source('nu7-high', 'round-review.json');
+    final masked = _feeRound('nu7-high');
     (masked['content'] as Map)['fee_above_standard'] = false;
     expect(() => _round(masked), throwsFormatException);
   });
@@ -147,7 +184,7 @@ void main() {
   test(
     'payment aggregate uses terminal flags instead of member candidates',
     () {
-      final source = _source('nu7-standard', 'round-review.json');
+      final source = _feeRound('nu7-standard');
       final content = source['content'] as Map;
       final member = (content['members'] as List).single as Map;
       final memberReview = member['review'] as Map;
@@ -169,21 +206,21 @@ void main() {
       expect(() => _round(source), throwsFormatException);
 
       for (final bad in [null, 0, 1, 'false', <Object>[]]) {
-        final invalid = _source('nu7-standard', 'round-review.json');
+        final invalid = _feeRound('nu7-standard');
         (invalid['content'] as Map)['change_index_unusual'] = bad;
         expect(() => _round(invalid), throwsFormatException);
       }
-      final missing = _source('nu7-standard', 'round-review.json');
+      final missing = _feeRound('nu7-standard');
       (missing['content'] as Map).remove('change_index_unusual');
       expect(() => _round(missing), throwsFormatException);
 
-      final missingMember = _source('nu7-standard', 'round-review.json');
+      final missingMember = _feeRound('nu7-standard');
       final missingEnvelope =
           ((missingMember['content'] as Map)['members'] as List).single as Map;
       missingEnvelope.remove('change_index_unusual');
       expect(() => _round(missingMember), throwsFormatException);
       for (final bad in [null, 0, 1, 'false', <Object>[]]) {
-        final invalid = _source('nu7-standard', 'round-review.json');
+        final invalid = _feeRound('nu7-standard');
         final envelope =
             ((invalid['content'] as Map)['members'] as List).single as Map;
         envelope['change_index_unusual'] = bad;
@@ -194,7 +231,7 @@ void main() {
 
   test('payment member requires its native boolean fee flag', () {
     for (final bad in [null, 0, 1, 'false']) {
-      final source = _source('nu7-standard', 'round-review.json');
+      final source = _feeRound('nu7-standard');
       final member = ((source['content'] as Map)['members'] as List).single;
       (member['review'] as Map)['fee_above_standard'] = bad;
       expect(() => _round(source), throwsFormatException);
@@ -213,7 +250,7 @@ void main() {
       final direct = _source('nu7-standard', 'spend-review.json');
       direct['consensus_branch_id'] = branch;
       expect(() => _spend(direct), throwsFormatException);
-      final round = _source('nu7-standard', 'round-review.json');
+      final round = _feeRound('nu7-standard');
       final member = ((round['content'] as Map)['members'] as List).single;
       (member['review'] as Map)['consensus_branch_id'] = branch;
       expect(() => _round(round), throwsFormatException);
@@ -223,7 +260,7 @@ void main() {
   testWidgets('round details omit terminal unusual-change warnings', (
     tester,
   ) async {
-    final source = _source('nu7-standard', 'round-review.json');
+    final source = _feeRound('nu7-standard');
     final content = source['content'] as Map;
     final envelope = (content['members'] as List).single as Map;
     final member = envelope['review'] as Map;
@@ -324,7 +361,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           final direct = _spend(_source('nu7-high', 'spend-review.json'))
               .review;
-          final round = _round(_source('nu7-high', 'round-review.json'));
+          final round = _round(_feeRound('nu7-high'));
           final boundary = GlobalKey();
           await tester.pumpWidget(
             MaterialApp(
@@ -423,10 +460,7 @@ void main() {
       configureCaptureViewport(tester, captureViewports[1], safeArea: true);
       final spend = _spend(_source('nu7-high', 'spend-review.json')).review;
       final round = _round(
-        repeatIndependentRoundMembers(
-          _source('nu7-high', 'round-review.json'),
-          count: 2,
-        ),
+        repeatIndependentRoundMembers(_feeRound('nu7-high'), count: 2),
       );
       final Widget body = switch (surface) {
         'spend' => SpendReviewBody(review: spend),
@@ -458,7 +492,7 @@ void main() {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final source = repeatIndependentRoundMembers(
-          _source('nu7-standard', 'round-review.json'),
+          _feeRound('nu7-standard'),
           count: 3,
         );
         final content = source['content'] as Map;

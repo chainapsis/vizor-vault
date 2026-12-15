@@ -375,25 +375,20 @@ void main() {
           await _frames(tester);
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review;
-          final sourceFinder = scenario == 'voting'
-              ? find.byWidgetPredicate(
-                  (widget) => widget is DetailRow && widget.label == 'Account',
-                )
-              : find.byWidgetPredicate(
-                  (widget) =>
-                      widget is DetailRow &&
-                      widget.label ==
-                          (scenario == 'shielding'
-                              ? 'Stays in'
-                              : ScreenCopy.signingWith),
-                );
-          final roundFinder = find.text(
-            scenario == 'voting'
-                ? 'Voting power · Round 1 of 2'
-                : 'Request 1 of 2',
-          );
+          final sourceFinder = switch (scenario) {
+            'voting' => find.byWidgetPredicate(
+              (widget) => widget is DetailRow && widget.label == 'Account',
+            ),
+            'shielding' => find.byWidgetPredicate(
+              (widget) => widget is DetailRow && widget.label == 'Stays in',
+            ),
+            _ => vaultControl(VaultSemanticIds.reviewSource),
+          };
+          final amountFinder = scenario == 'forty'
+              ? find.text('in 40 separate transactions')
+              : find.byKey(const ValueKey('review-action-amount'));
           final source = tester.getRect(sourceFinder);
-          final request = tester.getRect(roundFinder);
+          final amount = tester.getRect(amountFinder);
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           if (dense) {
             expect(find.byType(AppBar), findsOneWidget);
@@ -449,7 +444,7 @@ void main() {
           expect(controller.review, same(frozen));
           expect(find.byType(SlideToApprove), findsNothing);
           expect(tester.getRect(sourceFinder), source);
-          expect(tester.getRect(roundFinder), request);
+          expect(tester.getRect(amountFinder), amount);
           // The approved pending dock includes its existing explanatory amount
           // line. Its content-driven height differs from the idle slider; the
           // bottom anchor, width and immutable review must remain unchanged.

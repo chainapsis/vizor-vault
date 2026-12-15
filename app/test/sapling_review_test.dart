@@ -171,7 +171,7 @@ void main() {
     );
   });
 
-  test('Sapling pool lists remain closed and complete', () {
+  test('Sapling member lists and pool summary stay distinct', () {
     final capture = fixture();
     addTearDown(capture.verifyUnchanged);
     for (final field in ['action_counts', 'pool_balances']) {
@@ -191,14 +191,31 @@ void main() {
       () => decode(value, expectedBinding: capture.binding),
       throwsFormatException,
     );
+    // Rust's producer_row_13_payment_sapling_positive_pool_set owns
+    // completeness of the aggregate pool set. Dart decodes the supplied rows.
     final absent = syntheticFixture(capture);
-    (absent['content']['pools'] as List).removeWhere(
-      (pool) => pool['pool'] == 'sapling',
-    );
-    expect(
-      () => decode(absent, expectedBinding: capture.binding),
-      throwsFormatException,
-    );
+    final pools = absent['content']['pools'] as List;
+    expect(pools.where((pool) => pool['pool'] == 'sapling'), hasLength(1));
+    pools.removeWhere((pool) => pool['pool'] == 'sapling');
+    final projected = decode(absent, expectedBinding: capture.binding);
+    expect(projected.pools.map((row) => row.pool), [
+      SpendPool.transparent,
+      SpendPool.orchard,
+      SpendPool.ironwood,
+    ]);
+    expect(projected.members.single.review.review.hasSaplingSpends, isTrue);
+
+    for (final invalid in ['orchard', 'unknown']) {
+      final malformed = syntheticFixture(capture);
+      (malformed['content']['pools'] as List).singleWhere(
+        (pool) => pool['pool'] == 'sapling',
+      )['pool'] = invalid;
+      expect(
+        () => decode(malformed, expectedBinding: capture.binding),
+        throwsFormatException,
+        reason: invalid,
+      );
+    }
   });
 
   test('foreign zero shielded padding remains refused with Sapling inputs', () {

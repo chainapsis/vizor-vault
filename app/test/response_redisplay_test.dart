@@ -449,8 +449,15 @@ void main() {
       await tester.runAsync(_flush);
       await controller.approve();
       await controller.hideResponse(completedNormally: true);
+      service.transformReply = (method, value) => method == 'cancelSigningScan'
+          ? {...value as Map, 'retained': true}
+          : value;
       await controller.start();
+      final id = controller.operationId!;
       await controller.close();
+      expect(service.cancelCalls.single.id, id);
+      expect(controller.operationId, id);
+      expect(controller.hasCleanupFault, isFalse);
       expect(controller.hasOwner, isTrue);
       expect(controller.canRedisplayResponse, isFalse);
       var notifications = 0;
@@ -875,7 +882,7 @@ void main() {
     expect(service.terminated, hasLength(1));
   });
 
-  testWidgets('background wins over an open remaining-round prompt', (
+  testWidgets('background retires the response kept open by Back', (
     tester,
   ) async {
     late RecordingSharedSpendService service;
@@ -913,9 +920,18 @@ void main() {
     await app.requests.approve();
     await tester.pump();
 
-    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-    await tester.pumpAndSettle();
-    expect(find.text('Cancel remaining requests?'), findsOneWidget);
+    final response = app.requests.response!;
+    expect(
+      vaultControl(VaultSemanticIds.responseDone).hitTestable(),
+      findsOneWidget,
+    );
+    expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+    expect(vaultControl(VaultSemanticIds.actionScanNextRequest), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(app.requests.response, same(response));
+    expect(service.terminated, isEmpty);
+    expect(find.text('Cancel remaining requests?'), findsNothing);
 
     app.onLifecycle(AppLifecycleState.hidden);
     await tester.runAsync(_flush);
