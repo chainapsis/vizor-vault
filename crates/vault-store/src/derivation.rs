@@ -7,26 +7,28 @@ use orchard::keys::SpendingKey;
 #[cfg(test)]
 use vault_core::AccountContext;
 use vault_core::{Error, NetworkId};
-use zip32::AccountId;
+use vault_core::{VaultAccountIndex, zip32_account};
 
 pub(crate) fn derive_sapling_dfvk(
     network: NetworkId,
+    index: VaultAccountIndex,
     seed: &[u8],
 ) -> Result<sapling::zip32::DiversifiableFullViewingKey, Error> {
     validate_seed(seed)?;
     let key = InlineKeySlot::new(zcash_keys::keys::sapling::spending_key(
         seed,
         coin_type(network),
-        AccountId::ZERO,
+        zip32_account(index),
     ));
     Ok(key.as_ref().to_diversifiable_full_viewing_key())
 }
 
 pub(crate) fn derive_spending_key(
     network: NetworkId,
+    index: VaultAccountIndex,
     seed: &[u8],
 ) -> Result<InlineKeySlot<SpendingKey>, Error> {
-    SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
+    SpendingKey::from_zip32_seed(seed, coin_type(network), zip32_account(index))
         .map(InlineKeySlot::new)
         .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
 }
@@ -43,7 +45,7 @@ pub(crate) fn derive_matching_spending_key(
     account: &AccountContext,
     seed: &[u8],
 ) -> Result<InlineKeySlot<SpendingKey>, Error> {
-    let sk = derive_spending_key(account.network(), seed)?;
+    let sk = derive_spending_key(account.network(), account.account_index(), seed)?;
     if FullViewingKey::from(sk.as_ref()).to_bytes() != account.orchard_fvk_bytes() {
         return Err(Error::SeedDoesNotMatchAccount);
     }
@@ -60,7 +62,7 @@ pub(crate) fn verify_matching_transparent_account_key(
     let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
         &network_params(account.network()),
         seed,
-        AccountId::ZERO,
+        zip32_account(account.account_index()),
     )
     .map(crate::inline_key_slot::InlineKeySlot::new)
     .map_err(|_| Error::SeedDoesNotMatchAccount)?

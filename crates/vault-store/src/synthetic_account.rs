@@ -1,15 +1,19 @@
 use crate::{derivation::validate_seed, network_params};
 use vault_core::{ACCOUNT_INDEX, AccountContext, Error, NetworkId};
+use vault_core::{VaultAccountIndex, zip32_account};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_protocol::consensus::Parameters as _;
-use zip32::AccountId;
 
 #[cfg(any(test, feature = "test-authorization"))]
 pub fn account_context(network: NetworkId, seed: &[u8]) -> Result<AccountContext, Error> {
     validate_seed(seed)?;
-    let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
-        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
+    let usk = UnifiedSpendingKey::from_seed(
+        &network_params(network),
+        seed,
+        zip32_account(VaultAccountIndex::SELECTED),
+    )
+    .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
     let full = usk.to_unified_full_viewing_key();
     let orchard = full.orchard().ok_or(Error::InvalidAccountContext(
         "derived UFVK has no Orchard key".to_owned(),

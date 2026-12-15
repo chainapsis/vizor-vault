@@ -32,6 +32,7 @@ pub(crate) fn verify_selected_seed(
     seed: &[u8],
 ) -> Result<(), TransparentInputError> {
     if ordinary.network() != context.network()
+        || ordinary.account_index() != context.account_index()
         || ordinary.account_commitment() != context.account_commitment()
     {
         return Err(TransparentInputError::AccountMismatch);
@@ -46,7 +47,7 @@ pub(crate) fn verify_selected_seed(
     let account_privkey = AccountPrivKey::from_seed(
         &network_params(context.network()),
         seed,
-        zip32::AccountId::ZERO,
+        vault_core::zip32_account(context.account_index()),
     )
     .map(crate::inline_key_slot::InlineKeySlot::new)
     .map_err(|_| TransparentInputError::SeedMismatch)?;
@@ -73,6 +74,7 @@ pub(crate) fn sign_transparent_inputs(
     seed: &[u8],
 ) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
     if ordinary.network() != context.network()
+        || ordinary.account_index() != context.account_index()
         || ordinary.account_commitment() != context.account_commitment()
     {
         return Err(TransparentInputError::AccountMismatch);
@@ -85,10 +87,13 @@ pub(crate) fn sign_transparent_inputs(
     if reviewed.is_empty() {
         return Ok(Vec::new());
     }
-    let account_privkey =
-        AccountPrivKey::from_seed(&network_params(network), seed, zip32::AccountId::ZERO)
-            .map(crate::inline_key_slot::InlineKeySlot::new)
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
+    let account_privkey = AccountPrivKey::from_seed(
+        &network_params(network),
+        seed,
+        vault_core::zip32_account(context.account_index()),
+    )
+    .map(crate::inline_key_slot::InlineKeySlot::new)
+    .map_err(|_| TransparentInputError::SeedMismatch)?;
 
     let mut resolved = pczt.clone();
     resolved
@@ -143,6 +148,7 @@ pub(crate) fn sign_transparent_inputs_prepared(
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
     if ordinary.network() != context.network()
+        || ordinary.account_index() != context.account_index()
         || ordinary.account_commitment() != context.account_commitment()
     {
         return Err(TransparentInputError::AccountMismatch);
