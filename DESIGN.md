@@ -1262,7 +1262,8 @@ design and keep their recovery presentation.
   in Settings under **Name and picture**. Hidden vaults keep their fixed label
   and have no stored name or profile picture.
 - Home puts the selected vault's picture and name at the top and Settings at
-  the trailing edge, level with the 40 pt picture. Render the bundled 3D
+  the trailing edge, level with the 40 pt picture. Keep the header, lock,
+  Scan request and both shortcuts in one clear window segment. Render the bundled 3D
   padlock, studio environment and material look in a 186 × 286 pt slot.
   Place **Scan request** below it and keep **Connect Vizor Wallet** and
   **My address** in a two-column row. The faint ASCII field is decorative.

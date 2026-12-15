@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
@@ -15,6 +17,61 @@ void main() {
     await loadCaptureFonts();
     await loadIosCaptureFonts();
   });
+  testWidgets('Home keeps its lock and actions together across hinge changes', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final home = find.byType(HomeContent);
+    final state = tester.state(home);
+    final actions = [
+      vaultControl(VaultSemanticIds.settingsEntry),
+      vaultControl(VaultSemanticIds.actionScanRequest),
+      vaultControl(VaultSemanticIds.homeConnectWallet),
+      vaultControl(VaultSemanticIds.homeShowMyAddress),
+    ];
+    for (final (hinge, left, right) in [
+      (420.0, 0.0, 420.0),
+      (320.0, 344.0, 864.0),
+    ]) {
+      tester.view
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(hinge, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      await tester.pumpAndSettle();
+      expect(tester.state(home), same(state));
+      for (final target in [
+        vaultControl(VaultSemanticIds.homeWalletName),
+        find.byKey(const ValueKey('home-lock-artwork')),
+        ...actions,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(left));
+        expect(rect.right, lessThanOrEqualTo(right));
+      }
+      for (final action in actions) {
+        expect(action.hitTestable(), findsOneWidget);
+      }
+    }
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('Home fits both tiles with an ignored connection $brightness', (
       tester,
