@@ -19,6 +19,7 @@ import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/secret_payload.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../state/credential_route_controller.dart';
@@ -1712,7 +1713,15 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         viewInsets: media.viewInsets.copyWith(bottom: 0),
         padding: media.padding.copyWith(bottom: media.viewPadding.bottom),
       ),
-      child: page,
+      // Preserve edge-aligned navigation on uninterrupted wide windows.
+      child: media.displayFeatures.isEmpty
+          ? page
+          : VaultTaskFrame(
+              backgroundColor: context.colors.canvas,
+              // Match the pending unlock pane with the password IME removed.
+              minimum: Size(180, 574 + media.textScaler.scale(54)),
+              child: page,
+            ),
     );
   }
 
