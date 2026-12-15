@@ -100,13 +100,15 @@ class _RetirementScreenState extends State<RetirementScreen> {
               ? VaultTaskFrame(
                   backgroundColor: context.colors.canvas,
                   // Reserve the bar, available actions and one line of guidance.
-                  minimum: Size(
-                    272,
-                    52 +
-                        74 +
-                        (_presentation.canCheck ? 54 + 12 : 0) +
-                        (support == null ? 0 : 48 + 16) +
-                        MediaQuery.textScalerOf(context).scale(22),
+                  minimum: VaultTaskMinimum.withContent(
+                    context,
+                    22,
+                    fixedHeight:
+                        VaultTaskMinimum.barAndDock +
+                        (_presentation.canCheck
+                            ? VaultTaskMinimum.extraAction
+                            : 0) +
+                        (support == null ? 0 : 48 + 16),
                   ),
                   child: VaultResult(
                     variant: _presentation.canCheck
@@ -146,9 +148,10 @@ class _RetirementScreenState extends State<RetirementScreen> {
               : VaultTaskFrame(
                   backgroundColor: context.colors.canvas,
                   // Reserve the Back bar, approval dock and a line of guidance.
-                  minimum: Size(
-                    272,
-                    52 + 84 + MediaQuery.textScalerOf(context).scale(54),
+                  minimum: VaultTaskMinimum.withContent(
+                    context,
+                    54,
+                    fixedHeight: VaultTaskMinimum.bar + 84,
                   ),
                   child: Builder(
                     builder: (context) =>

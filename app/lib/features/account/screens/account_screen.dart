@@ -89,20 +89,14 @@ class _AccountScreenState extends State<AccountScreen> {
         return VaultTaskFrame(
           backgroundColor: context.colors.canvas,
           // Leave room for the bar, Close dock and scrollable notice.
-          minimum: Size(
-            272,
-            52 + 74 + MediaQuery.textScalerOf(context).scale(54),
-          ),
+          minimum: VaultTaskMinimum.withContent(context, 54),
           child: notice,
         );
       }
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // Reserve the bar, action dock and one visible row of the guide.
-        minimum: Size(
-          272,
-          52 + 74 + MediaQuery.textScalerOf(context).scale(54),
-        ),
+        minimum: VaultTaskMinimum.withContent(context, 54),
         child: ConnectWalletPage(controller: controller),
       );
     }

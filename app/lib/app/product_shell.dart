@@ -1130,13 +1130,13 @@ class StorageScreen extends StatelessWidget {
     return VaultTaskFrame(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Reserve room for the bar, support link, actions and a line of guidance.
-      minimum: Size(
-        272,
-        52 +
-            74 +
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        22,
+        fixedHeight:
+            VaultTaskMinimum.barAndDock +
             (support == null ? 0 : 56) +
-            (recoveryPrimary ? 0 : 56) +
-            MediaQuery.textScalerOf(context).scale(22),
+            (recoveryPrimary ? 0 : 56),
       ),
       child: result,
     );

@@ -157,7 +157,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // Keep the navigation bar and one event with its date visible.
-        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(54)),
+        minimum: VaultTaskMinimum.withoutDock(context, 54),
         child: page,
       );
     },
@@ -177,9 +177,10 @@ class SecurityLogFailure extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Reserve the bar, both actions and one line of guidance.
-    minimum: Size(
-      272,
-      52 + 74 + 54 + 12 + MediaQuery.textScalerOf(context).scale(22),
+    minimum: VaultTaskMinimum.withContent(
+      context,
+      22,
+      fixedHeight: VaultTaskMinimum.barAndTwoActions,
     ),
     child: Semantics(
       identifier: VaultSemanticIds.screenSecurityLog,

@@ -83,11 +83,10 @@ class WelcomeScreen extends StatelessWidget {
     return VaultTaskFrame(
       backgroundColor: VaultColors.dark.canvas,
       // Prefer room for both actions and a line of the scrollable heading.
-      minimum: Size(
-        272,
-        2 * VaultSizing.primaryAction +
-            Dock.gap +
-            MediaQuery.textScalerOf(context).scale(54),
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        54,
+        fixedHeight: 2 * VaultSizing.primaryAction + Dock.gap,
       ),
       child: page,
     );

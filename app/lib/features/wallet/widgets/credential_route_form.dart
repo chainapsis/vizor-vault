@@ -1334,9 +1334,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // Allow for the bar, action dock, method switch and one focused field.
-        minimum: Size(
-          272,
-          52 + 74 + 56 + MediaQuery.textScalerOf(context).scale(76),
+        minimum: VaultTaskMinimum.withContent(
+          context,
+          76,
+          fixedHeight: VaultTaskMinimum.barAndDock + 56,
         ),
         // Measure the keyboard fit against the pane before laying out the form.
         child: Builder(builder: _buildPage),

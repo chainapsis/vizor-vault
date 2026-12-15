@@ -374,7 +374,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
     return VaultTaskFrame(
       backgroundColor: c.canvas,
       // Reserve the title bar, Save dock and space for the name field.
-      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(76)),
+      minimum: VaultTaskMinimum.withContent(context, 76),
       child: page,
     );
   }

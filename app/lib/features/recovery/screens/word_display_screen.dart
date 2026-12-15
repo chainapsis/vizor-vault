@@ -68,10 +68,7 @@ class WordDisplayScreen extends StatelessWidget {
       // Preparation owns its frame. Keep the card in one pane across concealment.
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
-        minimum: Size(
-          272,
-          52 + 74 + MediaQuery.textScalerOf(context).scale(54),
-        ),
+        minimum: VaultTaskMinimum.withContent(context, 54),
         child: surface,
       );
     },

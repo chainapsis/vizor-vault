@@ -226,12 +226,13 @@ class RecoveryGuide extends StatelessWidget {
     return VaultTaskFrame(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Reserve the header, storage actions when present and one step.
-      minimum: Size(
-        272,
-        52 +
-            (controller.guideFromStorage ? 74 : 0) +
-            (support == null ? 0 : 64) +
-            MediaQuery.textScalerOf(context).scale(54),
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        54,
+        fixedHeight:
+            VaultTaskMinimum.bar +
+            (controller.guideFromStorage ? VaultTaskMinimum.dock : 0) +
+            (support == null ? 0 : 64),
       ),
       child: page,
     );

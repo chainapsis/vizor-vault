@@ -496,10 +496,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         return VaultTaskFrame(
           backgroundColor: context.colors.canvas,
           // Keep the bar, restart action and a line of guidance visible.
-          minimum: Size(
-            272,
-            52 + 74 + MediaQuery.textScalerOf(context).scale(22),
-          ),
+          minimum: VaultTaskMinimum.withContent(context, 22),
           child: result,
         );
       }
@@ -850,9 +847,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // The word stack scrolls between the heading and the fixed action slot.
-        minimum: Size(
-          272,
-          52 + 74 + 68 + 22 + MediaQuery.textScalerOf(context).scale(54),
+        minimum: VaultTaskMinimum.withContent(
+          context,
+          54,
+          fixedHeight: VaultTaskMinimum.barAndDock + 68 + 22,
         ),
         child: page,
       );

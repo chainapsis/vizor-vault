@@ -159,7 +159,7 @@ class AddressScreen extends StatelessWidget {
         backgroundColor: context.colors.canvas,
         // Keep outcomes and their controls in the same pane.
         minimum: const Size(
-          272,
+          VaultTaskMinimum.width,
           kToolbarHeight + 72 + VaultSizing.primaryAction + 2 * VaultSpacing.lg,
         ),
         child: page,

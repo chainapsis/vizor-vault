@@ -482,12 +482,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         child: VaultTaskFrame(
           backgroundColor: context.colors.canvas,
           // Keep the bar, action dock and a line of guidance visible.
-          minimum: Size(
-            272,
-            52 +
-                74 +
-                (canRetry ? 54 + 12 : 0) +
-                MediaQuery.textScalerOf(context).scale(22),
+          minimum: VaultTaskMinimum.withContent(
+            context,
+            22,
+            fixedHeight:
+                VaultTaskMinimum.barAndDock +
+                (canRetry ? VaultTaskMinimum.extraAction : 0),
           ),
           child: result,
         ),
@@ -1345,12 +1345,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       VaultSizing.action,
                 )
               // Reserve the compact review width, bar, slider and one visible row.
-              : Size(
-                  272,
-                  kToolbarHeight +
-                      VaultSizing.slider +
-                      VaultSpacing.md +
-                      MediaQuery.textScalerOf(context).scale(54),
+              : VaultTaskMinimum.withContent(
+                  context,
+                  54,
+                  fixedHeight:
+                      kToolbarHeight + VaultSizing.slider + VaultSpacing.md,
                 ),
           child: page,
         );

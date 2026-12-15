@@ -380,10 +380,7 @@ class _VaultSigningSettingsScreenState
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         // Reserve the title bar, Save dock and a visible part of the choices.
-        minimum: Size(
-          272,
-          52 + 74 + MediaQuery.textScalerOf(context).scale(54),
-        ),
+        minimum: VaultTaskMinimum.withContent(context, 54),
         child: page,
       );
     },

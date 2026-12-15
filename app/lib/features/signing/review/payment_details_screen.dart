@@ -195,7 +195,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     return VaultTaskFrame(
       backgroundColor: context.colors.canvas,
       // Allow for the title bar, Back dock and one visible fact.
-      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      minimum: VaultTaskMinimum.withContent(context, 54),
       child: page,
     );
   }

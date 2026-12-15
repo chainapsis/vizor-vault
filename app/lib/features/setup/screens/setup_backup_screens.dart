@@ -27,7 +27,7 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Reserve the progress bar, action dock and one visible grid row.
-    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+    minimum: VaultTaskMinimum.withContent(context, 54),
     child: WordDisplaySurface(
       key: surfaceKey,
       onClose: onBack,
@@ -74,7 +74,7 @@ class SetupBackupConfirmedScreen extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Reserve the progress bar, save action and one line of guidance.
-    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(22)),
+    minimum: VaultTaskMinimum.withContent(context, 22),
     child: ResultScaffold(
       progress: SetupStage.backup.at(1),
       title: 'Backup confirmed',

@@ -163,9 +163,10 @@ class RequestRefusalPage extends StatelessWidget {
   Widget build(BuildContext context) => VaultTaskFrame(
     backgroundColor: context.colors.canvas,
     // Reserve the bar, a two-action dock and one visible line of guidance.
-    minimum: Size(
-      272,
-      52 + 74 + 54 + 12 + MediaQuery.textScalerOf(context).scale(22),
+    minimum: VaultTaskMinimum.withContent(
+      context,
+      22,
+      fixedHeight: VaultTaskMinimum.barAndTwoActions,
     ),
     child: _buildRefusal(context),
   );
