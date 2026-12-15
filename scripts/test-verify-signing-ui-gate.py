@@ -111,6 +111,47 @@ class SigningUiGateTest(unittest.TestCase):
             ids = {item["id"] for item in self.cases[f"{platform}-voting-completion"]["invocations"]}
             self.assertEqual(ids, {"voting-single", "voting-multi"})
 
+    def test_android_apk_pull_reports_only_exit_and_safe_context_without_retry(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        target = ["adb", "-s", "private-serial"]
+        remote = "/data/app/private-install/base.apk"
+        package = android["TEST_PACKAGE"]
+        for stderr, reason in (
+            (b"adb: error: failed to stat remote object: No such file or directory", "missing file"),
+            (b"private-serial: /private/path: Permission denied", "permission denied"),
+            (b"device offline", "device offline"),
+            (b"No space left on device", "no space"),
+            (b"private-serial /private/path secret", "unclassified"),
+            (b"", "no stderr"),
+        ):
+            with self.subTest(reason=reason), mock.patch("subprocess.run") as run:
+                run.side_effect = [
+                    argparse.Namespace(returncode=0, stdout="package:" + remote),
+                    argparse.Namespace(returncode=17, stderr=stderr, stdout=b"private output"),
+                ]
+                with self.assertRaises(android["AdapterError"]) as failure:
+                    android["installed_apk"](target, package, Path("private-output.apk"), "0" * 64)
+                self.assertEqual(str(failure.exception),
+                                 f"failed to capture installed artifact for {package} "
+                                 f"(adb pull exit 17, {reason})")
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args.args[0], target + ["pull", remote, "private-output.apk"])
+
+    def test_android_successful_apk_pull_still_requires_selected_digest(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        with tempfile.TemporaryDirectory() as temporary, mock.patch("subprocess.run") as run:
+            dest = Path(temporary) / "installed.apk"
+            dest.write_bytes(b"synthetic")
+            run.side_effect = [
+                argparse.Namespace(returncode=0, stdout="package:/data/app/sample/base.apk"),
+                argparse.Namespace(returncode=0),
+            ] * 2
+            capture = android["installed_apk"]
+            expected = hashlib.sha256(dest.read_bytes()).hexdigest()
+            self.assertEqual(capture(["adb"], android["PACKAGE"], dest, expected)["sha256"], expected)
+            with self.assertRaisesRegex(android["AdapterError"], "differs from selected artifact"):
+                capture(["adb"], android["PACKAGE"], dest, "0" * 64)
+
     def test_pq16_requires_dedicated_profiles_and_complete_screenshots(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
