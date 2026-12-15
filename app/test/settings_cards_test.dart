@@ -2,7 +2,8 @@ import 'support/wallet_display_lookup_fake.dart';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'dart:ui' show Tristate;
+import 'dart:ui'
+    show DisplayFeature, DisplayFeatureState, DisplayFeatureType, Tristate;
 
 import 'dart:async';
 
@@ -238,6 +239,65 @@ void main() {
   tearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
+  );
+
+  testWidgets(
+    'Settings stays on one pane and keeps its scroll position on return',
+    (tester) async {
+      const hinge = Rect.fromLTWH(420, 0, 24, 800);
+      tester.view.displayFeatures = const [
+        DisplayFeature(
+          bounds: hinge,
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      addTearDown(tester.view.resetDisplayFeatures);
+      await _mount(tester, (
+        name: 'fold',
+        size: const Size(864, 800),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      ), openSettings: false);
+      final entry = vaultControl(VaultSemanticIds.settingsEntry);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final autoLock = vaultControl(VaultSemanticIds.settingsAutoLock);
+      for (final target in [
+        back,
+        find.text('Settings'),
+        vaultControl(VaultSemanticIds.settingsName),
+        vaultControl(VaultSemanticIds.settingsConnectWallet),
+        autoLock,
+        vaultControl(VaultSemanticIds.retirementEntry),
+      ]) {
+        expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+      }
+      expect(autoLock.hitTestable(), findsNothing);
+      await Scrollable.ensureVisible(tester.element(autoLock), alignment: .5);
+      await tester.pumpAndSettle();
+      final position = tester.getRect(autoLock);
+      await tester.tap(autoLock);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Choose when this vault locks after you leave the app.'),
+        findsOneWidget,
+      );
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(autoLock), position);
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(entry.hitTestable(), findsOneWidget);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(autoLock), position);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(entry.hitTestable(), findsOneWidget);
+    },
   );
 
   testWidgets('passcode change recovers an optional Settings Vault ID', (
