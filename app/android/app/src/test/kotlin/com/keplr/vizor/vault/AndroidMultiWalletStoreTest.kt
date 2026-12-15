@@ -1224,7 +1224,7 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test fun roundFinishNetworkMismatchInvalidatesViewingBeforeReportingNumericRefusal() {
-        for (status in listOf(32, 11)) {
+        for (status in listOf(32, 33, 11)) {
             fixture().use { fixture ->
                 fixture.installRootAndDocument()
                 fixture.native.viewingReady = true
@@ -1281,8 +1281,14 @@ class AndroidMultiWalletStoreTest {
                 scheduler.drain()
                 val failure = results.single().exceptionOrNull() as VaultFailure
                 assertEquals(VaultFailureCode.NATIVE, failure.code)
-                assertEquals(status.toLong(), failure.nativeStatus)
-                assertEquals(mapOf("nativeStatus" to status.toLong()), failure.signingErrorResult())
+                if (status == 32) {
+                    // Unassigned statuses must not cross the typed refusal boundary.
+                    assertNull(failure.nativeStatus)
+                    assertEquals(mapOf("code" to "native"), failure.signingErrorResult())
+                } else {
+                    assertEquals(status.toLong(), failure.nativeStatus)
+                    assertEquals(mapOf("nativeStatus" to status.toLong()), failure.signingErrorResult())
+                }
                 val expectedInvalidations = if (status == 11) 1 else 0
                 assertEquals("status $status", listOf(expectedInvalidations), invalidationsAtReply)
                 assertEquals(expectedInvalidations, fixture.native.viewingInvalidates)
