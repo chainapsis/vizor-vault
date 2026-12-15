@@ -25,7 +25,10 @@ class ResponseScheduleTests(unittest.TestCase):
         self.assertEqual(slots(1, []), [1])
         self.assertEqual(slots(40, [120], 114), [40] * 40 + [120] * 120 + [40] * 114)
         self.assertEqual(len(slots(22, [64, 128], 63)), 277)
-        for args in [(41, []), (40, [65, 128]), (40, [120], 193), (40, [129]),
+        self.assertEqual(slots(41, []), [41] * 41)
+        self.assertEqual(slots(219, []), [219] * 219)
+        self.assertEqual(len(slots(209, [], 300)), 509)
+        for args in [(220, []), (209, [], 304), (40, [65, 128]), (40, [120], 193), (40, [129]),
                      (12, [40, 20]), (12, [20, 40, 80]), (12, [True])]:
             with self.subTest(args=args), self.assertRaises(AssertionError):
                 slots(*args)

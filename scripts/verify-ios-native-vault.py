@@ -170,7 +170,7 @@ SIGNING_TESTS = [
     "SharedSpendTests/testSigningRoundScanningTerminationPreservesDrainFailure()",
     "SharedSpendTests/testSigningRoundUnifiedAdoptionUsesIndependentProgressBounds()",
     "SharedSpendTests/testSigningRoundVotingReviewBindsMemberIdentityAndNetwork()",
-    "SharedSpendTests/testSigningRoundVotingReviewRejectsArithmeticAndJSONTypeDrift()",
+    "SharedSpendTests/testSigningRoundVotingReviewLeavesArithmeticToRustAndRejectsJSONTypeDrift()",
     "SharedSpendTests/testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys()",
     "SharedSpendTests/testProtectedActionBudgetRemainsFinitePositiveAndBounded()",
 ]
