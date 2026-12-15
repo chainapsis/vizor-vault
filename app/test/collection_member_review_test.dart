@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,9 +72,19 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
-  for (final viewport in captureViewports.where(
-    (v) => v.textScale == 1 || v.brightness == Brightness.dark,
-  )) {
+  const fold = (
+    name: 'fold',
+    size: Size(864, 800),
+    textScale: 1.0,
+    brightness: Brightness.light,
+  );
+  const hinge = Rect.fromLTWH(420, 0, 24, 800);
+  for (final viewport in [
+    ...captureViewports.where(
+      (v) => v.textScale == 1 || v.brightness == Brightness.dark,
+    ),
+    fold,
+  ]) {
     for (final scenario in [
       'batch-shielded',
       'multi-recipient',
@@ -82,17 +93,26 @@ void main() {
       testWidgets('collection member flow $scenario ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport, safeArea: true);
+        configureCaptureViewport(tester, viewport, safeArea: viewport != fold);
+        if (viewport == fold) {
+          tester.view.displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+          addTearDown(tester.view.resetDisplayFeatures);
+        }
         final batch = scenario != 'multi-recipient';
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
-          review: _review(
-            scenario == 'batch-transparent'
-                ? 'transparent-output'
-                : batch
-                ? 'ordinary'
-                : 'three-mixed-recipients',
-          ),
+          review: _review(switch (scenario) {
+            'batch-transparent' => 'transparent-output',
+            'batch-shielded' => 'ordinary',
+            _ when viewport == fold => 'fidelity-distinct-mixed-recipients',
+            _ => 'three-mixed-recipients',
+          }),
           canonicalRound: true,
           roundReviewBuilder: (id) {
             final source = service.defaultRoundReview(id);
@@ -155,24 +175,32 @@ void main() {
           findsOneWidget,
         );
         expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
-        Future<void> shot(String state) => captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: '$scenario-$state',
-          viewport: viewport,
-          primaryControls: [
-            state == 'summary'
-                ? 'Slide to sign'
-                : state.contains('details')
-                ? 'Back to review'
-                : 'Back to summary',
-          ],
-          evidence: const {
-            'actualControllerFlow': true,
-            'syntheticOnly': true,
-            'nativeAdmissionExecuted': false,
-          },
-        );
+        Future<void> shot(String state) async {
+          // The phone capture helper expects a full-window Scaffold.
+          if (viewport == fold) {
+            expect(tester.takeException(), isNull);
+            return;
+          }
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: '$scenario-$state',
+            viewport: viewport,
+            primaryControls: [
+              state == 'summary'
+                  ? 'Slide to sign'
+                  : state.contains('details')
+                  ? 'Back to review'
+                  : 'Back to summary',
+            ],
+            evidence: const {
+              'actualControllerFlow': true,
+              'syntheticOnly': true,
+              'nativeAdmissionExecuted': false,
+            },
+          );
+        }
+
         await shot('summary');
         final outputs = batch
             ? round.members
@@ -185,17 +213,47 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(row);
           await tester.pumpAndSettle();
-          expect(
-            find.text(
-              '${batch ? 'Transaction' : 'Recipient'} ${index + 1} of ${outputs.length}',
-            ),
-            findsOneWidget,
+          final title = find.text(
+            '${batch ? 'Transaction' : 'Recipient'} ${index + 1} of ${outputs.length}',
           );
+          expect(title, findsOneWidget);
           expect(find.byType(SlideToApprove), findsNothing);
           expect(
             tester.widget<AmountHero>(find.byType(AmountHero)).amount,
             formatReviewZecAmount(output.amountZat),
           );
+          if (viewport == fold) {
+            final back = vaultControl(VaultSemanticIds.actionBack);
+            final summary = find.text('Back to summary');
+            expect(back.hitTestable(), findsOneWidget);
+            expect(summary.hitTestable(), findsOneWidget);
+            for (final part in [
+              back,
+              title,
+              find.byType(AmountHero),
+              find.byType(PayeeCard),
+              find.byType(ReviewMessageRow),
+              summary,
+            ]) {
+              expect(tester.getRect(part).right, lessThanOrEqualTo(hinge.left));
+            }
+            if (!batch) {
+              expect(
+                tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
+                output.address,
+              );
+              expect(
+                tester
+                    .widget<ReviewMessageRow>(find.byType(ReviewMessageRow))
+                    .value,
+                [
+                  'Studio deposit',
+                  'Invoice 2041',
+                  ScreenCopy.noTransparentMemo,
+                ][index],
+              );
+            }
+          }
           await shot('item-${index + 1}-top');
           if (batch) {
             final member = round.members[index];
@@ -233,6 +291,13 @@ void main() {
             );
             await tester.ensureVisible(details);
             await tester.pumpAndSettle();
+            if (viewport == fold) {
+              expect(details.hitTestable(), findsOneWidget);
+              expect(
+                tester.getRect(details).right,
+                lessThanOrEqualTo(hinge.left),
+              );
+            }
             await shot('item-${index + 1}-end');
             await tester.tap(details);
             await tester.pumpAndSettle();
@@ -255,7 +320,11 @@ void main() {
               findsOneWidget,
             );
           }
-          await tester.tap(find.text('Back to summary'));
+          await tester.tap(
+            viewport == fold && index == 1
+                ? vaultControl(VaultSemanticIds.actionBack)
+                : find.text('Back to summary'),
+          );
           await tester.pumpAndSettle();
           expect(controller.review, same(frozen));
           expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
