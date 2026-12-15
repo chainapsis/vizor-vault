@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -350,6 +351,52 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final (name, title) in [
+    ('rotated_external', _externalTitle),
+    ('internal_change', ScreenCopy.changeAddress),
+    ('other_account', ScreenCopy.addressNotConfirmed),
+  ]) {
+    testWidgets('$name verdict and Done move together across the hinge', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800);
+      addTearDown(tester.view.reset);
+      final controller = await _showVerification(
+        tester,
+        result: (id, handle) => addressResult(id, handle, name: name),
+      );
+      final result = controller.verification!;
+      final address = _chunkedAddress(result.address);
+      final done = vaultControl(VaultSemanticIds.responseHideHome);
+      for (final (x, left, right) in [
+        (420.0, 0.0, 420.0),
+        (360.0, 384.0, 864.0),
+      ]) {
+        tester.view.displayFeatures = [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(x, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+        await tester.pumpAndSettle();
+        expect(controller.verification, same(result));
+        for (final target in [find.text(title), address, done]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(left));
+          expect(rect.right, lessThanOrEqualTo(right));
+        }
+        expect(done.hitTestable(), findsOneWidget);
+      }
+      await tester.tap(done);
+      await tester.pumpAndSettle();
+      expect(controller.verification, isNull);
+      expect(result.isClosed, isTrue);
+    });
+  }
 
   testWidgets('receive result uses the shared local account display name', (
     tester,
@@ -901,7 +948,9 @@ void main() {
     },
   );
 
-  for (final (width, inset) in [(390.0, 24.0), (320.0, 24.0), (1024.0, 24.0)]) {
+  for (final width in [390.0, 320.0, 1024.0]) {
+    // The 24-point gutter starts inside the centered 680-point task frame.
+    final inset = (width - 680).clamp(0.0, double.infinity) / 2 + 24;
     testWidgets(
       'receive result cards share the decision dock gutter at $width wide',
       (tester) async {

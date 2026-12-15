@@ -26,6 +26,7 @@ import '../../../core/design/widgets/review_parts.dart'
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_components.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -55,7 +56,7 @@ class AddressScreen extends StatelessWidget {
       final unavailable = result == null && !verifying;
       final currentPresentation =
           result == null || !_designedAddressResult(result);
-      return ScanPresentationCommit(
+      final page = ScanPresentationCommit(
         binding: controller.presentationPending ? result : null,
         onRendered: () => controller.acknowledgeRenderedResult(result!),
         child: Semantics(
@@ -207,6 +208,16 @@ class AddressScreen extends StatelessWidget {
                         ),
                 ),
         ),
+      );
+      if (result == null) return page;
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the result badge, header and Done dock in one clear pane.
+        minimum: const Size(
+          272,
+          kToolbarHeight + 72 + VaultSizing.primaryAction + 2 * VaultSpacing.lg,
+        ),
+        child: page,
       );
     },
   );
