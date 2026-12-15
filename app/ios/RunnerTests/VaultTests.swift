@@ -3721,8 +3721,10 @@ final class VaultTests: XCTestCase {
 
   func testActualBatchStatus26KeepsItsExistingRefusalWithoutPublishingReview() throws {
     let corpus = try BatchReviewAdapterContract.load()
-    let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_26" })
-    let status = try XCTUnwrap(item["status"] as? UInt32)
+    // Independent batch reviews carry no continuation status. Exercise the
+    // surviving ABI refusal directly at the native review boundary.
+    XCTAssertFalse(corpus.cases.contains { $0["id"] as? String == "status_26" })
+    let status = UInt32(VAULT_STATUS_ROUND_CONTINUATION_UNAVAILABLE)
     XCTAssertEqual(status, 26)
     let sessions = FaultVaultSessions()
     sessions.roundReviewOverride = { _ in

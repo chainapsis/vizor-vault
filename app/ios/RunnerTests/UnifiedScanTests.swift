@@ -368,15 +368,20 @@ final class UnifiedScanTests: XCTestCase {
       var result: Result<[String: Any], IOSVaultFailure>?
       rig.coordinator.acknowledgeHidden(
         startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
-      XCTAssertEqual(result?.failure, .rustStatus(status))
+      // Slot 32 has no request status. PQ ownership (33) is checked
+      // at signing, after approval and protected key derivation.
+      XCTAssertEqual(result?.failure, status == 32 ? .native : .rustStatus(status))
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
       retireNewAdmission(rig, response: started)
       XCTAssertTrue(rig.events.contains {
-        $0["phase"] as? String == "error" &&
-          ($0["result"] as? [String: Any])?["nativeStatus"] as? UInt32 == status &&
-          ($0["result"] as? [String: Any])?["code"] == nil
+        guard $0["phase"] as? String == "error",
+              let error = $0["result"] as? [String: Any] else { return false }
+        if status == 32 {
+          return error["code"] as? String == "native" && error["nativeStatus"] == nil
+        }
+        return error["nativeStatus"] as? UInt32 == status && error["code"] == nil
       })
     }
   }
