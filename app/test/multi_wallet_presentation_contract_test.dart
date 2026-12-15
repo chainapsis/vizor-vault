@@ -13,7 +13,7 @@ import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
-import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_outcome_screens.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -132,6 +132,14 @@ void main() {
         );
         await tester.pumpAndSettle();
         final screen = find.byType(WalletRemovedScreen);
+        expect(
+          vaultSemanticsControl('vault.screen.wallet_removed'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<VaultTaskFrame>(find.byType(VaultTaskFrame)).minimum,
+          const Size(272, 96),
+        );
         final title = find.text('Vault removed');
         final detail = find.text('Close Vizor Vault and open it again.');
         for (final target in [find.byType(ResultBadge), title, detail]) {
@@ -277,6 +285,14 @@ void main() {
         );
         await tester.pumpAndSettle();
         final title = find.text('Can’t add a vault');
+        expect(
+          vaultSemanticsControl('vault.screen.wallet_full'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<VaultTaskFrame>(find.byType(VaultTaskFrame)).minimum,
+          const Size(272, 170),
+        );
         final detail = find.text(
           'This phone holds up to 5 vaults. Remove one first.',
         );

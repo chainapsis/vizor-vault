@@ -407,6 +407,9 @@ radius and a 3-point stroke.
   the main action. Typed refusal corrections retain their existing callback
   and availability below Close. System Back keeps the same exit owner.
   Variants never create admission, retries, exits or recovery authority.
+  StaticResultScreen frames a fixed badge or close-only result in one task
+  pane. Reserve the action dock when a single action is present, even while
+  disabled. The caller owns its availability and system Back.
   The unsupported-request-version page retains the Vault lock mark, primary
   How to update, secondary Back to home and its existing header exit. Home
   connection warnings retain their large Wi-Fi illustration, hidden title

@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_backup_screens.dart';
@@ -352,11 +353,29 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(BackChevron), findsNothing);
+    final retry = vaultControl(VaultSemanticIds.setupBackupShowWordsAgain);
+    final bounds = tester.getRect(retry);
     await tester.tap(button('Show my words'));
     await paint(tester);
     expect(reveals, 1);
     expect(find.text('Check your paper'), findsOneWidget);
     await mount(tester, const SetupBackupExhaustedScreen(onShowWords: null));
+    expectBackupProgress(tester, .08);
+    expect(tester.getRect(retry), bounds);
+    expect(
+      tester.widget<VaultTaskFrame>(find.byType(VaultTaskFrame)).minimum,
+      const Size(272, 148),
+    );
+    expect(
+      tester
+          .getSemantics(retry)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isFalse,
+    );
+    await tester.tapAt(bounds.center);
+    await paint(tester);
+    expect(reveals, 1);
     expect(
       tester.widget<VaultButton>(button('Show my words')).onPressed,
       isNull,

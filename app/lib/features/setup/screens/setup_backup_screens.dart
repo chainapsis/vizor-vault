@@ -4,6 +4,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/static_result_screen.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
@@ -42,26 +43,17 @@ class SetupBackupExhaustedScreen extends StatelessWidget {
   final VoidCallback? onShowWords;
 
   @override
-  Widget build(BuildContext context) => VaultTaskFrame(
-    backgroundColor: context.colors.canvas,
-    // Reserve the progress bar, retry action and one line of guidance.
-    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(22)),
-    child: ResultScaffold(
-      progress: SetupStage.backup.at(.08),
-      title: 'Check your paper',
-      hero: const ResultBadge(tone: ResultTone.warn),
-      detail: 'Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.',
-      showBack: false,
-      handlesSystemBack: false,
-      actions: [
-        _PublicWidth(
-          child: VaultButton(
-            identifier: VaultSemanticIds.setupBackupShowWordsAgain,
-            label: 'Show my words',
-            onPressed: onShowWords,
-          ),
-        ),
-      ],
+  Widget build(BuildContext context) => StaticResultScreen.badge(
+    progress: SetupStage.backup.at(.08),
+    title: 'Check your paper',
+    tone: ResultTone.warn,
+    detail: 'Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.',
+    action: _PublicWidth(
+      child: VaultButton(
+        identifier: VaultSemanticIds.setupBackupShowWordsAgain,
+        label: 'Show my words',
+        onPressed: onShowWords,
+      ),
     ),
   );
 }

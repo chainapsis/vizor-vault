@@ -59,7 +59,7 @@ import '../features/recovery/screens/quiz_display_screen.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/recovery/screens/recovery_guide.dart';
 import '../features/wallet/screens/retirement_screen.dart';
-import '../features/wallet/screens/multi_wallet_screen.dart';
+import '../features/wallet/screens/wallet_outcome_screens.dart';
 import 'storage/vault_problem.dart';
 import 'storage/vault_problem_details.dart';
 import '../features/setup/screens/welcome_screen.dart';
