@@ -26,7 +26,7 @@ nonempty = "0.11"
 # Orchard bundle building and verification for synthetic transactions. zakura-core/common; MIT OR Apache-2.0.
 orchard = { package = "zakura-orchard", version = "=7.0.0", features = ["weighted-merkle", "circuit-composition"] }
 # PCZT creation, proving, signing, finalization and extraction for synthetic requests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.2", features = [
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", features = [
     "io-finalizer",
     "orchard",
     "prover",
@@ -58,7 +58,7 @@ serde_json = "1"
 bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "alloc"] }
 # The NU8 family below imitates the wallet side of post-quantum transparent
 # requests, at the versions vault-pq signs with. zakura-core; MIT OR Apache-2.0.
-pq_keys = { package = "zakura-pq-keys", version = "=0.2.0-rc.2", default-features = false }
+pq_keys = { package = "zakura-pq-keys", version = "=0.2.0-rc.3", default-features = false }
 # Custody-free transaction validation under test. This workspace.
 vault-core = { path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
@@ -74,9 +74,9 @@ thiserror = "2"
 # Transparent keys and inputs in synthetic fixtures. zakura-core/common; MIT OR Apache-2.0.
 transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
 # Wallet proposals and PCZT construction for synthetic requests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zcash_client_backend = { package = "zakura-client-backend", version = "=0.2.0-rc.2", default-features = false, features = ["orchard", "pczt", "test-dependencies", "transparent-inputs"] }
+zcash_client_backend = { package = "zakura-client-backend", version = "=0.2.0-rc.3", default-features = false, features = ["orchard", "pczt", "test-dependencies", "transparent-inputs"] }
 # In-memory test wallet database for the TEX fixture. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.2.0-rc.2", default-features = false, features = ["orchard", "serde", "test-dependencies", "transparent-inputs"] }
+zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.2.0-rc.3", default-features = false, features = ["orchard", "serde", "test-dependencies", "transparent-inputs"] }
 # Unified address encoding in fixtures. zakura-core/common; MIT OR Apache-2.0.
 zcash_address = { package = "zakura-address", version = "=7.0.0", default-features = false }
 # Account keys and viewing keys for synthetic accounts. zakura-core/common; MIT OR Apache-2.0.

@@ -9,12 +9,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 VERSIONS = {
-    "zakura-client-backend": "0.2.0-rc.2",
-    "zakura-client-sqlite": "0.2.0-rc.2",
-    "zakura-one-time-ivk": "0.2.0-rc.2",
-    "zakura-pczt": "0.2.0-rc.2",
-    "zakura-pir-protocol": "0.2.0-rc.2",
-    "zakura-pq-keys": "0.2.0-rc.2",
+    "zakura-client-backend": "0.2.0-rc.3",
+    "zakura-client-sqlite": "0.2.0-rc.3",
+    "zakura-one-time-ivk": "0.2.0-rc.3",
+    "zakura-pczt": "0.2.0-rc.3",
+    "zakura-pir-protocol": "0.2.0-rc.3",
+    "zakura-pq-keys": "0.2.0-rc.3",
     "zakura-zcash-script": "0.0.4",
     "zpq-blake2-160": "0.4.0",
     # Independently versioned transitive dependencies.
