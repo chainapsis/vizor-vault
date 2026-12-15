@@ -43,7 +43,7 @@ class WelcomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (notice case final message?) {
-      return Semantics(
+      final result = Semantics(
         identifier: VaultSemanticIds.screenWelcome,
         container: true,
         liveRegion: true,
@@ -77,16 +77,31 @@ class WelcomeScreen extends StatelessWidget {
           ],
         ),
       );
+      if (MediaQuery.displayFeaturesOf(context).isEmpty) return result;
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        minimum: VaultTaskMinimum.withContent(
+          context,
+          54,
+          fixedHeight: VaultTaskMinimum.barAndTwoActions,
+        ),
+        child: result,
+      );
     }
     final page = _brandedWelcome(context);
-    if (onBack != null) return page;
+    if (onBack != null && MediaQuery.displayFeaturesOf(context).isEmpty) {
+      return page;
+    }
     return VaultTaskFrame(
       backgroundColor: VaultColors.dark.canvas,
       // Prefer room for both actions and a line of the scrollable heading.
       minimum: VaultTaskMinimum.withContent(
         context,
         54,
-        fixedHeight: 2 * VaultSizing.primaryAction + Dock.gap,
+        fixedHeight:
+            2 * VaultSizing.primaryAction +
+            Dock.gap +
+            (onBack == null ? 0 : VaultTaskMinimum.bar),
       ),
       child: page,
     );

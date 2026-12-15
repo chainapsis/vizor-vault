@@ -50,31 +50,7 @@ class WalletEntryPublicScreen extends StatelessWidget {
                   ? VaultSemanticIds.screenWalletEntryWaiting
                   : VaultSemanticIds.screenWalletLockFailure,
               child: !waiting
-                  ? retryFailed
-                        ? const ResultScaffold(
-                            handlesSystemBack: false,
-                            hero: ResultBadge(tone: ResultTone.warn),
-                            title: ScreenCopy.reopenApp,
-                            detail: ScreenCopy.closeCheckStillFailed,
-                            actions: [],
-                          )
-                        : VaultResult(
-                            variant: VaultResultVariant.retry,
-                            handlesSystemBack: false,
-                            title: retrying
-                                ? ScreenCopy.checkingAgain
-                                : ScreenCopy.closeCheckFailed,
-                            detail: retrying
-                                ? ScreenCopy.waitBeforeContinuing
-                                : ScreenCopy.retryCloseCheck,
-                            primaryAction: VaultResultAction(
-                              label: retrying
-                                  ? ScreenCopy.checkingAgainAction
-                                  : ScreenCopy.tryAgain,
-                              identifier: VaultSemanticIds.walletFailureRetry,
-                              onPressed: retrying ? null : onRetry,
-                            ),
-                          )
+                  ? _failure(context)
                   : Scaffold(
                       backgroundColor: colors.canvas,
                       resizeToAvoidBottomInset: false,
@@ -84,6 +60,43 @@ class WalletEntryPublicScreen extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _failure(BuildContext context) {
+    final result = retryFailed
+        ? const ResultScaffold(
+            handlesSystemBack: false,
+            hero: ResultBadge(tone: ResultTone.warn),
+            title: ScreenCopy.reopenApp,
+            detail: ScreenCopy.closeCheckStillFailed,
+            actions: [],
+          )
+        : VaultResult(
+            variant: VaultResultVariant.retry,
+            handlesSystemBack: false,
+            title: retrying
+                ? ScreenCopy.checkingAgain
+                : ScreenCopy.closeCheckFailed,
+            detail: retrying
+                ? ScreenCopy.waitBeforeContinuing
+                : ScreenCopy.retryCloseCheck,
+            primaryAction: VaultResultAction(
+              label: retrying
+                  ? ScreenCopy.checkingAgainAction
+                  : ScreenCopy.tryAgain,
+              identifier: VaultSemanticIds.walletFailureRetry,
+              onPressed: retrying ? null : onRetry,
+            ),
+          );
+    if (MediaQuery.displayFeaturesOf(context).isEmpty) return result;
+    // The opaque listener and focus barrier still span the whole window.
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      minimum: retryFailed
+          ? VaultTaskMinimum.withoutDock(context, 22)
+          : VaultTaskMinimum.withContent(context, 22),
+      child: result,
     );
   }
 
