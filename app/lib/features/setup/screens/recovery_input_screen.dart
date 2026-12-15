@@ -21,6 +21,7 @@ import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/native_client.dart';
 import '../model/recovery_dictionary.dart';
@@ -515,7 +516,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         // Native's empty/invalid Continue remains disabled.
         onPressed: null,
       );
-      return StepScaffold(
+      final page = StepScaffold(
         progress: SetupStage.backup.at(.08 + .92 * count / 24),
         onBack: _submitted ? null : widget.onBack,
         showBack: !_submitted && widget.onBack != null,
@@ -836,6 +837,15 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                   ),
           ),
         ],
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // The word stack scrolls between the heading and the fixed action slot.
+        minimum: Size(
+          272,
+          52 + 74 + 68 + 22 + MediaQuery.textScalerOf(context).scale(54),
+        ),
+        child: page,
       );
     },
   );
