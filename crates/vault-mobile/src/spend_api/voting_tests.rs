@@ -197,6 +197,10 @@ fn voting_projection_rejects_purpose_schema_private_fields_and_fact_mutations() 
             v["content"]["members"][0]["review"]["required_signatures"][0]["pool"] =
                 serde_json::json!("orchard")
         },
+        |v: &mut serde_json::Value| {
+            v["content"]["members"][0]["review"]["required_signatures"][0]["action_index"] =
+                serde_json::json!(1)
+        },
     ] {
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         mutate(&mut value);

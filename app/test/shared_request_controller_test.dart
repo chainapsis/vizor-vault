@@ -122,7 +122,12 @@ final class _Rig {
       'cancelSigningScan' =>
         failHiddenAck
             ? throw PlatformException(code: 'failed')
-            : {'version': 1, 'id': operationId, 'status': 'revoked'},
+            : {
+                'version': 1,
+                'id': operationId,
+                'status': 'revoked',
+                'retained': false,
+              },
       'cancelSharedSpendReview' =>
         failHiddenAck
             ? throw PlatformException(code: 'failed')
@@ -2570,6 +2575,32 @@ void main() {
     expect(controller.response, isNotNull);
   });
 
+  test('a response with a different frame count is never published', () async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish);
+    final controller = value.controller;
+    await controller.start();
+    await value.scanReady();
+    await value.reviewReady();
+    final reviewed = (controller.review! as SharedRoundReviewReady).review;
+    expect(reviewed.projectedResponseFragments, 2);
+    final approval = controller.approve();
+    finish.complete({
+      'version': 1,
+      'id': value.id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 1,
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
+    });
+    await approval;
+    expect(controller.phase, RequestPhase.idle);
+    expect(controller.responseSource, isNull);
+    expect(controller.response, isNull);
+    expect(controller.hasOwner, isFalse);
+  });
+
   test('inactive signing reply retains its exact owner until resume', () async {
     final finish = Completer<Map<String, dynamic>>();
     final value = rig(finishReply: finish);
@@ -2589,7 +2620,9 @@ void main() {
       'id': value.id,
       'phase': 'response',
       'displayId': _display,
-      'frameCount': 1,
+      'frameCount': (controller.review! as SharedRoundReviewReady)
+          .review
+          .projectedResponseFragments,
       'coarserFrameCounts': <int>[],
       'repairFrameCount': 0,
     });

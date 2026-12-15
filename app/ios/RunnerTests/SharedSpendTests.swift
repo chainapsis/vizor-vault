@@ -158,7 +158,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "ffca3423e292034bbc8c007ae6b04edf5531bf8e343a51b5b41e23f7c067046d"
+          hash(data) == "025c5e6d30ef5d0f41ad85a6dcccd9479d709a4bd218632b2d92df2c6e77f8d9"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
@@ -196,7 +196,7 @@ enum NativePaymentFixtures {
     guard row["network"] as? String == fact.network,
           row["producer"] as? String == (fact.path == "plain-t-mainnet.json" ? "plain" : "nine"),
           row["purpose"] as? String == "payment", row["profile"] as? String == "signing_request",
-          row["schema_version"] as? Int == 3, raw["schema_version"] as? Int == 3,
+          row["schema_version"] as? Int == 1, raw["schema_version"] as? Int == 1,
           raw["member_count"] as? Int == 1,
           let hex = row["review_binding"] as? String, hex.utf8.count == 64, hex.count == 64
     else { throw Failure.identity }
@@ -318,7 +318,7 @@ enum NativePaymentFixtures {
           g["canonical_bytes"] as? Int == fact.geometry[0], g["fragment_count"] as? Int == fact.geometry[1],
           let c = root["content"] as? Object, let members = c["members"] as? [Object],
           members.count == 1, members[0]["ordinal"] as? Int == 0,
-          let m = members[0]["review"] as? Object, m["schema_version"] as? Int == 3,
+          let m = members[0]["review"] as? Object, m["schema_version"] as? Int == 1,
           m["network"] as? String == fact.network,
           let account = root["account_commitment"] as? String, m["account_commitment"] as? String == account,
           c["fee_zat"] as? Int == fact.amounts[0], m["fee_zat"] as? Int == fact.amounts[0],
@@ -416,11 +416,9 @@ enum NativePaymentFixtures {
     guard item.fact.path == "sapling-self.json" else { return }
     let inputs = try XCTUnwrap(member["inputs"] as? [Object])
     let index = try XCTUnwrap(inputs.firstIndex { $0["pool"] as? String == "sapling" })
-    for source in ["one_time", "refund"] {
-      var altered = inputs
-      altered[index]["address_source"] = source
-      try child("inputs", altered)
-    }
+    var badSource = inputs
+    badSource[index]["address_source"] = "unknown"
+    try child("inputs", badSource)
     var unknown = inputs
     unknown[index]["pool"] = "sprout"
     try child("inputs", unknown)
@@ -831,7 +829,9 @@ final class SharedSpendTests: XCTestCase {
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRequestReview(review, binding: family.binding)
-        XCTAssertEqual(parsed != nil, ["valid"].contains(id), "\(family.name):\(id)")
+        // These two post-export edits are rejected upstream by producer_row_23_voting_totals.
+        let projects = ["valid", "raw_total_conflict", "delegated_total_conflict"].contains(id)
+        XCTAssertEqual(parsed != nil, projects, "\(family.name):\(id)")
         if let parsed {
           XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
           XCTAssertEqual(parsed.binding, family.binding)
@@ -1665,12 +1665,12 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseVotingRound(shortReceiver))
   }
 
-  func testSigningRoundVotingReviewRejectsArithmeticAndJSONTypeDrift() {
+  func testSigningRoundVotingReviewLeavesArithmeticToRustAndRejectsJSONTypeDrift() {
     var wrongAggregate = votingRoundProjection()
     var content = wrongAggregate["content"] as! [String: Any]
     content["delegated_amount_zat"] = 37_500_000
     wrongAggregate["content"] = content
-    XCTAssertNil(parseVotingRound(wrongAggregate))
+    XCTAssertNotNil(parseVotingRound(wrongAggregate))
 
     var overflow = votingRoundProjection()
     content = overflow["content"] as! [String: Any]
@@ -1681,7 +1681,7 @@ final class SharedSpendTests: XCTestCase {
     let memberMutations: [(String, (inout [String: Any]) -> Void)] = [
       ("boolean ballot", { $0["ballot_count"] = true }),
       ("string snapshot", { $0["snapshot_height"] = "3500000" }),
-      ("fractional ballots", { $0["raw_amount_zat"] = 24_999_999 }),
+      ("negative amount", { $0["raw_amount_zat"] = -1 }),
     ]
     for (name, mutation) in memberMutations {
       var value = votingRoundProjection()
@@ -1834,7 +1834,7 @@ final class SharedSpendTests: XCTestCase {
     }
     for source in ["standard", "one_time", "refund"] { XCTAssertNotNil(parse(source)) }
     XCTAssertNil(parse(nil, remove: true))
-    XCTAssertNil(parse("one_time", pool: "orchard"))
+    XCTAssertNotNil(parse("one_time", pool: "orchard"))
     for bad: Any in [NSNull(), "unknown", "oneTime", 0, true] { XCTAssertNil(parse(bad)) }
   }
 

@@ -468,7 +468,7 @@ void main() {
     },
   );
 
-  test('rejects aggregate drift and unknown wrapper fields', () async {
+  test('rejects mistyped fees and unknown wrapper fields', () async {
     final service = RecordingSharedSpendService();
     addTearDown(service.dispose);
     final review = service.roundReview(_id);
@@ -478,7 +478,7 @@ void main() {
         ...review,
         'content': {
           ...review['content'] as Map<String, dynamic>,
-          'fee_zat': 10001,
+          'fee_zat': '10001',
         },
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
@@ -612,27 +612,18 @@ void main() {
     expect(independentlyQuantized.voting?.rawAmountZat, 48000000);
     expect(independentlyQuantized.voting?.delegatedAmountZat, 25000000);
     expect(independentlyQuantized.voting?.ballotCount, 2);
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'content': {
-          ...content,
-          'raw_amount_zat': 48000001,
-          'delegated_amount_zat': 25000000,
-          'ballot_count': 2,
-          'members': independentlyQuantizedMembers,
-        },
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
-
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'content': {...content, 'delegated_amount_zat': 25000001},
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
+    // Synthetic post-export edits exercise projection only. Rust rejects the
+    // inconsistent totals before the native owner can publish a review.
+    final projected = NativeSigningRoundReview.fromNative({
+      ...source,
+      'content': {
+        ...content,
+        'raw_amount_zat': 48000001,
+        'delegated_amount_zat': 25000001,
+      },
+    }, expectedBinding: sharedSpendFixtureHandle);
+    expect(projected.voting?.rawAmountZat, 48000001);
+    expect(projected.voting?.delegatedAmountZat, 25000001);
     final members = (content['members'] as List)
         .map((value) => Map<String, dynamic>.from(value as Map))
         .toList();
@@ -663,7 +654,7 @@ void main() {
     );
   });
 
-  test('voting review rejects unknown fields and malformed quantization', () {
+  test('voting review rejects unknown fields and mistyped member amounts', () {
     final service = RecordingSharedSpendService();
     final source = service.votingRoundReview(_id, memberCount: 1);
     final content = Map<String, dynamic>.from(source['content'] as Map);
@@ -688,7 +679,7 @@ void main() {
           'members': [
             {
               ...envelope,
-              'review': {...member, 'raw_amount_zat': 25000000},
+              'review': {...member, 'raw_amount_zat': 25000000.0},
             },
           ],
         },

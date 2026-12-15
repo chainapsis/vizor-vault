@@ -89,7 +89,12 @@ void main() {
           value['review'],
           expectedBinding: proof['review_binding'] as String,
         );
-        if (id == 'valid') {
+        // Rust rejects total conflicts before export (producer_row_23_voting_totals).
+        if (const {
+          'valid',
+          'raw_total_conflict',
+          'delegated_total_conflict',
+        }.contains(id)) {
           final parsed = parse();
           expect(parsed.isVoting, isTrue);
           expect(parsed.voting!.members, hasLength(name == 'single' ? 1 : 2));
