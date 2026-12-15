@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../recovery/widgets/word_display_surface.dart';
 import '../widgets/setup_commit_action.dart';
 
@@ -21,11 +23,16 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
   final Key? surfaceKey;
 
   @override
-  Widget build(BuildContext context) => WordDisplaySurface(
-    key: surfaceKey,
-    onClose: onBack,
-    onPrimary: onShowWords,
-    reveal: true,
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the progress bar, action dock and one visible grid row.
+    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+    child: WordDisplaySurface(
+      key: surfaceKey,
+      onClose: onBack,
+      onPrimary: onShowWords,
+      reveal: true,
+    ),
   );
 }
 

@@ -5,6 +5,7 @@ import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 import 'package:vizor_vault/features/recovery/screens/quiz_display_screen.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/badge_note.dart';
+import 'package:vizor_vault/features/recovery/widgets/word_display_surface.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_backup_screens.dart';
 
@@ -133,7 +136,32 @@ void main() {
         vaultControl(VaultSemanticIds.screenSetupBackupIntroduction),
         findsOneWidget,
       );
-      await tester.tap(vaultControl(VaultSemanticIds.setupBackupRevealWords));
+      const hinge = Rect.fromLTWH(420, 0, 24, 800);
+      addTearDown(tester.view.reset);
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      await tester.pumpAndSettle();
+      final surface = find.byType(WordDisplaySurface);
+      final introduction = tester.element(surface);
+      final reveal = vaultControl(VaultSemanticIds.setupBackupRevealWords);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      final card = find.byType(RecoveryWordCard);
+      final bounds = tester.getRect(card);
+      for (final target in [back, card, find.byType(BadgeNote), reveal]) {
+        expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+      }
+      expect(back.hitTestable(), findsOneWidget);
+      expect(reveal.hitTestable(), findsOneWidget);
+      expect(find.text('******'), findsNWidgets(24));
+      await tester.tap(reveal);
       await tester.pump();
       // The first payload has not arrived in this frame: retain the public
       // introduction with its action disabled, then adopt the word surface.
@@ -147,11 +175,17 @@ void main() {
         isNull,
       );
       expect(find.byType(WordDisplayScreen), findsOneWidget);
+      expect(tester.element(surface), same(introduction));
+      expect(tester.getRect(card), bounds);
+      expect(find.text('******'), findsNWidgets(24));
       for (var i = 0; i < 4; i++) {
         await tester.pump();
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       }
       expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
+      expect(tester.element(surface), same(introduction));
+      tester.view.reset();
+      await tester.pumpAndSettle();
       await tester.tap(vaultControl('vault.wordDisplay.continue'));
       await tester.pump();
       expect(words.delivered!.disposed, isTrue);
