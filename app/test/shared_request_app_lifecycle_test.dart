@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -18,6 +22,7 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 import 'account_name_app_controller_test.dart'
     show RecordingAccountDisplayNameStore;
 
@@ -350,6 +355,86 @@ void main() {
       expect(rig.vault.inspections, 1);
     },
   );
+
+  for (final (code, variant, retryId) in [
+    ('native', VaultResultVariant.retry, VaultSemanticIds.actionRetry),
+    (
+      'expired',
+      VaultResultVariant.retry,
+      VaultSemanticIds.actionScanNewRequest,
+    ),
+    ('signing_failed', VaultResultVariant.closeOnly, null),
+  ]) {
+    testWidgets('request error keeps $code actions in one pane', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final service = rig.request;
+      service.onStart = (_) async => throw NativeFailure(code);
+      await rig.app.openRequestReview();
+      expect(rig.app.stage, AppStage.requestReview);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final result = tester.widget<VaultResult>(find.byType(VaultResult));
+      expect(result.variant, variant);
+      expect(result.handlesSystemBack, isFalse);
+      final close = vaultControl(VaultSemanticIds.actionCloseRequest);
+      for (final target in [
+        find.text(result.title),
+        if (result.detail.isNotEmpty) find.text(result.detail),
+        close,
+        if (retryId != null) vaultControl(retryId),
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      for (final id in [
+        VaultSemanticIds.actionRetry,
+        VaultSemanticIds.actionScanNewRequest,
+      ]) {
+        expect(vaultControl(id), id == retryId ? findsOneWidget : findsNothing);
+      }
+      if (code == 'native') {
+        final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
+        expect(tester.getRect(support).right, lessThanOrEqualTo(420));
+        await tester.tap(support);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Network: '), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(close.hitTestable(), findsOneWidget);
+      }
+      if (retryId != null) {
+        await tester.tap(vaultControl(retryId));
+        await tester.pumpAndSettle();
+      }
+      expect(service.starts, hasLength(retryId == null ? 1 : 2));
+      if (code == 'native') {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(close);
+      }
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(service.approvals, isEmpty);
+    });
+  }
 
   testWidgets(
     'request close stays on its route through cleanup then shows Home without inventory',
