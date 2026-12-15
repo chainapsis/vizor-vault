@@ -1,6 +1,7 @@
 import 'support/setup_test_steps.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/presentation/device_check_projection.dart';
@@ -842,6 +844,45 @@ void main() {
       }
       expect(rig.app.setupConfirmed(DeviceCheckId.airplaneMode), isFalse);
       expect(rig.app.setupConfirmed(DeviceCheckId.bluetooth), isFalse);
+
+      // Folding must keep both checks until their observations change.
+      const hinge = Rect.fromLTWH(420, 0, 24, 480);
+      tester.view
+        ..physicalSize = const Size(864, 480)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      await tester.pump(const Duration(milliseconds: 450));
+      final heading = find.text('This phone is not offline');
+      final done = find.widgetWithText(VaultButton, 'Done');
+      for (final target in [heading, groups.first, groups.last, done]) {
+        expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+      }
+      expect(
+        find.ancestor(of: heading, matching: find.byType(VaultTaskFrame)),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widgetList<ConfirmRow>(find.byType(ConfirmRow))
+            .map((row) => row.checked),
+        [true, true],
+      );
+      final bluetooth = vaultControl('vault.settings.confirm_bluetooth');
+      await tester.ensureVisible(bluetooth);
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(
+        Scrollable.of(tester.element(bluetooth)).position.pixels,
+        greaterThan(0),
+      );
+      expect(bluetooth.hitTestable(), findsOneWidget);
+      expect(done.hitTestable(), findsOneWidget);
+      expect(rig.app.homeConnectionBlocked, isTrue);
+
       service.result = const ConnectionObservation(
         support: ConnectionSupport.observed,
         airplaneMode: ConnectionSetting.on,
@@ -893,7 +934,7 @@ void main() {
             .checked,
         isTrue,
       );
-      await tester.tap(find.widgetWithText(VaultButton, 'Done'));
+      await tester.tap(done);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SettingsScreen), findsOneWidget);
@@ -916,6 +957,22 @@ void main() {
             .map((row) => row.checked),
         [false, false],
       );
+
+      service.result = quietConnections;
+      await connections.refresh();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('Connection settings checked'), findsOneWidget);
+      expect(find.byType(ConfirmRow), findsNothing);
+      expect(rig.app.homeConnectionBlocked, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(opening, findsOneWidget);
+      expect(
+        find.descendant(of: opening, matching: find.text('Offline')),
+        findsOneWidget,
+      );
+      expect(service.opens, 0);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

@@ -2272,7 +2272,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
       }),
     ).sections;
     void done() => Navigator.of(context).pop();
-    return StepScaffold(
+    final page = StepScaffold(
       centered: true,
       onBack: done,
       hero: Column(
@@ -2323,6 +2323,12 @@ class _OfflineCheckState extends State<_OfflineCheck> {
       ),
       content: sections,
       actions: [VaultButton(label: 'Done', onPressed: done)],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Reserve the navigation bar, Done dock and one visible check.
+      minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+      child: page,
     );
   }
 }
