@@ -15,7 +15,6 @@ vault-core = { path = "../../crates/vault-core" }
 vault-protocol = { path = "../../crates/vault-protocol", features = ["qr-signing-bench"] }
 # Value-only results for the debug app. Never serialize native errors.
 serde_json = "1"
-getrandom = "0.4"
 
 [profile.dev]
 opt-level = 2

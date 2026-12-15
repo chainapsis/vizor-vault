@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -49,5 +50,30 @@ final _engine = NativeBench(
       : DynamicLibrary.process(),
 );
 
-Future<Reply> invoke(String command) =>
-    Isolate.run(() => _engine.call(command));
+// Serialize before spawning isolates. Their native mutex alone cannot
+// guarantee that a delayed scan runs before the reset submitted after it.
+final _commands = NativeCommandQueue(
+  (command) => Isolate.run(() => _engine.call(command)),
+);
+
+Future<Reply> invoke(String command) => _commands.submit(command);
+
+class NativeCommandQueue {
+  NativeCommandQueue(this._execute);
+
+  final Future<Reply> Function(String) _execute;
+  Future<void> _tail = Future<void>.value();
+
+  Future<Reply> submit(String command) async {
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    await previous;
+    try {
+      return await _execute(command);
+    } finally {
+      // Report failures to the caller while still allowing reset to run.
+      done.complete();
+    }
+  }
+}
