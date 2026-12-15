@@ -36,6 +36,8 @@ import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/extra_word_screen.dart';
 import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
+import '../features/address_check/state/address_controller.dart'
+    show AddressPhase;
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
 import '../features/home/widgets/home_presentation.dart';
@@ -518,6 +520,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     }
   }
 
+  // Selection transfers ownership before the verdict. Keep the scanner mounted
+  // while the address controller verifies, without retaining its camera.
+  bool get _checkingAddress =>
+      !controller.addresses.covered &&
+      controller.addresses.phase == AddressPhase.verifying;
+
   Object get _pageIdentity {
     if (controller.extraWords.presented) return 'extra-word';
     if (controller.recoveryClosing) return (AppStage.welcome, false);
@@ -539,6 +547,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         controller.setupIntroductionPending,
       ),
       AppStage.unifiedScan => 'shared-scan',
+      AppStage.addressCheck when _checkingAddress => 'shared-scan',
       AppStage.requestReview when _closingResponse => 'response-exit',
       AppStage.requestReview
           when _closingScan ||
@@ -1024,6 +1033,19 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               responsePlateKey: _responsePlateKey,
               onOpenVaultSettings: _openRequestVaultSettings,
               onOpenApplicationSettings: _openRequestApplicationSettings,
+            ),
+            AppStage.addressCheck when _checkingAddress => UnifiedScanScreen(
+              controller: controller.unified,
+              addressCheckScope:
+                  '${controller.homeWalletName} · ${signerNetworkState.signerNetworkLabel}',
+              connectionOnline:
+                  controller
+                      .connections
+                      ?.observation
+                      .homeBlockingCauses
+                      .isNotEmpty ??
+                  false,
+              onExit: controller.closeAddressCheck,
             ),
             AppStage.addressCheck => AddressScreen(
               controller: controller.addresses,

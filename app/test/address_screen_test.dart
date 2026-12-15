@@ -25,7 +25,6 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart'
@@ -38,6 +37,10 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/address_layout_expectations.dart';
+
+import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
+import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
+
 import 'support/address_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/custody_fakes.dart';
@@ -45,8 +48,6 @@ import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
 import 'support/passphrase_fakes.dart';
-
-import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 const _externalTitle = 'This address belongs to Vault 1';
 
@@ -271,89 +272,6 @@ void main() {
       },
     );
   }
-
-  testWidgets(
-    'checking keeps scope and cancels from the header without a late result',
-    (tester) async {
-      final pending = Completer<AddressVerification>();
-      final service = RecordingAddressService()
-        ..onVerify = ((id, handle) => pending.future);
-      final controller = AddressController(
-        service,
-        camera: RequestCamera(),
-        waitForHiddenFrame: Future<void>.value,
-      );
-      addTearDown(() async {
-        await controller.close();
-        controller.dispose();
-        await service.privacy.close();
-      });
-      await controller.start();
-      final id = controller.operationId!;
-      final handle = controller.scanHandle!;
-      controller.acceptCameraResult(id, handle, {
-        'ok': true,
-        'handle': handle,
-        'status': 'addressAccepted',
-      });
-      var exits = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: AddressScreen(
-            controller: controller,
-            walletName: 'Travel vault',
-            onExit: () async {
-              exits++;
-              await controller.close();
-            },
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(controller.phase, AddressPhase.verifying);
-      expect(tester.widget<AppBar>(find.byType(AppBar)).leadingWidth, 68);
-      expect(
-        tester.widget<VaultPage>(find.byType(VaultPage)).horizontalInset,
-        16,
-      );
-      expect(find.byType(VaultActionDock), findsOneWidget);
-      final scope = tester.widget<Text>(
-        find.byKey(const ValueKey('address-account-network')),
-      );
-      expect(
-        scope.textSpan!.toPlainText(),
-        'Travel vault · ${signerNetworkState.signerNetworkLabel}',
-      );
-      expect(scope.textAlign, TextAlign.center);
-      expect(scope.style!.fontSize, 16);
-      final scopeSpans = (scope.textSpan! as TextSpan).children!;
-      expect((scopeSpans.first as TextSpan).style!.fontWeight, FontWeight.w500);
-      expect(
-        (scopeSpans.last as TextSpan).style!.color,
-        VaultColors.light.inkSecondary,
-      );
-      expect(find.text(ScreenCopy.verifyingReceiveAddress), findsOneWidget);
-      final cancel = vaultControl(VaultSemanticIds.actionCancel);
-      expect(cancel.hitTestable(), findsOneWidget);
-      expect(
-        find.ancestor(of: cancel, matching: find.byType(AppBar)),
-        findsOneWidget,
-      );
-      expect(find.text(ScreenCopy.cancel), findsNothing);
-      await tester.tap(cancel);
-      await tester.pump();
-      expect(exits, 1);
-      expect(find.text(ScreenCopy.verifyingReceiveAddress), findsNothing);
-      pending.complete(addressResult(id, handle, name: 'rotated_external'));
-      await tester.pumpAndSettle();
-      expect(controller.verification, isNull);
-      expect(find.text(_externalTitle), findsNothing);
-      expect(service.cancellations, [id]);
-      expect(service.acknowledgements, [id]);
-      expect(tester.takeException(), isNull);
-    },
-  );
 
   for (final (name, title) in [
     ('rotated_external', _externalTitle),
@@ -1019,95 +937,197 @@ void main() {
     );
   }
 
-  testWidgets(
-    'locked Home reuses the selected presentation ACK without a storage recheck',
-    (tester) async {
-      final native = CustodyObservationNative();
-      final signer = VaultController(native);
-      final service = RecordingAddressService();
-      final unified = RecordingUnifiedScanService(selectionKind: 'address');
-      final vault = MemoryVaultService(
-        state: VaultState.locked,
-        profile: RecoveryProfile.androidStrongBox.wireId,
-      );
-      final app = AppController(
-        signer,
-        passphraseService: PassphraseFake(sessions: vault.sessions),
-        vaultService: vault,
+  for (final scenario in [
+    'owned',
+    'foreign',
+    'unconfirmed',
+    'failure',
+    'cancel',
+    'back',
+    'inactive',
+  ]) {
+    testWidgets(
+      'locked Home checks inline then handles $scenario without a storage recheck',
+      (tester) async {
+        final native = CustodyObservationNative();
+        final signer = VaultController(native);
+        final gate = Completer<AddressVerification>();
+        final service = RecordingAddressService()
+          ..onVerify = (_, _) => gate.future;
+        final unified = RecordingUnifiedScanService(selectionKind: 'address');
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        );
+        final app = AppController(
+          signer,
+          passphraseService: PassphraseFake(sessions: vault.sessions),
+          vaultService: vault,
 
-        accountService: RecordingAccountService(),
-        sharedSpendService: RecordingSharedSpendService(),
-        addressService: service,
-        addressCameraService: RequestCamera(),
-        unifiedScanService: unified,
-        unifiedCameraService: RequestCamera(),
-        waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
-      );
-      addTearDown(() async {
-        app.dispose();
-        signer.dispose();
-        await service.privacy.close();
-        await unified.dispose();
-      });
-      await app.refreshInventory();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: ProductShell(
-            controller: app,
-            cameraBuilder: (_, _) => const Text('Injected camera'),
+          accountService: RecordingAccountService(),
+          sharedSpendService: RecordingSharedSpendService(),
+          addressService: service,
+          addressCameraService: RequestCamera(),
+          unifiedScanService: unified,
+          unifiedCameraService: RequestCamera(),
+          waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
+        );
+        addTearDown(() async {
+          app.dispose();
+          signer.dispose();
+          await service.privacy.close();
+          await unified.dispose();
+        });
+        await app.refreshInventory();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(
+              controller: app,
+              cameraBuilder: (_, _) => const Text('Injected camera'),
+            ),
           ),
-        ),
-      );
-      await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.actionScanRequest),
-      );
-      await tester.tap(
-        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 801));
-      await tester.pump();
-      expect(find.text('Injected camera'), findsOneWidget);
-      expect(service.verifications, isEmpty);
-      final visibleWalletName = app.homeWalletName;
-      unified.emitCandidate();
-      await tester.pumpAndSettle();
-      expect(find.text('Injected camera'), findsNothing);
-      expect(find.text('Address check unavailable'), findsNothing);
-      expect(
-        find.text(ScreenCopy.addressBelongsTo(visibleWalletName)),
-        findsOneWidget,
-      );
-      final result = app.addresses.verification!;
-      expect(unified.presentationAcknowledgements, hasLength(1));
-      vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
-      await tester.scrollUntilVisible(
-        find.text(ScreenCopy.done),
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(vaultControl(VaultSemanticIds.responseHideHome));
-      await tester.pumpAndSettle();
-      expect(app.stage, AppStage.shell);
-      expect(find.byType(HomeScreen), findsOneWidget);
-      expect(find.byType(StorageScreen), findsNothing);
-      expect(result.isClosed, isTrue);
-      expect(service.acknowledgements, [unified.session.id]);
-      expect(service.retiring, isEmpty);
-      expect(unified.presentationAcknowledgements, [
-        (
-          id: unified.session.id,
-          handle: unified.selected.selectedHandle,
-          selection: 'address',
-        ),
-      ]);
-      expect(vault.inspections, 1);
-    },
-  );
-
+        );
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+        );
+        await tester.tap(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+        );
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 801));
+        await tester.pump();
+        expect(find.text('Injected camera'), findsOneWidget);
+        expect(service.verifications, isEmpty);
+        final visibleWalletName = app.homeWalletName;
+        final scanner = tester.element(find.byType(UnifiedScanScreen));
+        unified.emitCandidate();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 850));
+        expect(tester.element(find.byType(UnifiedScanScreen)), same(scanner));
+        expect(find.byType(AddressScreen), findsNothing);
+        expect(find.text('Injected camera'), findsNothing);
+        expect(find.text(ScreenCopy.checkingAddress), findsOneWidget);
+        expect(
+          find.text(
+            '$visibleWalletName · ${signerNetworkState.signerNetworkLabel}',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(ScreenCopy.addressQrOnly), findsNothing);
+        expect(
+          tester
+              .widget<SharedScanViewport>(find.byType(SharedScanViewport))
+              .torchEnabled,
+          isFalse,
+        );
+        expect(unified.presentationAcknowledgements, isEmpty);
+        final id = unified.session.id;
+        final handle = unified.selected.selectedHandle;
+        expect(service.verifications, [id]);
+        if (scenario == 'inactive') {
+          app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          expect(find.text(ScreenCopy.addressHidden), findsOneWidget);
+          expect(find.text(ScreenCopy.checkingAddress), findsNothing);
+          expect(find.text('Injected camera'), findsNothing);
+          final lateResult = addressResult(id, handle);
+          gate.complete(lateResult);
+          await tester.pumpAndSettle();
+          app.onLifecycle(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(lateResult.isClosed, isTrue);
+          expect(app.addresses.verification, isNull);
+          expect(find.text('Injected camera'), findsNothing);
+          expect(service.acknowledgements, [id]);
+          return;
+        }
+        if (scenario == 'cancel' || scenario == 'back') {
+          if (scenario == 'cancel') {
+            await tester.tap(vaultControl(VaultSemanticIds.actionCancel));
+          } else {
+            await tester.binding.handlePopRoute();
+          }
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.shell);
+          final lateResult = addressResult(id, handle);
+          gate.complete(lateResult);
+          await tester.pumpAndSettle();
+          expect(lateResult.isClosed, isTrue);
+          expect(app.addresses.verification, isNull);
+          expect(find.byType(AddressScreen), findsNothing);
+          expect(service.cancellations, [id]);
+          expect(service.acknowledgements, [id]);
+          expect(unified.presentationAcknowledgements, hasLength(1));
+          return;
+        }
+        if (scenario == 'failure') {
+          gate.completeError(const NativeFailure('vault_denied'));
+          await tester.pumpAndSettle();
+          expect(find.byType(UnifiedScanScreen), findsNothing);
+          expect(find.text(ScreenCopy.addressCheckUnavailable), findsOneWidget);
+          await tester.tap(vaultControl(VaultSemanticIds.actionPageClose));
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.shell);
+          expect(unified.presentationAcknowledgements, hasLength(1));
+          return;
+        }
+        gate.complete(switch (scenario) {
+          'foreign' => _verification(
+            id,
+            handle,
+            verdict: 'foreign',
+            addressKind: 'Sapling',
+            receiverMask: 4,
+            orchardState: 'absent',
+            saplingState: 'foreign',
+          ),
+          'unconfirmed' => addressResult(id, handle, name: 'other_account'),
+          _ => addressResult(id, handle),
+        });
+        await tester.pumpAndSettle();
+        expect(find.byType(UnifiedScanScreen), findsNothing);
+        expect(find.byType(AddressScreen), findsOneWidget);
+        expect(find.text(ScreenCopy.addressCheckUnavailable), findsNothing);
+        expect(
+          find.text(switch (scenario) {
+            'foreign' => ScreenCopy.addressNotFromVault,
+            'unconfirmed' => ScreenCopy.addressNotConfirmed,
+            _ => ScreenCopy.addressBelongsTo(visibleWalletName),
+          }),
+          findsOneWidget,
+        );
+        final result = app.addresses.verification!;
+        expect(unified.presentationAcknowledgements, hasLength(1));
+        vault.onInventory = () =>
+            Future.error(const NativeFailure('vault_busy'));
+        await tester.scrollUntilVisible(
+          find.text(ScreenCopy.done),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.responseHideHome));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.shell);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byType(StorageScreen), findsNothing);
+        expect(result.isClosed, isTrue);
+        expect(service.acknowledgements, [unified.session.id]);
+        expect(service.retiring, isEmpty);
+        expect(unified.presentationAcknowledgements, [
+          (
+            id: unified.session.id,
+            handle: unified.selected.selectedHandle,
+            selection: 'address',
+          ),
+        ]);
+        expect(vault.inspections, 1);
+      },
+    );
+  }
   testWidgets(
     'address cleanup failure blocks Home and cannot refresh storage into an unlocked flow',
     (tester) async {

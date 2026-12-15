@@ -1254,15 +1254,17 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(rig.app.stage, AppStage.addressCheck);
-        expect(find.text(ScreenCopy.checkReceiveAddress), findsOneWidget);
-        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        expect(find.byType(_StableCameraProbe), findsNothing);
+        expect(
+          find.ancestor(
+            of: find.text(ScreenCopy.checkingAddress),
+            matching: find.byType(VaultTaskFrame),
+          ),
+          findsOneWidget,
+        );
         final cancel = vaultControl(VaultSemanticIds.actionCancel);
         expect(cancel.hitTestable(), findsOneWidget);
-        for (final target in [
-          find.text(ScreenCopy.verifyingReceiveAddress),
-          find.byKey(const ValueKey('address-account-network')),
-          cancel,
-        ]) {
+        for (final target in [find.text(ScreenCopy.checkingAddress), cancel]) {
           expect(tester.getRect(target).right, lessThanOrEqualTo(420));
         }
         verification.completeError(const NativeFailure('vault_expired'));
