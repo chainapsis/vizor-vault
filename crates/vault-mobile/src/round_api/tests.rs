@@ -993,25 +993,26 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (24_001, 41);
-
-    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
-    assert!(matches!(
-        prepare_request(
-            request.clone(),
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
-        ),
-        Err(VaultNativeStatus::ResponseLimit)
-    ));
-    assert!(matches!(
-        crate::OWNER.get().unwrap().lock().unwrap().state,
-        SessionState::Idle
-    ));
-    let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
-    drop(viewing);
+    // The second case mirrors the synthetic Dart reply. Both fields fit
+    // their bounds, but 1,201 bytes require three frames.
+    for geometry in [(24_001, 41), (1_201, 2)] {
+        PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(geometry)));
+        assert!(matches!(
+            prepare_request(
+                request.clone(),
+                SpendPolicy::provisional(crate::selected_network()),
+                limits(),
+            ),
+            Err(VaultNativeStatus::ResponseLimit)
+        ));
+        assert!(matches!(
+            crate::OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
+    }
 
     let fresh = prepare_request(
         request,
