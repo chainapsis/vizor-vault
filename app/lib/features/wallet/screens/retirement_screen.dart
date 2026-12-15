@@ -24,6 +24,7 @@ import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({
@@ -130,7 +131,18 @@ class _RetirementScreenState extends State<RetirementScreen> {
                       ),
                   ],
                 )
-              : _confirmation(context, walletName, support),
+              : VaultTaskFrame(
+                  backgroundColor: context.colors.canvas,
+                  // Reserve the Back bar, approval dock and a line of guidance.
+                  minimum: Size(
+                    272,
+                    52 + 84 + MediaQuery.textScalerOf(context).scale(54),
+                  ),
+                  child: Builder(
+                    builder: (context) =>
+                        _confirmation(context, walletName, support),
+                  ),
+                ),
         ),
       ),
     );
