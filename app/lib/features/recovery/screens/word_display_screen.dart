@@ -65,8 +65,7 @@ class WordDisplayScreen extends StatelessWidget {
         setup: onContinue != null,
         vaultLabel: vaultLabel,
       );
-      if (!surface.setup) return surface;
-      // Match the backup introduction without framing its preparation twice.
+      // Preparation owns its frame. Keep the card in one pane across concealment.
       return VaultTaskFrame(
         backgroundColor: context.colors.canvas,
         minimum: Size(
