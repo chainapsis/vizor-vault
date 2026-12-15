@@ -520,8 +520,8 @@ void main() {
             lessThanOrEqualTo(tester.getRect(primary).top),
           );
           expect(
-            tester.getRect(primary).bottom,
-            lessThanOrEqualTo(tester.getRect(button).top),
+            tester.getRect(button).bottom,
+            lessThanOrEqualTo(tester.getRect(primary).top),
           );
         }
         rig.account.onReveal = () =>
@@ -530,6 +530,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(button.hitTestable(), findsOneWidget);
         await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(rig.account.reveals, isEmpty);
+        await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
         await tester.pumpAndSettle();
         expect(rig.account.reveals, hasLength(1));
         expect(rig.app.accountMessage, isNotNull);
@@ -547,6 +550,8 @@ void main() {
           ),
         );
         expect(disclosure.balanceText, isFalse);
+        await tester.ensureVisible(failure);
+        await tester.pumpAndSettle();
         expect(failure.hitTestable(), findsOneWidget);
         expect(
           tester.getRect(failure).bottom,
@@ -570,14 +575,17 @@ void main() {
       );
       final data = node.getSemanticsData();
       expect(data.identifier, VaultSemanticIds.accountExportShieldedOnly);
-      expect(data.label, 'Shielded only');
-      expect(data.flagsCollection.isButton, isTrue);
+      expect(data.label, 'Shielded only. You can add Quantum-Safe keys later.');
+      expect(data.flagsCollection.isInMutuallyExclusiveGroup, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isTrue);
       expect(rig.account.reveals, isEmpty);
       tester.binding.renderViews.single.owner!.semanticsOwner!.performAction(
         node.id,
         SemanticsAction.tap,
       );
+      await tester.pumpAndSettle();
+      expect(rig.account.reveals, isEmpty);
+      await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await _pump(tester);
       expect(rig.account.reveals, hasLength(1));
       expect(rig.presentation.begins, rig.account.reveals);
@@ -611,7 +619,7 @@ void main() {
       );
       for (final label in [
         'Go to Import account › Connect Vizor Vault.',
-        'Choose a QR below, then confirm on this phone.',
+        'Choose what to include in the QR. Tap Show QR, then confirm.',
         'Scan the QR.',
       ]) {
         final step = find.text(label);
@@ -646,9 +654,12 @@ void main() {
         findsOneWidget,
       );
     }
-    final step = find.text('Choose a QR below, then confirm on this phone.');
+    final step = find.text(
+      'Choose what to include in the QR. Tap Show QR, then confirm.',
+    );
     await tester.ensureVisible(step);
     expect(step.hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text('Shielded only'));
     expect(find.text('Shielded only').hitTestable(), findsOneWidget);
     expect(rig.account.reveals, isEmpty);
   });
@@ -686,7 +697,9 @@ void main() {
             findsOneWidget,
           );
           expect(
-            find.text('Choose a QR below, then confirm on this phone.'),
+            find.text(
+              'Choose what to include in the QR. Tap Show QR, then confirm.',
+            ),
             findsOneWidget,
           );
           expect(find.text('Scan the QR.'), findsOneWidget);
@@ -694,6 +707,9 @@ void main() {
           expect(rig.account.reveals, isEmpty);
           expect(rig.presentation.begins, isEmpty);
           await tester.tap(show);
+          await tester.pumpAndSettle();
+          expect(rig.account.reveals, isEmpty);
+          await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
           await _pump(tester);
           expect(rig.vault.authenticatedInspections, authenticatedReads);
           _expectNoDate();
@@ -814,6 +830,9 @@ void main() {
       tester.semantics.tap(
         vaultSemanticsControl(VaultSemanticIds.accountExportShieldedOnly),
       );
+      await tester.pumpAndSettle();
+      expect(rig.account.reveals, isEmpty);
+      await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await _pump(tester);
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.account.reveals, hasLength(1));

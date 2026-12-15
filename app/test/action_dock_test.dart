@@ -55,7 +55,7 @@ void main() {
     ),
   ]) {
     for (final (scenario, label, compactLabel) in const [
-      ('account', 'Show QR with Quantum storage', null),
+      ('account', 'Show QR', null),
       ('phrase-failure', 'Close', null),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
@@ -247,18 +247,14 @@ void main() {
           }
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
           if (scenario == 'account') {
-            final caption = find.text('Includes your account name.');
-            await tester.ensureVisible(caption);
-            await tester.pumpAndSettle();
-            expect(caption.hitTestable(), findsOneWidget);
-            expect(lowerAction.hitTestable(), findsOneWidget);
+            final caption = find.text('You can add Quantum-Safe keys later.');
             expect(
-              tester.getRect(caption).top,
-              greaterThanOrEqualTo(tester.getRect(lowerAction).bottom),
+              tester.getRect(lowerAction).contains(tester.getCenter(caption)),
+              isTrue,
             );
             expect(
-              viewport.size.height - tester.getRect(caption).bottom,
-              inInclusiveRange(24, 72),
+              tester.getRect(lowerAction).bottom,
+              lessThanOrEqualTo(current.top),
             );
             await tester.ensureVisible(primary);
             await tester.pumpAndSettle();

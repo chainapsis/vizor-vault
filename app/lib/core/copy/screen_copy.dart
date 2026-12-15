@@ -23,15 +23,13 @@ abstract final class ScreenCopy {
   static const shieldedAddressKind = 'Shielded';
   static const quantumSafeAddressKind = 'Quantum-Safe';
   static const showQuantumSafeAddress = 'Show Quantum-Safe address';
-  static const quantumStoragePublic =
-      'Quantum storage payments are public on chain.';
-  static const showQrWithQuantumStorage = 'Show QR with Quantum storage';
+  static const quantumSafeKeys = 'Shielded + Quantum-Safe keys';
+  static const quantumSafePublic = 'Quantum-Safe payments are public on chain.';
+  static const showQr = 'Show QR';
   static const shieldedOnly = 'Shielded only';
+  static const addKeysLater = 'You can add Quantum-Safe keys later.';
   static const chooseAccountQr =
-      'Choose a QR below, then confirm on this phone.';
-  static const quantumAccountContents =
-      'Includes your account name and Quantum-Safe keys.';
-  static const shieldedAccountContents = 'Includes your account name.';
+      'Choose what to include in the QR. Tap Show QR, then confirm.';
   static const carriesShielded = 'Shielded';
   static const carriesQuantumStorage = 'Quantum storage';
   static const networkLabel = 'Network';

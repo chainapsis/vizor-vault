@@ -187,28 +187,11 @@ void _expectActionPlacement(WidgetTester tester, List<String> labels) {
         (widget) => widget is VaultActionDock || widget is foundation.Dock,
       ),
     );
-    // A compact choice list can scroll inside its fixed dock. The page's
-    // own scroll must never move the dock or the primary control.
-    if (label == 'Show QR with Quantum storage') {
-      expect(dock, findsOneWidget);
-      expect(isInScrollableFlow(tester, dock), isFalse);
-      final choices = find.descendant(
-        of: dock,
-        matching: find.byType(Scrollable),
-      );
-      expect(choices, findsOneWidget);
-      expect(find.descendant(of: choices, matching: finder), findsOneWidget);
-      expect(
-        tester.getRect(choices).contains(tester.getCenter(finder)),
-        isTrue,
-      );
-    } else {
-      expect(
-        isInScrollableFlow(tester, finder.first),
-        dock.evaluate().isEmpty,
-        reason: label,
-      );
-    }
+    expect(
+      isInScrollableFlow(tester, finder.first),
+      dock.evaluate().isEmpty,
+      reason: label,
+    );
     if (dock.evaluate().isNotEmpty) {
       expect(finder.first.hitTestable(), findsOneWidget, reason: label);
       expect(
@@ -265,7 +248,7 @@ void main() {
     'create': ['Continue'],
     'restore': ['Continue'],
     'locked-home': ['Scan request'],
-    'account-consent': ['Show QR with Quantum storage'],
+    'account-consent': ['Show QR'],
     'account-reveal': ['Done'],
     'receive-verified': ['Done'],
     'security': ['Auto-lock'],
@@ -350,7 +333,7 @@ void main() {
           _expectActionPlacement(tester, primaryControls);
         }
         final fullSemanticLabel = switch (entry.key) {
-          'account-consent' => 'Show QR with Quantum storage',
+          'account-consent' => 'Show QR',
           'removal' => 'Slide to remove',
           _ => null,
         };

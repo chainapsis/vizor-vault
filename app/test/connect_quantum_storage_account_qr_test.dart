@@ -167,11 +167,7 @@ void main() {
         expect(harness.controller.accountDisplay, isNull);
         expect(harness.controller.accountAcknowledged, isFalse);
         expect(
-          find
-              .text(
-                'Account QR expired. Choose a QR again.',
-              )
-              .hitTestable(),
+          find.text('Account QR expired. Choose a QR again.').hitTestable(),
           findsOneWidget,
         );
       },
@@ -199,10 +195,6 @@ void main() {
             VaultSemanticIds.accountExportShieldedOnly,
           );
           final page = find.byType(Scrollable).first;
-          final options = find.ancestor(
-            of: primary,
-            matching: find.byType(Scrollable),
-          );
           expect(tester.getSize(page).height, greaterThan(0));
           expect(
             tester.getRect(back).bottom,
@@ -218,18 +210,17 @@ void main() {
           await tester.drag(page, const Offset(0, -120));
           await tester.pumpAndSettle();
           expect(tester.getRect(primary), pinned);
-          if (!quantum && scale == 2) {
-            await tester.drag(options, const Offset(0, -400));
+          if (!quantum) {
+            await tester.ensureVisible(alternate);
+            await tester.pumpAndSettle();
+            expect(alternate.hitTestable(), findsOneWidget);
+            await tester.tap(alternate);
             await tester.pumpAndSettle();
           }
-          final target = quantum ? primary : alternate;
-          expect(target.hitTestable(), findsOneWidget);
-          expect(
-            tester.getSemantics(target).label,
-            quantum ? 'Show QR with Quantum storage' : 'Shielded only',
-          );
-          expect(back.hitTestable(), findsOneWidget);
-          await tester.tap(target);
+          expect(tester.getSemantics(primary).label, 'Show QR');
+          expect(harness.account.reveals, isEmpty);
+          expect(harness.account.quantumStorageReveals, isEmpty);
+          await tester.tap(primary);
           await tester.pumpAndSettle();
           expect(
             harness.account.quantumStorageReveals,
@@ -281,9 +272,11 @@ void main() {
   ) async {
     final harness = await _open(tester, network: 2);
     expect(harness.controller.accountQuantumStorageAvailable, isTrue);
-    expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsOneWidget);
+    expect(find.text(ScreenCopy.showQr), findsOneWidget);
     expect(find.text(ScreenCopy.shieldedOnly), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(harness.account.reveals, hasLength(1));
     expect(harness.account.quantumStorageReveals, isEmpty);
@@ -328,7 +321,7 @@ void main() {
     ) async {
       final harness = await _open(tester, network: network);
       expect(harness.controller.accountQuantumStorageAvailable, isTrue);
-      expect(find.text(ScreenCopy.showQrWithQuantumStorage), findsOneWidget);
+      expect(find.text(ScreenCopy.showQr), findsOneWidget);
       expect(find.text(ScreenCopy.shieldedOnly), findsOneWidget);
       rendered['$network'] = await _pixels(tester, harness.boundary);
     });
@@ -342,45 +335,41 @@ void main() {
     final harness = await _open(tester, network: 2);
     expect(find.text('Show account QR'), findsNothing);
     expect(
-      find.text('Choose a QR below, then confirm on this phone.'),
+      find.text('Choose what to include in the QR. Tap Show QR, then confirm.'),
       findsOneWidget,
     );
     expect(find.text('Tap Show account QR below.'), findsNothing);
     final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+    expect(tester.getSemantics(primary).label, ScreenCopy.showQr);
+    final shielded = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
+    final quantum = vaultControl(VaultSemanticIds.accountExportQuantumSafe);
     expect(
-      tester.getSemantics(primary).label,
-      ScreenCopy.showQrWithQuantumStorage,
+      find.text('Quantum-Safe payments are public on chain.'),
+      findsOneWidget,
     );
-    final link = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
-    final keys = find.text('Includes your account name and Quantum-Safe keys.');
-    final name = find.text('Includes your account name.');
+    expect(find.text('You can add Quantum-Safe keys later.'), findsOneWidget);
     expect(
-      tester.getRect(keys).top,
-      greaterThanOrEqualTo(tester.getRect(primary).bottom),
-    );
-    expect(
-      tester.getRect(keys).bottom,
-      lessThanOrEqualTo(tester.getRect(link).top),
+      tester.getRect(quantum).bottom,
+      lessThanOrEqualTo(tester.getRect(shielded).top),
     );
     expect(
-      tester.getRect(name).top,
-      greaterThanOrEqualTo(tester.getRect(link).bottom),
-    );
-    expect(name.hitTestable(), findsOneWidget);
-    expect(link.hitTestable(), findsOneWidget);
-    expect(tester.getSemantics(link).label, ScreenCopy.shieldedOnly);
-    final note = find.text(ScreenCopy.quantumStoragePublic);
-    expect(note, findsOneWidget);
-    // One footnote above the primary button, which sits above the link.
-    expect(
-      tester.getRect(note).bottom,
+      tester.getRect(shielded).bottom,
       lessThanOrEqualTo(tester.getRect(primary).top),
     );
-    expect(
-      tester.getRect(primary).bottom,
-      lessThanOrEqualTo(tester.getRect(link).top),
-    );
-
+    for (final row in [shielded, quantum]) {
+      expect(
+        tester.getSemantics(row).getSemanticsData().flagsCollection.isChecked,
+        ui.CheckedState.isFalse,
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(row).getSemanticsData().flagsCollection.isChecked,
+        ui.CheckedState.isTrue,
+      );
+      expect(harness.account.reveals, isEmpty);
+      expect(harness.account.quantumStorageReveals, isEmpty);
+    }
     await tester.tap(primary);
     await tester.pumpAndSettle();
     expect(harness.account.quantumStorageReveals, hasLength(1));
@@ -396,6 +385,8 @@ void main() {
   ) async {
     final harness = await _open(tester, network: 2);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(harness.account.reveals, hasLength(1));
     expect(harness.account.quantumStorageReveals, isEmpty);
@@ -414,13 +405,13 @@ void main() {
       harness.account.onReveal = () async => _display(quantumStorage: true);
       harness.account.onQuantumStorageReveal = () async =>
           _display(quantumStorage: false);
-      await tester.tap(
-        vaultControl(
-          quantumStorage
-              ? VaultSemanticIds.accountExportApprove
-              : VaultSemanticIds.accountExportShieldedOnly,
-        ),
-      );
+      if (!quantumStorage) {
+        await tester.tap(
+          vaultControl(VaultSemanticIds.accountExportShieldedOnly),
+        );
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await tester.pumpAndSettle();
       expect(harness.controller.accountDisplay, isNull);
       expect(harness.controller.accountMessage, isNotNull);
@@ -430,6 +421,8 @@ void main() {
     // Mainnet shielded-only export carries no keys.
     final plain = await _open(tester, network: 1);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(plain.account.reveals, hasLength(1));
     expect(plain.controller.accountDisplay!.carriesQuantumStorage, isFalse);
@@ -464,6 +457,8 @@ void main() {
       await tester.tap(
         vaultControl(VaultSemanticIds.accountExportShieldedOnly),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await tester.pumpAndSettle();
       expect(plain.controller.accountMessage, AppMessage.accountRevealStorage);
     },

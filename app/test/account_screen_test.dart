@@ -329,14 +329,17 @@ void main() {
           await tester.pumpAndSettle();
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
-          final before = tester.getRect(reveal);
+          await tester.tap(reveal);
+          await tester.pumpAndSettle();
+          final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+          final before = tester.getRect(primary);
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, -240),
           );
           await tester.pumpAndSettle();
-          expect(tester.getRect(reveal), before);
-          await tester.tap(reveal);
+          expect(tester.getRect(primary), before);
+          await tester.tap(primary);
           await tester.pumpAndSettle();
           expect(account.reveals, hasLength(1));
           expect(find.byType(QrFramePlayer), findsOneWidget);
