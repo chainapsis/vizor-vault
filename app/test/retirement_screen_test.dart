@@ -36,6 +36,29 @@ import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/features/wallet/screens/account_avatar_picker.dart';
 
+// Exercise the pending UI without starting a removal or credential operation.
+class _GuideController extends AppController {
+  _GuideController(super.signer, RecordingRetirementService service)
+    : super(
+        passphraseService: PassphraseFake(),
+        retirementService: service,
+        networkService: RemovalNetworkService(),
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+      );
+
+  bool _pending = false;
+  @override
+  bool get retirementBusy => _pending;
+
+  void showPending(bool value) {
+    _pending = value;
+    notifyListeners();
+  }
+}
+
 void main() {
   setUpAll(() async {
     final geist = FontLoader('Geist')
@@ -47,6 +70,87 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
   });
+  testWidgets('split removal warning scrolls and Keep returns to Settings', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 520)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 520),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    addTearDown(tester.view.reset);
+    final signer = VaultController(CustodyObservationNative());
+    final service = RecordingRetirementService();
+    final app = _GuideController(signer, service);
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final entry = vaultControl(VaultSemanticIds.retirementEntry);
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(app.stage, AppStage.retirement);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final keep = vaultControl(VaultSemanticIds.retirementKeep);
+    final dock = find.byType(ReviewApprovalDock);
+    final card = find.byType(GroupCard);
+    final name = app.accountDisplayName.customLabel ?? app.homeWalletName;
+    for (final target in [
+      keep,
+      find.text(ScreenCopy.removeThisWallet),
+      find.text(ScreenCopy.removeWalletDescription(name)),
+      card,
+      dock,
+    ]) {
+      final rect = tester.getRect(target);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(420));
+    }
+    expect(card.hitTestable(), findsNothing);
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    expect(card.hitTestable(), findsOneWidget);
+    expect(keep.hitTestable(), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Slide to remove').hitTestable(),
+      findsOneWidget,
+    );
+    app.showPending(true);
+    await tester.pump();
+    expect(tester.widget<ReviewApprovalDock>(dock).enabled, isFalse);
+    expect(keep.hitTestable(), findsNothing);
+    await tester.tapAt(tester.getCenter(keep));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(app.stage, AppStage.retirement);
+    app.showPending(false);
+    await tester.pumpAndSettle();
+    await tester.tap(keep);
+    await tester.pumpAndSettle();
+    expect(app.stage, AppStage.shell);
+    expect(app.section, AppSection.settings);
+    expect(service.launches, isEmpty);
+    expect(service.cancellations, isEmpty);
+  });
+
   testWidgets('retirement keeps a fitting figure-space display name together', (
     tester,
   ) async {
@@ -213,11 +317,14 @@ void main() {
         expect(t.getTopLeft(title).dy - t.getBottomLeft(badge).dy, 24);
         expect(t.getTopLeft(detail).dy - t.getBottomLeft(title).dy, 10);
         expect(t.getTopLeft(card).dy - t.getBottomLeft(detail).dy, 28);
-        expect(t.getTopLeft(card).dx, 24);
+        final frame = t.getRect(find.byType(Scaffold));
+        expect(frame.width, 680);
         expect(
-          t.getBottomRight(card).dx,
-          t.view.physicalSize.width / t.view.devicePixelRatio - 24,
+          frame.center.dx,
+          t.view.physicalSize.width / t.view.devicePixelRatio / 2,
         );
+        expect(t.getTopLeft(card).dx, frame.left + 24);
+        expect(t.getBottomRight(card).dx, frame.right - 24);
         final shape =
             t
                     .widget<DecoratedBox>(
