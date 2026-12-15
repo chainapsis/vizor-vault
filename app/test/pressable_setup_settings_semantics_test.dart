@@ -22,7 +22,7 @@ import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_outcome_screens.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_name_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
