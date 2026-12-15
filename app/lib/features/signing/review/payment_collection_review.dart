@@ -11,6 +11,7 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../wallet/state/account_display_name_controller.dart';
 import 'review_presentation.dart';
 import 'payment_details_screen.dart';
@@ -267,7 +268,14 @@ class _PaymentCollectionItem extends StatelessWidget {
   final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context) => StepScaffold(
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the title bar, Back dock and one visible row.
+    minimum: Size(272, 52 + 74 + MediaQuery.textScalerOf(context).scale(54)),
+    child: _page(),
+  );
+
+  StepScaffold _page() => StepScaffold(
     onBack: onBack,
     title:
         '${kind == CollectionReviewKind.payments ? 'Recipient' : 'Transaction'} ${index + 1} of $count',
