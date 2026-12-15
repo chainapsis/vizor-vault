@@ -1348,6 +1348,8 @@ design and keep their recovery presentation.
 ### Scan, review and response
 
 - Use the labelled Close control and corner-bracket viewfinder in Scan.
+  Keep the camera preview, viewfinder, status and controls in one clear
+  window segment. Use the same frame for camera permission states.
   Request and address permission waiting, retry and denied states share one fullscreen dark
   page with a title at the start and Close at the end, without a card or grip.
   Use a neutral 56-point scan mark, 20 points before the title, 12 before the
