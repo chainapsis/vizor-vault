@@ -25,6 +25,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
@@ -784,7 +785,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           });
         }
 
-        return ScanPresentationCommit(
+        final page = ScanPresentationCommit(
           binding:
               showingReview &&
                   presentationReady &&
@@ -1323,6 +1324,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   : null,
             ),
           ),
+        );
+        if (!showingResponse) return page;
+        // Keep the plate and Done in one pane. The heading, help and
+        // instructions can scroll when the window is short.
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          minimum: const Size(
+            VaultQrPlate.responseSide,
+            VaultQrPlate.responseSide + kToolbarHeight + VaultSizing.action,
+          ),
+          child: page,
         );
       });
     },
