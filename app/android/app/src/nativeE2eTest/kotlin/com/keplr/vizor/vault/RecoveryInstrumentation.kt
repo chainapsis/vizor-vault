@@ -2572,6 +2572,13 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             resumePlayback = checkNotNull(count) > 1
             if (resumePlayback) {
+                if (signingRoundProfile == "pq16") {
+                    // This response has one density. Help exposes controls on the same cycle.
+                    check(count == 209)
+                    clickFlutterLabel("Scan not working?")
+                    await { flutterNode(FlutterControlId.QR_PAUSE, action = true) != null }
+                    check(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 209)
+                }
                 clickFlutter(FlutterControlId.QR_PAUSE)
                 awaitFlutter("Play QR")
             }

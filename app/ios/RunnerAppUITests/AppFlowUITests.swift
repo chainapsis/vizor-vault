@@ -1623,7 +1623,8 @@ final class AppFlowUITests: XCTestCase {
     reveal("Your recipient and amount are public.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
-    enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 1_295_000, fee: 795_000))
+    // The second output pays our own external address. Neither output is verified return.
+    enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 16 * 1_500_000, fee: 795_000))
     XCTAssertEqual(captureCanonicalSigningRoundResponse(profile: "pq16", suffix: "signed-response"), 209)
     tap(identifier: "vault.response.done")
     assertCleanUsableHomeAfterDone()
@@ -3461,6 +3462,12 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
+      if profile == "pq16" {
+        let help = element("Scan not working?")
+        XCTAssertTrue(help.waitForExistence(timeout: 5) && help.isHittable)
+        help.tap()
+        XCTAssertEqual(position()?.1, count)
+      }
       XCTAssertTrue(
         waitForStableAction(identifier: "vault.qr.pause"),
         "Pause QR did not settle before capture"
