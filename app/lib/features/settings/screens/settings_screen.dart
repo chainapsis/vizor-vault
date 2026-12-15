@@ -2084,7 +2084,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final fenced = _applying || controller.busy;
       final active =
           settings != null && !fenced && controller.canManageWalletSecurity;
-      return _SettingsLayout(
+      final page = _SettingsLayout(
         current: false,
         child: StepScaffold(
           title: 'Unlock method',
@@ -2190,6 +2190,12 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
             ),
           ],
         ),
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the title bar and one scrollable settings row in a clear pane.
+        minimum: Size(272, 52 + MediaQuery.textScalerOf(context).scale(60)),
+        child: page,
       );
     },
   );
