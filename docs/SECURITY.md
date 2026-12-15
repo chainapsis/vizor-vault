@@ -609,7 +609,7 @@ Signing, account-QR disclosure, recovery-phrase viewing and the account QR with
 Quantum storage keys require a fresh credential for the exact selected vault.
 Signing and both account disclosure choices follow the per-vault
 authorization policy below; recovery-phrase viewing still requires any enrolled
-biometric check. Bind one intent—signing round completion (read purpose 3 for
+biometric check. Bind one intent—signing request completion (read purpose 3 for
 ordinary, shared, ordered, voting and PQ finishes), phrase viewing (4),
 account QR with Quantum storage keys (6) or verification-only account
 disclosure (kind 8)—to the existing
@@ -1096,10 +1096,14 @@ before returning the credential result to Flutter. Ordinary reveal
 authorization cannot release a protected record, be reused for signing or
 phrase viewing, or borrow hidden-vault spending authority.
 
-On both networks, Connect offers both **Show QR with Quantum storage** and
-**Shielded only** for base and hidden accounts. The former requires a
-fresh purpose-6 authorization every time and adds key 23; the latter retains
-the verification-only kind-8 export without key 23.
+On both networks, [Connect](../app/lib/features/account/screens/connect_wallet_screen.dart)
+defaults to **Shielded + Quantum-Safe keys** for base and hidden accounts.
+Changing the selection alone discloses nothing. **Show QR** starts fresh
+authorization for the selected export. Including keys requires a purpose-6
+read and adds key 23. **Shielded only** uses verification-only kind 8 and
+omits key 23. Both [account displays](../crates/vault-mobile/src/display.rs#L243-L253)
+use local `protocolVersion` 1. This field is outside the account QR wire format.
+
 Showing the prepared Quantum-Safe receive address requires
 an explicit tap, with no fresh authorization. Selecting the address type alone
 does not reveal it. Both account QR
@@ -1134,12 +1138,13 @@ dummy identity and signature; it is not a real account spend.
 After approval, native code consumes the exact lease, performs one freshly
 authorized protected read, compares the full fresh identity and generations,
 and revalidates every original PCZT and binding before signing once. Each
-scanned round requires its own review and fresh approval. For ordered
-batches, bind order and membership and release only a complete response for
-that round. Refusing a round during preparation produces no signatures or
-response QR for it. Refusal cannot revoke earlier rounds' signatures.
-Independent batches and voting retain their explicit policy. Vault never
-schedules, proves, finalizes or broadcasts.
+scanned [request](../crates/vault-protocol/PROTOCOL.md#vv-round-request)
+requires its own review and fresh approval. Wallet tracks the steps of a
+larger operation. Vault binds membership and order within each request and
+releases only a complete response. Refusing a request during preparation
+produces no signatures or response QR for it. Refusal cannot revoke signatures
+already released for earlier requests. Vault never schedules, proves, finalizes
+or broadcasts.
 Clear owned transient signing material before publishing the response.
 An approved Sapling response still carries scoped proving and viewing
 authority. Keep its keys and encoded bytes in zeroizing owners while the
@@ -1155,10 +1160,36 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
+The local [signing review](../crates/vault-mobile/src/spend_api.rs#L1082-L1096)
+uses schema 1 and profile `signing_request`. The envelope carries the
+operation ID, request digest, network, account commitment, member count,
+review binding, projected response geometry, purpose and content. Payment
+and voting members use ordinals local to the request. The
+[payment member review](../crates/vault-core/src/spend.rs#L53) uses schema 1.
+[Voting members](../crates/vault-mobile/src/spend_api/voting.rs#L39) and
+[standalone display-only payment reviews](../app/lib/core/review/spend_review.dart#L4-L5)
+use schema 2.
+
+The [native review reservation](../crates/vault-mobile/src/round_abi.rs#L40-L55)
+limits the review to 5,120 facts and 2,787,347 accounted bytes independently
+of member and signature counts. The [serialized review limits](QR_TRANSPORT.md#bounds)
+apply separately to individual payment reviews and the complete envelope.
+The [response schedule](../crates/vault-protocol/src/lib.rs#L184-L216)
+shares the receiver's unique-fragment and ingest-attempt budgets across
+all offered QR densities and the repair tail. A repeated primary consumes
+an attempt even when it adds no unique fragment.
+
 ### QR presentation and protected actions
 
 Image ownership and capture/hidden acknowledgements follow the
 [native scan presentation handoff](QR_TRANSPORT.md#native-scan-presentation-handoff).
+
+The signing response has one completion action, [**Done**](../app/lib/features/signing/screens/shared_request_screen.dart#L1281-L1290).
+It hides the response, ends redisplay and waits for terminal cleanup before
+returning Home. [Back keeps the current response open](../app/test/response_redisplay_test.dart#L507-L549).
+[Cleanup failure](../app/lib/app/app_controller.dart#L3723-L3739)
+routes to the storage fault screen. A new scan starts a separate request
+with no inherited approval or continuation state.
 
 QR presentation does not expire with elapsed time and has no auto-close
 preference. Explicit exit, background, replacement and privacy revocation still
@@ -1218,15 +1249,17 @@ Signing repeats those checks and uses the same
 [per-network NU8 expiry floors](ARCHITECTURE.md#validation-and-signing).
 A ZIP 374 version 3 PCZT has no network byte, and Regtest
 shares Testnet's coin type, so a Regtest request is reviewed and signed as Testnet;
-its coins are not Testnet coins. The round owner
-carries the request, so its session, lease, expiry, cancellation, privacy cover,
-cleanup and response rules are those of a signing round. The schema 1 review
-uses the `pq_transparent` purpose for one round with ordinals [0, 1). Its
-[closed content](../fixtures/app/pq-transparent-reviews.json) carries the
-input kind, amounts, warnings and outputs directly. Native code checks the
-round envelope and content keys. iOS also checks the fee and total leaving
-for the PIN prompt. Flutter decodes the bounded fields and maps the action
-and output roles to screen copy. Rust alone admits the transaction.
+its coins are not Testnet coins. The same signing owner enforces session,
+lease, expiry, cancellation, privacy cover, cleanup and response rules.
+
+The [PQ review](../crates/vault-mobile/src/spend_api/pq_transparent.rs#L116-L130)
+uses the signing request envelope with purpose `pq_transparent` and
+`member_count` 1. Its [closed content](../fixtures/hash-domains-v1/adapter-contracts/pq-review.json)
+carries the input kind, amounts, warnings and outputs directly, without a
+member array or round ordinals. Android, iOS and Flutter check that the
+content matches the envelope's network and account commitment. iOS also
+checks the fee and total leaving for the PIN prompt. Flutter maps the
+action and output roles to screen copy. Rust alone admits the transaction.
 `vault-protocol` defines the public post-quantum request, response and
 account-key formats. `vault-pq` keeps its upstream cryptographic types
 private. `vault-store` and `vault-mobile` use the vault crates' own types
@@ -1235,18 +1268,17 @@ for custody and signing.
 The account QR with Quantum storage keys spends nothing. It carries the selected
 account export's network, account index 0, ZIP 32 seed fingerprint, canonical
 Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
-information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L116)).
+information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L138-L141)).
 The keys let the wallet construct and watch addresses for those two keys;
 the UFVK still discloses the account's viewing authority. A hidden account uses
 its native session's extra word for both the account export and these public
 keys; the extra word itself is not included in the QR
 ([account producer](../crates/vault-mobile/src/pq_transparent_api.rs)).
 
-The Vault shows this QR only when the user chooses it on Connect Vizor Wallet,
-which says that Quantum storage payments are public on chain. The account QR
-screen already warns: "Anyone who scans this can see this vault's activity."
-([existing copy](../app/lib/core/copy/screen_copy.dart#L77),
-[account display](../app/lib/features/account/screens/account_screen.dart#L218)).
+Connect warns that Quantum-Safe payments are public on chain. The
+[account display](../app/lib/features/account/screens/account_screen.dart#L212)
+[warns](../app/lib/core/copy/screen_copy.dart#L78-L79) that anyone who scans
+the QR can see the vault's activity.
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
@@ -1337,15 +1369,15 @@ custody.
 
 ### Scoped Sapling signing responses
 
-A canonical Sapling round discloses only the required external/internal
+A canonical Sapling response discloses only the required external/internal
 `(ak, nsk)` scopes after approval and fresh account validation. This is stable
 proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
 incoming notes and detecting spends. It never reveals `ask` or independently
-authorizes a spend. The full DFVK was disclosed at pairing, but a Sapling round
-repeats its scoped viewing/proving disclosure on every signing response. The
+authorizes a spend. The full DFVK was disclosed at pairing. Each Sapling
+response repeats its scoped viewing/proving disclosure. The
 existing response warning is "Anyone who scans this can see this vault's Sapling
-activity." ([copy](../app/lib/core/copy/screen_copy.dart#L648),
-[response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1085)).
+activity." ([copy](../app/lib/core/copy/screen_copy.dart#L639-L640),
+[response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1038)).
 Preserve ordinary response ownership and concealment. Scope restriction does not
 make the disclosed key revocable or single-use.
 
