@@ -98,10 +98,36 @@ pub(crate) fn check(
     if ours.is_empty() || ours != pczt.ironwood_outputs().map_err(map_parse)? {
         return Err(PqError::Unsupported);
     }
+    verify_dummy_spends(pczt)?;
     let network = account.params().network_type();
     ours.iter()
         .map(|output| reviewed(output, network))
         .collect()
+}
+
+/// Padding has its own identity, independent of the account receiving the notes.
+fn verify_dummy_spends(pczt: &Pczt) -> Result<(), PqError> {
+    let bundle = pczt
+        .ironwood_bundle()
+        .map_err(map_parse)?
+        .ok_or(PqError::Unsupported)?;
+    for (index, action) in bundle.actions().iter().enumerate() {
+        let spend = action.spend();
+        spend
+            .verify_nullifier(None)
+            .map_err(|_| PqError::Unsupported)?;
+        spend.verify_rk(None).map_err(|_| PqError::Unsupported)?;
+        let signature = spend
+            .spend_auth_sig()
+            .as_ref()
+            .ok_or(PqError::Unsupported)?;
+        let sighash = pczt.ironwood_sighash(index).map_err(map_parse)?;
+        spend
+            .rk()
+            .verify(&sighash, signature)
+            .map_err(|_| PqError::Malformed)?;
+    }
+    Ok(())
 }
 
 fn reviewed(output: &IronwoodOutput, network: NetworkType) -> Result<PqReviewOutput, PqError> {

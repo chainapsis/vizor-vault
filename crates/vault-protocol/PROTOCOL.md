@@ -507,16 +507,18 @@ that claims one of this account's keys must be the single-key output of that
 key, which signing re-derives. Vault checks any other output's body for size
 and commitment without interpreting it as a key.
 
-An Ironwood bundle must only shield value to the account. A payment is also refused
-for a bundle:
+An Ironwood bundle must only shield value to the account. Vault requires
+the upstream form after IO finalization and before proving.
 
-- in any form but the one upstream leaves after IO finalization and before proving:
-  two actions, each with a signed dummy spend and without its key; flags `7`; note
-  version 3; an anchor and a binding key; no proof, address text or derivation;
-- that spends a note with value, or states a value that its commitments contradict;
-- with no output of value, or with one that the account's external or internal Orchard
-  incoming viewing key does not open, from its ciphertext, as a version 3 note;
-- with a memo in any note that those keys open, whatever its value.
+- The bundle has two actions, flags `7`, note version 3, an anchor and a
+  binding key. It carries no proof, address text or derivation.
+- Each action includes a 64-byte dummy spend signature and no dummy key.
+  Vault verifies each dummy's identity and authorization under the
+  [shielding policy](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+- Every spent note has zero value. The commitments must match the stated values.
+- At least one output has value. The account's external or internal Orchard
+  incoming viewing key must open each such ciphertext as a version 3 note.
+- Every note those keys open must have the canonical empty memo, whatever its value.
 
 A move-in is also refused for:
 
@@ -613,6 +615,12 @@ domain version 1 is independent of the message and review schema versions.
   version. It binds the request and account, transaction policy, scope, effects, sighash,
   verified inputs/outputs, fees, totals, required signatures, and resource
   usage. Its frozen enum discriminants are part of the preimage.
+  The review output array includes every transparent output and only nonzero
+  shielded outputs. Opaque zero-output counts are also absent from this
+  encoding. The request hash in the array still commits to every byte of
+  the PCZT, including zero-value outputs and their memo data. The native
+  review checks the displayed opaque counts separately.
+
   Only inside this schema-1 array, assign consecutive integers starting at
   zero to each list below. These are local codes, independent of wire
   NetworkId and PoolId, including in nested coordinates.

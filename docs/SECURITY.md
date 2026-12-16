@@ -1340,10 +1340,12 @@ account's, holds the value shown, and is found again after a restore. Every spen
 bundle must be proven to hold nothing.
 
 The post-quantum signature covers the fee and the whole Ironwood bundle except its
-anchor, proof and signatures. The wallet makes those; with wrong ones the network
-refuses the transaction, and no others can change what it pays. Review ignores
-outputs proven to hold nothing, which only pad the bundle. As upstream asks of signers,
-it refuses a request that still holds the key of a dummy spend.
+anchor, proof and signatures. The wallet supplies the dummy spend signatures.
+Before approval and again before signing, Vault verifies the nullifier and
+randomized key using the dummy spend's viewing data. It verifies each
+signature against that action's Ironwood digest. Vault refuses a request
+that still holds a dummy spending key. The network checks the anchor and
+proof. Review ignores outputs proven to hold nothing, which only pad the bundle.
 
 A move-in spends ordinary transparent coins without the checks of an ordinary
 payment, so this path cannot pay anyone else. Review proves from the account's public

@@ -341,7 +341,7 @@ impl<'a> Reader<'a> {
     fn ironwood_action(&mut self) -> Result<SealedNote<'a>, PqError> {
         self.array::<32>()?; // cv_net
 
-        // Spend. Nothing here relies on it.
+        // Shielding review verifies the parsed dummy identity and signature.
         let nullifier = self.array()?;
         self.array::<32>()?; // rk
         self.required_array::<64>()?; // spend_auth_sig
