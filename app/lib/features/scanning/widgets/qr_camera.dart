@@ -256,7 +256,15 @@ class _QrCameraState extends State<QrCamera>
     if (!mounted || _presentationClosed) return;
     final client = _QrCameraClient(id);
     final epoch = ++_viewEpoch;
+    _client?.close();
     _client = client;
+    // A unified scan can transfer its consumer without replacing the view.
+    bool isCurrent() =>
+        mounted &&
+        !_presentationClosed &&
+        epoch == _viewEpoch &&
+        identical(_client, client);
+
     final priorOwner = _torchOwner;
     if (priorOwner != null) _torch?._detach(priorOwner);
     final torch = context
@@ -267,26 +275,17 @@ class _QrCameraState extends State<QrCamera>
     _torchOwner = torchOwner;
     _nativeTorch = null;
     torch?._attach(torchOwner, (enabled) async {
-      if (!mounted ||
-          _presentationClosed ||
-          !_foreground ||
-          epoch != _viewEpoch ||
-          !identical(_client, client)) {
-        return;
-      }
+      if (!isCurrent() || !_foreground) return;
       await client.setTorch(enabled);
     });
     _firstFrameSeen = false;
     _firstFramePresented = false;
     _previewCover.value = 1;
     client.listen((call) async {
-      if (!mounted) return;
+      if (!isCurrent()) return;
       if (call.method == 'firstVideoFrame') {
         final payload = call.arguments;
-        if (_presentationClosed ||
-            _firstFrameSeen ||
-            epoch != _viewEpoch ||
-            !identical(_client, client) ||
+        if (_firstFrameSeen ||
             payload is! Map ||
             payload.length != 2 ||
             payload['version'] is! int ||
@@ -301,10 +300,7 @@ class _QrCameraState extends State<QrCamera>
       }
       if (call.method == 'torchState') {
         final value = call.arguments;
-        if (_presentationClosed ||
-            epoch != _viewEpoch ||
-            !identical(_client, client) ||
-            value is! Map ||
+        if (value is! Map ||
             value.length != 4 ||
             value['version'] is! int ||
             value['version'] != 1 ||
@@ -336,7 +332,7 @@ class _QrCameraState extends State<QrCamera>
     try {
       await client.start();
     } catch (_) {
-      if (mounted) {
+      if (isCurrent()) {
         widget.onResult({'ok': false, 'error': 'camera_start_failed'});
       }
     }
@@ -351,12 +347,7 @@ class _QrCameraState extends State<QrCamera>
     _torch = null;
     _torchOwner = null;
     WidgetsBinding.instance.removeObserver(this);
-    final client = _client;
-    if (client != null) {
-      // Stop native capture even if platform view destruction is deferred.
-      client.stop().catchError((Object _) {});
-      client.listen(null);
-    }
+    _client?.close();
     _previewCover.dispose();
     super.dispose();
   }
@@ -443,5 +434,9 @@ final class _QrCameraClient {
       .invokeMethod<void>('setTorch', enabled)
       .timeout(const Duration(seconds: 10));
 
-  Future<void> stop() => _channel.invokeMethod<void>('stop');
+  void close() {
+    // Stop native capture even if platform view destruction is deferred.
+    listen(null);
+    _channel.invokeMethod<void>('stop').catchError((Object _) {});
+  }
 }
