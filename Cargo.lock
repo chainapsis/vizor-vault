@@ -2405,6 +2405,7 @@ dependencies = [
  "zakura-address",
  "zakura-orchard",
  "zakura-protocol",
+ "zakura-redjubjub",
  "zakura-sapling-crypto",
  "zakura-transparent",
  "zeroize",

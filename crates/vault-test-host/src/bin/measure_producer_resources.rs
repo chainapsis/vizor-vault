@@ -434,6 +434,8 @@ fn inspect_unified_fixture(
         manifest.public_seed_hex == "00".repeat(32),
         "unexpected public raw-seed authority"
     );
+    let expected =
+        vault_test_host::round_fixture::account_from_seed(account_export.network, &[0; 32])?;
     ensure!(
         manifest.network
             == match account_export.network {
@@ -441,17 +443,15 @@ fn inspect_unified_fixture(
                 vault_protocol::NetworkId::Testnet => "testnet",
             }
             && manifest.account_index == account_export.account_index
-            && manifest.base_account_ufvk == account_export.local_ufvk()?,
+            && manifest.base_account_ufvk == expected.local_ufvk()?,
         "retained account provenance differs from manifest"
     );
-    let expected =
-        vault_test_host::round_fixture::account_from_seed(account_export.network, &[0; 32])?;
     ensure!(
         account_export.same_account_and_fingerprint(&expected),
         "captured account differs from the public raw-zero seed"
     );
     ensure!(
-        manifest.canonical_watch_ufvk == account_export.local_ufvk()?,
+        manifest.canonical_watch_ufvk == expected.local_ufvk()?,
         "manifest full UFVK differs"
     );
     let signing =

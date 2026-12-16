@@ -11,7 +11,11 @@ fn account_body(network: NetworkId, named: bool) -> Vec<u8> {
         network,
         0,
         SeedFingerprint([0x51; 32]),
-        "uview1public-wallet-start-fixture".to_owned(),
+        (match network {
+            NetworkId::Mainnet => include_str!("../tests/support/scoped/mainnet.txt").trim(),
+            NetworkId::Testnet => include_str!("../tests/support/scoped/testnet.txt").trim(),
+        })
+        .to_owned(),
     )
     .unwrap()
     .with_display_name(named.then(|| "Public fixture".to_owned()))
@@ -67,38 +71,27 @@ fn account_index_is_checked_on_import_and_reencoding() {
 
 #[test]
 fn single_account_producers_match_the_receiver_data_limit() {
-    // The review's structural fixture: an 893-byte UFVK, 64-byte name and ten
-    // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
-    for ufvk_bytes in [892usize, 893] {
+    {
         let message = Message::AccountExport(
-            AccountExport::new(
-                NetworkId::Testnet,
-                0,
-                SeedFingerprint([0x51; 32]),
-                format!("uview1{}", "a".repeat(ufvk_bytes - 6)),
-            )
-            .unwrap()
-            .with_display_name(Some("n".repeat(64)))
-            .unwrap()
-            .with_pq_keys(Some(keys(10))),
+            account(decode(&paired_fixture()).unwrap())
+                .with_display_name(Some("n".repeat(64)))
+                .unwrap(),
         );
         let body = message.encode().unwrap();
-        assert_eq!(body.len(), ufvk_bytes + 644);
+        assert_eq!(body.len(), 675);
         assert_eq!(decode(&body).unwrap().encode().unwrap(), body);
         for producer in [
             UrFragmentEncoder::for_account(&message),
             UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600),
             UrFragmentEncoder::new(&message, 600),
         ] {
-            if body.len() == 1537 {
-                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1537)));
-            } else {
+            {
                 let mut encoder = producer.unwrap();
                 assert_eq!(encoder.fragment_count(), 1);
                 let frame = encoder.next_fragment().unwrap();
                 let (kind, data) = ur::decode(&frame).unwrap();
                 assert_eq!(kind, ur::ur::Kind::SinglePart);
-                assert_eq!(data.len(), 1536);
+                assert_eq!(data.len(), 675);
                 assert!(matches!(
                     UrReassembler::new_untimed().receive(&frame, Duration::ZERO),
                     Ok(ReceiveStatus::Complete(_))
@@ -153,31 +146,15 @@ fn accounts_encode_exactly_as_recorded() {
 
 /// Earlier versions sent a wallet-start height as key 22.
 #[test]
-fn an_account_qr_with_a_start_height_is_the_same_account() {
-    let former = fixture("mainnet-named-former-start-height");
-    let current = fixture("mainnet-named");
-    let frame = ur::encode(&former, UrMessageType::Account.as_str());
-    let mut receiver = UrReassembler::new_for(UrMessageType::Account);
-    let ReceiveStatus::Complete(Message::AccountExport(account)) =
-        receiver.receive(&frame, Duration::ZERO).unwrap()
-    else {
-        panic!("the fixture is one account QR")
-    };
-    let Message::AccountExport(expected) = decode(&current).unwrap() else {
-        panic!("the fixture is an account")
-    };
-    assert_eq!(account, expected);
-    assert_eq!(account.account_commitment, expected.account_commitment);
-    assert_eq!(account.display_name, expected.display_name);
-    assert_eq!(Message::AccountExport(account).encode().unwrap(), current);
-
-    // Its key 22, whatever it holds, is now unknown information.
-    let mut unusual = current;
-    unusual[0] += 1;
-    unusual.extend_from_slice(&[22, 0x61, b'x']);
-    assert_eq!(decode(&unusual), decode(&former));
-    unusual.push(0);
-    assert_eq!(decode(&unusual), Err(Error::TrailingCbor));
+fn account_profile_is_closed_to_unknown_fields() {
+    assert!(decode(&fixture("mainnet-named-former-start-height")).is_err());
+    let mut extra = fixture("mainnet-named");
+    extra[0] += 1;
+    extra.extend([22, 0x61, b'x']);
+    assert_eq!(decode(&extra), Err(Error::CborShape));
+    let mut trailing = fixture("mainnet-named");
+    trailing.push(0);
+    assert_eq!(decode(&trailing), Err(Error::TrailingCbor));
 }
 
 fn account(message: Message) -> AccountExport {
@@ -197,15 +174,21 @@ fn keys(count: usize) -> AccountPqKeys {
     .with_binding_signature([0x42; 64])
 }
 
-// Structural parser vector only. The hand-written key-23 fixture remains
-// an independent negative control for a missing signature.
 fn paired_fixture() -> Vec<u8> {
-    let mut body = fixture("testnet-quantum-storage");
-    assert_eq!(decode(&body), Err(Error::CborShape));
-    body[0] += 1;
-    body.extend([0x18, 24, 0x58, 64]);
-    body.extend([0x42; 64]);
-    body
+    let hex = include_str!("support/scoped/testnet-signed.hex").trim();
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn reject_forged_binding() {
+    let mut bytes = paired_fixture();
+    let end = bytes.len();
+    bytes[end - 64..].fill(0x42);
+    assert!(decode(&bytes).is_err());
+    assert!(decode(&fixture("testnet-quantum-storage")).is_err());
 }
 
 #[test]
@@ -264,8 +247,9 @@ fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
     assert_eq!(received.account_commitment, expected.account_commitment);
     assert_eq!(received.display_name, expected.display_name);
     let keys = received.pq_keys.as_ref().unwrap();
-    assert!(keys.binding_signature() == Some(&[0x42; 64]));
-    assert_eq!(keys.public_keys(), [[0x5a; 40], [0xa5; 40]]);
+    assert!(keys.binding_signature().is_some());
+    assert_eq!(keys.public_keys().len(), 2);
+    assert_ne!(keys.public_keys()[0], keys.public_keys()[1]);
     assert_eq!(
         (keys.scheme(), keys.profile(), keys.start_index()),
         (1, 0, 0)
@@ -285,13 +269,8 @@ fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
 
 #[test]
 fn quantum_storage_keys_round_trip_after_the_display_name() {
-    let base = AccountExport::new(
-        NetworkId::Testnet,
-        0,
-        SeedFingerprint([0x51; 32]),
-        "uview1public-wallet-start-fixture".to_owned(),
-    )
-    .unwrap();
+    let base = account(decode(&fixture("testnet")).unwrap());
+    let paired = account(decode(&paired_fixture()).unwrap());
     for named in [false, true] {
         let named = base
             .clone()
@@ -299,7 +278,15 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
             .unwrap();
         let without = Message::AccountExport(named.clone()).encode().unwrap();
         for count in [1, usize::from(ACCOUNT_QR_PQ_KEYS), MAX_PQ_KEYS] {
-            let with = named.clone().with_pq_keys(Some(keys(count)));
+            assert!(
+                Message::AccountExport(named.clone().with_pq_keys(Some(keys(count))))
+                    .encode()
+                    .is_err()
+            );
+            if count != 2 {
+                continue;
+            }
+            let with = named.clone().with_pq_keys(paired.pq_keys.clone());
             let bytes = Message::AccountExport(with.clone()).encode().unwrap();
             // Key 23 and its map header, then a 2-byte header for each key.
             assert_eq!(bytes.len(), without.len() + 10 + 42 * count + 68);
@@ -311,7 +298,7 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
             assert_eq!(decoded, with);
             assert_eq!(
                 decoded.pq_keys.as_ref().unwrap().public_keys(),
-                keys(count).public_keys()
+                paired.pq_keys.as_ref().unwrap().public_keys()
             );
             assert_eq!(Message::AccountExport(decoded).encode().unwrap(), bytes);
             let mut encoder =
@@ -362,7 +349,8 @@ fn value(fields: &[(u8, u64)], keys: &[&[u8]]) -> Vec<u8> {
 fn quantum_storage_keys_are_validated_strictly() {
     let key: &[u8] = &[7; PQ_PUBLIC_KEY_BYTES];
     let good = [(1, 1), (2, 0), (3, 0)];
-    let decoded = account(decode(&with_key_23(&value(&good, &[key, key]))).unwrap());
+    assert!(decode(&with_key_23(&value(&good, &[key, key]))).is_err());
+    let decoded = account(decode(&paired_fixture()).unwrap());
     assert_eq!(decoded.pq_keys.as_ref().unwrap().public_keys().len(), 2);
     for (fields, error) in [
         // Another scheme, profile or first index.
@@ -390,7 +378,7 @@ fn quantum_storage_keys_are_validated_strictly() {
         decode(&with_key_23(&value(&good, &[]))),
         Err(Error::CborShape)
     );
-    decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS]))).unwrap();
+    assert!(decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS]))).is_err());
     assert_eq!(
         decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS + 1]))),
         Err(Error::ResourceLimit)
@@ -501,4 +489,55 @@ fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
         };
         assert_eq!(completed, message);
     }
+}
+
+#[test]
+fn scoped_restore_rejects_malformed_keys_and_separates_untrusted_origin() {
+    let a = account(decode(&paired_fixture()).unwrap());
+    let p = a.profile();
+    let rebuild = |external, internal| {
+        AccountExport::from_scoped(
+            a.network,
+            0,
+            a.seed_fingerprint,
+            *p.orchard(),
+            *p.transparent(),
+            external,
+            internal,
+        )
+    };
+    for offset in [0, 32] {
+        let mut bad = *p.external();
+        bad[offset..offset + 32].fill(0xff);
+        assert!(rebuild(bad, *p.internal()).is_err());
+        assert!(rebuild(*p.external(), bad).is_err());
+    }
+    assert!(rebuild(*p.external(), *p.external()).is_err());
+    let swapped = rebuild(*p.internal(), *p.external()).unwrap();
+    assert!(
+        swapped
+            .verify_pairing(a.network, a.account_commitment, a.seed_fingerprint, false)
+            .is_err()
+    );
+    assert!(
+        swapped
+            .with_pq_keys(a.pq_keys.clone())
+            .check_profile()
+            .is_err()
+    );
+    a.verify_pairing(a.network, a.account_commitment, a.seed_fingerprint, true)
+        .unwrap();
+    assert!(
+        a.verify_pairing(
+            a.network,
+            a.account_commitment,
+            SeedFingerprint([0x52; 32]),
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        a.verify_pairing(a.network, a.account_commitment, a.seed_fingerprint, false)
+            .is_err()
+    );
 }

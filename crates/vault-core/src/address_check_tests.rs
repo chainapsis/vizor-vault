@@ -685,8 +685,8 @@ fn a_revision_two_ufvk_cannot_change_the_canonical_account_identity() {
         .full
         .encode_revision(&network_params(NetworkId::Mainnet), unified::Revision::R2)
         .unwrap();
-    let commitment =
-        vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &encoded).unwrap();
+    assert!(vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &encoded).is_err());
+    let commitment = f.account.account_commitment();
     assert!(AccountContext::from_ufvk(NetworkId::Mainnet, &encoded, commitment).is_err());
 }
 
@@ -702,7 +702,8 @@ fn orchard_only_account_context_is_rejected_before_address_checks() {
     )
     .unwrap()
     .encode(&f.net);
-    let commitment = vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &o).unwrap();
+    assert!(vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &o).is_err());
+    let commitment = f.account.account_commitment();
     assert!(AccountContext::from_ufvk(NetworkId::Mainnet, &o, commitment).is_err());
 }
 #[test]

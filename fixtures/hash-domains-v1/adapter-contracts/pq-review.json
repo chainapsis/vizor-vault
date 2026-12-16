@@ -2,7 +2,7 @@
   "families": [
     {
       "binding_proof": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "send",
         "headline_zat": 1450000,
         "input_zat": 1500000,
@@ -24,9 +24,9 @@
           }
         ],
         "recipient_count": 2,
-        "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
+        "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
         "request_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
-        "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+        "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
         "review_hash_version": 1,
         "total_leaving_zat": 1500000
       },
@@ -34,9 +34,9 @@
         {
           "id": "valid",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -77,8 +77,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -86,9 +86,9 @@
         {
           "id": "wrong_schema",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -129,8 +129,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 99
           },
           "status": 0
@@ -138,9 +138,9 @@
         {
           "id": "wrong_binding",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -181,8 +181,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "00a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "05e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -190,9 +190,9 @@
         {
           "id": "unknown_content_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -234,8 +234,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -243,9 +243,9 @@
         {
           "id": "member_count",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -286,8 +286,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -295,9 +295,9 @@
         {
           "id": "obsolete_role",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -338,8 +338,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -347,9 +347,9 @@
         {
           "id": "unknown_output_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -391,8 +391,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -400,9 +400,9 @@
         {
           "id": "total_leaving_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -443,8 +443,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -452,9 +452,9 @@
         {
           "id": "headline_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -495,8 +495,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -504,9 +504,9 @@
         {
           "id": "own_role_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -547,8 +547,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -556,9 +556,9 @@
         {
           "id": "wrong_fee_type",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -599,8 +599,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -608,9 +608,9 @@
         {
           "id": "oversized_outputs",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -756,8 +756,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -765,9 +765,9 @@
         {
           "id": "oversized_geometry",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -808,8 +808,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 0
@@ -817,9 +817,9 @@
         {
           "id": "status_32",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -860,8 +860,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 32
@@ -869,9 +869,9 @@
         {
           "id": "status_33",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "send",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -912,19 +912,19 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "41a485dbd657781d01f695e34f7e3c28bbe618e530a9ea5d64a20309b513cb30",
-            "review_binding": "20a985735bb0d739dc49da8742ee7349f945df49fe9721ec9847164b8830de33",
+            "request_digest": "873a673205d7c57adb353f4e7f13bce7d221cf0d042853e5af22c6af98c72c30",
+            "review_binding": "e5e2dda52ff9d89138d1fdbf347a7781fec5b6ebd4339d95f0350a8b78b7a8c8",
             "schema_version": 1
           },
           "status": 33
         }
       ],
       "family": "send",
-      "request_cbor_sha256": "a305b88131d8e4c1eea555e77e74a58f655b9042363163876cc725fa63db8879"
+      "request_cbor_sha256": "0b1383283f0626ad031e849421553372a54986be04e3f56531e0bdc9ff536666"
     },
     {
       "binding_proof": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "move_in",
         "headline_zat": 2485000,
         "input_zat": 3000000,
@@ -946,9 +946,9 @@
           }
         ],
         "recipient_count": 1,
-        "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
+        "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
         "request_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
-        "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+        "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
         "review_hash_version": 1,
         "total_leaving_zat": 2500000
       },
@@ -956,9 +956,9 @@
         {
           "id": "valid",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -999,8 +999,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1008,9 +1008,9 @@
         {
           "id": "wrong_schema",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1051,8 +1051,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 99
           },
           "status": 0
@@ -1060,9 +1060,9 @@
         {
           "id": "wrong_binding",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1103,8 +1103,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "0ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "0cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1112,9 +1112,9 @@
         {
           "id": "unknown_content_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1156,8 +1156,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1165,9 +1165,9 @@
         {
           "id": "member_count",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1208,8 +1208,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1217,9 +1217,9 @@
         {
           "id": "obsolete_role",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1260,8 +1260,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1269,9 +1269,9 @@
         {
           "id": "unknown_output_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1313,8 +1313,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1322,9 +1322,9 @@
         {
           "id": "total_leaving_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1365,8 +1365,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1374,9 +1374,9 @@
         {
           "id": "headline_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1417,8 +1417,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1426,9 +1426,9 @@
         {
           "id": "own_role_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1469,8 +1469,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1478,9 +1478,9 @@
         {
           "id": "wrong_fee_type",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1521,8 +1521,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1530,9 +1530,9 @@
         {
           "id": "oversized_outputs",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1678,8 +1678,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1687,9 +1687,9 @@
         {
           "id": "oversized_geometry",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1730,8 +1730,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 0
@@ -1739,9 +1739,9 @@
         {
           "id": "status_32",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1782,8 +1782,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 32
@@ -1791,9 +1791,9 @@
         {
           "id": "status_33",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_in",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1834,19 +1834,19 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "032dfccdc4673f8a495dd52b79c770d3ad2dd2d2099b6cf0e6eeefbf96638b55",
-            "review_binding": "8ad76882abc937540af334619c16cdd53abd86fe842d36bb23f774d20b1e673a",
+            "request_digest": "0e583e5bbf0be588235deffc749e942a6b2194a3bc84b2441be8501f074831ec",
+            "review_binding": "4cdb45121b5eaac1782b0e9243018e72eade241e057679de69f39960c6abbbe5",
             "schema_version": 1
           },
           "status": 33
         }
       ],
       "family": "move_in",
-      "request_cbor_sha256": "83e5f1b810767707c4bb320012c7f5f384db0bd93b3d664c5407892fed6b747a"
+      "request_cbor_sha256": "ebb6018d9ef414a10cb490451980bfdbc7c5c7c728bd8f84c5d0856688d9f18b"
     },
     {
       "binding_proof": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "move_out",
         "headline_zat": 1450000,
         "input_zat": 1500000,
@@ -1861,9 +1861,9 @@
           }
         ],
         "recipient_count": 0,
-        "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
+        "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
         "request_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
-        "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+        "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
         "review_hash_version": 1,
         "total_leaving_zat": 50000
       },
@@ -1871,9 +1871,9 @@
         {
           "id": "valid",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1907,8 +1907,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -1916,9 +1916,9 @@
         {
           "id": "wrong_schema",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1952,8 +1952,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 99
           },
           "status": 0
@@ -1961,9 +1961,9 @@
         {
           "id": "wrong_binding",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -1997,8 +1997,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "0a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "0e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2006,9 +2006,9 @@
         {
           "id": "unknown_content_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2043,8 +2043,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2052,9 +2052,9 @@
         {
           "id": "member_count",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2088,8 +2088,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2097,9 +2097,9 @@
         {
           "id": "obsolete_role",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2133,8 +2133,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2142,9 +2142,9 @@
         {
           "id": "unknown_output_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2179,8 +2179,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2188,9 +2188,9 @@
         {
           "id": "total_leaving_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2224,8 +2224,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2233,9 +2233,9 @@
         {
           "id": "headline_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2269,8 +2269,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2278,9 +2278,9 @@
         {
           "id": "wrong_fee_type",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2314,8 +2314,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2323,9 +2323,9 @@
         {
           "id": "oversized_outputs",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2471,8 +2471,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2480,9 +2480,9 @@
         {
           "id": "oversized_geometry",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2516,8 +2516,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 0
@@ -2525,9 +2525,9 @@
         {
           "id": "status_32",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2561,8 +2561,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 32
@@ -2570,9 +2570,9 @@
         {
           "id": "status_33",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "move_out",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2606,19 +2606,19 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "2e8c0c1f035b93ca864bad01be7ef3071af528b97b2dd4e0015ebbacc8d98901",
-            "review_binding": "6a5fb828cf9151de61de8d5ec9bd0db3cf8270cfff6d48095a881e322f228b88",
+            "request_digest": "8be6e5d5766a08a58c6f7b69e5c571b08f2c045aebe86872bb3029492b6289ab",
+            "review_binding": "6e9cd85869a161ae4d5ae4687698a22c5fc81836e41ec626cf57b3829c99c705",
             "schema_version": 1
           },
           "status": 33
         }
       ],
       "family": "move_out",
-      "request_cbor_sha256": "1e7f127571ec3bd736028081e2789ecddb407f5ad8ae11c1ba97edba0c22eaf7"
+      "request_cbor_sha256": "898534e75d03c38f6318e1f8cb27a3443539fd42128794e17b66dee3a3281b79"
     },
     {
       "binding_proof": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "shielding",
         "headline_zat": 1440000,
         "input_zat": 1500000,
@@ -2633,9 +2633,9 @@
           }
         ],
         "recipient_count": 0,
-        "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
+        "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
         "request_id": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
-        "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+        "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
         "review_hash_version": 1,
         "total_leaving_zat": 60000
       },
@@ -2643,9 +2643,9 @@
         {
           "id": "valid",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2679,8 +2679,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -2688,9 +2688,9 @@
         {
           "id": "wrong_schema",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2724,8 +2724,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 99
           },
           "status": 0
@@ -2733,9 +2733,9 @@
         {
           "id": "wrong_binding",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2769,8 +2769,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "028b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "09c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -2778,9 +2778,9 @@
         {
           "id": "unknown_content_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2815,8 +2815,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -2824,9 +2824,9 @@
         {
           "id": "member_count",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2860,8 +2860,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -2869,9 +2869,9 @@
         {
           "id": "obsolete_role",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2905,8 +2905,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -2914,9 +2914,9 @@
         {
           "id": "unknown_output_field",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2951,8 +2951,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -2960,9 +2960,9 @@
         {
           "id": "total_leaving_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -2996,8 +2996,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -3005,9 +3005,9 @@
         {
           "id": "headline_conflict",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -3041,8 +3041,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -3050,9 +3050,9 @@
         {
           "id": "wrong_fee_type",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -3086,8 +3086,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -3095,9 +3095,9 @@
         {
           "id": "oversized_outputs",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -3243,8 +3243,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -3252,9 +3252,9 @@
         {
           "id": "oversized_geometry",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -3288,8 +3288,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 0
@@ -3297,9 +3297,9 @@
         {
           "id": "status_32",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -3333,8 +3333,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 32
@@ -3342,9 +3342,9 @@
         {
           "id": "status_33",
           "review": {
-            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
             "content": {
-              "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+              "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
               "action": "shielding",
               "change_index_unusual": false,
               "expiry_height": 5000100,
@@ -3378,15 +3378,15 @@
               "qr_payload_bytes": null
             },
             "purpose": "pq_transparent",
-            "request_digest": "859e25251f2dfcdc36bc632566c740205e1bf3e3e9149cee11a38c2d98c35aa5",
-            "review_binding": "428b966d6853321a1140e9ef35ee8389bcde5955f7b219d708f7077cba0345c3",
+            "request_digest": "5060da8542e8a40a30a7d3a9f43f3e70c3acc915b42eaa5b858fe7d1bd0adb9a",
+            "review_binding": "59c82339ea5d9c785dda0078b3de725ea665b7682379849ec21f881490457c1d",
             "schema_version": 1
           },
           "status": 33
         }
       ],
       "family": "shielding",
-      "request_cbor_sha256": "dc8ca7659b9aa89fe1524972f7c63337c089b2ff1c1f7e5329126a5f4fe1574f"
+      "request_cbor_sha256": "0eb98d38f58cea3eab1ecb35ac644f6c41b478d84d85891a2f622c850d0b3e73"
     }
   ],
   "normalized_fields": [],

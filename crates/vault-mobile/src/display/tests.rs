@@ -981,9 +981,15 @@ fn with_keys(network: NetworkId, name: Option<String>, count: usize) -> Message 
     let Message::AccountExport(account) = public_account_message(network) else {
         unreachable!()
     };
-    let keys = vault_protocol::pq_keys::AccountPqKeys::new(vec![[0x5a; 40]; count])
+    assert_eq!(count, 2);
+    let mut words = [0; WORD_COUNT];
+    words[23] = 102;
+    let material = VaultDraft::restore_for_network(&words, network)
         .unwrap()
-        .with_binding_signature([0x42; 64]);
+        .complete_restore()
+        .unwrap();
+    let identity = material.process_viewing_identity().unwrap();
+    let keys = material.pq_account_keys(None, &identity).unwrap();
     Message::AccountExport(
         account
             .with_display_name(name)
@@ -997,10 +1003,22 @@ fn with_keys(network: NetworkId, name: Option<String>, count: usize) -> Message 
 #[test]
 fn the_longest_account_with_quantum_storage_keys_fits_all_density_cycles() {
     let _guard = crate::global_c_abi_test_guard();
-    for count in [
-        usize::from(vault_protocol::pq_keys::ACCOUNT_QR_PQ_KEYS),
-        vault_protocol::pq_keys::MAX_PQ_KEYS,
-    ] {
+    {
+        let count = usize::from(vault_protocol::pq_keys::ACCOUNT_QR_PQ_KEYS);
+        let Message::AccountExport(base) = public_account_message(NetworkId::Testnet) else {
+            panic!()
+        };
+        let too_many = vault_protocol::pq_keys::AccountPqKeys::new(vec![
+                [0x5a; 40];
+                vault_protocol::pq_keys::MAX_PQ_KEYS
+            ])
+        .unwrap()
+        .with_binding_signature([0x42; 64]);
+        assert!(
+            Message::AccountExport(base.with_pq_keys(Some(too_many)))
+                .encode()
+                .is_err()
+        );
         let message = with_keys(NetworkId::Testnet, Some("n".repeat(64)), count);
         let bytes = message.encode().unwrap();
         assert!(bytes.len() <= MAX_ACCOUNT_BYTES);
@@ -1216,35 +1234,39 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
     else {
         panic!()
     };
+    assert!(account.local_ufvk().is_err());
+    let Message::AccountExport(local) = public_account_message(selected_network()) else {
+        panic!()
+    };
     assert!(
         vault_protocol::AccountExport::new(
             selected_network(),
             1,
             account.seed_fingerprint,
-            account.local_ufvk().unwrap().to_owned(),
+            local.local_ufvk().unwrap().to_owned()
         )
         .is_err()
     );
-    for (network, ufvk) in [
-        (
-            if selected_network() == NetworkId::Mainnet {
-                NetworkId::Testnet
-            } else {
-                NetworkId::Mainnet
-            },
-            account.local_ufvk().unwrap().to_owned(),
-        ),
-        (selected_network(), "invalid".to_owned()),
-    ] {
-        let candidate =
-            vault_protocol::AccountExport::new(network, 0, account.seed_fingerprint, ufvk).unwrap();
-        assert!(
-            account_display(&hex::encode(
-                Message::AccountExport(candidate).encode().unwrap()
-            ))
-            .is_err()
-        );
-    }
+    assert!(
+        vault_protocol::AccountExport::new(
+            selected_network(),
+            0,
+            account.seed_fingerprint,
+            "invalid".to_owned()
+        )
+        .is_err()
+    );
+    let other = if selected_network() == NetworkId::Mainnet {
+        NetworkId::Testnet
+    } else {
+        NetworkId::Mainnet
+    };
+    assert!(
+        account_display(&hex::encode(
+            public_account_message(other).encode().unwrap()
+        ))
+        .is_err()
+    );
     let request = include_bytes!("../../../../fixtures/native-vault/request.cbor");
     assert!(account_display(&hex::encode(request)).is_err());
     let mut trailing = encoded.clone();

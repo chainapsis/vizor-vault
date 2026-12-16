@@ -147,7 +147,9 @@ fn account_export_commitment_is_recomputed_on_decode() {
         NetworkId::Testnet,
         0,
         SeedFingerprint([3; 32]),
-        "uviewtest1synthetic".to_owned(),
+        include_str!("../tests/support/scoped/testnet.txt")
+            .trim()
+            .to_owned(),
     )
     .unwrap();
     let mut encoded = Message::AccountExport(account).encode().unwrap();
@@ -227,7 +229,9 @@ fn typed_ur_round_trips_single_and_reordered_multi_part_messages() {
             NetworkId::Mainnet,
             0,
             SeedFingerprint([1; 32]),
-            "uview1synthetic".to_owned(),
+            include_str!("../tests/support/scoped/mainnet.txt")
+                .trim()
+                .to_owned(),
         )
         .unwrap(),
     );
@@ -606,14 +610,18 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
             NetworkId::Testnet,
             0,
             SeedFingerprint::new([4; 32]),
-            "uviewtest1synthetic".to_owned(),
+            include_str!("../tests/support/scoped/testnet.txt")
+                .trim()
+                .to_owned(),
         )
         .unwrap(),
     );
     // Account field 24 now carries the binding, so an unpaired value fails.
     let orphan = with_information(account.encode().unwrap(), 24);
     assert!(UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &orphan, 32).is_err());
-    let account_original = with_information(account.encode().unwrap(), 25);
+    let account_original = account.encode().unwrap();
+    let extra = with_information(account_original.clone(), 25);
+    assert!(UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &extra, 32).is_err());
     let mut encoder =
         UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)
             .unwrap();

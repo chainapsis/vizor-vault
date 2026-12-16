@@ -30,6 +30,15 @@ impl Drop for ScopedProfile {
     }
 }
 
+// The Sapling reader assumes RedJubjub accepts the input while evaluating
+// its subgroup check. Reject malformed encodings before that conversion.
+fn validate_ak(bytes: &[u8]) -> Result<(), Error> {
+    let ak: [u8; 32] = bytes[..32].try_into().map_err(|_| Error::CborShape)?;
+    redjubjub::VerificationKey::<redjubjub::SpendAuth>::try_from(ak)
+        .map_err(|_| Error::CborShape)?;
+    Ok(())
+}
+
 impl ScopedProfile {
     pub fn orchard(&self) -> &[u8; 96] {
         &self.orchard
@@ -66,6 +75,7 @@ impl ScopedProfile {
         else {
             return Err(invalid());
         };
+        validate_ak(s).map_err(|_| invalid())?;
         let dfvk = DiversifiableFullViewingKey::from_bytes(s).ok_or_else(invalid)?;
         let profile = Self {
             orchard: *o,
@@ -80,6 +90,7 @@ impl ScopedProfile {
     fn validate(&self) -> Result<AccountPubKey, Error> {
         orchard::keys::FullViewingKey::from_bytes(&self.orchard).ok_or(Error::CborShape)?;
         for slot in [&self.external, &self.internal] {
+            validate_ak(slot)?;
             let key = FullViewingKey::read(&slot[..]).map_err(|_| Error::CborShape)?;
             if key.to_bytes() != *slot {
                 return Err(Error::CborShape);
@@ -171,7 +182,7 @@ impl AccountExport {
             seed_fingerprint: fingerprint,
             account_commitment: profile.commitment(network)?,
             local: None,
-            profile,
+            profile: Box::new(profile),
             display_name: None,
             pq_keys: None,
         })
@@ -194,10 +205,10 @@ impl AccountExport {
         if self.profile.commitment(self.network)? != self.account_commitment {
             return Err(Error::AccountCommitmentMismatch);
         }
-        if let Some(local) = &self.local {
-            if ScopedProfile::project(self.network, local)? != self.profile {
-                return Err(Error::AccountCommitmentMismatch);
-            }
+        if let Some(local) = &self.local
+            && ScopedProfile::project(self.network, local)? != *self.profile
+        {
+            return Err(Error::AccountCommitmentMismatch);
         }
         if let Some(keys) = &self.pq_keys {
             let [first, second] = keys.public_keys() else {

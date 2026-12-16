@@ -1,8 +1,8 @@
 # Scoped Sapling pairing on the synthetic host
 
-This experiment has no UR type, product decoder, SDK export or mobile entry
-point. The [current account contract](../vault-protocol/PROTOCOL.md#vv-account)
-still applies. Its disclosure risk remains open.
+The [account codec](../vault-protocol/PROTOCOL.md#vv-account) now uses
+the scoped profile. These host vectors independently exercise its bytes.
+Trust history, issuance and chain recovery remain host models.
 
 ## Producer and consumer boundary
 
@@ -58,8 +58,8 @@ key in Vault. Never fill a missing key with zeros to construct a DFVK.
 
 Encode only body keys 2, 3 and 5 as a new three-entry map (376 bytes).
 Hash ASCII `vizor-vault/scope-account/v1`, one zero byte and that map in
-sequence with SHA-256. Use the raw digest as key 6. This experimental domain
-requires review before product registration. A name or issued address list
+sequence with SHA-256. Use the raw digest as key 6. The product codec uses this domain.
+Independent review remains a release requirement. A name or issued address list
 change must not rotate the ID. Compare key 4 separately before storage.
 
 For quantum mode, issue two distinct receivers at indices 0 and 1 using the
@@ -114,12 +114,9 @@ fountain encoder and the current account encoder on current-format public
 fixtures. QR rendering and UR reassembly are separate checks. These values
 do not measure camera performance, mobile display JSON or device memory.
 
-A paired ID change also changes the payment request digest. On each
-network the current Vault accepts the original PQ payment for preparation
-and rejects the same transaction under the scoped ID with WrongAccount.
-The current product decoder must continue to reject candidate account
-bodies. Changing these expectations requires a coordinated review of
-identity, signing and response ownership across both applications.
+A paired ID change also changes the payment request digest. On both
+networks Vault accepts the scoped ID and rejects the former ID for the
+same transaction. QR and DB contexts operate without local key material.
 
 ## Persistence and recovery requirements
 
@@ -246,9 +243,7 @@ public proving parameters on both fixture networks.
 VAULT_NU8_SAPLING_PARAMS="$HOME/.zcash-params" cargo test --locked -p vault-test-host --lib extract_from_reopened_replacement_branch -- --ignored
 ```
 
-The current UFVK contract still authorizes signing. The scope views are
-used to check the restored inputs and apply proof keys. This experiment
-does not authorize transactions under the candidate ID. It closes SQLite
+The scope views check restored inputs and apply proof keys. The host model closes SQLite
 connections within one process and retains trusted checkpoints in memory.
 WalletRead integration still needs atomic note and unspent-set updates,
 durable chain checkpoints, deduplication by account, pool, transaction and

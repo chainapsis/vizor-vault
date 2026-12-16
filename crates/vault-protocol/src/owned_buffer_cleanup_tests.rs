@@ -129,18 +129,20 @@ fn account_export_clears_owned_ufvk_on_constructor_and_decode_failures() {
         NetworkId::Testnet,
         0,
         SeedFingerprint([0x52; 32]),
-        "owned-sensitive-ufvk".to_owned(),
+        include_str!("../tests/support/scoped/testnet.txt")
+            .trim()
+            .to_owned(),
     )
     .unwrap();
     let mut wire = Message::AccountExport(account).encode().unwrap();
     *wire.last_mut().unwrap() ^= 1;
-    reset(&UFVK_TEMP_CLEANUPS);
+    reset(&ACCOUNT_EXPORT_DROPS);
     assert!(matches!(
         decode(UrMessageType::Account, &wire),
         Err(Error::AccountCommitmentMismatch)
     ));
     assert_eq!(
-        stats(&UFVK_TEMP_CLEANUPS),
+        stats(&ACCOUNT_EXPORT_DROPS),
         SensitiveCleanupStats {
             observed: 1,
             cleared: 1,
@@ -311,7 +313,9 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
         NetworkId::Testnet,
         0,
         SeedFingerprint([3; 32]),
-        "uviewtest1synthetic".to_owned(),
+        include_str!("../tests/support/scoped/testnet.txt")
+            .trim()
+            .to_owned(),
     )
     .unwrap()
     .with_display_name(Some("Vault".to_owned()))
@@ -419,7 +423,9 @@ fn account_export_clears_ufvk_and_name_for_every_owner() {
         NetworkId::Testnet,
         0,
         SeedFingerprint([0x53; 32]),
-        "owned-sensitive-ufvk".to_owned(),
+        include_str!("../tests/support/scoped/testnet.txt")
+            .trim()
+            .to_owned(),
     )
     .unwrap()
     .with_display_name(Some("Wallet 1".to_owned()))
@@ -443,7 +449,9 @@ fn account_export_clears_rejected_and_replaced_display_names() {
         NetworkId::Testnet,
         0,
         SeedFingerprint([0x54; 32]),
-        "owned-sensitive-ufvk".to_owned(),
+        include_str!("../tests/support/scoped/testnet.txt")
+            .trim()
+            .to_owned(),
     )
     .unwrap()
     .with_display_name(Some("Wallet 1".to_owned()))

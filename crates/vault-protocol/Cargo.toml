@@ -8,6 +8,8 @@ license.workspace = true
 
 # Exact versions are pinned in Cargo.lock. Vizor depends on the same crates.
 [dependencies]
+# Fallible verification-key parsing before Sapling FVK decoding. MIT OR Apache-2.0.
+redjubjub = { package = "zakura-redjubjub", version = "=7.0.0", default-features = false }
 # Validate all scoped pairing components and the low-S PQ binding using the signer versions.
 orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false, features = ["backend-halo2", "zip32-addresses"] }
 sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false, features = ["wallet"] }

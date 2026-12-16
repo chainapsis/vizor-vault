@@ -109,6 +109,14 @@ def main():
         argument = (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw)
         return library.vault_round_scan_frame(scan, argument, len(argument))
     frozen = json.loads((ROOT / "fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-review.json").read_text())
+    # The source pins the exact effects and fees. Scoped identities bind the
+    # request and review hashes in the independently verified response.
+    root = ROOT / "fixtures/hash-domains-v1"
+    reply = (root / "signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-response.cbor").read_bytes()
+    assert reply[:4] == bytes.fromhex("a6025820") and reply[36:41] == bytes.fromhex("0302045820")
+    assert reply[73:76] == bytes.fromhex("075820") and reply[108:111] == bytes.fromhex("085820")
+    member_hashes = json.loads((root / "member-reviews-testnet-base-ordinary-ironwood.json").read_text())
+    assert len(member_hashes) == 1 and len(member_hashes[0]) == len(frozen["members"])
     select_public_testnet_fixture(library)
     cases, baseline = [], None
     active_scan = terminal = None
@@ -141,13 +149,18 @@ def main():
                 value = json.loads(ctypes.string_at(reviewed.review_json.data, reviewed.review_json.len))
             finally:
                 library.vault_mobile_free(reviewed.review_json)
-            assert value["profile"] == "signing_round_v1"
-            assert value["review_binding"] == bytes(reviewed.review_binding).hex() == frozen["aggregateReviewBinding"]
+            assert value["schema_version"] == 1 and value["profile"] == "signing_request"
+            assert value["purpose"] == "payment" and value["network"] == "testnet"
+            assert value["operation_id"] == reply[4:36].hex()
+            assert value["account_commitment"] == reply[41:73].hex()
+            assert value["request_digest"] == reply[76:108].hex()
+            assert value["review_binding"] == bytes(reviewed.review_binding).hex() == reply[111:143].hex()
             content = value["content"]
             assert content["fee_zat"] == frozen["feeZat"]
             assert content["total_leaving_zat"] == frozen["totalLeavingZat"]
-            assert [{"ordinal": m["global_ordinal"], "reviewHash": m["review"]["review_hash"]}
-                    for m in content["members"]] == frozen["memberReviewHashes"]
+            assert [{"ordinal": m["ordinal"], "reviewHash": m["review"]["review_hash"]}
+                    for m in content["members"]] == [
+                        {"ordinal": i, "reviewHash": h} for i, h in enumerate(member_hashes[0])]
             assert [m["review"]["effect_hash"] for m in content["members"]] == [m["effectHash"] for m in frozen["members"]]
             assert [m["review"]["shielded_sighash"] for m in content["members"]] == [m["shieldedSighash"] for m in frozen["members"]]
             if baseline is None: baseline = value

@@ -9,8 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vault_protocol::{
-    AccountCommitment, Message, NetworkId, RequestId, SigningRequest, UrMessageType,
-    compute_account_commitment, pq_transparent::PqTransparentRequest,
+    AccountCommitment, AccountExport, Message, NetworkId, RequestId, SeedFingerprint,
+    SigningRequest, UrMessageType, pq_transparent::PqTransparentRequest,
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -52,24 +52,32 @@ fn current_account(source: &[u8], accounts: &mut Accounts) -> Vec<u8> {
     assert_eq!(d.u8().unwrap(), 3);
     let index = d.u32().unwrap();
     assert_eq!(d.u8().unwrap(), 4);
-    d.skip().unwrap();
+    let origin = SeedFingerprint(d.bytes().unwrap().try_into().unwrap());
     assert_eq!(d.u8().unwrap(), 5);
-    let current = compute_account_commitment(network, index, d.str().unwrap()).unwrap();
+    let account = AccountExport::new(network, index, origin, d.str().unwrap().to_owned()).unwrap();
+    let current = account.account_commitment;
     assert_eq!(d.u8().unwrap(), 6);
     let original: [u8; 32] = d.bytes().unwrap().try_into().unwrap();
     if let Some(previous) = accounts.insert(original, current) {
         assert_eq!(previous, current);
     }
-    // Retain information-only keys (including the historical height probe)
-    // that the current encoder deliberately does not emit.
-    let mut bytes = source.to_vec();
-    bytes[d.position() - 32..d.position()].copy_from_slice(current.as_bytes());
+    let name = if d.position() != source.len() {
+        match d.u8().unwrap() {
+            21 => Some(d.str().unwrap().to_owned()),
+            22 => {
+                d.u32().unwrap();
+                None
+            }
+            _ => panic!("unexpected source field"),
+        }
+    } else {
+        None
+    };
+    assert_eq!(d.position(), source.len());
+    let account = account.with_display_name(name).unwrap();
+    let bytes = Message::AccountExport(account).encode().unwrap();
     let decoded = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap();
-    let canonical = decoded.encode().unwrap();
-    assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &canonical).unwrap(),
-        decoded
-    );
+    assert_eq!(decoded.encode().unwrap(), bytes);
     bytes
 }
 
@@ -150,29 +158,45 @@ fn export_hash_domain_captures() {
     for path in &inputs {
         let name = path.file_name().unwrap().to_str().unwrap();
         if name.ends_with(".hex") && path.starts_with(root.join("account-export")) {
-            let text = fs::read_to_string(path).unwrap();
-            let source = (0..text.trim().len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-                .collect::<Vec<_>>();
-            let bytes = if name == "testnet-quantum-storage.hex" {
-                // Preserve the unsigned negative vector. Exercise the normal
-                // parser and round trip with a structural field 24 first.
-                let mut paired = source.clone();
-                paired[0] += 1;
-                paired.extend([0x18, 24, 0x58, 64]);
-                paired.extend([0x42; 64]);
-                let mut unsigned = current_account(&paired, &mut accounts);
-                unsigned.truncate(source.len());
-                unsigned[0] = source[0];
-                assert_eq!(
-                    Message::decode_for_ur_type(UrMessageType::Account.as_str(), &unsigned),
-                    Err(vault_protocol::Error::CborShape)
-                );
-                unsigned
+            // These legacy structural probes have no parseable viewing keys.
+            // Build their counterparts from a public synthetic scoped profile.
+            let signed = include_str!("support/scoped/testnet-signed.hex").trim();
+            let mut bytes = if name == "testnet-quantum-storage.hex" {
+                let mut data = (0..signed.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&signed[i..i + 2], 16).unwrap())
+                    .collect::<Vec<_>>();
+                Message::decode_for_ur_type(UrMessageType::Account.as_str(), &data).unwrap();
+                data.truncate(data.len() - 68);
+                data[0] -= 1;
+                data
             } else {
-                current_account(&source, &mut accounts)
+                let (network, key) = if name.starts_with("mainnet") {
+                    (
+                        NetworkId::Mainnet,
+                        include_str!("support/scoped/mainnet.txt"),
+                    )
+                } else {
+                    (
+                        NetworkId::Testnet,
+                        include_str!("support/scoped/testnet.txt"),
+                    )
+                };
+                let a = AccountExport::new(
+                    network,
+                    0,
+                    SeedFingerprint([0x51; 32]),
+                    key.trim().to_owned(),
+                )
+                .unwrap()
+                .with_display_name(name.contains("named").then(|| "Public fixture".to_owned()))
+                .unwrap();
+                Message::AccountExport(a).encode().unwrap()
             };
+            if name.contains("former-start-height") {
+                bytes[0] += 1;
+                bytes.extend([22, 1]);
+            }
             save(
                 &output.join("account-export").join(name),
                 format!("{}\n", hex(&bytes)).as_bytes(),

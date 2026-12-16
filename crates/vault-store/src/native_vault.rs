@@ -4,7 +4,6 @@
 //! never be serialized through Dart, logged, or stored without authentication.
 
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(test)]
 use zeroize::Zeroize;
 
 use bip39::{Language, Mnemonic};
@@ -795,35 +794,38 @@ impl VaultMaterial {
         self.account_export_from_keys(seed, key.as_ref(), transparent.as_ref())
     }
 
-    /// Preserves the unchanged protected-record integrity commitment. This
-    /// record-local value is never the protocol-v1 account identity, which is
-    /// the canonical Orchard + Sapling + transparent export.
-    fn custody_record_export_from_seed(&self, seed: &[u8]) -> Result<AccountExport, VaultError> {
-        let key = crate::derive_spending_key(self.network, self.account_index, seed)
+    /// The protected record has its own Orchard-only integrity value.
+    /// It has no account QR representation and cannot enter signing APIs.
+    fn custody_integrity(&self) -> Result<[u8; 32], VaultError> {
+        let seed = self.seed()?;
+        let key = crate::derive_spending_key(self.network, self.account_index, seed.as_slice())
             .map_err(|_| VaultError::DerivationFailed)?;
         let params = crate::network_params(self.network);
-        let ufvk = Ufvk::try_from_items(
-            Revision::R0,
-            vec![Uitem::Data(Fvk::Orchard(
-                FullViewingKey::from(key.as_ref()).to_bytes(),
-            ))],
-        )
-        .map_err(|_| VaultError::DerivationFailed)?
-        .encode(&params.network_type());
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
-            .ok_or(VaultError::DerivationFailed)?;
-        AccountExport::new(
-            self.network,
-            self.account_index.value(),
-            SeedFingerprint::new(fingerprint.to_bytes()),
-            ufvk,
-        )
-        .map_err(|_| VaultError::DerivationFailed)
-    }
-
-    fn custody_record_export(&self) -> Result<AccountExport, VaultError> {
-        let seed = self.seed()?;
-        self.custody_record_export_from_seed(seed.as_slice())
+        let mut ufvk = Zeroizing::new(
+            Ufvk::try_from_items(
+                Revision::R0,
+                vec![Uitem::Data(Fvk::Orchard(
+                    FullViewingKey::from(key.as_ref()).to_bytes(),
+                ))],
+            )
+            .map_err(|_| VaultError::DerivationFailed)?
+            .encode(&params.network_type()),
+        );
+        let mut preimage = Zeroizing::new(Vec::with_capacity(ufvk.len() + 16));
+        minicbor::Encoder::new(&mut *preimage)
+            .array(3)
+            .and_then(|e| e.u8(self.network as u8))
+            .and_then(|e| e.u32(self.account_index.value()))
+            .and_then(|e| e.str(&ufvk))
+            .map_err(|_| VaultError::DerivationFailed)?;
+        ufvk.zeroize();
+        #[cfg(test)]
+        record_temporary_ufvk_cleanup(ufvk.is_empty());
+        Ok(Sha256::new()
+            .chain_update(vault_protocol::hash_domains::CUSTODY)
+            .chain_update(preimage.as_slice())
+            .finalize()
+            .into())
     }
 
     fn account_export_from_keys(
@@ -1007,8 +1009,7 @@ impl VaultMaterial {
         payload[11..15].copy_from_slice(&self.account_index.value().to_be_bytes());
         payload[15] = CONFIRMED;
         payload[16..48].copy_from_slice(self.entropy.as_slice());
-        let account = TemporaryAccountExport::new(self.custody_record_export()?);
-        payload[48..].copy_from_slice(account.export().account_commitment.as_bytes());
+        payload[48..].copy_from_slice(&self.custody_integrity()?);
         Ok(payload)
     }
 
@@ -1026,8 +1027,7 @@ impl VaultMaterial {
         let mut entropy = Box::new(Zeroizing::new([0; 32]));
         entropy.copy_from_slice(&payload[16..48]);
         let material = Self::from_entropy(entropy, network);
-        let account = TemporaryAccountExport::new(material.custody_record_export()?);
-        if account.export().account_commitment.as_bytes() != &payload[48..] {
+        if material.custody_integrity()? != payload[48..] {
             return Err(VaultError::InvalidPayload);
         }
         Ok(material)
@@ -1488,17 +1488,14 @@ mod tests {
         let words = synthetic_words();
         let material = confirmed(&words);
         let expected_public = material.account_export().unwrap();
-        let expected_custody = material.custody_record_export().unwrap();
+        let expected_custody = material.custody_integrity().unwrap();
 
         reset_temporary_ufvk_cleanup();
         let payload = material.protected_payload().unwrap();
-        assert_eq!(
-            &payload[48..],
-            expected_custody.account_commitment.as_bytes()
-        );
+        assert_eq!(&payload[48..], &expected_custody);
         assert_ne!(
-            expected_public.account_commitment,
-            expected_custody.account_commitment
+            *expected_public.account_commitment.as_bytes(),
+            expected_custody
         );
 
         let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
@@ -1855,10 +1852,18 @@ mod tests {
                 )
                 .unwrap()
                 .encode(&params.network_type());
-                let invalid =
-                    AccountExport::new(network, 0, export.seed_fingerprint, canonical).unwrap();
-                assert!(crate::AccountContext::from_account_export(&invalid).is_err());
-                assert!(SigningAccountContext::from_account_export(&invalid).is_err());
+                assert!(
+                    AccountExport::new(network, 0, export.seed_fingerprint, canonical.clone())
+                        .is_err()
+                );
+                assert!(
+                    crate::AccountContext::from_ufvk(
+                        network,
+                        &canonical,
+                        export.account_commitment
+                    )
+                    .is_err()
+                );
             }
         }
     }
@@ -2359,9 +2364,8 @@ mod tests {
         assert_eq!(
             hash,
             [
-                0x01, 0xd9, 0xa5, 0xfd, 0x29, 0x47, 0xba, 0x9a, 0x95, 0x3a, 0xf5, 0xcf, 0xb0, 0x2f,
-                0xad, 0xb9, 0xf3, 0xe1, 0xbe, 0x40, 0x33, 0xc1, 0x79, 0x36, 0x8d, 0x41, 0xe9, 0xf0,
-                0x6f, 0xc3, 0x57, 0x50,
+                73, 208, 185, 225, 188, 208, 55, 218, 203, 210, 202, 38, 238, 52, 95, 219, 244,
+                192, 73, 44, 215, 219, 226, 78, 197, 225, 110, 162, 72, 30, 38, 210
             ]
         );
     }

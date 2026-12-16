@@ -19,27 +19,27 @@ PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = '9bcd727f7eb48edca5971a279bd08c741c1fb2b14ee50ca5104c93e507810e46'
-REVIEW_ORACLE_SHA256 = '8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea'
+MANIFEST_SHA256 = 'bcb310af34b51dbbef79f3e385bd8619b3a1a635bb3d98cda08ddea4f38c39e8'
+REVIEW_ORACLE_SHA256 = '698cfeddf82a8b305e590e57a91031b9d0629563cd8790ca1861998a947ff96e'
 CASES = (('at-source-limit',
   180,
   368,
   146543,
-  '77f90b3478dbbafdf23a1ef77a63b91fc5f6e37609cdcc1b3f1e53223e590d50',
+  '096bebd6a33ada6b7b6412408701dadb73a597e48bf8cbfd78203ea9037429d9',
   'review',
   False),
  ('over-source-limit',
   181,
   366,
   146633,
-  'b81a8d4d2927bf1fc8e00c99e54be21c5d8664d8a09bde1b12312892358c93ca',
+  '673ed63babde97f674183d12b5709409cce302d5a38d2e16d6a4fe7e9d69ffce',
   'transport_limit',
   True),
  ('recovery-request',
   83,
   800,
   138731,
-  'af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7',
+  'c662fcdbc68d84d946b5ffb77752e1ab872956802bbbc25cc69653d63541ca53',
   'review',
   False))
 
@@ -102,14 +102,14 @@ def validate_fixture_root(root):
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
             or manifest.get("requestBytes") != 66025
-            or manifest.get("requestSha256") != "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
+            or manifest.get("requestSha256") != "be34575f579d8b81cd89b5109e7e79f1c4e28fcde1da11929066e71417a7af51"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceBuilder") != "public-testnet-account-export-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
             or manifest.get("sourceAccountExportSha256")
-            != "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
-            or manifest.get("accountCommitment") != "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+            != "8649b6a2ab9115e1d16b5626a39ca8f3a6d2a6d813b2c67b53303db1b6137939"
+            or manifest.get("accountCommitment") != "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
     if (not isinstance(ur_types, dict)
@@ -163,7 +163,7 @@ def validate_fixture_root(root):
     if (not isinstance(review, dict)
             or review.get("schema") != "seal.signing-round-review-oracle.v1"
             or review.get("profile") != "signing_request" or review.get("purpose") != "payment"
-            or review.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18"
+            or review.get("reviewBinding") != "4b85fde44f67c74b28a28334509dd7dd9a87745f4eac38653788746c8d33e856"
             or not isinstance(review.get("members"), list) or len(review["members"]) != 39
             or sum(len(member.get("requiredSignatures", [])) for member in review["members"]) != 94):
         raise RuntimeError("Invalid expected source-part review oracle")

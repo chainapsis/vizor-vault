@@ -5245,7 +5245,7 @@ class RecoveryInstrumentation : Instrumentation() {
         ).use { it.readBytes() }
         check(account.getInt("bytes") == retained.size)
         check(account.getString("sha256") == sha256(retained))
-        check(sha256(expected) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
+        check(sha256(expected) == "8649b6a2ab9115e1d16b5626a39ca8f3a6d2a6d813b2c67b53303db1b6137939")
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         AccountExportEvidence.verify(exported, expected, checkNotNull(activity.pairingContextName))

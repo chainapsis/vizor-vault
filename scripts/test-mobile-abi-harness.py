@@ -97,7 +97,12 @@ class AccountAuthorizationContractTests(unittest.TestCase):
 
 class AccountExportContractTests(unittest.TestCase):
     def setUp(self):
-        self.current = (QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+        self.current = (QR.ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor").read_bytes()
+
+    def test_full_viewing_container_is_rejected(self):
+        source = QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor"
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.decode_account_export(source.read_bytes())
 
     def test_native_metadata_preserves_every_current_identity_field(self):
         fields, _ = QR.mobile_abi.decode_account_export(self.current)

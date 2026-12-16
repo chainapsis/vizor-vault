@@ -2,7 +2,7 @@
   "cases": {
     "move_in": {
       "content": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "move_in",
         "change_index_unusual": false,
         "expiry_height": 5000100,
@@ -54,7 +54,7 @@
     },
     "move_out": {
       "content": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "move_out",
         "change_index_unusual": false,
         "expiry_height": 5000100,
@@ -99,7 +99,7 @@
     },
     "payment": {
       "content": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "send",
         "change_index_unusual": false,
         "expiry_height": 5000100,
@@ -151,7 +151,7 @@
     },
     "shielding": {
       "content": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "account_commitment": "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42",
         "action": "shielding",
         "change_index_unusual": false,
         "expiry_height": 5000100,

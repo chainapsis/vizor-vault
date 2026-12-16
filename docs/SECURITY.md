@@ -1274,11 +1274,11 @@ private. `vault-store` and `vault-mobile` use the vault crates' own types
 for custody and signing.
 
 The account QR with Quantum storage keys spends nothing. It carries the selected
-account export's network, account index 0, ZIP 32 seed fingerprint, canonical
-Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
+account export's network, account index 0, ZIP 32 seed fingerprint, the scoped
+viewing profile and its account ID, plus public keys 0 and 1 in
 field 23 and their [binding signature](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys) in field 24.
 The keys let the wallet construct and watch addresses for those two keys;
-the UFVK still discloses the account's viewing authority. A hidden account uses
+the scoped FVKs still disclose the account's viewing authority. A hidden account uses
 its native session's extra word for both the account export and these public
 keys; the extra word itself is not included in the QR
 ([account producer](../crates/vault-mobile/src/pq_transparent_api.rs)).
@@ -1382,6 +1382,14 @@ custody.
 After approval and fresh account validation, emit only the required Sapling
 entries and reject missing, extra or mismatched entries as specified in the
 [wire contract](../crates/vault-protocol/PROTOCOL.md#scoped-sapling-proof-key-responses).
+The account QR omits the Sapling diversifier key. Keep full UFVK, UIVK,
+external incoming viewing key serialization and DFVK inside Vault. Exposing
+them through backup, diagnostics or another export can defeat the boundary.
+The scoped profile cannot revoke prior disclosures. Independent review of
+joint scope material and repeated approvals remains open. Independent ID,
+fingerprint and mode comparison and rollback-resistant storage still need
+end-to-end validation. A self-consistent scan alone cannot establish trust.
+
 Treat disclosure of even one entry to a holder of the paired account's full
 Sapling DFVK as a durable release of **both scopes' proving capability**.
 The scope check enforces request integrity. It cannot confine the recipient

@@ -142,7 +142,7 @@ fn former_id(x: &AccountExport) -> AccountCommitment {
         .unwrap();
     AccountCommitment::new(
         Sha256::new()
-            .chain_update(b"vizor-vault/account/v1\0")
+            .chain_update(vault_protocol::hash_domains::CUSTODY)
             .chain_update(e.into_writer())
             .finalize()
             .into(),

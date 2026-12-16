@@ -2,6 +2,8 @@
 //!
 //! These are independent of transaction consensus, ZIP derivation and QR schemas.
 
+/// Local custody record integrity only. Never a pairing or transaction ID.
+pub const CUSTODY: &[u8] = b"vizor-vault/account/v1\0";
 pub const ACCOUNT: &[u8] = b"vizor-vault/scope-account/v1\0";
 pub const REQUEST: &[u8] = b"vizor-vault/request/v1\0";
 pub const INDEPENDENT_REQUEST: &[u8] = b"vizor-vault/independent-request/v1\0";
@@ -18,17 +20,20 @@ mod tests {
 
     #[test]
     fn account_and_request_hashes_keep_their_preimages_and_one_separator() {
-        // Public byte-level vectors: account CBOR is 83 01 00 6b followed by
-        // "public-ufvk"; request CBOR is 84 5820 [11;32] 01 5820 account 41 42.
+        // Public byte-level vectors: account CBOR is the map of keys 2,3,5.
+        // The request CBOR is 84 5820 [11;32] 01 5820 account 41 42.
         // Expected SHA-256 values were calculated independently of this crate.
-        let account =
-            crate::compute_account_commitment(crate::NetworkId::Mainnet, 0, "public-ufvk").unwrap();
+        let account = crate::compute_account_commitment(
+            crate::NetworkId::Mainnet,
+            0,
+            include_str!("../tests/support/scoped/mainnet.txt").trim(),
+        )
+        .unwrap();
         assert_eq!(
             *account.as_bytes(),
             [
-                0x90, 0x15, 0x51, 0xc7, 0xa1, 0x6d, 0xf0, 0xec, 0xcf, 0xe9, 0x7c, 0x7b, 0xcb, 0xd8,
-                0x72, 0x8c, 0xb4, 0x75, 0x8c, 0xe2, 0xf6, 0x6d, 0x62, 0x96, 0xe4, 0xa9, 0x49, 0xdc,
-                0xa8, 0x93, 0xf4, 0xb2
+                90, 39, 208, 79, 241, 54, 225, 156, 111, 187, 156, 137, 142, 255, 248, 53, 65, 197,
+                29, 12, 8, 161, 22, 73, 83, 122, 113, 95, 252, 32, 192, 21
             ]
         );
         let request = crate::compute_request_digest(
@@ -41,9 +46,8 @@ mod tests {
         assert_eq!(
             *request.as_bytes(),
             [
-                0x54, 0xde, 0x78, 0xe7, 0xcd, 0x14, 0x87, 0x89, 0x78, 0xe6, 0x76, 0x8a, 0xe2, 0x1f,
-                0x37, 0x99, 0x3a, 0xe7, 0x7a, 0x21, 0xa2, 0x27, 0x91, 0x94, 0xc0, 0x25, 0xde, 0xff,
-                0x8d, 0xc3, 0xdc, 0x32
+                4, 236, 59, 63, 160, 6, 51, 169, 50, 150, 98, 155, 170, 155, 253, 153, 64, 0, 162,
+                179, 130, 82, 131, 236, 220, 226, 246, 109, 252, 162, 200, 30
             ]
         );
     }
@@ -51,6 +55,7 @@ mod tests {
     #[test]
     fn all_vault_hash_domains_use_the_current_namespace_and_one_separator() {
         for (domain, purpose) in [
+            (CUSTODY, "account"),
             (ACCOUNT, "scope-account"),
             (REQUEST, "request"),
             (INDEPENDENT_REQUEST, "independent-request"),

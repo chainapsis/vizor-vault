@@ -1445,3 +1445,13 @@ design and keep their recovery presentation.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.
+
+## Scoped account pairing
+
+Keep the viewing-authority warning on the account QR. The account name is
+a label. Pairing requires an independent comparison of the scoped account
+ID, network, seed fingerprint and selected Quantum storage mode. A mismatch
+must leave the existing account intact. A scanned receiver with no verified
+issuance record has an unknown index. Never present it as issued change.
+The comparison and recovery flows remain release gates. No settings or
+approval layout changes are part of this protocol change.

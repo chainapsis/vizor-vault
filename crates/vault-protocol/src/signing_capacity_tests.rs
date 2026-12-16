@@ -360,11 +360,11 @@ fn measurement_does_not_change_product_or_account_admission() {
         account
             .map(2)
             .unwrap()
-            .u8(24)
+            .u8(23)
             .unwrap()
             .bytes(&[0; 1024])
             .unwrap()
-            .u8(25)
+            .u8(24)
             .unwrap()
             .bytes(&[0; 1024])
             .unwrap();
@@ -723,4 +723,13 @@ fn unified_profile_is_scoped_to_signing_and_requires_device_qualification() {
         assert_eq!(limits.ingest_attempts, 512);
         assert_eq!(limits.cumulative_ur_bytes, 524_288);
     }
+}
+
+#[test]
+fn raw_account_capacity_boundary() {
+    assert!(UrFragmentEncoder::from_account_body(&[0; 1536]).is_ok());
+    assert!(matches!(
+        UrFragmentEncoder::from_account_body(&[0; 1537]),
+        Err(Error::FragmentDataLimit(1537))
+    ));
 }

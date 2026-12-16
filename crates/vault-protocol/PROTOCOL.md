@@ -51,8 +51,7 @@ Ordinary messages allow 70 KiB per body and 64 KiB per PCZT. Post-quantum
 messages allow 128 KiB per body and 8 KiB per PCZT. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
-64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
-most 1024 bytes.
+64 elements and each string or byte string is at most 1024 bytes. The local UFVK input is bounded at 1024 bytes and never appears on the wire.
 
 An account body is at most 2 KiB. The current Orchard + Sapling + P2PKH
 account display generates exactly 2, 4 and 8 source frames for its primary and
@@ -118,7 +117,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 2 | network `u8` | required |
 | 3 | account index `u32` | required and equal to 0 |
 | 4 | ZIP 32 seed fingerprint `b32` | required, non-authority |
-| 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
+| 5 | scoped viewing profile | required, closed map below |
 | 6 | account ID `b32` | required and recomputed by the receiver |
 | 21 | text | account name, at most 64 bytes; the Vault always sends it, an importer accepts its absence |
 | 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
@@ -129,15 +128,23 @@ semantic account equality. A rescan of the same account does not authorize
 replacing its stored fingerprint. Check the fingerprint separately when
 matching derivation information. Verify the seed before signing.
 
-The codec checks bounded ASCII and recomputes key 6. Before using the account,
-the receiver must also decode key 5 for key 2's network and require an exact
-revision-0 re-encoding with only Orchard, Sapling and P2PKH components.
+Key 5 is the canonical map
+`{2:1, 3:orchard96, 4:transparent65, 5:external96, 6:internal96, 7:1}`.
+The byte strings are the Orchard FVK, transparent account public key,
+external Sapling FVK and internal Sapling FVK in that order. The integers
+select profile 1 and address policy 1. Both Sapling keys must parse and
+round trip, share ak and have distinct nk. Only Vault projects them from
+its local revision-0 UFVK. The Wallet can check the syntax and independently
+compare the account ID. It cannot establish common derivation from the slots.
+Reject extra fields, full viewing containers, a mismatched ID or an index
+other than zero. The 376-byte identity preimage excludes origin and mode.
 
-The current Vault export profile includes the complete 128-byte Sapling DFVK.
-Its inclusion changes the account ID because the canonical UFVK is in that
-preimage. The DFVK grants viewing authority only. Ordinary receive addresses
-use only Orchard. Account disclosure includes no proof-generation key.
-Sapling spends follow the [pool policy](#pool-policy) and the
+Only Vault can recover a Sapling receiver index under this policy. Match
+the full receiver, record the actual returned index for an external address,
+and recognize the exact default change receiver locally. A scoped scan
+may recognize ownership while the index remains unknown. Never substitute
+index zero. No issuance journal or proof key is carried by this map.
+Ordinary receive addresses remain Orchard only. See the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
 Key 21 is the account name the Vault sends in every account QR, plain or with
@@ -147,17 +154,9 @@ name, or a first grapheme over 64 bytes gets a derived persona name instead
 (see [SECURITY.md](../../docs/SECURITY.md)). The name is a display label: it
 changes neither the account ID nor key 23.
 
-Key 22 was a wallet-start height. The Vault never sends it. An importer
-treats it as unknown information, not an interpreted wallet-start height,
-skipping it only after the original message passes canonical and resource
-checks, so an older account QR imports as the same account. A valid name (21)
-may be retained for import display, but changes neither the account ID nor
-semantic account equality. This identity rule does not bypass validation of
-its encoded value.
-
-The account QR has no capability word, TEX extension, P2PKH public key,
-pairing envelope, or QR-byte commitment. Transparent and TEX public context is
-derived from the UFVK.
+The account map is closed. Reject key 22 and any unlisted field.
+Derive transparent and TEX public context from the profile's transparent
+account public key.
 
 #### Quantum storage keys
 
@@ -178,15 +177,18 @@ Use the raw bytes of field 6, no terminator or lengths around the concatenated
 parts, and the complete canonical map including key order and array order.
 Exclude the outer field number 23, display name and signature.
 
-The codec checks pairing, width and canonical encoding. Before accepting any
+The codec requires two distinct public keys and verifies the compact
+low-S signature against external child 0/0 on encode and decode. Reissue
+the signature whenever the account ID changes. Compare the origin and
+selected mode with an independent record before saving or replacing keys. Before accepting any
 PQ key, the wallet must verify the signature using the transparent child of
-the canonical UFVK and the recomputed account ID. For a rescan, require the
+the scoped profile and the recomputed account ID. For a rescan, require the
 previously trusted account. A signature alone cannot establish initial trust
 in an entirely new account. A plain export supplies no PQ keys.
 
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
-account QR without key 23 keeps its exact bytes. The Vault sends keys 23 and 24 on either
+account QR without key 23 must omit key 24. The Vault sends keys 23 and 24 on either
 network when the user chooses Quantum storage, and then sends keys 0 and 1
 under fresh purpose-6 authorization. The plain choice remains available on
 Testnet and Mainnet with verification-only account authorization (kind 8).
@@ -317,8 +319,8 @@ validated in the original PCZT; a returned selected-account key cannot replace i
 The wire decoder checks structural presence/counts; the semantic verifier
 checks exact coverage against the retained original PCZTs, never UI labels.
 
-For scope 0 use the selected full DFVK's external FVK; for scope 1 use its
-ZIP 32 internal FVK. Canonically decode the entry, compute
+For scope 0 use the pinned profile’s external slot (5). For scope 1 use
+its internal slot (6). Canonically decode the entry, compute
 `ProofGenerationKey(ak, nsk).to_viewing_key()`, and require both `ak` and `nk`
 to equal that expected scoped viewing key. External/internal `ak` is shared,
 but `nsk`/`nk` differs. Matching only `ak` or reusing one unscoped key is invalid.
@@ -395,7 +397,7 @@ compiler/register and OS copies have no implied zeroization guarantee.
 **Authority after disclosure.** Exact coverage constrains the entries on
 the wire and their application to the approved spends. It does not provide
 cryptographic isolation between scopes. Under [ZIP 32](https://zips.z.cash/zip-0032),
-a recipient with the account's full Sapling DFVK from pairing and **either**
+a recipient who obtains the full Sapling DFVK elsewhere and **either**
 scope's proof-generation key can derive proof-generation keys for **both**
 external and internal spends of that account. The DFVK alone provides viewing
 authority. The first such response adds durable proving capability even when
@@ -405,7 +407,7 @@ single-use. It does not disclose `ask` or authorize new spend signatures.
 This is also **viewing disclosure**, not only proving authority. From `(ak, nsk)`
 the recipient derives `nk = [nsk]G` and `ivk = CRH_ivk(ak, nk)`, and can
 trial-decrypt that scope's incoming Sapling notes and detect their spends.
-Pairing discloses the full DFVK to the paired host. Each approved Sapling
+Pairing discloses both scope FVKs and withholds the diversifier key. Each approved Sapling
 response independently discloses the included scopes to anyone who scans it.
 See [scoped Sapling signing responses](../../docs/SECURITY.md#scoped-sapling-signing-responses)
 and [QR presentation lifetime](../../docs/QR_TRANSPORT.md#qr-presentation-lifetime).
@@ -587,8 +589,10 @@ information keys are never hash inputs.
 `vault-protocol/src/hash_domains.rs` defines each Vault-owned domain once;
 domain version 1 is independent of the message and review schema versions.
 
-- **Account ID**: `SHA256("vizor-vault/account/v1" || NUL ||
-  dcbor([network:u8, account_index:u32, canonical_ufvk:text]))`.
+- **Local custody integrity** uses the separate `vizor-vault/account/v1`
+  domain and original Orchard-only record preimage. It is never a pairing ID.
+- **Account ID**: `SHA256("vizor-vault/scope-account/v1" || NUL ||
+  dcbor({2:network, 3:0, 5:scoped_profile}))`.
 - **Request hash**: `SHA256("vizor-vault/request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt]))`.
 - **Independent request hash (Hreq)**:
@@ -681,7 +685,7 @@ domain version 1 is independent of the message and review schema versions.
   allocation bounds apply. No previous or future request facts enter Hreview.
 - **TEX context**: `SHA256("vizor-vault/tex-account/v1" || NUL ||
   dcbor([network, account_index, account_id, transparent_pubkey65]))`. The
-  public key is derived from the UFVK, not copied from the account QR.
+  public key is derived from the profile’s transparent account key.
 - **Effect hash**: parse the exact PCZT, call `into_effects`, digest with the
   pinned Zcash `TxIdDigester`, then call `to_txid(version, branch, parts)`.
   This is the consensus transaction ID digest, not an SDK-domain hash.

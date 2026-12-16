@@ -6,20 +6,20 @@
         "members": [
           {
             "ordinal": 0,
-            "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+            "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
             "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
-            "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7"
+            "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c"
           }
         ],
         "operation_id": "88690cf5c21aa424ae12c6884644d4a312cdbf65bf009e71579efa00ecf2e060",
-        "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-        "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f"
+        "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+        "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27"
       },
       "cases": [
         {
           "id": "valid",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -29,7 +29,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -39,7 +39,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -47,7 +47,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -72,8 +72,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -81,7 +81,7 @@
         {
           "id": "wrong_member_schema",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -91,7 +91,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -101,7 +101,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -109,7 +109,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 2,
@@ -134,8 +134,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -143,7 +143,7 @@
         {
           "id": "wrong_binding",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -153,7 +153,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -163,7 +163,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -171,7 +171,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -196,8 +196,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "0d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "016fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -205,7 +205,7 @@
         {
           "id": "member_count",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -228,8 +228,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -237,7 +237,7 @@
         {
           "id": "round_context_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -247,7 +247,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -257,7 +257,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -265,7 +265,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -290,8 +290,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -299,7 +299,7 @@
         {
           "id": "hotkey_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -309,7 +309,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -319,7 +319,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -327,7 +327,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -352,8 +352,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -361,7 +361,7 @@
         {
           "id": "snapshot_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -371,7 +371,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -381,7 +381,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -389,7 +389,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -414,8 +414,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -423,7 +423,7 @@
         {
           "id": "raw_total_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -433,7 +433,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -443,7 +443,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -451,7 +451,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -476,8 +476,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -485,7 +485,7 @@
         {
           "id": "delegated_total_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500001,
@@ -495,7 +495,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -505,7 +505,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -513,7 +513,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -538,8 +538,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -547,7 +547,7 @@
         {
           "id": "oversized_geometry",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -557,7 +557,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -567,7 +567,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -575,7 +575,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -600,8 +600,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 0
@@ -609,7 +609,7 @@
         {
           "id": "status_30",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 1,
               "delegated_amount_zat": 12500000,
@@ -619,7 +619,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "1fca3d38444eeaa3586d043f7bbc430269cd2579fc9963b34c4e82ce35ef9935",
@@ -629,7 +629,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "221b3203a677393878e0bf0016bb1f40afab13ba051bb72bd73863463884f159",
+                    "request_digest": "81ca0902fb8ab8c8da8a4eefc3d25f7f0a11b93b00907802c53f1d6aa53222f1",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -637,7 +637,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
+                    "review_hash": "60fe29431e9dd521953b313127e582176c354d03701feee87d607cd094bcf60c",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -662,15 +662,15 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "9064b6e5a729b43faed857600048d9d54acc97632dd93a08313df4c1245c2b84",
-            "review_binding": "3d6a0afbf09701ef04c994eebd14ee738cb3f14d304f241d2ca374a8f073d45f",
+            "request_digest": "b111dfeede66dabe28871315119a78179e3e379c5e23a60e8bab7abfcc56037e",
+            "review_binding": "916fd4d165b115c6e83eb7d5f96b2392261ceb701582f57910dc621cefa68f27",
             "schema_version": 1
           },
           "status": 30
         }
       ],
       "family": "single",
-      "request_cbor_sha256": "dd2ab15b216617c66aa76403986d5393cc129b639056bff3f3f3736ac5a805f1",
+      "request_cbor_sha256": "35f8be8efd42f4f3dd59dffeec04dacf30c5fb49e1e28d660e1a83ceb2acdca6",
       "source_manifest_sha256": "88690cf5c21aa424ae12c6884644d4a312cdbf65bf009e71579efa00ecf2e060",
       "source_pczt_sha256": [
         "0ff659f7d6c9a485c7eaf2bedc1708f478eeaf21b4c61e50c922a9f1454ce231"
@@ -682,26 +682,26 @@
         "members": [
           {
             "ordinal": 0,
-            "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+            "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
             "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
-            "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489"
+            "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b"
           },
           {
             "ordinal": 1,
-            "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+            "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
             "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
-            "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f"
+            "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae"
           }
         ],
         "operation_id": "b93b7e303749dc264ce73426e64fe811340eb7c205ec1b7d239c13fb73823bbb",
-        "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-        "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227"
+        "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+        "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40"
       },
       "cases": [
         {
           "id": "valid",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -711,7 +711,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -721,7 +721,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -729,7 +729,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -740,7 +740,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -750,7 +750,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -758,7 +758,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -783,8 +783,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -792,7 +792,7 @@
         {
           "id": "wrong_member_schema",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -802,7 +802,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -812,7 +812,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -820,7 +820,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 2,
@@ -831,7 +831,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -841,7 +841,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -849,7 +849,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -874,8 +874,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -883,7 +883,7 @@
         {
           "id": "wrong_binding",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -893,7 +893,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -903,7 +903,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -911,7 +911,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -922,7 +922,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -932,7 +932,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -940,7 +940,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -965,8 +965,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "0cdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "04d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -974,7 +974,7 @@
         {
           "id": "member_count",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -984,7 +984,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -994,7 +994,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1002,7 +1002,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1027,8 +1027,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1036,7 +1036,7 @@
         {
           "id": "member_order",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1046,7 +1046,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1056,7 +1056,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1064,7 +1064,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1075,7 +1075,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1085,7 +1085,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1093,7 +1093,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1118,8 +1118,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1127,7 +1127,7 @@
         {
           "id": "round_context_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1137,7 +1137,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1147,7 +1147,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1155,7 +1155,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1166,7 +1166,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1176,7 +1176,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1184,7 +1184,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1209,8 +1209,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1218,7 +1218,7 @@
         {
           "id": "hotkey_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1228,7 +1228,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1238,7 +1238,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1246,7 +1246,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1257,7 +1257,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1267,7 +1267,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1275,7 +1275,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1300,8 +1300,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1309,7 +1309,7 @@
         {
           "id": "snapshot_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1319,7 +1319,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1329,7 +1329,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1337,7 +1337,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1348,7 +1348,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1358,7 +1358,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1366,7 +1366,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1391,8 +1391,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1400,7 +1400,7 @@
         {
           "id": "raw_total_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1410,7 +1410,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1420,7 +1420,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1428,7 +1428,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1439,7 +1439,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1449,7 +1449,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1457,7 +1457,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1482,8 +1482,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1491,7 +1491,7 @@
         {
           "id": "delegated_total_conflict",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000001,
@@ -1501,7 +1501,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1511,7 +1511,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1519,7 +1519,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1530,7 +1530,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1540,7 +1540,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1548,7 +1548,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1573,8 +1573,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1582,7 +1582,7 @@
         {
           "id": "oversized_geometry",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1592,7 +1592,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1602,7 +1602,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1610,7 +1610,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1621,7 +1621,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1631,7 +1631,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1639,7 +1639,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1664,8 +1664,8 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 0
@@ -1673,7 +1673,7 @@
         {
           "id": "status_30",
           "review": {
-            "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+            "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
             "content": {
               "ballot_count": 6,
               "delegated_amount_zat": 75000000,
@@ -1683,7 +1683,7 @@
                 {
                   "ordinal": 0,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 5,
                     "consensus_branch_id": 933566043,
                     "context_digest": "dc0b1986b162d3927a7e7e1f99ceab48d1b864f06d41d0935f5718b4dd33756d",
@@ -1693,7 +1693,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 65000000,
-                    "request_digest": "6e8b66d81b1f6399d859918fbe8c47d13f7cc365818cc4e289c4821b158f9023",
+                    "request_digest": "c8f459d01e9677c29f4c5ee08209f5be68a42950abbd8e32fa19254e50463b5c",
                     "request_id": "0063636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1701,7 +1701,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
+                    "review_hash": "5cc413cf6b2c442187ac3fa2dcf0295d982bd600c09b1110af8d51ef4f5b434b",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1712,7 +1712,7 @@
                 {
                   "ordinal": 1,
                   "review": {
-                    "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
+                    "account_commitment": "5a27d04ff136e19c6fbb9c898efff83541c51d0c08a11649537a715ffc20c015",
                     "ballot_count": 1,
                     "consensus_branch_id": 933566043,
                     "context_digest": "b0b818aea9570380c0492b860c432c11587205a19d73aa1d5ca5bb1bc6853d0a",
@@ -1722,7 +1722,7 @@
                     "hotkey_receiver": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",
                     "network": "mainnet",
                     "raw_amount_zat": 13000000,
-                    "request_digest": "4ff4879b731059021761881bd780abe5fce1931c5dc335d24f063046ec5d2c93",
+                    "request_digest": "9260adc2b400cbde7b61fbb367c3ef70e3bcde1c763b2a7f9318458d134f04b0",
                     "request_id": "0163636363636363636363636363636363636363636363636363636363636363",
                     "required_signatures": [
                       {
@@ -1730,7 +1730,7 @@
                         "pool": "ironwood"
                       }
                     ],
-                    "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
+                    "review_hash": "5d85167fa8dbc80476a2141f30c37e7b20f258bd25873f7ead6412eabb223fae",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
                     "schema_version": 1,
@@ -1755,15 +1755,15 @@
               "qr_payload_bytes": null
             },
             "purpose": "voting_delegation",
-            "request_digest": "f75ad053d2702dd00d8caeb3c958430bd0e921f61a646527d66463b27adf1a5c",
-            "review_binding": "ecdf64c1eca0106bf7a7f1f8f85dbe067d9b29ae524595652c9f94febea46227",
+            "request_digest": "bd3ae48d335896952c59d5224efe3e8f84fe0ea5f339ec67a26e5a425bcf427c",
+            "review_binding": "e4d2ad1a3386a7000a6795621d278f4cf8a723be320b0133cf4a9f3c1cfcad40",
             "schema_version": 1
           },
           "status": 30
         }
       ],
       "family": "multi",
-      "request_cbor_sha256": "1deb3399839ab5912e656bf51d36b799cb0847c2ad83258982e24f1b56851c7c",
+      "request_cbor_sha256": "d2bc5ee7d5561dd1cfbc41bf2a4d3a56219f5366419538839ffe7a3e7100b488",
       "source_manifest_sha256": "b93b7e303749dc264ce73426e64fe811340eb7c205ec1b7d239c13fb73823bbb",
       "source_pczt_sha256": [
         "e0142663919a06ea4dce77d792c22020a98b18980a79875a6f7cc8907dbd7251",

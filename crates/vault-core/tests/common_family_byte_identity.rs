@@ -86,9 +86,15 @@ fn frozen_accounts_keep_bytes_and_former_chained_envelopes_are_rejected() {
         }
         assert_eq!(
             Message::decode_for_ur_type(kind.as_str(), &bytes),
-            Err(vault_protocol::Error::AccountCommitmentMismatch)
+            Err(vault_protocol::Error::CborShape)
         );
         let bytes = current_account::encoded(&bytes);
+        let mut invalid = bytes.clone();
+        *invalid.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            Message::decode_for_ur_type(kind.as_str(), &invalid),
+            Err(vault_protocol::Error::AccountCommitmentMismatch)
+        );
         let decoded = Message::decode_for_ur_type(kind.as_str(), &bytes).unwrap();
         assert_eq!(decoded.encode().unwrap(), bytes, "{}", path.display());
     }

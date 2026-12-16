@@ -26,7 +26,7 @@ use vault_protocol::{
 };
 use vault_store::native_vault::VaultDraft;
 use zcash_primitives::transaction::Transaction;
-use zcash_protocol::consensus::{BranchId, Network};
+use zcash_protocol::consensus::BranchId;
 
 use crate::fixture::{signer_view_bytes, synthetic_schedule};
 
@@ -63,6 +63,14 @@ pub fn sign_prove_extract(
     let identity = material
         .process_viewing_identity()
         .map_err(|e| anyhow!("identity: {e:?}"))?;
+    // The proving side only receives a decoded account body.
+    let message = vault_protocol::Message::AccountExport(export);
+    let vault_protocol::Message::AccountExport(export) =
+        vault_protocol::Message::decode_for_ur_type(message.ur_type(), &message.encode()?)?
+    else {
+        anyhow::bail!("expected account")
+    };
+    drop(message);
     let account = SigningAccountContext::from_account_export(&export)?;
     let original_bytes = original
         .clone()
@@ -119,18 +127,12 @@ pub fn sign_prove_extract(
     let original_sighash = Signer::new(original.clone())
         .map_err(|e| anyhow!("original sighash: {e:?}"))?
         .shielded_sighash();
-    let ufvk = zcash_keys::keys::UnifiedFullViewingKey::decode(
-        &match network {
-            NetworkId::Mainnet => Network::MainNetwork,
-            NetworkId::Testnet => Network::TestNetwork,
-        },
-        export.local_ufvk()?,
-    )
-    .map_err(|e| anyhow!("ufvk: {e:?}"))?;
-    let dfvk = ufvk.sapling().context("Sapling viewing key")?;
+    let views = account.account_context().sapling_views();
     // Host role: attach each P2PKH input's public-key preimage so the signature can be
     // placed in a scriptSig. Candidates come from the account's public transparent key.
-    let account_pubkey = ufvk.p2pkh().context("transparent viewing key")?;
+    let account_pubkey =
+        transparent::keys::AccountPubKey::deserialize(export.profile().transparent())
+            .map_err(|_| anyhow!("invalid transparent account key"))?;
     let mut preimages = Vec::new();
     for input in original.transparent().inputs() {
         let mut found = Vec::new();
@@ -172,12 +174,12 @@ pub fn sign_prove_extract(
         .update_sapling_with(|mut bundle| {
             for index in 0..bundle.bundle().spends().len() {
                 let spend = &bundle.bundle().spends()[index];
-                let external = spend.verify_nullifier(Some(dfvk.fvk())).is_ok()
-                    && spend.verify_rk(Some(dfvk.fvk())).is_ok();
+                let external = spend.verify_nullifier(Some(views.fvk())).is_ok()
+                    && spend.verify_rk(Some(views.fvk())).is_ok();
                 let (scope, fvk) = if external {
-                    (SaplingProofKeyScope::External, dfvk.fvk().clone())
+                    (SaplingProofKeyScope::External, views.fvk().clone())
                 } else {
-                    (SaplingProofKeyScope::Internal, dfvk.to_internal_fvk())
+                    (SaplingProofKeyScope::Internal, views.to_internal_fvk())
                 };
                 let raw = response
                     .sapling_proof_keys()

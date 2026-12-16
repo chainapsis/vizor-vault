@@ -1,4 +1,4 @@
-//! Synthetic host contract for a scoped viewing profile. No product UR type.
+//! Independent synthetic reference for the scoped account profile.
 //! The source account stays on the producer side. The consumer needs a
 //! separately trusted pin and never constructs a UFVK from the message.
 

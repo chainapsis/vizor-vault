@@ -417,10 +417,10 @@ pub struct AccountExport {
     pub account_index: u32,
     pub seed_fingerprint: SeedFingerprint,
     local: Option<String>,
-    profile: ScopedProfile,
+    profile: Box<ScopedProfile>,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
-    /// Fields 23 and 24 carry the public keys and their unverified signature.
+    /// Fields 23 and 24 carry the public keys and their binding, checked on encode and decode.
     pub pq_keys: Option<pq_keys::AccountPqKeys>,
 }
 
@@ -510,7 +510,7 @@ impl AccountExport {
             account_index,
             seed_fingerprint,
             local: Some(std::mem::take(&mut *canonical_ufvk)),
-            profile,
+            profile: Box::new(profile),
             account_commitment,
             display_name: None,
             pq_keys: None,
@@ -955,7 +955,7 @@ pub struct UrFragmentEncoder {
 }
 
 // A single-part UR that was never emitted, such as an account QR carrying the
-// UFVK, is cleared when the encoder drops.
+// viewing profile, is cleared when the encoder drops.
 impl Drop for UrFragmentEncoder {
     fn drop(&mut self) {
         if let Some(single) = &mut self.single {

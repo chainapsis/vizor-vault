@@ -142,7 +142,7 @@ proptest! {
     ) {
         let network = if mainnet { NetworkId::Mainnet } else { NetworkId::Testnet };
         let account = AccountExport::new(network, 0, SeedFingerprint(fingerprint),
-            "uview1public-robustness-fixture".to_owned()).unwrap().with_display_name(Some(name)).unwrap();
+            (match network {NetworkId::Mainnet=>include_str!("../tests/support/scoped/mainnet.txt").trim(),NetworkId::Testnet=>include_str!("../tests/support/scoped/testnet.txt").trim()}).to_owned()).unwrap().with_display_name(Some(name)).unwrap();
         for message in [request(payload), Message::AccountExport(account), response()] {
             let body = message.encode().unwrap();
             let decoded = Message::decode_for_ur_type(message.ur_type(), &body).unwrap();

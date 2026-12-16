@@ -182,7 +182,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 account_index: index(&f, 3)?,
                 seed_fingerprint: SeedFingerprint(fixed(&f, 4)?),
                 local: None,
-                profile: ScopedProfile::decode(f.require(5)?)?,
+                profile: Box::new(ScopedProfile::decode(f.require(5)?)?),
                 account_commitment: AccountCommitment(fixed(&f, 6)?),
                 display_name: None,
                 pq_keys: None,

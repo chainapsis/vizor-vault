@@ -66,9 +66,19 @@ def decode_account_export(data):
         assert key > previous and key in (2, 3, 4, 5, 6, 21)
         previous = key
         start = offset
-        major = {2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 21: 3}[key]
+        major = {2: 0, 3: 0, 4: 2, 5: 5, 6: 2, 21: 3}[key]
         value, offset = canonical_cbor_head(data, offset, major)
-        if major in (2, 3):
+        if key == 5:
+            assert value == 6
+            for tag, size in [(2, 0), (3, 96), (4, 65), (5, 96), (6, 96), (7, 0)]:
+                actual, offset = canonical_cbor_head(data, offset, 0)
+                assert actual == tag
+                length, offset = canonical_cbor_head(data, offset, 2 if size else 0)
+                assert length == (size or 1)
+                offset += size
+                assert offset <= len(data)
+            value = data[start:offset]
+        elif major in (2, 3):
             end = offset + value
             if end > len(data):
                 raise AssertionError("truncated AccountExport field")
@@ -80,7 +90,7 @@ def decode_account_export(data):
     assert offset == len(data)
     assert set(range(2, 7)) <= fields.keys()
     assert fields[2] in (1, 2) and fields[3] == 0
-    assert len(fields[4]) == 32 and len(fields[5].encode()) <= 1024
+    assert len(fields[4]) == 32 and len(fields[5]) == 370
     assert len(fields[6]) == 32
     assert 21 not in fields or len(fields[21].encode()) <= 64
     return fields, offsets
@@ -633,7 +643,7 @@ def main():
     fixture_export = (fixture / "account-export.cbor").read_bytes()
     # Compare the live export with the independently packaged current account.
     assert hashlib.sha256(fixture_export).hexdigest() == (
-        "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+        "8649b6a2ab9115e1d16b5626a39ca8f3a6d2a6d813b2c67b53303db1b6137939"
     )
     expected_mobile_export = (
         args.round_fixtures / "base-ordinary-ironwood/account-export.cbor"
@@ -644,10 +654,11 @@ def main():
     assert hashlib.sha256(retained).hexdigest() == (
         "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
     )
-    retained_fields, _ = decode_account_export(retained)
     current_fields, _ = decode_account_export(expected_mobile_export)
-    assert retained_fields[6] != current_fields[6]
-    assert {**retained_fields, 6: current_fields[6]} == current_fields
+    assert retained[:41] == expected_mobile_export[:41]
+    assert retained[-32:] != current_fields[6]
+    identity = bytes([0xA3, 2, current_fields[2], 3, 0, 5]) + current_fields[5]
+    assert hashlib.sha256(b"vizor-vault/scope-account/v1\0" + identity).digest() == current_fields[6]
     export_intent = bytes([0xA5]) * 32
     assert library.vault_custody_export_begin(3, None, 32).status == 1
     for invalid in (b"", bytes(31), bytes(32), bytes(33)):

@@ -41,7 +41,17 @@ internal object AccountExportEvidence {
                 2 -> check(reader.head(0) in 1..2)
                 3 -> check(reader.head(0) == 0)
                 4, 6 -> check(reader.data(2, 32).size == 32)
-                5 -> text(reader.data(3, 1024))
+                5 -> {
+                    check(reader.head(5) == 6)
+                    for (tag in 2..7) {
+                        check(reader.head(0) == tag)
+                        when (tag) {
+                            2, 7 -> check(reader.head(0) == 1)
+                            4 -> check(reader.data(2, 65).size == 65)
+                            else -> check(reader.data(2, 96).size == 96)
+                        }
+                    }
+                }
             }
             identity.write(bytes, start, reader.offset - start)
         }

@@ -5,7 +5,10 @@ import org.junit.Test
 
 class AccountExportEvidenceTest {
     private val identity = byteArrayOf(0xa5.toByte(), 2, 2, 3, 0, 4, 0x58, 32) +
-        ByteArray(32) + byteArrayOf(5, 0x66) + "public".toByteArray() +
+        ByteArray(32) + byteArrayOf(5, 0xa6.toByte(), 2, 1, 3, 0x58, 96) + ByteArray(96) +
+        byteArrayOf(4, 0x58, 65) + ByteArray(65) +
+        byteArrayOf(5, 0x58, 96) + ByteArray(96) +
+        byteArrayOf(6, 0x58, 96) + ByteArray(96) + byteArrayOf(7, 1) +
         byteArrayOf(6, 0x58, 32) + ByteArray(32)
     private val name = "Moonlit Envoy"
     private val named = byteArrayOf(0xa6.toByte()) + identity.drop(1) +
@@ -34,6 +37,7 @@ class AccountExportEvidenceTest {
         refuses { AccountExportEvidence.parse(named + byteArrayOf(0)) }
         val noncanonical = byteArrayOf(0xb8.toByte(), 6) + named.drop(1)
         refuses { AccountExportEvidence.parse(noncanonical) }
+        refuses { AccountExportEvidence.parse(named.copyOf().also { it[41] = 0x66 }) }
         val swapped = named.copyOf().also { it[1] = 3 }
         refuses { AccountExportEvidence.parse(swapped) }
     }

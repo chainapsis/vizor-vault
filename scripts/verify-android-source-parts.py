@@ -20,11 +20,11 @@ verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-n
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
 ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "9bcd727f7eb48edca5971a279bd08c741c1fb2b14ee50ca5104c93e507810e46"
-REQUEST_SHA256 = "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
-REVIEW_ORACLE_SHA256 = "8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea"
-ACCOUNT_EXPORT_SHA256 = "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
-ACCOUNT_COMMITMENT = "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+MANIFEST_SHA256 = "bcb310af34b51dbbef79f3e385bd8619b3a1a635bb3d98cda08ddea4f38c39e8"
+REQUEST_SHA256 = "be34575f579d8b81cd89b5109e7e79f1c4e28fcde1da11929066e71417a7af51"
+REVIEW_ORACLE_SHA256 = "698cfeddf82a8b305e590e57a91031b9d0629563cd8790ca1861998a947ff96e"
+ACCOUNT_EXPORT_SHA256 = "8649b6a2ab9115e1d16b5626a39ca8f3a6d2a6d813b2c67b53303db1b6137939"
+ACCOUNT_COMMITMENT = "7b8d55e2bf0401782640cf9f7fea17e23adf49fa7c8b05f58f9a6210d1d1fa42"
 CASES = {
     "at-source-limit": (180, 368, "review", False),
     "over-source-limit": (181, 366, "transport_limit", True),
@@ -116,7 +116,7 @@ def verify_fixture(root):
     oracle = json.loads(review)
     if not isinstance(oracle, dict) or oracle.get("schema") != "seal.signing-round-review-oracle.v1" or \
             oracle.get("profile") != "signing_request" or oracle.get("purpose") != "payment" or \
-            oracle.get("reviewBinding") != "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18" or \
+            oracle.get("reviewBinding") != "4b85fde44f67c74b28a28334509dd7dd9a87745f4eac38653788746c8d33e856" or \
             oracle.get("accountCommitment") != ACCOUNT_COMMITMENT or oracle.get("memberCount") != 39 or \
             len(oracle.get("members", [])) != 39 or \
             sum(len(item.get("requiredSignatures", [])) for item in oracle.get("members", [])) != 94:
