@@ -73,9 +73,9 @@ void main() {
     CredentialFlow flow = CredentialFlow.unlock,
     CredentialPurpose purpose = CredentialPurpose.unlock,
     CredentialFeedback? initialFeedback,
+    bool shuffle = false,
     PasswordKeyboardPreference? keyboard,
     int delay = 0,
-    bool shuffle = false,
     Duration Function()? now,
   }) async {
     debugDefaultTargetPlatformOverride = platform;

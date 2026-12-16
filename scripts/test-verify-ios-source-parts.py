@@ -739,7 +739,8 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn("guard let sourcePartBoundary else { return }", hook)
         self.assertIn("sourcePartBoundary.recordTermination(response)", hook)
         host = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
-        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge + host)
+        purpose = (ROOT / "app/ios/Runner/NativeBridge+Purpose.swift").read_text()
+        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge + host + purpose)
         self.assertIn("sourcePartBoundary.recordTermination(response)", source)
         hook = source.split("static func recordSourcePartRootAcknowledgement", 1)[1].split("static func", 1)[0]
         self.assertLess(hook.index("recordRootAcknowledgement(response)"), hook.index("sourcePartRootAcknowledged()"))

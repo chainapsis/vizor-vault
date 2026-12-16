@@ -39,9 +39,14 @@ even when the Dart lease has been released.
 
 Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
 
-- `NativeBridge` dispatches calls. `NativeBridge+Camera` handles camera admission
+- `NativeBridge` wires channels and owns live state. `NativeBridge+Purpose` checks
+  session context, routes requests and coordinates cancellation and account
+  disclosure. `NativeBridge+Camera` handles camera admission
   and capture. `NativeBridge+ScanSession` wires scan owners and handoffs.
   `NativeBridge+Setup` handles setup, recovery input, word display and wallet addition.
+  `NativeBridge+Session` coordinates wallet credential attempts, lock scheduling,
+  background retirement and foreground resumption. The bridge retains the live
+  state and Rust owns the session transitions.
   `NativeBridge+Responses` maps replies and errors. `QRCameraRegistration`
   registers the platform view, `QRFrameCoordinator` handles frames and
   `UnifiedScanInput` defines commands and frozen input.
@@ -69,6 +74,10 @@ file names below omit `.kt`.
 - `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
   `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
   `RecoverySession`.
+- `AndroidWalletSession` coordinates wallet entry, authenticated actions,
+  network changes, disclosure and lock settlement. Its private adapter in
+  `MainActivity` reads live Activity state across callbacks. Rust owns
+  session transitions.
 - `AndroidVaultCoordinator` in `VaultCoordinator` extends `VaultOperationExecution`
   for authentication, retries and result delivery. Its base `VaultOperationLifecycle`
   owns reservations, retirement and cleanup. `VaultNativeSessions` wraps native
