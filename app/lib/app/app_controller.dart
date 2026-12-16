@@ -1,6 +1,7 @@
 import '../features/setup/model/setup_lock_options.dart';
 import '../features/settings/state/pin_shuffle_controller.dart';
 import '../features/settings/native/app_appearance_client.dart';
+import '../features/settings/state/password_keyboard_preference.dart';
 import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
@@ -71,6 +72,8 @@ import '../features/scanning/state/unified_scan_controller.dart';
 import '../features/scanning/state/scan_handoff_owner.dart';
 import '../core/design/theme/design_tokens.dart';
 
+part 'wallet_retirement.dart';
+
 const _recoveryPresentationFailureCodes = {
   'vault_recovery_interrupted',
   'vault_screen_capture_active',
@@ -112,17 +115,6 @@ final class _OperationPresentation {
   void complete() {
     if (!settled.isCompleted) settled.complete();
   }
-}
-
-class _RetirementAttempt {
-  _RetirementAttempt(this.id);
-  final String id;
-  RetirementStatus? receipt;
-  bool launchRefused = false;
-  bool selectionRetired = false;
-  bool backgrounded = false;
-  Completer<RetirementStatus>? pending;
-  Future<void>? task, cancellation;
 }
 
 enum AppSection { home, settings }
@@ -221,25 +213,28 @@ class AppController extends ChangeNotifier {
        _phrase =
            phraseService ??
            PlatformPhraseViewClient(credentialOperations: credentialOperations),
-       _retirement =
-           retirementService ??
-           PlatformRetirementClient(credentialOperations: credentialOperations),
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _canWaitForHiddenFrame = waitForHiddenFrame != null,
        _state = AppState(initialStage) {
+    _retirement = _WalletRetirement(
+      this,
+      retirementService ??
+          PlatformRetirementClient(credentialOperations: credentialOperations),
+      notifyListeners,
+    );
     sessionProjection = WalletSessionProjectionOwner(
       () => WalletSessionProjectionInputs(
         active: _active,
         disposed: _disposed,
         networkVerified: _networkVerified,
-        retirementPending: _retirementAttempt != null,
+        retirementPending: _retirement.pending,
         setupCleanupFault: _setupCleanupFault,
         setupProofPending: _expectedCreatedProfile != null,
         custodyFault: custodyFault,
         requestCleanupFault: requests.hasCleanupFault,
         addressCleanupFault: addresses.hasCleanupFault,
         unifiedCleanupFault: unified.hasCleanupFault,
-        retirementDiagnostic: _retirementDiagnostic,
+        retirementDiagnostic: _retirement.diagnostic,
         phraseFailure: _phraseAttemptFailure,
       ),
     );
@@ -302,7 +297,7 @@ class AppController extends ChangeNotifier {
             networkBusy ||
             passphraseBusy ||
             recoveryBusy ||
-            _retirementAttempt != null ||
+            _retirement.pending ||
             custodyFault != null ||
             _setupCleanupFault ||
             _establishedInventoryFault,
@@ -317,6 +312,7 @@ class AppController extends ChangeNotifier {
     addListener(_recordHomeConnectionEvents);
     connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
+    unawaited(passwordKeyboard.load());
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load());
@@ -336,6 +332,7 @@ class AppController extends ChangeNotifier {
   }
 
   final VaultController signer;
+  final passwordKeyboard = PasswordKeyboardPreference();
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
   final pinShuffle = PinShuffleController();
@@ -608,7 +605,7 @@ class AppController extends ChangeNotifier {
   AppMessage? passphraseMessage;
   String? _passphraseId;
   int _passphraseEpoch = 0;
-  final RetirementClient _retirement;
+  late final _WalletRetirement _retirement;
   late final AccountClient _account;
   final Future<void> Function() _waitForHiddenFrame;
   final bool _canWaitForHiddenFrame;
@@ -758,7 +755,7 @@ class AppController extends ChangeNotifier {
         (state.selection == SessionSelection.locked &&
             !_active &&
             command == PrivateOperationKind.retirement)) {
-      _retirementAttempt?.selectionRetired = true;
+      _retirement.selectionRetired();
     }
     // An inventory probe can temporarily mask this same context before its
     // reply. Preserve that read's route/diagnostic owner, while native context
@@ -840,7 +837,7 @@ class AppController extends ChangeNotifier {
         (command != PrivateOperationKind.walletLock ||
             (_additionTransferInFlight &&
                 state.selection == SessionSelection.locking)) &&
-        _retirementAttempt == null) {
+        !_retirement.pending) {
       if (_preservesPreparationSettings) {
         _preparationSettingsVisit!.selectionRetired = true;
         _finishPreparationSettingsVisit();
@@ -883,7 +880,7 @@ class AppController extends ChangeNotifier {
         }
       }
     }
-    _reconcileRetirementAfterSelection();
+    _retirement.reconcile();
     _discardClosedSessionRequestNotice();
     notifyListeners();
     if (_active &&
@@ -1296,14 +1293,10 @@ class AppController extends ChangeNotifier {
   bool phraseAcknowledged = false;
   AppMessage? phraseMessage;
   NativeFailure? _phraseAttemptFailure;
-  bool get retirementBusy =>
-      _privateOwner.isKind(PrivateOperationKind.retirement) &&
-      _privateOwner.current!.phase != PrivateOperationPhase.opening;
-  AppMessage? retirementMessage;
-  RetirementDiagnostic? _retirementDiagnostic;
-  RetirementDiagnostic? get retirementDiagnostic => _retirementDiagnostic;
-  _RetirementAttempt? _retirementAttempt;
-  AppStage _retirementOrigin = AppStage.shell;
+  bool get retirementBusy => _retirement.busy;
+  AppMessage? get retirementMessage => _retirement.message;
+  set retirementMessage(AppMessage? value) => _retirement.message = value;
+  RetirementDiagnostic? get retirementDiagnostic => _retirement.diagnostic;
   AppStage _phraseOrigin = AppStage.shell;
   bool get phraseFromStorage => _phraseOrigin == AppStage.storageBlocked;
   String? _phraseId;
@@ -1433,7 +1426,7 @@ class AppController extends ChangeNotifier {
   bool get _privateWork =>
       _inventoryAuthenticating ||
       !_privateOwner.isIdle ||
-      _retirementAttempt != null ||
+      _retirement.pending ||
       (requests.hasOwner && !requests.canStart) ||
       addresses.hasOwner ||
       signer.busy;
@@ -1514,7 +1507,7 @@ class AppController extends ChangeNotifier {
       passphraseBusy ||
       accountBusy ||
       retirementBusy ||
-      _retirementAttempt != null ||
+      _retirement.pending ||
       requests.busy ||
       requests.hasCleanupFault ||
       addresses.busy ||
@@ -1532,7 +1525,7 @@ class AppController extends ChangeNotifier {
       !_setupCleanupFault &&
       custodyFault == null &&
       inventory?.recoveryEligible == true &&
-      _retirementAttempt == null &&
+      !_retirement.pending &&
       !requests.hasCleanupFault &&
       !addresses.hasOwner &&
       !addresses.hasCleanupFault &&
@@ -1635,7 +1628,7 @@ class AppController extends ChangeNotifier {
           !phraseBusy &&
           !passphraseBusy &&
           !accountBusy &&
-          _retirementAttempt == null &&
+          !_retirement.pending &&
           stage != AppStage.requestReview &&
           stage != AppStage.unifiedScan &&
           stage != AppStage.addressCheck &&
@@ -2322,7 +2315,7 @@ class AppController extends ChangeNotifier {
           _inventoryFlight != null ||
           _inventoryAuthenticating ||
           !_privateOwner.isIdle ||
-          _retirementAttempt != null ||
+          _retirement.pending ||
           stage == AppStage.retirement ||
           stage == AppStage.walletRemoved ||
           stage == AppStage.walletFull ||
@@ -3544,7 +3537,7 @@ class AppController extends ChangeNotifier {
                 !cameraPermissionCover &&
                 !_preservesPreparationSettings));
     if (actualBackground) {
-      _retirementAttempt?.backgrounded = true;
+      _retirement.backgrounded();
       if (stage == AppStage.phraseView) unawaited(closePhraseView());
       if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
     }
@@ -3565,7 +3558,7 @@ class AppController extends ChangeNotifier {
       _finishPreparationSettingsVisit();
     }
     if (state == AppLifecycleState.resumed) {
-      _reconcileRetirementAfterSelection(resumed: true);
+      _retirement.reconcile(resumed: true);
     }
     if (const {
           AppLifecycleState.hidden,
@@ -4073,318 +4066,14 @@ class AppController extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  bool get _retirementCleanupSafe =>
-      !_setupCleanupFault &&
-      !requests.hasCleanupFault &&
-      !addresses.hasCleanupFault;
-  bool get _hasRetirableStorage =>
-      _establishedProfile != null ||
-      _expectedCreatedProfile != null ||
-      custodyFault != null ||
-      (inventory != null && inventory!.state != VaultState.empty);
-  bool get canOpenRetirement =>
-      _walletEntryState == WalletEntryState.opened &&
-      !hasPassphraseWallet &&
-      !_disposed &&
-      _active &&
-      !busy &&
-      !_privateWork &&
-      _retirementCleanupSafe &&
-      _hasRetirableStorage &&
-      const {
-        AppStage.shell,
-        AppStage.storageBlocked,
-        AppStage.recoveryGuide,
-      }.contains(stage);
-  bool get canLaunchRetirement =>
-      _walletEntryState == WalletEntryState.opened &&
-      !hasPassphraseWallet &&
-      !_disposed &&
-      _active &&
-      !busy &&
-      !_privateWork &&
-      _retirementCleanupSafe &&
-      _hasRetirableStorage &&
-      stage == AppStage.retirement;
-  bool get canCheckRetirement =>
-      !_disposed &&
-      _active &&
-      !retirementBusy &&
-      stage == AppStage.retirement &&
-      _retirementAttempt != null &&
-      _retirementCleanupSafe;
+  bool get canOpenRetirement => _retirement.canOpen;
+  bool get canLaunchRetirement => _retirement.canLaunch;
+  bool get canCheckRetirement => _retirement.canCheck;
 
-  void openRetirement() {
-    if (!canOpenRetirement) return;
-    if (requests.hasOwner) {
-      unawaited(_retireSigningOwnerThen(openRetirement));
-      return;
-    }
-    if (stage == AppStage.recoveryGuide &&
-        _guideOrigin == AppStage.retirement) {
-      unawaited(closeRecoveryGuide());
-      return;
-    }
-    _retirementOrigin = stage;
-    ++_navigationEpoch;
-    sessionProjection.invalidateObservation();
-    displayOwner.invalidate(
-      preserveHomePresentation: true,
-      preserveAvatarPresentation: true,
-    );
-    // Public intent and cancellation must preserve eligible late custody faults.
-    // Their generations change only after verified removal and a fresh empty read.
-    retirementMessage = null;
-    _dispatch(AppEvent.openRetirement);
-    notifyListeners();
-  }
-
-  Future<void> launchRetirement() {
-    if (_retirementAttempt case final attempt?) {
-      return attempt.task ?? Future<void>.value();
-    }
-    if (!canLaunchRetirement) return Future<void>.value();
-    final lease = _beginOperation(PrivateOperationKind.retirement);
-    if (lease == null) return Future<void>.value();
-    final attempt = _RetirementAttempt(newPrivateOperationId());
-    _retirementDiagnostic = null;
-    _retirementAttempt = attempt;
-    final task = _awaitRetirement(attempt);
-    unawaited(() async {
-      try {
-        _recordRetirement(attempt, await _retirement.launch(attempt.id));
-      } catch (error) {
-        // A typed admission refusal can leave no native attempt. Only an
-        // exact absent query may release that refusal; unknown replies retain
-        // their existing unconfirmed-removal recovery path.
-        attempt.launchRefused =
-            error is NativeFailure && error.code == 'vault_busy';
-        _retainRetirementFailure(attempt, error);
-        await _queryRetirement(attempt);
-      }
-    }());
-    return task;
-  }
-
-  void _retainRetirementFailure(_RetirementAttempt attempt, Object error) {
-    if (!_disposed &&
-        identical(_retirementAttempt, attempt) &&
-        error is NativeFailure &&
-        error.code == 'vault_cancelled' &&
-        error.retirementDiagnostic != null) {
-      _retirementDiagnostic ??= error.retirementDiagnostic;
-      if (attempt.receipt != null &&
-          attempt.receipt != RetirementStatus.cancelled) {
-        _setupCleanupFault = true;
-      } else {
-        // The native exact receipt is still cancellation, never removal proof.
-        // Keep its fixed support reason without converting it to a storage fault.
-        _recordRetirement(attempt, RetirementStatus.cancelled);
-      }
-      return;
-    }
-    if (!_disposed &&
-        identical(_retirementAttempt, attempt) &&
-        error is NativeFailure &&
-        error.code == 'vault_storage') {
-      _retirementDiagnostic ??= error.retirementDiagnostic;
-      _setupCleanupFault = true;
-    }
-  }
-
-  void _recordRetirement(_RetirementAttempt attempt, RetirementStatus status) {
-    if (_disposed) return;
-    if (attempt.receipt != null && attempt.receipt != status) {
-      _setupCleanupFault = true;
-      _showSessionFault();
-      notifyListeners();
-      throw const NativeFailure('vault_storage');
-    }
-    if (!identical(_retirementAttempt, attempt)) return;
-    if (status == RetirementStatus.absent && !attempt.launchRefused) {
-      throw const NativeFailure('retirement_unconfirmed');
-    }
-    attempt.receipt = status;
-    attempt.pending?.complete(status);
-    attempt.pending = null;
-  }
-
-  Future<void> _queryRetirement(_RetirementAttempt attempt) {
-    if (_disposed || !identical(_retirementAttempt, attempt)) {
-      return Future<void>.value();
-    }
-    if (attempt.receipt != null) return Future<void>.value();
-    if (attempt.cancellation case final pending?) return pending;
-    final done = Completer<void>();
-    attempt.cancellation = done.future;
-    unawaited(() async {
-      try {
-        _recordRetirement(attempt, await _retirement.cancel(attempt.id));
-      } catch (error) {
-        _retainRetirementFailure(attempt, error);
-        attempt.pending?.completeError(
-          const NativeFailure('retirement_unconfirmed'),
-        );
-        attempt.pending = null;
-      } finally {
-        attempt.cancellation = null;
-        done.complete();
-      }
-    }());
-    return done.future;
-  }
-
-  void _reconcileRetirementAfterSelection({bool resumed = false}) {
-    final attempt = _retirementAttempt;
-    if (_disposed ||
-        !_active ||
-        attempt == null ||
-        (!attempt.selectionRetired && !attempt.backgrounded) ||
-        attempt.cancellation != null ||
-        (!resumed && attempt.task != null)) {
-      return;
-    }
-    // An unconfirmed launch can release its Dart lease while the native exact
-    // receipt remains outstanding. Reattach its consumer before querying;
-    // recording a later receipt alone cannot restart the completed task.
-    if (resumed) attempt.backgrounded = false;
-    if (attempt.task == null) unawaited(_awaitRetirement(attempt));
-    if (attempt.receipt == null) unawaited(_queryRetirement(attempt));
-  }
-
-  Future<void> _awaitRetirement(_RetirementAttempt attempt) {
-    if (_privateOwner.isKind(PrivateOperationKind.retirement)) {
-      _privateOwner.enterNative(_privateOwner.current!);
-    } else {
-      _beginOperation(PrivateOperationKind.retirement);
-    }
-    retirementMessage = null;
-    attempt.pending = attempt.receipt == null
-        ? Completer<RetirementStatus>()
-        : null;
-    final reply = attempt.receipt == null
-        ? attempt.pending!.future
-        : Future.value(attempt.receipt!);
-    final task = _finishRetirement(attempt, reply);
-    attempt.task = task;
-    notifyListeners();
-    return task;
-  }
-
-  Future<void> _finishRetirement(
-    _RetirementAttempt attempt,
-    Future<RetirementStatus> reply,
-  ) async {
-    try {
-      final status = await reply;
-      if (_disposed || !identical(_retirementAttempt, attempt)) return;
-      if (status == RetirementStatus.cancelled ||
-          (status == RetirementStatus.absent && attempt.launchRefused)) {
-        _retirementAttempt = null;
-        if (attempt.selectionRetired) {
-          // Keep the public cancellation result until Keep. Native context stays
-          // retired, and only leaving this result may begin a fresh entry.
-          _retireWalletPresentation();
-          _pendingInventory = (
-            reason: _InventoryReason.coldEntry,
-            authenticate: false,
-          );
-        }
-        retirementMessage = AppMessage.removalCancelled;
-      } else {
-        await _acceptRemovedReceipt(attempt);
-      }
-    } catch (error) {
-      _retainRetirementFailure(attempt, error);
-      if (!_disposed && identical(_retirementAttempt, attempt)) {
-        retirementMessage = _retirementCleanupSafe
-            ? AppMessage.removalUnconfirmed
-            : AppMessage.removalCleanupUncertain;
-      }
-    } finally {
-      attempt.task = null;
-      if (!_disposed &&
-          (_retirementAttempt == null ||
-              identical(_retirementAttempt, attempt))) {
-        _settleOperation(
-          _privateOwner.isKind(PrivateOperationKind.retirement)
-              ? _privateOwner.current
-              : null,
-          PrivateCloseOutcome.released,
-        );
-        notifyListeners();
-        if (stage == AppStage.loading) await _drainInventory();
-      }
-    }
-  }
-
-  Future<void> _acceptRemovedReceipt(_RetirementAttempt attempt) async {
-    while (!_disposed && !_active && identical(_retirementAttempt, attempt)) {
-      _resume ??= Completer<void>();
-      await _resume!.future;
-    }
-    if (_disposed || !identical(_retirementAttempt, attempt)) return;
-    if (!_retirementCleanupSafe ||
-        !requests.canAcceptVerifiedRetirement ||
-        !addresses.canAcceptVerifiedRetirement) {
-      throw const NativeFailure('vault_storage');
-    }
-    // The exact native receipt proves deletion of the selected slot. Other
-    // slots are not queried or exposed by the completion surface.
-    requests.acceptVerifiedVaultRetirement();
-    addresses.acceptVerifiedVaultRetirement();
-    _retireWalletPresentation();
-    _ownCustodyFault = null;
-    _retirementAttempt = null;
-    _retirementDiagnostic = null;
-    sessionProjection.clearInventory();
-    selectedProfile = null;
-    guideProblem = null;
-    if (attempt.selectionRetired) {
-      _dispatch(AppEvent.walletEntryClosed);
-      _pendingInventory = (
-        reason: _InventoryReason.coldEntry,
-        authenticate: false,
-      );
-    } else {
-      _dispatch(AppEvent.retirementVerified);
-    }
-  }
-
-  Future<void> checkRetirementAgain() {
-    final attempt = _retirementAttempt;
-    if (attempt == null || !canCheckRetirement) return Future<void>.value();
-    final task = _awaitRetirement(attempt);
-    if (attempt.receipt == null) unawaited(_queryRetirement(attempt));
-    return task;
-  }
-
-  Future<void> closeRetirement() async {
-    if (_disposed || !_active || stage != AppStage.retirement) return;
-    if (_retirementAttempt case final attempt?) {
-      final task = attempt.task ?? _awaitRetirement(attempt);
-      await _queryRetirement(attempt);
-      await task;
-      if (_disposed ||
-          _retirementAttempt != null ||
-          stage != AppStage.retirement) {
-        return;
-      }
-    }
-    _dispatch(switch (_retirementOrigin) {
-      AppStage.storageBlocked => AppEvent.closeBlockedRetirement,
-      AppStage.recoveryGuide => AppEvent.closeGuideRetirement,
-      _ => AppEvent.closeRetirement,
-    });
-    _blockAfterCleanup();
-    notifyListeners();
-    if (stage == AppStage.shell &&
-        (_pendingInventory != null || _foregroundReadDeferred)) {
-      await _drainInventory(routeExit: true);
-    } else if (stage == AppStage.shell && hasLockedVault) {
-      await _loadPresentationForVerifiedVault();
-    }
-  }
+  void openRetirement() => _retirement.open();
+  Future<void> launchRetirement() => _retirement.launch();
+  Future<void> checkRetirementAgain() => _retirement.checkAgain();
+  Future<void> closeRetirement() => _retirement.close();
 
   Future<void> reviewRecoveryWordExposure() async {
     if (recoveryMessage != AppMessage.recoveryScreenshotExposure &&
@@ -4410,8 +4099,7 @@ class AppController extends ChangeNotifier {
       unawaited(_retireSigningOwnerThen(() => openRecoveryGuide(topic: topic)));
       return;
     }
-    if (stage == AppStage.retirement &&
-        _retirementOrigin == AppStage.recoveryGuide) {
+    if (stage == AppStage.retirement && _retirement.fromRecoveryGuide) {
       recoveryTopic = topic;
       unawaited(closeRetirement());
       return;
@@ -4891,6 +4579,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    passwordKeyboard.dispose();
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
     _inventoryFlight?.presented();
@@ -4919,13 +4608,7 @@ class AppController extends ChangeNotifier {
     displayOwner.invalidate();
     ++_accountEpoch;
     ++_phraseEpoch;
-    if (_retirementAttempt case final attempt?) {
-      unawaited(
-        _retirement
-            .cancel(attempt.id)
-            .then<void>((_) {}, onError: (Object _) {}),
-      );
-    }
+    _retirement.dispose();
     final phraseId = _phraseId;
     _phraseId = null;
     if (phraseId != null) {

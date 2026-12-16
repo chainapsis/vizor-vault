@@ -255,6 +255,28 @@ class AppThemePreferencesTest {
         } finally { channel.dispose() }
     }
 
+    @Test fun keyboardPreferenceIsIndependentOfThemeAndDefaultsOff() = withActivity { activity ->
+        val channel = AppAppearanceChannel(activity, Messenger()) { error("No theme repaint") }
+        try {
+            fun invoke(method: String, args: Map<String, Any>): Result = Result().also {
+                channel.onMethodCall(MethodCall(method, args), it)
+                it.awaitReply()
+            }
+            val version = mapOf("version" to 1)
+            val off = version + ("enabled" to false)
+            val on = version + ("enabled" to true)
+            assertEquals(off, invoke("passwordKeyboardRead", version).value)
+            assertEquals("invalid_argument", invoke("passwordKeyboardWrite", version + ("enabled" to 1)).error)
+            assertEquals(on, invoke("passwordKeyboardWrite", on).value)
+            AppThemePreferences.write(activity, AppTheme.DARK)
+            assertEquals(on, invoke("passwordKeyboardRead", version).value)
+            assertEquals(off, invoke("passwordKeyboardWrite", off).value)
+            assertEquals(AppTheme.DARK, AppThemePreferences.read(activity))
+        } finally {
+            channel.dispose()
+        }
+    }
+
     @Test fun publicChannelRejectsExpandedAndMalformedRequestsAndRetiresItsOwner() = withActivity { activity ->
         var changes = 0
         val channel = AppAppearanceChannel(activity, Messenger()) { changes++ }

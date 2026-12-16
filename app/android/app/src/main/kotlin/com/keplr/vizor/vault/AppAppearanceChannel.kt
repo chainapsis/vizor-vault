@@ -30,6 +30,33 @@ internal class AppAppearanceChannel(
 
     init { channel.setMethodCallHandler(this) }
 
+    private fun passwordKeyboard(call: MethodCall, result: MethodChannel.Result) {
+        val write = call.method == "passwordKeyboardWrite"
+        val args = call.arguments as? Map<*, *>
+        val key = "password_keyboard"
+        val enabled = args?.get("enabled") as? Boolean
+        if (args == null || args.keys != (if (write) setOf("version", "enabled") else setOf("version")) ||
+            args["version"] != 1 || (write && enabled == null)) {
+            result.error("invalid_argument", "Invalid keyboard preference.", null)
+            return
+        }
+        val context = currentActivity()?.applicationContext ?: return unavailable(result)
+        storage.execute {
+            val observed = try {
+                val prefs = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
+                val previous = prefs.getBoolean(key, false)
+                if (enabled != null && !prefs.edit().putBoolean(key, enabled).commit()) {
+                    prefs.edit().putBoolean(key, previous).commit()
+                    null
+                } else prefs.getBoolean(key, false)
+            } catch (_: Exception) { null }
+            main.post {
+                if (currentActivity() == null || observed == null) unavailable(result)
+                else result.success(mapOf("version" to 1, "enabled" to observed))
+            }
+        }
+    }
+
     fun dispose() {
         repaint = null
         channel.setMethodCallHandler(null)
@@ -42,7 +69,10 @@ internal class AppAppearanceChannel(
             return
         }
         if (call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
-            result.notImplemented(); return
+            if (call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite") {
+                passwordKeyboard(call, result)
+            } else result.notImplemented()
+            return
         }
         val write = call.method == "appAppearanceWrite"
         val args = call.arguments as? Map<*, *>

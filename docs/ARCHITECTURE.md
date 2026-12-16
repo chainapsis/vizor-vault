@@ -19,6 +19,75 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Android / iOS native | Only the six native responsibilities below |
 | JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles, non-secret results and only the bounded secret exceptions in Security |
 
+### File size and ownership
+
+Give each new subsystem its own file at the boundary that owns its state,
+lifetime or contract. Keep entry points focused on wiring. Split existing
+large files incrementally by extracting coherent responsibilities with their
+tests. Preserve behavior, cleanup order and test coverage across each move.
+
+### Flutter app coordination
+
+[AppController](../app/lib/app/app_controller.dart) coordinates navigation,
+session changes and the shared private operation lease. Its library-private
+[wallet retirement owner](../app/lib/app/wallet_retirement.dart) tracks the
+selected wallet’s removal attempt through launch, cancellation, receipt
+reconciliation and disposal. An unresolved attempt keeps its original ID
+even when the Dart lease has been released.
+
+### Native entry points
+
+Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
+
+- `NativeBridge` dispatches calls. `NativeBridge+Camera` handles camera admission
+  and capture. `NativeBridge+ScanSession` wires scan owners and handoffs.
+  `NativeBridge+Setup` handles setup, recovery input, word display and wallet addition.
+  `NativeBridge+Responses` maps replies and errors. `QRCameraRegistration`
+  registers the platform view, `QRFrameCoordinator` handles frames and
+  `UnifiedScanInput` defines commands and frozen input.
+- `SigningRoundChannel` parses channel requests. `SigningRoundPackets` owns
+  native leases, review buffers and response frames for
+  `IOSSigningRoundCoordinator` in `SharedSpendCoordinator`.
+- `VaultStore` keeps the queue, operation lifetime and retirement in
+  `IOSVaultCoordinator`. Its `VaultProtectedRequests` extension admits and
+  dispatches signing, export, passphrase, phrase and address requests through
+  a transient view of the same coordinator. `VaultViewingReads` handles review
+  and address reads. `AddressVerificationData` holds verification
+  inputs and results. `VaultReadStatus` maps read statuses and `VaultFailure`
+  defines failures.
+- `ViewingInstallOwner` commits or cancels prepared installs.
+  `AccountReveal` handles reveal IDs, intents and cleanup. `LifecycleGate`
+  validates active-state tickets.
+- `SelectedWalletAuthorizationRequests` defines authorization inputs and
+  `WalletAuthorizationDeadline` tracks their budget. `SelectedWalletPresentation`
+  handles presentation reads. `SettingsGuidance` and `AppVersionMetadata`
+  isolate OS settings and bundle queries.
+
+Under the [Android vault package](../app/android/app/src/main/kotlin/com/keplr/vizor/vault),
+file names below omit `.kt`.
+
+- `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
+  `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
+  `RecoverySession`.
+- `AndroidVaultCoordinator` in `VaultCoordinator` extends `VaultOperationExecution`
+  for authentication, retries and result delivery. Its base `VaultOperationLifecycle`
+  owns reservations, retirement and cleanup. `VaultNativeSessions` wraps native
+  session calls and `SessionTransitions` drives Rust session commands.
+- `AndroidMultiWalletStore` in `MultiWalletStore` owns creation and inventory.
+  Its sealed base `MultiWalletOperations` handles existing-wallet reads and
+  credential actions. Both use the same storage owner, root access and
+  mutation settlement on one store instance.
+- `WalletAuthorizationPresenters` adapts passcode and biometric prompts.
+  `BiometricConfigurationFlow` coordinates enrollment changes and
+  `BiometricConfigurationAttempt` tracks each attempt.
+- `SigningRoundAdapter` uses `SigningRoundNative` for native calls and
+  `SigningRoundReview` for review validation. `VaultBlobFiles` handles vault
+  ciphertext files.
+
+Both platforms separate wallet presentation and settings calls into
+`WalletPresentationChannel` and `WalletSettingsChannel`. `WalletFiles` owns
+wallet file I/O on each platform.
+
 ### Native responsibilities
 
 Native production code is limited to these six responsibilities:
