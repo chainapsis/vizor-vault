@@ -249,6 +249,69 @@ void main() {
     expect(account.reveals, hasLength(2));
   });
 
+  test(
+    'closing during rotation cancels once and prevents a replacement',
+    () async {
+      await app.refreshInventory();
+      final address = AccountDisplay.fromReceiveAddress({
+        'ok': true,
+        'kind': 'receiveAddress',
+        'network': kSignerNetwork,
+        'address':
+            '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',
+        'frame': {'size': 21, 'modules': '1' * 441},
+      });
+      account.onReceiveAddressReveal = () async => address;
+      app.openReceiveAddress();
+      await Future<void>.delayed(Duration.zero);
+      expect(app.accountDisplay, same(address));
+      final id = account.receiveAddressReveals.single;
+      expect(app.accountDisplayId, id);
+
+      hiddenFrame = Completer<void>();
+      final rotating = app.rotateReceiveAddress();
+      expect(address.isClosed, isTrue);
+      expect(app.accountDisplayId, isNull);
+      final closing = app.closeAccountReveal();
+      expect(app.closeAccountReveal(), same(closing));
+      expect(account.cancellations, isEmpty);
+
+      hiddenFrame!.complete();
+      await Future.wait([rotating, closing]);
+      expect(account.cancellations, [id]);
+      expect(account.receiveAddressReveals, [id]);
+      expect(app.accountDisplay, isNull);
+      expect(app.accountBusy, isFalse);
+      expect(app.stage, AppStage.shell);
+    },
+  );
+
+  test(
+    'a stale presentation cannot acknowledge a replacement account QR',
+    () async {
+      await open();
+      await app.revealAccount();
+      final first = app.accountDisplay!;
+      final firstId = app.accountDisplayId!;
+      await app.closeAccountReveal();
+      app.openAccountReveal();
+      app.acknowledgeAccount(true);
+      app.connectionIntroductionPending = true;
+      await app.revealAccount();
+      final current = app.accountDisplay!;
+      final currentId = app.accountDisplayId!;
+      expect(currentId, isNot(firstId));
+
+      app.accountPresentationShown(firstId, current);
+      app.accountPresentationShown(currentId, first);
+      expect(app.connectionIntroductionPending, isTrue);
+      app.accountPresentationShown(currentId, current);
+      expect(app.connectionIntroductionPending, isFalse);
+      await app.closeAccountReveal();
+      expect(account.cancellations, [firstId, currentId]);
+    },
+  );
+
   test('hide erases modules before frame acknowledgement and exact native cancellation', () async {
     await open();
     await app.revealAccount();
