@@ -256,6 +256,9 @@ void main() {
       return {'version': 1, 'enabled': value};
     });
     await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Unlock method');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+    await tester.pumpAndSettle();
     await _show(tester, 'Shuffle PIN keypad');
     final row = vaultControl(VaultSemanticIds.settingsPinShuffle);
     await tester.tap(row);
@@ -346,6 +349,11 @@ void main() {
       return {'version': 1, 'enabled': enabled};
     });
     await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Unlock method');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.settingsInputPassword));
+    await tester.pumpAndSettle();
     await _show(tester, 'Vault keyboard for passwords');
     await tester.tap(vaultControl(VaultSemanticIds.settingsPasswordKeyboard));
     await tester.pumpAndSettle();
@@ -510,7 +518,13 @@ void main() {
                 of: row,
                 matching: find.text(expected),
               );
-              expect(value, findsNothing);
+              expect(
+                value,
+                id == VaultSemanticIds.settingsUnlockMethod &&
+                        expected == credential
+                    ? findsOneWidget
+                    : findsNothing,
+              );
               final title = find.descendant(
                 of: row,
                 matching: find.text(
@@ -1325,7 +1339,7 @@ void main() {
             if (id == VaultSemanticIds.settingsUnlockMethod) {
               expect(
                 find.descendant(of: row, matching: find.text(value)),
-                findsNothing,
+                findsOneWidget,
               );
               expect(
                 find.descendant(

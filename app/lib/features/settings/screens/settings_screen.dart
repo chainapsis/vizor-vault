@@ -57,6 +57,8 @@ import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
+part 'unlock_input_options.dart';
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
@@ -848,6 +850,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       null => VaultIcons.lock,
                     },
                     title: 'Unlock method',
+                    value: hidden
+                        ? null
+                        : _currentUnlockSettings?.credentialLabel ??
+                              (_unlockSettingsReadFailed
+                                  ? ShellCopy.couldnTLoadTapToRetry
+                                  : ShellCopy.loading),
                     identifier: VaultSemanticIds.settingsUnlockMethod,
                     keepTitleOnOneLine: true,
                     onPressed: hidden
@@ -855,38 +863,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : controller.canManageWalletSecurity
                         ? () => unawaited(_openUnlockMethod())
                         : null,
-                  ),
-                  ListenableBuilder(
-                    listenable: controller.pinShuffle,
-                    builder: (context, _) {
-                      final pref = controller.pinShuffle;
-                      if (pref.error == PinShuffleCopy.readError) {
-                        return _Row(
-                          icon: VaultIcons.shuffle,
-                          title: PinShuffleCopy.readError,
-                          value: 'Try again',
-                          identifier: VaultSemanticIds.settingsPinShuffle,
-                          onPressed: pref.busy
-                              ? null
-                              : () => unawaited(pref.load()),
-                        );
-                      }
-                      return _SettingsLayout(
-                        current: false,
-                        child: _BoolRow(
-                          icon: VaultIcons.shuffle,
-                          title: PinShuffleCopy.title,
-                          identifier: VaultSemanticIds.settingsPinShuffle,
-                          detail: pref.error ?? PinShuffleCopy.scope,
-                          value: pref.enabled,
-                          available: true,
-                          changing: pref.busy,
-                          onChanged: pref.busy || controller.busy
-                              ? null
-                              : (value) => unawaited(pref.set(value)),
-                        ),
-                      );
-                    },
                   ),
                   _SettingsLayout(
                     current: false,
@@ -963,40 +939,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : () => unawaited(
                             _push(_AutoLockSettings(controller: controller)),
                           ),
-                  ),
-                  ListenableBuilder(
-                    listenable: controller.passwordKeyboard,
-                    builder: (context, _) {
-                      final pref = controller.passwordKeyboard;
-                      final value = pref.enabled;
-                      if (value == null) {
-                        return _Row(
-                          icon: VaultIcons.keyboard,
-                          title: PasswordKeyboardPreference.title,
-                          value: pref.busy
-                              ? ShellCopy.loading
-                              : ShellCopy.couldnTLoadTapToRetry,
-                          identifier: VaultSemanticIds.settingsPasswordKeyboard,
-                          onPressed: pref.busy || controller.busy
-                              ? null
-                              : pref.load,
-                        );
-                      }
-                      return _BoolRow(
-                        icon: VaultIcons.keyboard,
-                        title: PasswordKeyboardPreference.title,
-                        detail: pref.saveFailed
-                            ? 'Couldn’t save the setting. Try again.'
-                            : PasswordKeyboardPreference.detail,
-                        identifier: VaultSemanticIds.settingsPasswordKeyboard,
-                        value: value,
-                        available: true,
-                        changing: pref.busy,
-                        onChanged: controller.busy || pref.busy
-                            ? null
-                            : pref.set,
-                      );
-                    },
                   ),
                 ],
               ),
@@ -2164,6 +2106,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           },
           content: [
             _Section(
+              label: 'This vault',
               children: [
                 _Row(
                   icon: settings == null
@@ -2198,6 +2141,14 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
               ],
             ),
             const SizedBox(height: 26),
+            if (settings != null && _current) ...[
+              _UnlockInputOptions(
+                controller: controller,
+                initialPassword: settings.usesPassword,
+                active: active,
+              ),
+              const SizedBox(height: 26),
+            ],
             _Section(
               label: 'Extra security',
               children: [

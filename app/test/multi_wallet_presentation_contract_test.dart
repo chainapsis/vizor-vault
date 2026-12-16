@@ -362,7 +362,7 @@ void main() {
     expect(tester.widget<Semantics>(unlockMethod).properties.enabled, isTrue);
     expect(
       find.descendant(of: unlockMethod, matching: find.text('Password')),
-      findsNothing,
+      findsOneWidget,
     );
     expect(change, findsNothing);
     expect(biometrics, findsNothing);

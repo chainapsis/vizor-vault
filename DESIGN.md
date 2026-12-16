@@ -368,8 +368,9 @@ radius and a 3-point stroke.
   Unlock method, Ask before signing, Testnet or Remove opens the
   same neutral sheet: Not available in this vault / This option can't be used in
   the current vault. / Done. Keep connection and capacity restrictions distinct.
-  Unlock method, Ask before signing and Security log have no right-hand values
-  in any vault. Testnet keeps its visible on/off control in every vault.
+  Keep the existing method icon in both contexts. Omit the right-hand value
+  and its spoken equivalent for restricted Unlock method rows. Ask before signing
+  and Security log have no right-hand values. Testnet keeps its visible on/off control in every vault.
 - **Vault display identity.** Every vault uses its own name, short ID and picture
   in the same positions. An extra-word selection defaults to Vault N, using the
   selected base slot's number, and never borrows its custom name or picture.
@@ -1024,9 +1025,22 @@ The toolbar publishes this viewport inset to its content; screen layout owns
 scrolling and bottom action placement.
 PIN's own keypad and remaining native word screens are excluded.
 
-### Optional Vault keyboard
+### Unlock method and optional Vault keyboard
 
-Settings → Security offers **Vault keyboard for passwords** below Auto-lock.
+Settings → Security → Unlock method groups input preferences under **On this device**.
+The Security row shows only the confirmed PIN or Password for the selected vault,
+or the loading or retry state. **This vault** keeps the existing Change PIN or
+Change password action. **Extra security** keeps the biometric control.
+
+Open the device options on the enrolled method. PIN and Password are mutually
+exclusive views of two independent installation preferences. Show one switch at
+a time and stack the selectors when the longer label cannot fit. Save each
+option immediately without reauthentication. Back discards the view selection.
+Viewing another option never changes the credential or its change flow.
+Converting an enrolled PIN to a password or vice versa requires a separate
+authentication contract across Rust, Android and iOS.
+
+The Password view offers **Vault keyboard for passwords**.
 The installation preference defaults off. Choose the input surface once per
 password prompt. While the preference is unknown, do not open an editor or
 attach platform input. Offer retry on read failure. Only Vault app passwords
@@ -1113,8 +1127,8 @@ within the screen margins.
 before unlocking. Offer it under **Extra security** only for PIN on first vault
 creation, independently of biometric availability. Remember completed first
 setup separately across vault removal, including password setup and recovery.
-Cancellation leaves the offer available. In Settings → Security
-place it after Unlock method for all vaults, without credential confirmation.
+Cancellation leaves the offer available. The PIN view in Unlock method
+controls the same preference for all vaults.
 Apply changes on the next prompt. Never persist the permutation.
 
 Shuffle all ten digits with secure randomness for each admitted PIN prompt

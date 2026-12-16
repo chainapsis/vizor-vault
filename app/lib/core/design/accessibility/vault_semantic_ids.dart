@@ -45,6 +45,8 @@ abstract final class VaultSemanticIds {
 
   static const screenSetupLock = 'vault.screen.setup_lock';
   static const setupPinShuffle = 'vault.setup.lock.pin_shuffle';
+  static const settingsInputPin = 'vault.settings.input.pin';
+  static const settingsInputPassword = 'vault.settings.input.password';
   static const settingsPinShuffle = 'vault.settings.pin_shuffle';
   static const setupLockMethodPin = 'vault.setup.lock.method.pin';
   static const setupLockMethodPassword = 'vault.setup.lock.method.password';
