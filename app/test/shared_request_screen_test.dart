@@ -1563,6 +1563,13 @@ void main() {
           case 'owned':
             expect(find.text('Moves'), findsOneWidget);
             expect(find.text('Mixed'), findsOneWidget);
+            expect(find.text(recipientMemo), findsOneWidget);
+            await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+            expect(find.text(recipientMemo), findsNWidgets(2));
+            expect(find.text('Memo · Output 1'), findsOneWidget);
+            expect(find.text('Memo · Output 2'), findsOneWidget);
+            await open(find.text('Back to review'));
+            expect(controller.review, same(frozen));
           case 'opaque':
             expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
             expect(

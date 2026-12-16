@@ -46,10 +46,13 @@ bool reviewHasNoExpiry(List<SpendReview> spends) =>
 
 /// A move has no separate recipient card to carry its message.
 Iterable<Widget> reviewMoveMemoRows(List<SpendReview> spends) sync* {
+  // Only collapse byte-identical messages here. Details retain every output.
+  final seen = <String>{};
   for (final spend in spends) {
     for (final output in spend.outputs) {
       final memo = output.memo;
       if (memo == null || memo.kind == ReviewMemoKind.empty) continue;
+      if (!seen.add(memo.hex)) continue;
       final text = memo.kind == ReviewMemoKind.arbitrary
           ? ScreenCopy.memoDataDetails
           : memo.decodedText;

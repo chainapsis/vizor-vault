@@ -530,11 +530,12 @@ radius and a 3-point stroke.
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
   show any owned transparent destination. Type, mainnet Network, full addresses
   and per-transaction amounts move into the one-tap Transaction details page;
-  testnet Network remains on the review. Omit empty Memo rows. Preserve
-  non-empty memos, linked-request context, connection
-  status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
-  warnings, and the existing approval control. Any external or unverified output,
-  and voting, keeps its existing presentation. Privacy warnings take precedence
+  testnet Network remains on the review. Omit empty Memo rows. Show identical
+  memo bytes once on a move summary and separately for each output in
+  Transaction details. Preserve non-empty memos, linked-request context,
+  connection status, public/cross-pool warnings, high-fee, no-expiry and
+  unusual-change warnings, and the existing approval control. Any external or
+  unverified output, and voting, keeps its existing presentation. Privacy warnings take precedence
   over a generic within-vault reassurance. Keep arbitrary memo
   data as a data marker, with exact bytes in plain Transaction details rows.
   Keep hidden-vault badges in Details under Signing with, not on review pages.
