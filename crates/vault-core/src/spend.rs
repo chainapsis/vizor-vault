@@ -1425,19 +1425,9 @@ fn analyze_pool(
                     return Err(custom(format!("action {index}: foreign spend")));
                 }
 
-                // Governance metadata is outside the transaction sighash.
-                // Reserve each verified Ironwood delegation action even when
-                // extra payment/padding actions or a different expiry surround
-                // it. Owned zero outputs and preauthorized dummy inputs remain
-                // ordinary payment facts, not a delegation predicate.
-                if pool == ReviewPool::Ironwood
-                    && spend_value == 1
-                    && output_value == 0
-                    && action
-                        .output()
-                        .recipient()
-                        .is_some_and(|recipient| fvk.scope_for_address(&recipient).is_none())
-                {
+                // Governance metadata is outside the sighash. Reserve the
+                // delegation shape regardless of who controls the hotkey.
+                if pool == ReviewPool::Ironwood && spend_value == 1 && output_value == 0 {
                     has_delegation_action = true;
                 }
 
@@ -1722,14 +1712,7 @@ fn analyze_transparent_outputs(
                             .encode(&network_params(network)),
                         )
                     }
-                    _ if context.is_some() => {
-                        transparent::address::TransparentAddress::from_script_pubkey(
-                            output.script_pubkey(),
-                        )
-                        .map(|address| {
-                            ZcashAddress::Transparent(address).encode(&network_params(network))
-                        })
-                    }
+                    // P2PKH scripts alone cannot distinguish a TEX declaration.
                     _ => None,
                 };
                 let address = output
@@ -2220,6 +2203,30 @@ mod tests {
             spend_preflight_error(crate::Error::CollectionTooLarge),
             SpendError::ResourceCollections
         );
+    }
+
+    #[test]
+    fn external_transparent_output_requires_its_declaration() {
+        let network = NetworkId::Testnet;
+        let export = crate::public_test_contexts::export(network, "native-payment");
+        let signing =
+            crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+        let pczt = Pczt::parse(include_bytes!(
+            "../../../fixtures/pczt-validation/tex-payment.pczt"
+        ))
+        .unwrap();
+        let context = Some(signing.transparent_context());
+        let declared = analyze_transparent_outputs(network, &pczt, context).unwrap();
+        assert_eq!(declared.review[0].role, OutputRole::ExternalPayment);
+        let stripped = pczt::roles::redactor::Redactor::new(pczt)
+            .redact_transparent_with(|mut bundle| {
+                bundle.redact_outputs(|mut output| output.clear_user_address())
+            })
+            .finish();
+        assert!(matches!(
+            analyze_transparent_outputs(network, &stripped, context),
+            Err(SpendError::InvalidAddress(_))
+        ));
     }
 
     fn fixture_request(name: &str) -> (SigningRequest, AccountContext) {

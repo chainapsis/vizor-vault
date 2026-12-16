@@ -747,7 +747,14 @@ NU6.3 Orchard targets require the wallet-controlled change-output producer
 rather than the ordinary output API; that producer adds owned zero-spend
 authorizations.
 
-**TEX.** A TEX output is admitted only from a transparent-only source. If any
+**TEX.** Producers must retain the original canonical recipient spelling in
+`user_address` on every external transparent output. Only verified owned
+outputs may omit it. The signer checks canonical encoding, network and script
+agreement. TEX and ordinary P2PKH spellings can describe the same script, so
+the source rule applies to declared TEX addresses. The signer cannot infer an
+original TEX spelling replaced by a matching ordinary address.
+
+A TEX output is admitted only from a transparent-only source. If any
 Orchard, Ironwood or Sapling input contributes value, a TEX output is refused
 as `InvalidInput` (`1`); there is no direct shielded-to-TEX payment.
 

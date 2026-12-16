@@ -207,7 +207,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
         }
         return cleanup.retainGrant(from: result)
       },
-      revokedSuccessCleanup: { [store] in
+      revokedSuccessCleanup: { [store] _ in
         // Verification-only operations retain their lease in the parent until
         // this credential flow settles and exact cancellation can be verified.
         try cleanup.release(using: { try store.releasePending($0) })

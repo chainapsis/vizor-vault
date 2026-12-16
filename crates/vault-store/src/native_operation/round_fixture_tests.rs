@@ -446,6 +446,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
         &read_bound(&root, &manifest, "request.cbor"),
         [0x75; 32],
     );
+    let request = linked_parent::declare_parent(request);
     assert_eq!(request.children().len(), 2);
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
@@ -611,6 +612,7 @@ fn independent_split_parent_has_no_future_dependency_authority() {
             &read_bound(&root, &descriptor, "request.cbor"),
             [0x76; 32],
         );
+        let linked = linked_parent::declare_parent(linked);
         let identity = public_vault(linked.network())
             .process_viewing_identity()
             .unwrap();
@@ -639,3 +641,6 @@ fn independent_split_parent_has_no_future_dependency_authority() {
         assert_eq!(bundle_sign_observer(), 0);
     }
 }
+
+#[path = "../../../test-support/linked_parent.rs"]
+mod linked_parent;

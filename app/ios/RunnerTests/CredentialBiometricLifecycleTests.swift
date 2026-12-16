@@ -79,7 +79,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
             outcome: .ok, delayMilliseconds: 0,
             continuation: Data(repeating: 0x51, count: 32))
         },
-        revokedSuccessCleanup: { cleanupCount.update { $0 += 1 } })
+        revokedSuccessCleanup: { _ in cleanupCount.update { $0 += 1 } })
       flow.start { result in
         outcome.update { $0 = result }
         terminal.fulfill()
@@ -204,6 +204,10 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     try checkCancelledAuthorizationWorkerOutcome(.unavailable, purpose: .unlock, expected: .cancelled)
   }
 
+  func testCancelledSettingsReleasesSuccessfulOldPasscodeContinuation() throws {
+    try checkCancelledAuthorizationWorkerOutcome(nil, expected: .cancelled)
+  }
+
   func testCancelledPINFlowCleanupFailureOverridesSuccessfulWorkerWithoutPublishingGrant() throws {
     try checkCancelledAuthorizationWorkerOutcome(nil, cleanupFails: true, expected: .storage)
   }
@@ -247,7 +251,8 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
             outcome: .ok, delayMilliseconds: 0,
             continuation: Data(repeating: 0x95, count: 32))
         },
-        revokedSuccessCleanup: {
+        revokedSuccessCleanup: { continuation in
+          XCTAssertEqual(continuation, Data(repeating: 0x95, count: 32))
           cleanupCount.update { $0 += 1 }
           if cleanupFails { throw IOSVaultFailure.storage }
         })
@@ -317,7 +322,7 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
             outcome: .ok, delayMilliseconds: 0,
             continuation: Data(repeating: 0x73, count: 32))
         },
-        revokedSuccessCleanup: { cleanupCount.update { $0 += 1 } })
+        revokedSuccessCleanup: { _ in cleanupCount.update { $0 += 1 } })
       flow.start { result in
         outcome.update { $0 = result }
         terminal.fulfill()

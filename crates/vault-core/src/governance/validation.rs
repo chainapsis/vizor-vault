@@ -291,6 +291,9 @@ pub fn validate_delegation(
         return Err(GovernanceValidationError::Witness);
     }
     let fvk = &context.account_context().orchard_fvk;
+    if fvk.scope_for_address(&recipient).is_some() {
+        return Err(GovernanceValidationError::Witness);
+    }
     let bindings = witness
         .derive_bindings(fvk, &hotkey_receiver)
         .map_err(|_| GovernanceValidationError::Witness)?;
