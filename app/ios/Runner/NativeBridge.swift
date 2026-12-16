@@ -3,26 +3,6 @@ import Flutter
 import Foundation
 import UIKit
 
-enum IOSSharedSpendResponseFrameRouter {
-  typealias Reply = Result<[String: Any], IOSVaultFailure>
-  typealias Completion = (String, Reply) -> Void
-
-  @discardableResult
-  static func route(
-    _ arguments: Any?,
-    signingRoundFrame: (
-      String, String, Int, @escaping (Reply) -> Void
-    ) -> Void,
-    completion: @escaping Completion
-  ) -> Bool {
-    guard let candidate = IOSSigningRoundRequest.frame(arguments) else { return false }
-    signingRoundFrame(candidate.id, candidate.displayId, candidate.index) {
-      completion(candidate.id, $0)
-    }
-    return true
-  }
-}
-
 /// Non-secret Flutter entry point into the process-wide Rust mobile session owner.
 ///
 /// Payloads stay as bounded UTF-8 JSON bytes. This bridge deliberately exposes
