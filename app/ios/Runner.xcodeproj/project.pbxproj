@@ -56,6 +56,7 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		7D5345414C00000100000001 /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000001 /* NativeBridge.swift */; };
+		C016FA674C00000100000001 /* NativeBridge+Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016FA674C00000200000001 /* NativeBridge+Session.swift */; };
 		C016BA444C00000100000001 /* NativeBridge+Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA444C00000200000001 /* NativeBridge+Setup.swift */; };
 		B9CF630C2A00000100000001 /* NativeBridge+ScanSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9CF630C2A00000200000001 /* NativeBridge+ScanSession.swift */; };
 		7D53504C4100000100000001 /* VaultAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D53504C4100000200000001 /* VaultAdmission.swift */; };
@@ -242,6 +243,7 @@
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000001 /* NativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridge.swift; sourceTree = "<group>"; };
+		C016FA674C00000200000001 /* NativeBridge+Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeBridge+Session.swift"; sourceTree = "<group>"; };
 		C016BA444C00000200000001 /* NativeBridge+Setup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeBridge+Setup.swift"; sourceTree = "<group>"; };
 		B9CF630C2A00000200000001 /* NativeBridge+ScanSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeBridge+ScanSession.swift"; sourceTree = "<group>"; };
 		7D53504C4100000200000001 /* VaultAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultAdmission.swift; sourceTree = "<group>"; };
@@ -500,6 +502,7 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				9692E9EEE06B95D5912607B2 /* AppThemePreferences.swift */,
 				7D5345414C00000200000001 /* NativeBridge.swift */,
+				C016FA674C00000200000001 /* NativeBridge+Session.swift */,
 				C016BA444C00000200000001 /* NativeBridge+Setup.swift */,
 				B9CF630C2A00000200000001 /* NativeBridge+ScanSession.swift */,
 				7D53504C4100000200000001 /* VaultAdmission.swift */,
@@ -882,6 +885,7 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				9EBEC7E288A9CF80A04783CB /* AppThemePreferences.swift in Sources */,
 				7D5345414C00000100000001 /* NativeBridge.swift in Sources */,
+				C016FA674C00000100000001 /* NativeBridge+Session.swift in Sources */,
 				C016BA444C00000100000001 /* NativeBridge+Setup.swift in Sources */,
 				B9CF630C2A00000100000001 /* NativeBridge+ScanSession.swift in Sources */,
 				7D53504C4100000100000001 /* VaultAdmission.swift in Sources */,
