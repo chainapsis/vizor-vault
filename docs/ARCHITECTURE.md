@@ -31,7 +31,8 @@ tests. Preserve behavior, cleanup order and test coverage across each move.
 Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
 
 - `NativeBridge` dispatches calls. `NativeBridge+Camera` handles camera admission
-  and capture, `NativeBridge+ScanSession` wires scan owners and handoffs, and
+  and capture. `NativeBridge+ScanSession` wires scan owners and handoffs.
+  `NativeBridge+Setup` handles setup, recovery input, word display and wallet addition.
   `NativeBridge+Responses` maps replies and errors. `QRCameraRegistration`
   registers the platform view, `QRFrameCoordinator` handles frames and
   `UnifiedScanInput` defines commands and frozen input.
