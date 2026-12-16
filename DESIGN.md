@@ -1411,17 +1411,15 @@ design and keep their recovery presentation.
   snapshot to Vizor Wallet. A pool move shows the verified source and
   destination before fee and expiry.
 - Use one exposure notice per review or details page, including batches
-  and owned transfers. Under **Public on chain**, count transparent recipient
-  addresses and amounts from verified final outputs only. Include transparent
-  sources and change, and name the amount leaving Sapling for a transfer to
-  Ironwood. Mention cross-pool amounts once for any other pool transfers.
-  Keep the verified pool direction. If scanning the signed QR reveals Sapling
-  activity, say so on a separate line in the same notice. Keep fee, connection
-  and change-index warnings with their own facts.
-- The response describes what scanning the QR discloses. Show **Anyone who
-  scans this can see this vault's Sapling activity.** only for responses with
-  Sapling viewing disclosure. Leave on-chain visibility and Quantum storage
-  guidance on the review.
+  and owned transfers. State what is public in one sentence.
+  Count only verified final recipients. When only one of several recipients
+  is public, say **1 recipient**. Include transparent sources and change.
+  Mention amounts moving between pools once if any transaction crosses
+  pools, including a transfer from Sapling to Ironwood.
+  Keep the verified pool direction. Keep fee, connection and change-index
+  warnings with their own facts. Leave public transaction facts and Quantum
+  storage guidance off the response. The viewing warning belongs on the
+  account QR only, outside the signing flow.
 - Pair each typed refusal with its own heading, detail and action. An account
   mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
   and **Check the account in your wallet app.** It offers only normal dismissal
@@ -1438,13 +1436,13 @@ design and keep their recovery presentation.
   existing coarser density and reveals playback for multipart responses.
   Keep response pacing and the complete native frame-count metadata. Below
   the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
-  this request.**, followed by the Sapling warning when applicable. Signed
-  labels use the existing positive ink in both themes. Size the plate from
-  the body height left after the rendered heading, capped at 327pt. Preserve
-  the 272pt compact minimum (or the available width when narrower). Reserve
-  the help/playback row below the plate and place the instruction and warning
-  after it; this footer does not shrink the plate. When the complete content
-  exceeds the available body height, scroll it above the fixed action Dock.
+  this request.** Signed labels use the existing positive ink in both themes.
+  Size the plate from the body height left after the rendered heading,
+  capped at 327pt. Preserve the 272pt compact minimum (or the available
+  width when narrower). Reserve the help/playback row below the plate and
+  place the instruction after it. This footer does not shrink the plate.
+  When the complete content exceeds the available body height, scroll it
+  above the fixed action Dock.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.

@@ -1619,7 +1619,8 @@ void main() {
           if (scenario == 'shield') {
             expect(
               find.text(
-                'Public on chain · transparent addresses and amounts, cross-pool amounts',
+                'Transparent addresses and amounts, '
+                'along with amounts moving between pools, are public.',
               ),
               findsOneWidget,
             );
@@ -1947,6 +1948,31 @@ void main() {
     );
   }
 
+  Future<void> expectSaplingResponseLayout(
+    WidgetTester tester,
+    Size size,
+  ) async {
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    final instruction = find.text(ScreenCopy.responseInstruction);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
+    expect(find.byType(BadgeNote), findsNothing);
+    expect(find.textContaining('Sapling activity'), findsNothing);
+    expect(instruction, findsOneWidget);
+    if (size.height < 812) {
+      expect(scroll.position.maxScrollExtent, greaterThan(0));
+      await tester.ensureVisible(instruction);
+      await _pumpFrames(tester);
+    } else {
+      expect(scroll.position.maxScrollExtent, 0);
+    }
+    final viewport = tester.getRect(find.byType(Scrollable).first);
+    expect(
+      tester.getRect(instruction).bottom,
+      lessThanOrEqualTo(viewport.bottom + 0.01),
+    );
+  }
+
   for (final size in [
     const Size(600, 400),
     const Size(375, 568),
@@ -2021,26 +2047,7 @@ void main() {
       await controller.approve();
       await _pumpFrames(tester, count: 12);
       expect(controller.phase, RequestPhase.responded);
-      final plate = find.byKey(const ValueKey('qr-plate-square'));
-      final scroll = tester.state<ScrollableState>(
-        find.byType(Scrollable).first,
-      );
-      if (size.height < 812) {
-        expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
-        expect(scroll.position.maxScrollExtent, greaterThan(0));
-        await tester.ensureVisible(find.byType(BadgeNote));
-        await _pumpFrames(tester);
-      } else {
-        expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
-        expect(scroll.position.maxScrollExtent, 0);
-      }
-      final warning = tester.getRect(find.byType(BadgeNote));
-      final viewport = tester.getRect(find.byType(Scrollable).first);
-      expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
-      expect(
-        find.textContaining(ScreenCopy.saplingResponseViewingWarning),
-        findsOneWidget,
-      );
+      await expectSaplingResponseLayout(tester, size);
       expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(controller.response!.frameCount, 2);
@@ -2110,26 +2117,7 @@ void main() {
         await controller.approve();
         await _pumpFrames(tester, count: 12);
         expect(controller.phase, RequestPhase.responded);
-        final plate = find.byKey(const ValueKey('qr-plate-square'));
-        final scroll = tester.state<ScrollableState>(
-          find.byType(Scrollable).first,
-        );
-        if (size.height < 812) {
-          expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
-          expect(scroll.position.maxScrollExtent, greaterThan(0));
-          await tester.ensureVisible(find.byType(BadgeNote));
-          await _pumpFrames(tester);
-        } else {
-          expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
-          expect(scroll.position.maxScrollExtent, 0);
-        }
-        final warning = tester.getRect(find.byType(BadgeNote));
-        final viewport = tester.getRect(find.byType(Scrollable).first);
-        expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
-        expect(
-          find.textContaining(ScreenCopy.saplingResponseViewingWarning),
-          findsOneWidget,
-        );
+        await expectSaplingResponseLayout(tester, size);
         expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
         expect(tester.takeException(), isNull);
         expect(service.starts, isEmpty);
@@ -2632,11 +2620,12 @@ void main() {
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review! as SharedRoundReviewReady;
           expect(frozen.review.disclosesSaplingViewing, isTrue);
-          const saplingAmountWarning = ScreenCopy.saplingOutflow;
-          expect(
-            find.textContaining(ScreenCopy.saplingReviewWarning),
-            findsOneWidget,
-          );
+          const poolWarning = 'Amounts moving between pools are public.';
+          void expectNoViewingWarning() {
+            expect(find.textContaining('Sapling activity'), findsNothing);
+          }
+
+          expectNoViewingWarning();
           if (collection) {
             final spends = frozen.review.members.map(
               (member) => member.review.review,
@@ -2648,10 +2637,12 @@ void main() {
             expect(find.byType(VaultCautionCard), findsOneWidget);
             expect(find.byType(BadgeNote), findsNothing);
             expect(find.text(title), findsOneWidget);
+            final recipientsWarning = transactions
+                ? 'The address and amount for 1 recipient'
+                : 'The addresses and amounts for 2 recipients';
             expect(
               find.text(
-                'Public on chain · ${ScreenCopy.publicRecipients(transactions ? 1 : 2)}, '
-                'cross-pool amounts including funds leaving Sapling\n${ScreenCopy.saplingReviewWarning}',
+                '$recipientsWarning, along with amounts moving between pools, are public.',
               ),
               findsOneWidget,
             );
@@ -2797,6 +2788,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
+            expectNoViewingWarning();
             final wallet = find.descendant(
               of: find.byWidgetPredicate(
                 (w) => w is PaymentDetailsScreen || w is RoundDetailsScreen,
@@ -2859,18 +2851,11 @@ void main() {
                   ? findsOneWidget
                   : findsNothing,
             );
-            expect(
-              find.textContaining(saplingAmountWarning),
-              output.pool == SpendPool.ironwood ? findsOneWidget : findsNothing,
-            );
+            final disclosure = output.pool == SpendPool.ironwood
+                ? poolWarning
+                : 'The recipient’s address and amount, along with amounts moving between pools, are public.';
+            expect(find.text(disclosure), findsOneWidget);
             if (output.pool == SpendPool.ironwood) {
-              expect(
-                find.text(
-                  "Public on chain · amount leaving Sapling\n"
-                  "The signed QR reveals this vault's Sapling activity.",
-                ),
-                findsOneWidget,
-              );
               expect(find.byType(VaultCautionCard), findsOneWidget);
               expect(find.byType(BadgeNote), findsNothing);
             }
@@ -2909,7 +2894,9 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
+            expectNoViewingWarning();
             expect(find.text('2 notes · Sapling'), findsOneWidget);
+            expect(find.text(disclosure), findsOneWidget);
             expect(find.text('Stays shielded'), findsNothing);
             expect(
               find
@@ -2954,7 +2941,7 @@ void main() {
             expect(find.byType(AmountHero), findsOneWidget);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
-              find.textContaining(saplingAmountWarning),
+              find.text(poolWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
@@ -2993,6 +2980,7 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
+            expectNoViewingWarning();
             expect(find.byType(PaymentDetailsScreen), findsOneWidget);
             expect(
               find.descendant(
@@ -3002,9 +2990,12 @@ void main() {
               findsOneWidget,
             );
             expect(find.text('Type'), findsNothing);
-            expect(find.text('Stays shielded'), findsNothing);
             expect(
-              find.textContaining(saplingAmountWarning),
+              find.text('Stays shielded'),
+              scenario == 'consolidation' ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.text(poolWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
@@ -3089,11 +3080,7 @@ void main() {
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
           } else {
-            expect(find.textContaining(saplingAmountWarning), findsOneWidget);
-            expect(
-              find.textContaining(ScreenCopy.crossPoolAmounts),
-              findsNothing,
-            );
+            expect(find.text(poolWarning), findsOneWidget);
           }
           await controller.approve();
           await _pumpFrames(tester, count: 12);
@@ -3155,17 +3142,9 @@ void main() {
               primaryControls: const [ScreenCopy.done],
             );
           }
-          final caution = find.text(ScreenCopy.saplingResponseViewingWarning);
-          expect(caution, findsOneWidget);
-          expect(find.byType(BadgeNote), findsOneWidget);
-          expect(find.textContaining(ScreenCopy.publicOnChain), findsNothing);
-          expect(
-            find.textContaining(ScreenCopy.saplingReviewWarning),
-            findsNothing,
-          );
-          await tester.ensureVisible(caution);
-          await tester.pump();
-          expect(caution.hitTestable(), findsOneWidget);
+          expectNoViewingWarning();
+          expect(find.byType(BadgeNote), findsNothing);
+          expect(find.textContaining(' public'), findsNothing);
           if (scenario != 'consolidation') {
             await captureDesignSurface(
               tester,
@@ -3181,7 +3160,7 @@ void main() {
           }
           await controller.hideResponse();
           await _pumpFrames(tester);
-          expect(caution, findsNothing);
+          expect(qr, findsNothing);
           await _closeController(tester, controller);
         },
       );
@@ -5522,11 +5501,8 @@ void main() {
       findsNothing,
     );
     expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
-    expect(find.textContaining(ScreenCopy.publicOnChain), findsNothing);
-    expect(
-      find.textContaining(ScreenCopy.saplingResponseViewingWarning),
-      findsNothing,
-    );
+    expect(find.textContaining(' public'), findsNothing);
+    expect(find.textContaining('Sapling activity'), findsNothing);
     expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
     expect(find.textContaining('Part '), findsNothing);
     await tester.tap(find.text(ScreenCopy.scanNotWorking));

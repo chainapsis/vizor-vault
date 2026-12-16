@@ -176,7 +176,11 @@ void main() {
             expect(find.textContaining('gift card'), findsNothing);
             expect(find.text(ScreenCopy.noFundsSent), findsNothing);
             expect(
-              find.textContaining(ScreenCopy.publicRecipients(1)),
+              find.textContaining(
+                scenario == 'unlabelled-multi'
+                    ? 'The address and amount for 1 recipient'
+                    : 'The recipient’s address and amount',
+              ),
               findsOneWidget,
             );
           }

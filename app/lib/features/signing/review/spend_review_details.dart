@@ -163,9 +163,8 @@ class _SingleSendLowerDetails extends StatelessWidget {
                             (o) => o.poolLabel == ScreenCopy.transparent,
                           )
                       ? ScreenCopy.transparentAmountsDetail
-                      : review.poolBalances.where((b) => b.netZat != 0).length >
-                            1
-                      ? ScreenCopy.shieldedRecipientsCrossPoolDetail
+                      : review.movesBetweenPools
+                      ? ScreenCopy.crossPoolDisclosure
                       : ScreenCopy.staysInWallet,
                 ),
             ],
@@ -865,8 +864,7 @@ class SpendReviewSummary extends StatelessWidget {
     final publicSource =
         review.transparentInputs.isNotEmpty ||
         retained.any((output) => output.poolLabel == ScreenCopy.transparent);
-    final crossPool =
-        review.poolBalances.where((balance) => balance.netZat != 0).length > 1;
+    final crossPool = review.movesBetweenPools;
 
     return Semantics(
       key: const ValueKey('verified-value-flow'),
@@ -1013,10 +1011,7 @@ class SpendRecipientSummary extends StatelessWidget {
         : publicSource
         ? (ScreenCopy.includesPublicFunds, ScreenCopy.transparentAmountsDetail)
         : crossPool
-        ? (
-            ScreenCopy.shieldedRecipient,
-            ScreenCopy.shieldedRecipientCrossPoolDetail,
-          )
+        ? (ScreenCopy.shieldedRecipient, ScreenCopy.crossPoolDisclosure)
         : (ScreenCopy.privatePayment, null);
     final iconColor = publicRecipient
         ? context.warningMark

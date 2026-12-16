@@ -1383,10 +1383,10 @@ A canonical Sapling response discloses only the required external/internal
 proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
 incoming notes and detecting spends. It never reveals `ask` or independently
 authorizes a spend. The full DFVK was disclosed at pairing. Each Sapling
-response repeats its scoped viewing/proving disclosure. The
-existing response warning is "Anyone who scans this can see this vault's Sapling
-activity." ([copy](../app/lib/core/copy/screen_copy.dart#L639-L640),
-[response display](../app/lib/features/signing/screens/shared_request_screen.dart#L1038)).
+response still discloses scoped viewing and proving authority to anyone who
+scans it. The account QR retains its viewing warning. Signing review, details
+and the response screen omit that reminder, so users receive no separate
+warning about this disclosure at signing time.
 Preserve ordinary response ownership and concealment. Scope restriction does not
 make the disclosed key revocable or single-use.
 

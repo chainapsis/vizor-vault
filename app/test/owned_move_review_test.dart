@@ -549,7 +549,10 @@ void main() {
         ),
       );
       expect(find.text('Stays in'), findsOneWidget);
-      expect(find.textContaining(ScreenCopy.saplingOutflow), findsOneWidget);
+      expect(
+        find.text('Amounts moving between pools are public.'),
+        findsOneWidget,
+      );
       expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
       expect(find.text('Public fixture message'), findsWidgets);
       expect(find.text('Memo'), findsWidgets);

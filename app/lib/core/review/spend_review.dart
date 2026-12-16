@@ -528,19 +528,9 @@ final class SpendReview {
         (output) => output.pool == SpendPool.transparent,
       );
 
-  /// The reviewed payment or self-move has a positive Ironwood destination
-  /// and moves net value out of Sapling and into Ironwood.
-  bool get movesSaplingToIronwood =>
-      hasSaplingSpends &&
-      poolBalances.any(
-        (balance) => balance.pool == SpendPool.sapling && balance.netZat > 0,
-      ) &&
-      poolBalances.any(
-        (balance) => balance.pool == SpendPool.ironwood && balance.netZat < 0,
-      ) &&
-      outputs.any(
-        (output) => output.pool == SpendPool.ironwood && output.amountZat > 0,
-      );
+  /// Count nonzero pool balances within a transaction, never across a batch.
+  bool get movesBetweenPools =>
+      poolBalances.where((balance) => balance.netZat != 0).length > 1;
 
   /// The verified net value added across the supported shielded pools.
   ///

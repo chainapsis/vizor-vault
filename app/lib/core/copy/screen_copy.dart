@@ -149,40 +149,41 @@ abstract final class ScreenCopy {
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
-  static const publicOnChain = 'Public on chain';
-  static const transparentAmounts = 'transparent addresses and amounts';
-  static const crossPoolAmounts = 'cross-pool amounts';
-  static const saplingOutflow = 'amount leaving Sapling';
-  static const saplingReviewWarning =
-      "The signed QR reveals this vault's Sapling activity.";
-  static String publicRecipients(int count) => count == 1
-      ? '1 recipient address and amount'
-      : '$count recipient addresses and amounts';
+  static const transparentAmounts = 'Transparent addresses and amounts';
+  static const crossPoolAmounts = 'Amounts moving between pools';
+  static const crossPoolDisclosure = '$crossPoolAmounts are public.';
+  static String publicRecipients(int count, {bool multipleRecipients = false}) {
+    if (count == 1) {
+      return multipleRecipients
+          ? 'The address and amount for 1 recipient'
+          : 'The recipient’s address and amount';
+    }
+    return 'The addresses and amounts for $count recipients';
+  }
 
   static String? reviewDisclosure({
     required int publicCount,
+    required bool multipleRecipients,
     required bool transparentFunds,
-    required bool saplingToIronwood,
-    required bool otherPoolTransfers,
-    required bool saplingViewing,
+    required bool movesBetweenPools,
   }) {
-    final facts = [
-      if (transparentFunds && publicCount > 0)
-        '$transparentAmounts ($publicCount public ${publicCount == 1 ? 'recipient' : 'recipients'})'
-      else if (transparentFunds)
-        transparentAmounts
-      else if (publicCount > 0)
-        publicRecipients(publicCount),
-      if (saplingToIronwood && otherPoolTransfers)
-        '$crossPoolAmounts including funds leaving Sapling'
-      else if (saplingToIronwood)
-        saplingOutflow
-      else if (otherPoolTransfers)
-        crossPoolAmounts,
-    ];
-    if (facts.isEmpty) return saplingViewing ? saplingReviewWarning : null;
-    final chain = '$publicOnChain · ${facts.join(', ')}';
-    return saplingViewing ? '$chain\n$saplingReviewWarning' : chain;
+    final addresses = switch ((transparentFunds, publicCount)) {
+      (true, 0) => transparentAmounts,
+      (true, 1) => '$transparentAmounts for this vault and 1 recipient',
+      (true, _) =>
+        '$transparentAmounts for this vault and $publicCount recipients',
+      (false, 0) => null,
+      (false, _) => publicRecipients(
+        publicCount,
+        multipleRecipients: multipleRecipients,
+      ),
+    };
+    if (addresses == null) {
+      return movesBetweenPools ? crossPoolDisclosure : null;
+    }
+    return movesBetweenPools
+        ? '$addresses, along with ${crossPoolAmounts.toLowerCase()}, are public.'
+        : '$addresses are public.';
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';
@@ -440,10 +441,6 @@ abstract final class ScreenCopy {
       'The recipient is shielded. The source address and amount are public.';
   static const shieldedRecipientsPublicSourceDetail =
       'The recipients are shielded. The source address and amount are public.';
-  static const shieldedRecipientCrossPoolDetail =
-      'The recipient is shielded. Cross-pool amounts are public.';
-  static const shieldedRecipientsCrossPoolDetail =
-      'The recipients are shielded. Cross-pool amounts are public.';
   static const shieldedRecipientUnknownPrivacyDetail =
       'The recipient is shielded; the source privacy is not established here.';
   static String sourceSemantics(
@@ -654,8 +651,6 @@ abstract final class ScreenCopy {
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
       'On Vizor Wallet, send a smaller amount or fund fewer gift cards, then scan the new request.';
-  static const saplingResponseViewingWarning =
-      "Anyone who scans this can see this vault's Sapling activity.";
   static const externalSaplingRecipientRefusal =
       "Vault can't send Sapling funds to a Sapling address";
   static const externalSaplingRecipientRefusalDetail =

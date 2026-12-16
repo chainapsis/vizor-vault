@@ -402,9 +402,11 @@ the recipient derives `nk = [nsk]G` and `ivk = CRH_ivk(ak, nk)`, and can
 trial-decrypt that scope's incoming Sapling notes and detect their spends.
 The account QR already discloses the full DFVK, so this is not an additional
 capability; the disclosure now occurs at every approved Sapling signing rather
-than only at pairing. A Sapling response QR needs the same viewing warning as
-the account QR. Like other response QRs, it stays open without a display
-timer until explicit exit, Lock, background, replacement or privacy revocation.
+than only at pairing. The account QR keeps its viewing warning. The signing
+review, transaction details and signed response do not repeat it. The response
+still carries the same scoped viewing authority. Like other response QRs,
+it stays open without a display timer until explicit exit, Lock, background,
+replacement or privacy revocation.
 The usual concealment, hidden acknowledgement and cleanup rules apply. Protected reads,
 authentication and signing keep their separate 120-second action cap.
 

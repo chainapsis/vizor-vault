@@ -75,8 +75,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           ),
     );
     final crossPool = review.members.any(
-      (m) =>
-          m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
+      (m) => m.review.review.movesBetweenPools,
     );
     var outputOffset = 0;
     final members = <Widget>[];

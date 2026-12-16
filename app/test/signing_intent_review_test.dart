@@ -1005,7 +1005,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          'transparent addresses and amounts (1 public recipient)',
+          'Transparent addresses and amounts for this vault and 1 recipient',
         ),
         findsOneWidget,
       );

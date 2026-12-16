@@ -797,7 +797,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          'transparent addresses and amounts (1 public recipient)',
+          'Transparent addresses and amounts for this vault and 1 recipient',
         ),
         path == 'mixed.json' ? findsNothing : findsOneWidget,
       );
@@ -816,9 +816,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          path == 'mixed.json'
-              ? 'Stays shielded'
-              : 'transparent addresses and amounts (1 public recipient)',
+          path == 'mixed.json' ? 'Stays shielded' : 'Transparent addresses and amounts for this vault and 1 recipient',
         ),
         findsOneWidget,
       );
