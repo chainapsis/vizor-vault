@@ -1382,11 +1382,10 @@ A canonical Sapling response discloses only the required external/internal
 `(ak, nsk)` scopes after approval and fresh account validation. This is stable
 proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
 incoming notes and detecting spends. It never reveals `ask` or independently
-authorizes a spend. The full DFVK was disclosed at pairing. Each Sapling
-response still discloses scoped viewing and proving authority to anyone who
-scans it. The account QR retains its viewing warning. Signing review, details
-and the response screen omit that reminder, so users receive no separate
-warning about this disclosure at signing time.
+authorizes a spend. The [wire contract](../crates/vault-protocol/PROTOCOL.md#scoped-sapling-proof-key-responses)
+defines which scopes each response carries. Anyone who scans it receives
+that authority, even without pairing. Only the account QR displays the viewing
+warning. Signing review, details and the signed response omit it.
 Preserve ordinary response ownership and concealment. Scope restriction does not
 make the disclosed key revocable or single-use.
 

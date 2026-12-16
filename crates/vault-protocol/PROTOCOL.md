@@ -400,13 +400,10 @@ approved spends limits disclosure; it cannot limit what a recipient retains.
 This is also **viewing disclosure**, not only proving authority. From `(ak, nsk)`
 the recipient derives `nk = [nsk]G` and `ivk = CRH_ivk(ak, nk)`, and can
 trial-decrypt that scope's incoming Sapling notes and detect their spends.
-The account QR already discloses the full DFVK, so this is not an additional
-capability; the disclosure now occurs at every approved Sapling signing rather
-than only at pairing. The account QR keeps its viewing warning. The signing
-review, transaction details and signed response do not repeat it. The response
-still carries the same scoped viewing authority. Like other response QRs,
-it stays open without a display timer until explicit exit, Lock, background,
-replacement or privacy revocation.
+Pairing discloses the full DFVK to the paired host. Each approved Sapling
+response independently discloses the included scopes to anyone who scans it.
+See [scoped Sapling signing responses](../../docs/SECURITY.md#scoped-sapling-signing-responses)
+and [QR presentation lifetime](../../docs/QR_TRANSPORT.md#qr-presentation-lifetime).
 The usual concealment, hidden acknowledgement and cleanup rules apply. Protected reads,
 authentication and signing keep their separate 120-second action cap.
 
