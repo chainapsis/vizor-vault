@@ -580,6 +580,19 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(events, ["start", "start-returned", "stop", "lifecycle-returned"])
   }
 
+  #if targetEnvironment(simulator)
+    func testCapabilityProbeReturnsUnverifiedSimulatorProfile() throws {
+      let response = IOSCapabilityProbe.run().asDictionary
+      XCTAssertEqual(response["platform"] as? String, "ios")
+      XCTAssertEqual(response["status"] as? String, "unverified")
+      XCTAssertEqual(response["physicalValidation"] as? Bool, false)
+      let profiles = try XCTUnwrap(response["profiles"] as? [[String: Any]])
+      XCTAssertEqual(profiles.count, 1)
+      XCTAssertEqual(profiles.first?["id"] as? String, "ios-keychain-device-passcode")
+      XCTAssertEqual(profiles.first?["status"] as? String, "unverified")
+    }
+  #endif
+
   func testSimulatorResultIsAlwaysUnverified() {
     let report = IOSCapabilityClassifier.classify(
       isSimulator: true,
