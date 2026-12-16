@@ -34,7 +34,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
        _review =
            review ??
            jsonDecode(
-             File('../fixtures/app/spend_v2_review.json').readAsStringSync(),
+             File('../fixtures/hash-domains-v1/native-vault/review.json')
+                 .readAsStringSync(),
            ) as Map<String, dynamic>;
 
   static const _channel = MethodChannel('com.keplr.vizor.vault/native');

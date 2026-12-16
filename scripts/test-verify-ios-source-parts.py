@@ -323,7 +323,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             self.assertTrue((packaged / "receive-qr-decoded.json").is_file())
             self.assertTrue((packaged / "review.json").is_file())
             self.assertTrue((packaged / "manifest.json").is_file())
-            self.assertTrue((packaged / "shared-spend-v2-review.json").is_file())
+            self.assertFalse((packaged / "shared-spend-v2-review.json").exists())
             self.assertFalse((packaged / "passphrase-hidden").exists())
             self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
 

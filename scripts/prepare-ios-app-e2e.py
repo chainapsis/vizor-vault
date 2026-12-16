@@ -144,10 +144,6 @@ if enabled:
         shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
-    shutil.copyfile(
-        ROOT / "fixtures/mobile/spend-v2-review.json",
-        output / "shared-spend-v2-review.json",
-    )
     if corpus_mode == "signing-round-v1":
         if frozen:
             round_root = runtime_inputs.get("signingRound")

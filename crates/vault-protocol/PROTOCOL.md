@@ -855,9 +855,8 @@ resource/fee/binding checks remain mandatory.
 
 After first release, a semantic wire-format change uses a new UR type name.
 No version number is embedded in the message body, metadata or hash
-preimage. Released hash-domain strings remain fixed, including their existing
-`/v1`, `/v2` and `/v3` suffixes. The current compaction removes
-explicit version elements from each semantic preimage and regenerates vectors.
+preimage. Keep the [hash domains](src/hash_domains.rs) fixed, including each
+`/v1` suffix and the trailing NUL.
 Consensus transaction/PCZT versions and native bridge/DB schema versions are
 separate contracts. Compatibility work follows the
 [current-contract policy](../../docs/SECURITY.md#current-contract).

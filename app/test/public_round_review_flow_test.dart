@@ -1,3 +1,4 @@
+import 'support/independent_adapter_fixtures.dart';
 import 'support/account_display_native_fake.dart';
 
 import 'dart:async';
@@ -42,15 +43,7 @@ import 'support/signing_round_display_fixtures.dart';
 import 'support/independent_native_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 
-final _base = Map<String, dynamic>.from(
-  ((jsonDecode(
-                File('../fixtures/app/signing_round_schema2_review.json')
-                    .readAsStringSync(),
-              ) as Map)['content']['members']
-              as List)
-          .first['review']
-      as Map,
-);
+final _base = firstPaymentMember('ordinary-send-review.json');
 
 typedef _View = ({
   String field,

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +16,7 @@ import 'package:vizor_vault/features/scanning/native/camera_permission_client.da
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/design_capture.dart';
 import 'support/payment_round_test_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -53,14 +53,12 @@ Map<String, dynamic> _review(String scenario) {
     return value;
   }
 
-  final base = jsonDecode(
-    File('../fixtures/app/signing_round_schema2_review.json')
-        .readAsStringSync(),
-  ) as Map;
   return {
     for (final e in spendReviewFields(scenario).entries) e.key: native(e.value),
     'scope': {'kind': 'single'},
-    'review_hash': base['content']['members'][0]['review']['review_hash'],
+    'review_hash': firstPaymentMember(
+      'ordinary-send-review.json',
+    )['review_hash'],
   };
 }
 

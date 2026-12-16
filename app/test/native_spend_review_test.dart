@@ -6,11 +6,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/core/review/review_projection_failure.dart';
 
-// Current native fixture is exported by the coordinated wire publication.
-// Proof generation may permute action positions; semantic-role checks below
-// preserve the distinction between required and preauthorized dummy inputs.
-// Adapter tests do not establish native cryptographic or custody acceptance.
+import 'support/independent_adapter_fixtures.dart';
+
+// Standalone display input. Round tests use a separate Rust producer capture.
 final String _fixtureSource = File('../fixtures/app/spend_v2_review.json')
     .readAsStringSync();
 
@@ -48,9 +48,7 @@ Map<String, dynamic> _copyFixture() =>
     jsonDecode(_fixtureSource) as Map<String, dynamic>;
 
 Map<String, dynamic> _ownedTransparentRoundMember() {
-  final value = _copyFixture();
-  value['schema_version'] = 1;
-  value['transparent_inputs'] = <Object>[];
+  final value = firstPaymentMember('batch-review.json');
   _requiredInput(value)['value_zat'] = 100000;
   value['outputs'] = [
     {
@@ -103,6 +101,26 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
+  test('payment members reject standalone and retired schema numbers', () {
+    final member = firstPaymentMember('batch-review.json');
+    expect(member['schema_version'], 1);
+    for (final schema in [2, 3]) {
+      expect(
+        () => NativeSpendReview.decodeRoundMemberJson(
+          jsonEncode({...member, 'schema_version': schema}),
+          identity: _identity(member),
+        ),
+        throwsA(
+          isA<ReviewProjectionFailure>().having(
+            (failure) => failure.reason,
+            'reason',
+            ReviewProjectionFailureReason.memberSchema,
+          ),
+        ),
+      );
+    }
+  });
+
   for (final schema in [2, 1]) {
     NativeSpendReview decodeSource(Map<String, dynamic> native) => schema == 2
         ? NativeSpendReview.decodeJson(
@@ -113,11 +131,8 @@ void main() {
             jsonEncode(native),
             identity: _identity(native),
           );
-    Map<String, dynamic> sourceFixture() {
-      final native = _fixture()..['schema_version'] = schema;
-      if (schema == 1) native['transparent_inputs'] = <Object>[];
-      return native;
-    }
+    Map<String, dynamic> sourceFixture() =>
+        schema == 2 ? _fixture() : firstPaymentMember('batch-review.json');
 
     test('schema-$schema retains every native-verified address source', () {
       for (final source in {
@@ -218,7 +233,7 @@ void main() {
     }
   });
 
-  test('decodes the actual native candidate vector into the shared model', () {
+  test('decodes the standalone display fixture into the shared model', () {
     final native = _fixture();
     final identity = _identity(native);
     final decoded = NativeSpendReview.decodeJson(

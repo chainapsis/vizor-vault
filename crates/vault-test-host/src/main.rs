@@ -66,7 +66,7 @@ fn run() -> Result<()> {
             }
             vault_test_host::shared_spend_fixture::verify_response(&read_mobile_response(path)?)?;
             println!(
-                "Shared response: schema-2 review, exact original signatures, proofs, finalization and unchanged effects passed (public fixture only)."
+                "Shared response: exact original signatures, proofs, finalization and unchanged effects passed (public fixture only)."
             );
             Ok(())
         }
