@@ -172,8 +172,12 @@ fn tx1_keeps_the_mainnet_snapshot_activation_floor() {
 
 #[test]
 fn native_mainnet_voting_round_signs_and_verifies_each_original_producer_pczt() {
-    for height in fixtures::HEIGHTS {
-        let fixture = fixtures::load(height);
+    for fixture in fixtures::HEIGHTS
+        .into_iter()
+        .map(fixtures::load)
+        .chain([fixtures::load_v2(NetworkId::Mainnet)])
+    {
+        let height = &fixture.manifest["snapshot_height"];
         let request = fixtures::round(&fixture);
         let mut words = [0; 24];
         words[23] = 102;

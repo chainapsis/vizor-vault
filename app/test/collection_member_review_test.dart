@@ -21,6 +21,7 @@ import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 
 import 'support/design_capture.dart';
+import 'support/sapling_payment_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
@@ -89,6 +90,8 @@ void main() {
       'batch-shielded',
       'multi-recipient',
       'batch-transparent',
+      'batch-mixed',
+      'batch-internal',
     ]) {
       testWidgets('collection member flow $scenario ${viewport.name}', (
         tester,
@@ -105,6 +108,25 @@ void main() {
           addTearDown(tester.view.resetDisplayFeatures);
         }
         final batch = scenario != 'multi-recipient';
+        final internal = scenario == 'batch-internal';
+        final mixed = internal || scenario == 'batch-mixed';
+        final mixedReview = switch (scenario) {
+          'batch-internal' => mixedBatchForDisplay(
+            signingRoundReviewFixture(
+              sharedSpendFixtureHandle,
+              _review('ordinary'),
+            ),
+            signingRoundReviewFixture(
+              sharedSpendFixtureHandle,
+              _review('migration-orchard'),
+            ),
+          ),
+          'batch-mixed' => mixedBatchForDisplay(
+            saplingCollectionForDisplay(batch: false),
+            publicSaplingPaymentReview('owned-transparent'),
+          ),
+          _ => null,
+        };
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           review: _review(switch (scenario) {
@@ -115,6 +137,13 @@ void main() {
           }),
           canonicalRound: true,
           roundReviewBuilder: (id) {
+            if (mixedReview != null) {
+              return {
+                ...mixedReview,
+                'operation_id': id,
+                'review_binding': sharedSpendFixtureHandle,
+              };
+            }
             final source = service.defaultRoundReview(id);
             if (!batch) return source;
             final result = jsonDecode(
@@ -164,6 +193,11 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(
+          controller.review,
+          isA<SharedRoundReviewReady>(),
+          reason: '${controller.phase} ${controller.message}',
+        );
         final frozen = controller.review! as SharedRoundReviewReady;
         final round = frozen.review;
         expect(
@@ -171,7 +205,13 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text(batch ? 'in 2 separate transactions' : 'to 3 recipients'),
+          find.text(
+            mixed
+                ? 'To other recipients'
+                : batch
+                ? 'in 2 separate transactions'
+                : 'to 3 recipients',
+          ),
           findsOneWidget,
         );
         expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
@@ -202,25 +242,66 @@ void main() {
         }
 
         await shot('summary');
-        final outputs = batch
-            ? round.members
-                  .map((m) => m.review.review.paymentDestinations.single)
-                  .toList()
-            : round.members.single.review.review.paymentDestinations;
-        for (final (index, output) in outputs.indexed) {
+        if (mixed) {
+          final rows = tester.widgetList<NavRow>(find.byType(NavRow)).toList();
+          expect(rows, hasLength(2));
+          expect(rows.first.title, 'Transaction 1');
+          expect(rows.last.title, 'Transaction 2 · To this vault');
+          expect(rows.first.trailing, formatZat(internal ? 200000 : 1970000));
+          expect(rows.last.trailing, formatZat(internal ? 990000 : 1985000));
+          if (!internal) {
+            expect(rows.first.subtitle, 'Fee 0.0003 · 3 recipients');
+          }
+          expect(
+            rows.last.subtitle,
+            startsWith(internal ? 'Fee 0.0001 · ' : 'Fee 0.00015 · '),
+          );
+          expect(
+            tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+            formatReviewZecAmount(round.externalOutgoingZat),
+          );
+          expect(find.byType(PayeeCard), findsNothing);
+          expect(
+            find.byKey(const ValueKey('review-transaction-details-0')),
+            findsNothing,
+          );
+          if (internal) {
+            final details = vaultControl(
+              VaultSemanticIds.reviewTransactionDetails,
+            );
+            await tester.ensureVisible(details);
+            await tester.pumpAndSettle();
+            await tester.tap(details);
+            await tester.pumpAndSettle();
+            expect(find.text('To this vault'), findsOneWidget);
+            expect(find.byType(SlideToApprove), findsNothing);
+            await tester.tap(find.text('Back to summary'));
+            await tester.pumpAndSettle();
+          }
+        }
+        final outputs = round.members.first.review.review.paymentDestinations
+            .toList();
+        final count = batch ? round.members.length : outputs.length;
+        for (var index = 0; index < count; index++) {
+          final spend = round.members[batch ? index : 0].review.review;
+          final amount = !batch
+              ? outputs[index].amountZat
+              : internal && index == 1
+              ? 990000
+              : spend.externalPaymentZat;
           final row = vaultControl(VaultSemanticIds.reviewOutputSummary(index));
           await tester.ensureVisible(row);
           await tester.pumpAndSettle();
           await tester.tap(row);
           await tester.pumpAndSettle();
           final title = find.text(
-            '${batch ? 'Transaction' : 'Recipient'} ${index + 1} of ${outputs.length}',
+            '${batch ? 'Transaction' : 'Recipient'} ${index + 1} of $count',
           );
           expect(title, findsOneWidget);
           expect(find.byType(SlideToApprove), findsNothing);
           expect(
             tester.widget<AmountHero>(find.byType(AmountHero)).amount,
-            formatReviewZecAmount(output.amountZat),
+            formatReviewZecAmount(amount),
           );
           if (viewport == fold) {
             final back = vaultControl(VaultSemanticIds.actionBack);
@@ -231,8 +312,10 @@ void main() {
               back,
               title,
               find.byType(AmountHero),
-              find.byType(PayeeCard),
-              find.byType(ReviewMessageRow),
+              if (!mixed) ...[
+                find.byType(PayeeCard),
+                find.byType(ReviewMessageRow),
+              ],
               summary,
             ]) {
               expect(tester.getRect(part).right, lessThanOrEqualTo(hinge.left));
@@ -240,7 +323,7 @@ void main() {
             if (!batch) {
               expect(
                 tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
-                output.address,
+                outputs[index].address,
               );
               expect(
                 tester
@@ -257,7 +340,29 @@ void main() {
           await shot('item-${index + 1}-top');
           if (batch) {
             final member = round.members[index];
-            final spend = member.review.review;
+            if (mixed) {
+              final intent = tester.widget<SigningIntentReview>(
+                find.byType(SigningIntentReview),
+              );
+              expect(
+                intent.action,
+                index == 0 ? ScreenCopy.youSend : ScreenCopy.youMove,
+              );
+              if (!internal && index == 0) {
+                expect(
+                  tester
+                      .widgetList<PayeeCard>(find.byType(PayeeCard))
+                      .map((c) => c.address),
+                  spend.paymentDestinations.map((o) => o.address),
+                );
+              }
+              if (!internal && index == 1) {
+                expect(
+                  find.text(ScreenCopy.verifiedThisAccount),
+                  findsOneWidget,
+                );
+              }
+            }
             expect(
               tester
                   .widget<SigningIntentReview>(find.byType(SigningIntentReview))
@@ -309,6 +414,9 @@ void main() {
                   .review,
               same(spend),
             );
+            if (mixed && index == 1) {
+              expect(find.text('To this vault'), findsOneWidget);
+            }
             expect(find.byType(NetworkFeeWarning), findsNothing);
             expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
             expect(find.byType(SlideToApprove), findsNothing);
@@ -316,7 +424,7 @@ void main() {
             await tester.tap(find.text('Back to review'));
             await tester.pumpAndSettle();
             expect(
-              find.text('Transaction ${index + 1} of ${outputs.length}'),
+              find.text('Transaction ${index + 1} of $count'),
               findsOneWidget,
             );
           }

@@ -2362,6 +2362,31 @@ void main() {
                   )
                   .fold<int>(0, (total, output) => total + output.amountZat),
             );
+            final network = find.widgetWithText(
+              DetailRow,
+              ScreenCopy.networkLabel,
+            );
+            final fee = find.widgetWithText(
+              DetailRow,
+              transactions ? 'Total fees' : 'Tx fee',
+            );
+            expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
+            expect(network, findsOneWidget);
+            expect(
+              tester.widget<DetailRow>(network).value,
+              ScreenCopy.zcashTestnet,
+            );
+            expect(
+              find.descendant(
+                of: find.ancestor(of: fee, matching: find.byType(Section)),
+                matching: network,
+              ),
+              findsOneWidget,
+            );
+            expect(
+              tester.getBottomLeft(network).dy,
+              lessThanOrEqualTo(tester.getTopLeft(fee).dy),
+            );
             final leaving = tester.widget<DetailRow>(
               find.widgetWithText(DetailRow, 'Total leaving'),
             );

@@ -22,7 +22,6 @@ List<Map<String, dynamic>> _outputs(Map<String, dynamic> review) =>
 /// fixture represents display facts only and does not establish PCZT admission.
 Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
   final round = publicSaplingPaymentReview('external-ironwood');
-  final content = _content(round);
   final members = _members(round).toList();
   if (batch) {
     final second = _members(publicSaplingPaymentReview('owned-transparent'))
@@ -65,6 +64,25 @@ Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
     }
   }
 
+  return _collection(round, members);
+}
+
+/// Combines two independent public projections without changing their outputs.
+Map<String, dynamic> mixedBatchForDisplay(
+  Map<String, dynamic> first,
+  Map<String, dynamic> second,
+) {
+  final round = jsonDecode(jsonEncode(first)) as Map<String, dynamic>;
+  final next =
+      jsonDecode(jsonEncode(_members(second).single)) as Map<String, dynamic>;
+  return _collection(round, [_members(round).single, next..['ordinal'] = 1]);
+}
+
+Map<String, dynamic> _collection(
+  Map<String, dynamic> round,
+  List<Map<String, dynamic>> members,
+) {
+  final content = _content(round);
   for (final pool in (content['pools'] as List).cast<Map<String, dynamic>>()) {
     final name = pool['pool'];
     var input = 0;
