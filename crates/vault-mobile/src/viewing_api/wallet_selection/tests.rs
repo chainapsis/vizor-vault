@@ -1,5 +1,8 @@
 use super::*;
-use vault_store::multi_wallet::{AttemptBudget, AttemptKind, Clock, RootRecord};
+use vault_store::multi_wallet::{
+    Attempt, AttemptBudget, AttemptKind, Clock, Passcode, RootRecord, UnlockedWallet,
+    WalletPlaintext,
+};
 
 #[test]
 fn display_identity_is_deterministic_domain_separated_and_bounded() {
