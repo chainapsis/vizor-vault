@@ -505,9 +505,11 @@ radius and a 3-point stroke.
   caption. Batch Transaction rows open the shared single-payment review with
   that member's immutable facts and native terminal-change warning flag, then
   its own Transaction details. These pages are read-only and return to the
-  summary. Only the batch summary has a signing slider. Show **No expiry**
-  on the summary only when every transaction has no expiry. Keep individual
-  expiry heights and output memos in each transaction's details. A payment
+  summary. Only the batch summary has a signing slider. Before approval, show
+  **No expiry** for an unbounded single payment. For a batch, show one row
+  counting transactions with no expiry, even if only one lacks a bound.
+  Omit the row when all transactions expire. Keep individual expiry heights
+  and output memos in each transaction's details. A payment
   review shows the recipient memo once. Change memos stay in the output
   list in Details. Recipient pages retain Recipient i of N and their existing
   output-only facts.
