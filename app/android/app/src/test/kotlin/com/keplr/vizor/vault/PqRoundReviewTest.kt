@@ -48,6 +48,14 @@ class PqRoundReviewTest {
                 validSigningRoundReview(review + change, source.getString("review_binding")) { "testnet" }
             assertEquals(name, "pq_transparent", review["purpose"])
             assertTrue(name, accepted("content" to content))
+            assertEquals(name, 14, content.size)
+            for ((key, value) in content) {
+                val missing = content - key
+                val extra = "unexpected_$key" to value
+                assertFalse("$name missing $key", accepted("content" to missing))
+                assertFalse("$name extra $key", accepted("content" to (content + extra)))
+                assertFalse("$name renamed $key", accepted("content" to (missing + extra)))
+            }
             assertFalse(accepted("purpose" to "payment"))
             assertFalse(accepted("member_count" to 2))
             assertFalse(accepted("end_ordinal" to 2))

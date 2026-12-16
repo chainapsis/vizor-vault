@@ -1949,6 +1949,34 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseRequestReview(review, binding: fixture.binding))
   }
 
+  func testPqReviewRequiresEveryContentKeyAndRejectsExtraKeys() throws {
+    for family in try PqReviewAdapterContract.load() {
+      let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
+      var review = try XCTUnwrap(valid["review"] as? [String: Any])
+      var content = try XCTUnwrap(review["content"] as? [String: Any])
+      XCTAssertEqual(content.count, 14, family.name)
+      // Exercise the content guard even when the selected network differs from the capture.
+      // The original network is tested separately in testActualPqAdapterMutations.
+      review["network"] = IOSVaultNetwork.selected.label
+      content["network"] = IOSVaultNetwork.selected.label
+      func parse(_ fields: [String: Any]) -> IOSSigningRoundReview? {
+        var copy = review
+        copy["content"] = fields
+        return parseRequestReview(copy, binding: family.binding)
+      }
+      _ = try XCTUnwrap(parse(content), family.name)
+      for (key, value) in content {
+        var changed = content
+        changed.removeValue(forKey: key)
+        XCTAssertNil(parse(changed), "\(family.name) missing \(key)")
+        changed["unexpected_\(key)"] = value
+        XCTAssertNil(parse(changed), "\(family.name) renamed \(key)")
+        changed[key] = value
+        XCTAssertNil(parse(changed), "\(family.name) extra \(key)")
+      }
+    }
+  }
+
   func testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN() throws {
     for family in try PqReviewAdapterContract.load() {
       let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })

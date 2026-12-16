@@ -83,6 +83,39 @@ void main() {
         );
       }
     });
+    test('$name PQ review requires exactly the captured content keys', () {
+      final valid = cases.singleWhere((item) => item['id'] == 'valid');
+      final review = valid['review'] as Map<String, dynamic>;
+      final content = review['content'] as Map<String, dynamic>;
+      NativeSigningRoundReview parse(Map<String, dynamic> fields) =>
+          NativeSigningRoundReview.fromNative({
+            ...review,
+            'content': fields,
+          }, expectedBinding: proof['review_binding'] as String);
+
+      expect(content, hasLength(14));
+      expect(parse(content).pqTransparent, isNotNull);
+      for (final key in content.keys) {
+        final changed = {...content}..remove(key);
+        expect(
+          () => parse(changed),
+          throwsFormatException,
+          reason: 'missing $key',
+        );
+        changed['unexpected_$key'] = content[key];
+        expect(
+          () => parse(changed),
+          throwsFormatException,
+          reason: 'renamed $key',
+        );
+        changed[key] = content[key];
+        expect(
+          () => parse(changed),
+          throwsFormatException,
+          reason: 'extra $key',
+        );
+      }
+    });
     for (final id in ids.where((id) => !id.startsWith('status_'))) {
       test('$name PQ Dart projection: $id', () {
         final value = cases.singleWhere((value) => value['id'] == id);
