@@ -229,7 +229,7 @@ impl NativeSigningRoundOperation {
             revalidation_failure,
         } = self.prepared;
         let (request, members, prepared_review, limits) = state.into_parts();
-        if identity != context.identity().binding() {
+        if &identity != context.identity().binding() {
             return Err(SigningRoundFinishError::IdentityMismatch);
         }
         let mut fresh = Vec::new();
@@ -410,7 +410,7 @@ pub(crate) fn prepare_signing_request(
     Ok(PreparedSigningRound {
         state,
         limits,
-        identity: identity.binding(),
+        identity: identity.binding().clone(),
         #[cfg(test)]
         request: test_request,
         #[cfg(test)]
