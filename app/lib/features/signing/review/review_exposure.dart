@@ -14,23 +14,19 @@ String? reviewExposure(
   Iterable<SpendReview> spends, {
   NativeSigningRoundReview? round,
 }) {
-  final publicCount = round == null
-      ? spends
-            .expand((s) => s.paymentDestinations)
-            .where((o) => o.pool == SpendPool.transparent)
-            .length
-      : round.members.fold<int>(
-          0,
-          (sum, m) =>
-              sum +
-              m.review.review.paymentDestinations
-                  .where(
-                    (o) =>
-                        o.pool == SpendPool.transparent &&
-                        !round.isIntermediateOutput(m.ordinal, o),
-                  )
-                  .length,
+  final recipients = round == null
+      ? spends.expand((s) => s.paymentDestinations)
+      : round.members.expand(
+          (member) => member.review.review.paymentDestinations.where(
+            (output) => !round.isIntermediateOutput(member.ordinal, output),
+          ),
         );
+  var publicCount = 0;
+  var recipientCount = 0;
+  for (final output in recipients) {
+    recipientCount++;
+    if (output.pool == SpendPool.transparent) publicCount++;
+  }
   // A Sapling to Ironwood move already names its public amount. Keep
   // other transfers in this member or elsewhere in the batch visible.
   final otherPoolTransfers = spends.any((spend) {
@@ -39,6 +35,7 @@ String? reviewExposure(
   });
   return ScreenCopy.reviewDisclosure(
     publicCount: publicCount,
+    multipleRecipients: recipientCount > 1,
     transparentFunds: spends.any(
       (s) =>
           s.transparentInputs.isNotEmpty ||
@@ -46,7 +43,5 @@ String? reviewExposure(
     ),
     saplingToIronwood: spends.any((s) => s.movesSaplingToIronwood),
     otherPoolTransfers: otherPoolTransfers,
-    saplingViewing:
-        round?.disclosesSaplingViewing ?? spends.any((s) => s.hasSaplingSpends),
   );
 }

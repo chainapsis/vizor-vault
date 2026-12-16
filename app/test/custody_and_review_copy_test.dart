@@ -36,32 +36,30 @@ void main() {
     }
   });
 
-  test('review separates public facts from access to Sapling activity', () {
-    const viewing =
-        "Anyone who scans the signed QR can see this vault's Sapling activity.";
+  test('review describes only public transaction facts, once each', () {
     const cases = {
-      (0, false, false, false, false): null,
-      (0, false, false, false, true): viewing,
-      (0, false, false, true, false):
-          'The blockchain shows how much moves between pools.',
-      (1, false, false, false, false):
-          'The blockchain shows the address and amount for 1 recipient.',
-      (2, false, true, false, true):
-          'The blockchain shows the addresses and amounts for 2 recipients. '
-          'It also shows how much leaves Sapling.\n$viewing',
-      (2, true, true, true, true):
-          'The blockchain shows transparent addresses and amounts, including those for 2 recipients. '
-          'It also shows how much moves between pools, including the amount leaving Sapling.\n$viewing',
+      (0, false, false, false): null,
+      (0, false, false, true): 'Amounts moving between pools are public.',
+      (0, true, false, false): 'Transparent addresses and amounts are public.',
+      (1, false, false, false):
+          'The recipient’s address and amount are public.',
+      (2, false, true, false):
+          'The addresses and amounts for 2 recipients are public. '
+          'The amount leaving Sapling is also public.',
+      (2, true, true, true):
+          'Transparent addresses and amounts are public, including those for 2 recipients. '
+          'Amounts moving between pools are also public. '
+          'This includes the amount leaving Sapling.',
     };
     for (final entry in cases.entries) {
-      final (count, transparent, outflow, otherPools, scans) = entry.key;
+      final (count, transparent, outflow, otherPools) = entry.key;
       expect(
         ScreenCopy.reviewDisclosure(
           publicCount: count,
+          multipleRecipients: count > 1,
           transparentFunds: transparent,
           saplingToIronwood: outflow,
           otherPoolTransfers: otherPools,
-          saplingViewing: scans,
         ),
         entry.value,
         reason: entry.key.toString(),

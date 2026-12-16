@@ -938,7 +938,7 @@ void main() {
         ScreenCopy.quantumStorageMoveInNote,
         ScreenCopy.quantumStorageMoveOutNote,
         ScreenCopy.saplingResponseViewingWarning,
-        ScreenCopy.publicOnChain,
+        ' public',
       ]) {
         expect(find.textContaining(reviewNote), findsNothing);
       }

@@ -1411,12 +1411,13 @@ design and keep their recovery presentation.
   snapshot to Vizor Wallet. A pool move shows the verified source and
   destination before fee and expiry.
 - Use one exposure notice per review or details page, including batches
-  and owned transfers. Explain what the blockchain shows in complete sentences.
-  Count public recipients only from verified final outputs. Include transparent
-  sources and change, and name the amount leaving Sapling for a transfer to
-  Ironwood. Mention cross-pool amounts once for any other pool transfers.
-  Keep the verified pool direction. If scanning the signed QR reveals Sapling
-  activity, say so on a separate line in the same notice. Keep fee, connection
+  and owned transfers. Say what is public in short, complete sentences.
+  Count only verified final recipients. When only one of several recipients
+  is public, say **1 recipient**. Include transparent sources and change.
+  Name the amount leaving Sapling for a transfer to Ironwood.
+  Mention cross-pool amounts once for any other pool transfers.
+  Keep the verified pool direction. Limit this notice to public transaction
+  facts and reserve QR viewing warnings for the response. Keep fee, connection
   and change-index warnings with their own facts.
 - The response describes what scanning the QR discloses. Show **Anyone who
   scans this can see this vault's Sapling activity.** only for responses with

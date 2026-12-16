@@ -49,7 +49,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('transparent addresses and amounts'),
+      find.textContaining('Transparent addresses and amounts are public.'),
       findsOneWidget,
     );
     expect(find.textContaining('recipient'), findsNothing);

@@ -149,44 +149,48 @@ abstract final class ScreenCopy {
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
-  static const publicOnChain = 'The blockchain shows';
-  static const transparentAmounts = 'transparent addresses and amounts';
-  static const crossPoolAmounts = 'how much moves between pools';
-  static const saplingOutflow = 'how much leaves Sapling';
-  static const saplingReviewWarning =
-      "Anyone who scans the signed QR can see this vault's Sapling activity.";
-  static String publicRecipients(int count) => count == 1
-      ? 'the address and amount for 1 recipient'
-      : 'the addresses and amounts for $count recipients';
+  static const transparentAmounts = 'Transparent addresses and amounts';
+  static const crossPoolAmounts = 'Amounts moving between pools';
+  static const saplingOutflow = 'The amount leaving Sapling';
+  static String publicRecipients(int count, {bool multipleRecipients = false}) {
+    if (count == 1) {
+      return multipleRecipients
+          ? 'The address and amount for 1 recipient are public.'
+          : 'The recipient’s address and amount are public.';
+    }
+    return 'The addresses and amounts for $count recipients are public.';
+  }
 
   static String? reviewDisclosure({
     required int publicCount,
+    required bool multipleRecipients,
     required bool transparentFunds,
     required bool saplingToIronwood,
     required bool otherPoolTransfers,
-    required bool saplingViewing,
   }) {
-    final addresses = switch ((transparentFunds, publicCount)) {
-      (true, 1) => '$transparentAmounts, including those for 1 recipient',
-      (true, > 1) =>
-        '$transparentAmounts, including those for $publicCount recipients',
-      (true, _) => transparentAmounts,
-      (false, > 0) => publicRecipients(publicCount),
-      _ => null,
-    };
-    final transfers = switch ((saplingToIronwood, otherPoolTransfers)) {
-      (true, true) => '$crossPoolAmounts, including the amount leaving Sapling',
-      (true, false) => saplingOutflow,
-      (false, true) => crossPoolAmounts,
-      (false, false) => null,
-    };
-    final chain = [
-      if (addresses != null) '$publicOnChain $addresses.',
-      if (transfers != null)
-        '${addresses == null ? publicOnChain : 'It also shows'} $transfers.',
-    ].join(' ');
-    if (chain.isEmpty) return saplingViewing ? saplingReviewWarning : null;
-    return saplingViewing ? '$chain\n$saplingReviewWarning' : chain;
+    final facts = <String>[];
+    if (transparentFunds) {
+      facts.add(switch (publicCount) {
+        0 => '$transparentAmounts are public.',
+        1 => '$transparentAmounts are public, including those for 1 recipient.',
+        _ =>
+          '$transparentAmounts are public, including those for $publicCount recipients.',
+      });
+    } else if (publicCount > 0) {
+      facts.add(
+        publicRecipients(publicCount, multipleRecipients: multipleRecipients),
+      );
+    }
+    final visibility = facts.isEmpty ? 'public' : 'also public';
+    if (otherPoolTransfers) {
+      facts.add('$crossPoolAmounts are $visibility.');
+      if (saplingToIronwood) {
+        facts.add('This includes the amount leaving Sapling.');
+      }
+    } else if (saplingToIronwood) {
+      facts.add('$saplingOutflow is $visibility.');
+    }
+    return facts.isEmpty ? null : facts.join(' ');
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';

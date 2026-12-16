@@ -1619,8 +1619,8 @@ void main() {
           if (scenario == 'shield') {
             expect(
               find.text(
-                'The blockchain shows transparent addresses and amounts. '
-                'It also shows how much moves between pools.',
+                'Transparent addresses and amounts are public. '
+                'Amounts moving between pools are also public.',
               ),
               findsOneWidget,
             );
@@ -2634,10 +2634,11 @@ void main() {
           final frozen = controller.review! as SharedRoundReviewReady;
           expect(frozen.review.disclosesSaplingViewing, isTrue);
           const saplingAmountWarning = ScreenCopy.saplingOutflow;
-          expect(
-            find.textContaining(ScreenCopy.saplingReviewWarning),
-            findsOneWidget,
-          );
+          void expectNoViewingWarning() {
+            expect(find.textContaining('Sapling activity'), findsNothing);
+          }
+
+          expectNoViewingWarning();
           if (collection) {
             final spends = frozen.review.members.map(
               (member) => member.review.review,
@@ -2649,11 +2650,14 @@ void main() {
             expect(find.byType(VaultCautionCard), findsOneWidget);
             expect(find.byType(BadgeNote), findsNothing);
             expect(find.text(title), findsOneWidget);
+            final recipientsWarning = transactions
+                ? 'The address and amount for 1 recipient are public.'
+                : 'The addresses and amounts for 2 recipients are public.';
             expect(
               find.text(
-                'The blockchain shows ${ScreenCopy.publicRecipients(transactions ? 1 : 2)}. '
-                'It also shows how much moves between pools, including the amount leaving Sapling.\n'
-                "Anyone who scans the signed QR can see this vault's Sapling activity.",
+                '$recipientsWarning '
+                'Amounts moving between pools are also public. '
+                'This includes the amount leaving Sapling.',
               ),
               findsOneWidget,
             );
@@ -2799,6 +2803,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
+            expectNoViewingWarning();
             final wallet = find.descendant(
               of: find.byWidgetPredicate(
                 (w) => w is PaymentDetailsScreen || w is RoundDetailsScreen,
@@ -2867,10 +2872,7 @@ void main() {
             );
             if (output.pool == SpendPool.ironwood) {
               expect(
-                find.text(
-                  "The blockchain shows how much leaves Sapling.\n"
-                  "Anyone who scans the signed QR can see this vault's Sapling activity.",
-                ),
+                find.text('The amount leaving Sapling is public.'),
                 findsOneWidget,
               );
               expect(find.byType(VaultCautionCard), findsOneWidget);
@@ -2911,6 +2913,7 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
+            expectNoViewingWarning();
             expect(find.text('2 notes · Sapling'), findsOneWidget);
             expect(find.text('Stays shielded'), findsNothing);
             expect(
@@ -2995,6 +2998,7 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
+            expectNoViewingWarning();
             expect(find.byType(PaymentDetailsScreen), findsOneWidget);
             expect(
               find.descendant(
@@ -3004,7 +3008,10 @@ void main() {
               findsOneWidget,
             );
             expect(find.text('Type'), findsNothing);
-            expect(find.text('Stays shielded'), findsNothing);
+            expect(
+              find.text('Stays shielded'),
+              scenario == 'consolidation' ? findsOneWidget : findsNothing,
+            );
             expect(
               find.textContaining(saplingAmountWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
@@ -3157,14 +3164,13 @@ void main() {
               primaryControls: const [ScreenCopy.done],
             );
           }
-          final caution = find.text(ScreenCopy.saplingResponseViewingWarning);
+          final caution = find.text(
+            "Anyone who scans this can see this vault's Sapling activity.",
+          );
           expect(caution, findsOneWidget);
           expect(find.byType(BadgeNote), findsOneWidget);
-          expect(find.textContaining(ScreenCopy.publicOnChain), findsNothing);
-          expect(
-            find.textContaining(ScreenCopy.saplingReviewWarning),
-            findsNothing,
-          );
+          expect(find.textContaining(' public'), findsNothing);
+          expect(find.textContaining('Sapling activity'), findsOneWidget);
           await tester.ensureVisible(caution);
           await tester.pump();
           expect(caution.hitTestable(), findsOneWidget);
@@ -5524,7 +5530,7 @@ void main() {
       findsNothing,
     );
     expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
-    expect(find.textContaining(ScreenCopy.publicOnChain), findsNothing);
+    expect(find.textContaining(' public'), findsNothing);
     expect(
       find.textContaining(ScreenCopy.saplingResponseViewingWarning),
       findsNothing,
