@@ -53,8 +53,8 @@ class MainActivityUnifiedClosureTest {
                 sdk = native
                 val adapter = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native), { true },
                     { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() },
-                    { value -> if (wireEvents) MainActivity::class.java.getDeclaredMethod("deliverSharedSpendEvent", Map::class.java)
-                        .apply { isAccessible = true }.invoke(activity, value) }, native::decode)
+                    { value -> if (wireEvents) AndroidScanSession::class.java.getDeclaredMethod("deliverSharedSpendEvent", Map::class.java)
+                        .apply { isAccessible = true }.invoke(activity.scanSession, value) }, native::decode)
                 rounds = adapter
                 val packet = java.nio.ByteBuffer.allocate(48).putInt(0).put(native.scan).putInt(1).putInt(1)
                     .putInt(3).array()
@@ -76,16 +76,14 @@ class MainActivityUnifiedClosureTest {
             val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }
             val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
             val scope = scopeType.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, id, owner, 1L)
-            field("nativeScope", scope); field("currentCapture", record)
+            field("nativeScope", scope); activity.scanSession.installTestCapture(record)
             work.bind(RustPrivateWork.UNIFIED_SCAN, owner) {
-                MainActivity::class.java.getDeclaredMethod("interruptScanOwners", Boolean::class.javaPrimitiveType)
-                    .apply { isAccessible = true }.invoke(activity, false)
+                activity.scanSession.interruptScanOwners()
             }
         }
         private fun field(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
-        fun call(handler: String, method: String, args: Map<String, Any?>, reply: Reply = Reply()): Reply {
-            val fn = MainActivity::class.java.getDeclaredMethod(handler, MethodCall::class.java, MethodChannel.Result::class.java).apply { isAccessible = true }
-            assertEquals(true, fn.invoke(activity, MethodCall(method, args), reply))
+        fun call(method: String, args: Map<String, Any?>, reply: Reply = Reply()): Reply {
+            assertEquals(true, activity.scanSession.handle(MethodCall(method, args), reply))
             return reply
         }
         fun selectedArgs() = mapOf<String, Any?>("version" to 1, "id" to id, "handle" to selected)
@@ -109,19 +107,18 @@ class MainActivityUnifiedClosureTest {
 
         fun signedPredecessor() {
             ready()
-            val value = call("handleUnifiedCall", "readSelectedScanState", selectedArgs()).value as Map<*, *>
-            call("handleUnifiedCall", "consumeSelectedScanState", selectedArgs() + ("revision" to value["revision"]))
-            val first = call("handleRoundCall", "acknowledgeSigningScanHidden", selectedArgs())
+            val value = call("readSelectedScanState", selectedArgs()).value as Map<*, *>
+            call("consumeSelectedScanState", selectedArgs() + ("revision" to value["revision"]))
+            val first = call("acknowledgeSigningScanHidden", selectedArgs())
             scheduler.drain()
             val review = first.value as Map<*, *>
             rounds!!.finish(id, review["reviewId"] as String, review["binding"] as String) { it.getOrThrow() }
             scheduler.drain()
-            val hidden = call("handleScanPresentationCall", "acknowledgeScanPresentation", presentationArgs())
+            val hidden = call("acknowledgeScanPresentation", presentationArgs())
             assertNull(hidden.error); assertTrue(record.presentationReleased)
         }
 
-        fun currentRecord(): ScanCaptureRecord = MainActivity::class.java.getDeclaredField("currentCapture")
-            .apply { isAccessible = true }.get(activity) as ScanCaptureRecord
+        fun currentRecord(): ScanCaptureRecord = checkNotNull(activity.scanSession.currentCapture)
 
         fun completeCapture() {
             val current = currentRecord()
@@ -131,9 +128,9 @@ class MainActivityUnifiedClosureTest {
 
         fun acknowledgeDirectHidden(alias: String) {
             if (!currentRecord().presentationReleased) {
-                val method = MainActivity::class.java.getDeclaredMethod("retireDirectCapture", String::class.java, String::class.java)
+                val method = AndroidScanSession::class.java.getDeclaredMethod("retireDirectCapture", String::class.java, String::class.java)
                     .apply { isAccessible = true }
-                assertEquals(true, method.invoke(activity, id, alias))
+                assertEquals(true, method.invoke(activity.scanSession, id, alias))
             }
             assertTrue(currentRecord().presentationReleased)
             assertFalse(cameras.hasOwner)
@@ -156,7 +153,7 @@ class MainActivityUnifiedClosureTest {
             })
             assertTrue(cameras.associateRecord(camera, next)); next.fence {}
             assertTrue(adapter.attachCapture(id, alias, next))
-            field("currentCapture", next)
+            activity.scanSession.installTestCapture(next)
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
             next.close {}
             if (closeCapture) {
@@ -173,11 +170,11 @@ class MainActivityUnifiedClosureTest {
             val alias = f.replacementCapture(closeCapture = false)
             if (cameraFirst) { assertTrue(f.rounds!!.cancelCamera(alias)); f.scheduler.drain() }
             val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
-            val cancelled = f.call("handleRoundCall", "cancelSigningScan", args)
+            val cancelled = f.call("cancelSigningScan", args)
             f.scheduler.drain()
             assertNull(cancelled.value); assertNull(cancelled.error)
             assertTrue("Native abort retains the original response while capture close waits", f.rounds!!.hasOwner)
-            val terminal = f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
+            val terminal = f.call("terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
             f.scheduler.drain()
             assertFalse(f.rounds!!.hasOwner)
             assertNull(cancelled.value); assertNull(terminal.value)
@@ -197,7 +194,7 @@ class MainActivityUnifiedClosureTest {
 
     private fun assertSettledAbortAssociation(f: Fixture, alias: String) {
         val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
-        fun cancel(arguments: Map<String, Any?>) = f.call("handleRoundCall", "cancelSigningScan", arguments).also {
+        fun cancel(arguments: Map<String, Any?>) = f.call("cancelSigningScan", arguments).also {
             f.scheduler.drain(); assertNull(it.error)
         }
         assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to true), cancel(args).value)
@@ -213,7 +210,7 @@ class MainActivityUnifiedClosureTest {
         assertTrue(f.rounds!!.allowsCamera(fresh))
         assertEquals(1, f.sdk!!.commits); assertEquals(1, f.sdk!!.approvals)
         f.rounds!!.cancelScan(f.id, fresh) {}; f.scheduler.drain()
-        f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
+        f.call("terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
         f.scheduler.drain()
         assertFalse(f.rounds!!.hasOwner)
     }
@@ -231,7 +228,7 @@ class MainActivityUnifiedClosureTest {
         val f = Fixture(withSdk = true); f.signedPredecessor()
         val alias = f.replacementCapture()
         f.sdk!!.hiddenStatus = 8
-        val refused = f.call("handleRoundCall", "acknowledgeSigningScanHidden", mapOf("version" to 1, "id" to f.id, "handle" to alias))
+        val refused = f.call("acknowledgeSigningScanHidden", mapOf("version" to 1, "id" to f.id, "handle" to alias))
         f.scheduler.drain()
         assertNotNull(refused.error)
         assertTrue(f.rounds!!.owns(f.id))
@@ -245,7 +242,7 @@ class MainActivityUnifiedClosureTest {
             val f = Fixture(withSdk = true); f.signedPredecessor()
             val alias = f.replacementCapture(closeCapture = false)
             if (nativeFailure) f.sdk!!.cancellationStatus = 9
-            val cancelled = f.call("handleRoundCall", "cancelSigningScan", mapOf("version" to 1, "id" to f.id, "handle" to alias))
+            val cancelled = f.call("cancelSigningScan", mapOf("version" to 1, "id" to f.id, "handle" to alias))
             f.scheduler.drain()
             assertNull(cancelled.value)
             if (nativeFailure) f.completeCapture() else f.currentRecord().failCleanup()
@@ -260,7 +257,7 @@ class MainActivityUnifiedClosureTest {
         val f = Fixture(withSdk = true); f.signedPredecessor()
         val alias = f.replacementCapture()
         val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
-        val replacement = f.call("handleRoundCall", "acknowledgeSigningScanHidden", args)
+        val replacement = f.call("acknowledgeSigningScanHidden", args)
         assertEquals(f.id, f.scopeId())
         f.scheduler.workers.removeFirst()() // Prepare, snapshot and decode only.
         while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()
@@ -273,7 +270,7 @@ class MainActivityUnifiedClosureTest {
         val newId = (replacement.value as Map<*, *>)["ownerId"] as String
         assertNotEquals(f.id, newId); assertEquals(newId, f.scopeId())
         // The caller lost/rejected the reply and still has the original exact scan.
-        val cancelled = f.call("handleRoundCall", "cancelSigningScan", args)
+        val cancelled = f.call("cancelSigningScan", args)
         f.scheduler.drain()
         assertNull(cancelled.error); assertNotNull(cancelled.value)
         assertFalse(f.rounds!!.hasOwner); assertNull(f.scopeId())
@@ -286,7 +283,7 @@ class MainActivityUnifiedClosureTest {
         val f = Fixture(withSdk = true, wireEvents = true); f.signedPredecessor()
         val alias = f.replacementCapture()
         val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
-        f.call("handleRoundCall", "acknowledgeSigningScanHidden", args, Reply(loseDelivery = true))
+        f.call("acknowledgeSigningScanHidden", args, Reply(loseDelivery = true))
         f.scheduler.drain()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse(f.rounds!!.hasOwner)
@@ -298,9 +295,9 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun revokedPreparationScopeCannotPublishAndKeepsStorageUseUntilItsReplySettles() {
         val f = Fixture(withSdk = true); f.ready()
-        val ready = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
-        val pending = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        val ready = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
+        val pending = f.call("acknowledgeSigningScanHidden", f.selectedArgs())
         assertNull(pending.value); assertNull(pending.error)
         f.owner.close()
         assertNull("The captured use must outlive queued native preparation", f.gate.observationTicket())
@@ -317,29 +314,27 @@ class MainActivityUnifiedClosureTest {
         f.sdk!!.commitPacketOverride = byteArrayOf(0)
         f.sdk!!.statePacketOverride = byteArrayOf(0)
         val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
-        val hidden = f.call("handleRoundCall", "acknowledgeSigningScanHidden", args)
+        val hidden = f.call("acknowledgeSigningScanHidden", args)
         f.scheduler.drain()
         assertNotNull(hidden.error); assertFalse(f.rounds!!.hasOwner)
         assertNull("Confirmed terminal cleanup must release the exact captured scope", f.scopeId())
         assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
-        val cleanup = f.call("handleRoundCall", "cancelSigningScan", args)
+        val cleanup = f.call("cancelSigningScan", args)
         f.scheduler.drain()
         assertNull(cleanup.error)
         assertEquals("absent", (cleanup.value as Map<*, *>)["status"])
-        val foreign = f.call("handleRoundCall", "cancelSigningScan", args + ("handle" to "fe".repeat(32)))
+        val foreign = f.call("cancelSigningScan", args + ("handle" to "fe".repeat(32)))
         assertEquals("invalid_argument", foreign.error)
         assertEquals(1, f.sdk!!.approvals)
     }
 
     @Test fun unifiedStartRejectsOldOrAmbiguousInputBeforeNativeAdmission() {
         val activity = testMainActivityController().get()
-        val method = MainActivity::class.java.getDeclaredMethod("handleUnifiedCall", MethodCall::class.java,
-            MethodChannel.Result::class.java).apply { isAccessible = true }
         val input = mapOf<String, Any?>("version" to 2, "id" to "ab".repeat(32), "purpose" to "address")
         for (invalid in listOf(input - "purpose", input + ("purpose" to "request"), input + ("version" to 1),
             input + ("version" to 2.0), input + ("version" to true), input + ("unexpected" to "field"))) {
             val reply = Reply()
-            assertEquals(true, method.invoke(activity, MethodCall("startUnifiedScan", invalid), reply))
+            assertEquals(true, activity.scanSession.handle(MethodCall("startUnifiedScan", invalid), reply))
             assertEquals("invalid_argument", reply.error); assertNull(reply.value)
             assertNull(MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.get(activity))
         }
@@ -347,13 +342,13 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun selectedCancellationJoinsTheRetainedCaptureEvenWhenTheSigningStageIsAlreadyAbsent() {
         val f = Fixture()
-        val reply = f.call("handleRoundCall", "cancelSigningScan", f.selectedArgs())
+        val reply = f.call("cancelSigningScan", f.selectedArgs())
         assertNull(reply.value); assertNull(reply.error); assertEquals(1, f.stops)
         assertTrue(f.owner.isCurrent); assertEquals(0, f.viewReleases)
         f.stopped()
         assertEquals("absent", (reply.value as Map<*, *>)["status"])
         assertTrue(f.owner.isCurrent); assertTrue(f.cameras.hasOwner)
-        val hidden = f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        val hidden = f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertEquals("hidden", (hidden.value as Map<*, *>)["status"])
         assertEquals(1, f.viewReleases); assertFalse(f.cameras.hasOwner); assertFalse(f.owner.isCurrent)
         assertNotNull(f.gate.observationTicket())
@@ -361,30 +356,28 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun terminalCloseOfAnAbsentSdkStageStillRetainsThenReleasesItsCapturedStorageOwner() {
         val f = Fixture()
-        val reply = f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
+        val reply = f.call("terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
         assertNull(reply.value); assertTrue(f.owner.isCurrent)
         f.stopped()
         assertEquals("absent", (reply.value as Map<*, *>)["status"])
         assertTrue(f.owner.isCurrent); assertFalse(f.record.presentationReleased)
-        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertFalse(f.owner.isCurrent); assertEquals(1, f.viewReleases)
     }
 
     @Test fun handlelessCancelAfterFailedStartCompletesAbsentWithoutANativeOwner() {
         val activity = testMainActivityController().get()
-        val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
-            MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
         repeat(2) {
             val reply = Reply()
-            assertEquals(true, method.invoke(activity, MethodCall("cancelSigningScan", args), reply))
+            assertEquals(true, activity.scanSession.handle(MethodCall("cancelSigningScan", args), reply))
             assertNull(reply.error)
             assertEquals(args + ("status" to "absent") + ("retained" to false), reply.value)
         }
         for (invalid in listOf(args + ("version" to 2), args + ("extra" to true),
                                args + ("handle" to "cd".repeat(32)), args - "id")) {
             val reply = Reply()
-            assertEquals(true, method.invoke(activity, MethodCall("cancelSigningScan", invalid), reply))
+            assertEquals(true, activity.scanSession.handle(MethodCall("cancelSigningScan", invalid), reply))
             assertEquals("invalid_argument", reply.error)
             assertNull(reply.value)
         }
@@ -392,10 +385,10 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun handlelessCancelCannotRetireADifferentLiveRoundOrCancelItsOwnWithoutAHandle() {
         val f = Fixture(withSdk = true)
-        val reply = f.call("handleRoundCall", "cancelSigningScan", mapOf("version" to 1, "id" to "fe".repeat(32)))
+        val reply = f.call("cancelSigningScan", mapOf("version" to 1, "id" to "fe".repeat(32)))
         assertNull(reply.error)
         assertEquals("absent", (reply.value as Map<*, *>)["status"])
-        val rejected = f.call("handleRoundCall", "cancelSigningScan", mapOf("version" to 1, "id" to f.id))
+        val rejected = f.call("cancelSigningScan", mapOf("version" to 1, "id" to f.id))
         assertEquals("invalid_argument", rejected.error)
         assertTrue(f.rounds!!.hasOwner)
         assertTrue(f.owner.isCurrent)
@@ -404,12 +397,10 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun lateTerminalCloseWithoutAnyOwnerRemainsRecognizedAndIdempotent() {
         val activity = testMainActivityController().get()
-        val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
-            MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
         repeat(2) {
             val reply = Reply()
-            assertEquals(true, method.invoke(activity, MethodCall("terminateSigningOperation", args), reply))
+            assertEquals(true, activity.scanSession.handle(MethodCall("terminateSigningOperation", args), reply))
             assertNull(reply.error)
             assertEquals(args + ("status" to "absent"), reply.value)
         }
@@ -417,12 +408,10 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun lateTerminalCloseStillRejectsMalformedArguments() {
         val activity = testMainActivityController().get()
-        val method = MainActivity::class.java.getDeclaredMethod("handleRoundCall", MethodCall::class.java,
-            MethodChannel.Result::class.java).apply { isAccessible = true }
         val args = mapOf("version" to 1, "id" to "ab".repeat(32))
         for (invalid in listOf(args + ("version" to 2), args + ("extra" to true), args - "id")) {
             val reply = Reply()
-            assertEquals(true, method.invoke(activity, MethodCall("terminateSigningOperation", invalid), reply))
+            assertEquals(true, activity.scanSession.handle(MethodCall("terminateSigningOperation", invalid), reply))
             assertEquals("invalid_argument", reply.error)
             assertNull(reply.value)
         }
@@ -431,7 +420,7 @@ class MainActivityUnifiedClosureTest {
     @Test fun lateTerminalCloseDoesNotRetireADifferentLiveRound() {
         val f = Fixture(withSdk = true)
         val otherId = "fe".repeat(32)
-        val reply = f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to otherId))
+        val reply = f.call("terminateSigningOperation", mapOf("version" to 1, "id" to otherId))
         assertNull(reply.error)
         assertEquals("absent", (reply.value as Map<*, *>)["status"])
         assertTrue(f.rounds!!.hasOwner)
@@ -461,7 +450,7 @@ class MainActivityUnifiedClosureTest {
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         assertTrue(AndroidAutoLock.deviceSafe(f.activity))
         f.ready()
-        val pending = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        val pending = f.call("acknowledgeSigningScanHidden", f.selectedArgs())
         assertNull(pending.value)
         assertNull(pending.error)
         assertTrue(f.scheduler.workers.isNotEmpty())
@@ -507,7 +496,7 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun sdkPrepareStillRejectsBeforeActualCameraAndAppWorkDrain() {
         val f = Fixture(withSdk = true)
-        val reply = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        val reply = f.call("acknowledgeSigningScanHidden", f.selectedArgs())
         assertEquals("vault_storage", reply.error); assertNull(reply.value)
         assertTrue(f.scheduler.workers.isEmpty()); assertTrue(f.owner.isCurrent)
         assertFalse(f.record.closedAndDrained); assertEquals(0, f.viewReleases)
@@ -515,7 +504,7 @@ class MainActivityUnifiedClosureTest {
 
     @Test fun consumeOfScanningStateReturnsATypedErrorInsteadOfThrowingOnThePlatformThread() {
         val f = Fixture()
-        val reply = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to 1))
+        val reply = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to 1))
         assertEquals("vault_busy", reply.error); assertNull(reply.value)
         assertTrue(f.owner.isCurrent); assertEquals(0, f.stops)
     }
@@ -523,87 +512,89 @@ class MainActivityUnifiedClosureTest {
     @Test fun actualDartOrderPreparesReviewAfterClosedAndOnlyThenAcknowledgesRenderedPresentation() {
         val f = Fixture(withSdk = true); f.ready()
         assertFalse(f.record.presentationReleased)
-        val ready = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
-        val review = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        val ready = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
+        val review = f.call("acknowledgeSigningScanHidden", f.selectedArgs())
         assertNull(review.value); f.scheduler.drain()
         assertNull(review.error)
         assertEquals("reviewing", (review.value as Map<*, *>)["phase"])
         assertFalse("Preparing metadata must not invent the later rendered-hidden ACK", f.record.presentationReleased)
         assertTrue(f.owner.isCurrent); assertEquals(0, f.viewReleases)
-        val hidden = f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        val hidden = f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertEquals("hidden", (hidden.value as Map<*, *>)["status"])
         assertEquals(1, f.viewReleases); assertTrue(f.owner.isCurrent)
     }
 
     @Test fun lostReviewReplyCancellationClosesTheCapturedSdkOwnerAfterItsScanStageIsGone() {
         val f = Fixture(withSdk = true); f.ready()
-        val ready = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
-        f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        val ready = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
+        f.call("acknowledgeSigningScanHidden", f.selectedArgs())
         f.scheduler.drain() // The native reply may be lost before the caller receives this review.
         assertTrue(f.rounds!!.hasOwner); assertFalse(f.rounds!!.ownsCamera(f.selected))
-        val cancelled = f.call("handleRoundCall", "cancelSigningScan", f.selectedArgs())
+        val cancelled = f.call("cancelSigningScan", f.selectedArgs())
         f.scheduler.drain()
         assertNull(cancelled.error); assertNotNull(cancelled.value)
         assertFalse(f.rounds!!.hasOwner)
         assertTrue("SDK retirement is not the rendered capture hidden ACK", f.owner.isCurrent)
         assertFalse(f.record.presentationReleased)
         assertFalse(f.record.selectedMailbox!!.hasContractFault)
-        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
     }
 
     @Test fun normalReadyPresentationReleasesCaptureWithoutClosingTheSelectedCustodyOwner() {
         val f = Fixture(); f.ready()
-        val hidden = f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        val hidden = f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertEquals("hidden", (hidden.value as Map<*, *>)["status"])
         assertTrue(f.owner.isCurrent); assertEquals(1, f.viewReleases)
         assertFalse(f.cameras.hasOwner)
-        val retired = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs())
+        val retired = f.call("readSelectedScanState", f.selectedArgs())
         assertEquals("retired", (retired.value as Map<*, *>)["status"])
     }
     @Test fun prematureWrongSelectionAndExtraFieldsCannotHideTheLiveCamera() {
         val f = Fixture()
-        assertEquals("vault_storage", f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs()).error)
+        assertEquals("vault_storage", f.call("acknowledgeScanPresentation", f.presentationArgs()).error)
         f.ready()
-        assertEquals("vault_storage", f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs() + ("selection" to "address")).error)
-        assertEquals("invalid_argument", f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs() + ("content" to "review")).error)
+        assertEquals("vault_storage", f.call("acknowledgeScanPresentation", f.presentationArgs() + ("selection" to "address")).error)
+        assertEquals("invalid_argument", f.call("acknowledgeScanPresentation", f.presentationArgs() + ("content" to "review")).error)
         assertEquals(0, f.viewReleases); assertTrue(f.owner.isCurrent)
     }
     @Test fun lostHiddenReplyKeepsExactAbsenceAndARepeatedAckIsIdempotent() {
         val f = Fixture(); f.ready()
-        try { f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs(), Reply(true)); fail("Reply was not lost") }
-        catch (_: java.lang.reflect.InvocationTargetException) { }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            f.call("acknowledgeScanPresentation", f.presentationArgs(), Reply(true))
+        }
+        assertEquals("Synthetic reply loss", failure.message)
         assertTrue(f.record.presentationReleased); assertEquals(1, f.viewReleases)
-        val repeat = f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        val repeat = f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertEquals("hidden", (repeat.value as Map<*, *>)["status"]); assertEquals(1, f.viewReleases)
         assertTrue(f.owner.isCurrent)
     }
     @Test fun readAndConsumeKeepTheNativeRevisionAfterElapsedPresentationTime() {
         val f = Fixture(); f.ready()
-        val read = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        val read = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
         val revision = read["revision"] as Int
-        val consumed = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
+        val consumed = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
         assertEquals("consumed", consumed["status"])
         ShadowSystemClock.advanceBy(Duration.ofSeconds(121))
-        val retained = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        val retained = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
         assertEquals("scanReady", retained["phase"])
         assertEquals(true, retained["consumed"])
         assertEquals(revision, retained["revision"])
         assertFalse(retained.containsKey("lifetime"))
-        val repeated = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
+        val repeated = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
         assertEquals("consumed", repeated["status"])
     }
     @Test fun foreignSelectedHandleCannotCancelOrRetireTheCurrentCapture() {
         val f = Fixture()
         val wrong = f.selectedArgs() + ("handle" to "99".repeat(32))
-        val read = f.call("handleUnifiedCall", "readSelectedScanState", wrong).value as Map<*, *>
+        val read = f.call("readSelectedScanState", wrong).value as Map<*, *>
         assertEquals("absent", read["status"])
-        f.call("handleRoundCall", "cancelSigningScan", wrong)
+        f.call("cancelSigningScan", wrong)
         assertEquals(0, f.stops + f.viewReleases); assertTrue(f.owner.isCurrent)
         f.ready()
-        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertTrue("A foreign cancel must not leave a deferred parent close", f.owner.isCurrent)
     }
 }

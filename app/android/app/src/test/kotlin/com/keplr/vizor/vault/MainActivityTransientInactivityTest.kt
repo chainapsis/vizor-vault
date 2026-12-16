@@ -128,7 +128,7 @@ class MainActivityTransientInactivityTest {
         val alias = f.scanning()
         val admission = f.cameras.reserve(5, alias)!!
         val torch = TorchRecorder()
-        f.set("currentCapture", ScanCaptureRecord(
+        f.activity.scanSession.installTestCapture(ScanCaptureRecord(
             ScanCaptureSource(1, f.id, alias, admission.generation, admission), torch))
         f.lifecycle("onPause")
         assertTrue(f.cameras.hasOwner)
