@@ -62,6 +62,7 @@
 		A3E74E943B9A405FA6321E09 /* VaultReadStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBE731E24CA2478F9E3BC756 /* VaultReadStatus.swift */; };
 		D939D9E9BA96401AB183B6D9 /* NativeBridge+Responses.swift in Sources */ = {isa = PBXBuildFile; fileRef = A56F31D20651465393159FB3 /* NativeBridge+Responses.swift */; };
 		10A071E4A2A84838BC1C0052 /* WalletPresentationChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3722D5F14BD24524BFAFD5F1 /* WalletPresentationChannel.swift */; };
+		44B70CD288624A44AB1C8298 /* WalletSettingsChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AC4B2170C2D45D4B0194961 /* WalletSettingsChannel.swift */; };
 		BDA8311866B34B2AB3E2DDC0 /* SettingsGuidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DC61B6367B47E1895E1698 /* SettingsGuidance.swift */; };
 		CC1DA364ED1B4F68AB8E8243 /* SigningRoundChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E626CD77244F098B901C2F /* SigningRoundChannel.swift */; };
 		50831257B3FA41E2A4FA9E51 /* WalletAuthorizationDeadline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125D7DFCDF9346AD923417A4 /* WalletAuthorizationDeadline.swift */; };
@@ -234,6 +235,7 @@
 		BBE731E24CA2478F9E3BC756 /* VaultReadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VaultReadStatus.swift"; sourceTree = "<group>"; };
 		A56F31D20651465393159FB3 /* NativeBridge+Responses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeBridge+Responses.swift"; sourceTree = "<group>"; };
 		3722D5F14BD24524BFAFD5F1 /* WalletPresentationChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WalletPresentationChannel.swift"; sourceTree = "<group>"; };
+		1AC4B2170C2D45D4B0194961 /* WalletSettingsChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WalletSettingsChannel.swift"; sourceTree = "<group>"; };
 		18DC61B6367B47E1895E1698 /* SettingsGuidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsGuidance.swift"; sourceTree = "<group>"; };
 		B7E626CD77244F098B901C2F /* SigningRoundChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SigningRoundChannel.swift"; sourceTree = "<group>"; };
 		125D7DFCDF9346AD923417A4 /* WalletAuthorizationDeadline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WalletAuthorizationDeadline.swift"; sourceTree = "<group>"; };
@@ -479,6 +481,7 @@
 				BBE731E24CA2478F9E3BC756 /* VaultReadStatus.swift */,
 				A56F31D20651465393159FB3 /* NativeBridge+Responses.swift */,
 				3722D5F14BD24524BFAFD5F1 /* WalletPresentationChannel.swift */,
+				1AC4B2170C2D45D4B0194961 /* WalletSettingsChannel.swift */,
 				18DC61B6367B47E1895E1698 /* SettingsGuidance.swift */,
 				B7E626CD77244F098B901C2F /* SigningRoundChannel.swift */,
 				125D7DFCDF9346AD923417A4 /* WalletAuthorizationDeadline.swift */,
@@ -847,6 +850,7 @@
 				A3E74E943B9A405FA6321E09 /* VaultReadStatus.swift in Sources */,
 				D939D9E9BA96401AB183B6D9 /* NativeBridge+Responses.swift in Sources */,
 				10A071E4A2A84838BC1C0052 /* WalletPresentationChannel.swift in Sources */,
+				44B70CD288624A44AB1C8298 /* WalletSettingsChannel.swift in Sources */,
 				BDA8311866B34B2AB3E2DDC0 /* SettingsGuidance.swift in Sources */,
 				CC1DA364ED1B4F68AB8E8243 /* SigningRoundChannel.swift in Sources */,
 				50831257B3FA41E2A4FA9E51 /* WalletAuthorizationDeadline.swift in Sources */,

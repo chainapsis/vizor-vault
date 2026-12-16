@@ -3259,65 +3259,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         name: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
         build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
         supportedNetworkUpgrade: IOSAppVersionMetadata.supportedUpgrade()))
-    case "readVaultUnlockSettings":
-      guard call.arguments == nil, lifecycleGate.ticketIfActive() != nil,
-            !custodyUnavailable else {
-        result(Self.flutterError(code: "vault_busy", message: "Unlock settings are unavailable now.")); return
-      }
-      do {
-        let identity = try multiWallet.selectedCredentialIdentity()
-        let biometricEnabled = try IOSVaultBiometrics.shared.isEnabled(identity)
-        guard try multiWallet.selectedCredentialIdentity() == identity else {
-          throw IOSVaultFailure.cancelled
-        }
-        result([
-          "version": 1,
-          "method": identity.method == .pin ? "pin" : "password",
-          "biometricName": IOSVaultBiometrics.displayName(),
-          "biometricEnabled": biometricEnabled,
-          "biometricAvailable": IOSVaultBiometrics.isAvailable()
-        ])
-      } catch {
-        result(Self.flutterError(code: "vault_unavailable", message: "The selected vault is unavailable."))
-      }
-    case "readVaultSigningSettings":
-      guard call.arguments == nil, lifecycleGate.ticketIfActive() != nil,
-            !custodyUnavailable else {
-        result(Self.flutterError(code: "vault_busy", message: "Signing settings are unavailable now.")); return
-      }
-      do {
-        let selectedSession = try multiWallet.selectionSession()
-        let identity = try multiWallet.selectedCredentialIdentity()
-        let settings = try IOSVaultBiometrics.shared.signingSettings(identity)
-        guard try multiWallet.selectionSession() == selectedSession,
-              try multiWallet.selectedCredentialIdentity() == identity else {
-          throw IOSVaultFailure.cancelled
-        }
-        result([
-          "version": 1,
-          "method": identity.method == .pin ? "pin" : "password",
-          "biometricName": IOSVaultBiometrics.displayName(),
-          "biometricEnabled": settings.biometricEnabled,
-          "biometricAvailable": IOSVaultBiometrics.isAvailable(),
-          "policy": settings.policy.wireValue
-        ])
-      } catch {
-        result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
-          message: "Signing settings could not be read."))
-      }
+    case "readVaultUnlockSettings", "readVaultSigningSettings":
+      IOSWalletSettingsChannel.read(
+        call, selection: multiWallet,
+        available: { self.lifecycleGate.ticketIfActive() != nil && !self.custodyUnavailable },
+        result: result)
     case "configureVaultBiometrics", "configureVaultSigningSettings":
-      let requestedPolicy: IOSSigningAuthorizationPolicy?
-      if call.method == "configureVaultSigningSettings" {
-        guard let parsed = IOSSigningAuthorizationPolicy.request(call.arguments) else {
-          result(Self.flutterError(code: "invalid_argument", message: "Invalid signing setting.")); return
-        }
-        requestedPolicy = parsed
-      } else {
-        guard call.arguments == nil else {
-          result(Self.flutterError(code: "invalid_argument", message: "Biometric settings take no arguments.")); return
-        }
-        requestedPolicy = nil
-      }
+      guard let change = IOSWalletSettingsChange(call, result: result) else { return }
+      let requestedPolicy = change.policy
       guard lifecycleGate.ticketIfActive() != nil,
             biometricSettings == nil,
             !custodyUnavailable, walletAttempt == nil, walletPasscodeChange == nil,
@@ -3326,32 +3275,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             presenter.presentedViewController == nil else {
         result(Self.flutterError(code: "vault_busy", message: "Biometric settings are unavailable now.")); return
       }
-      var directOwner: IOSVaultStorageGate.Owner?
-      var directUse: IOSVaultStorageGate.Use?
-      let authorizationLifetime = WalletAuthorizationDeadline()
-      if requestedPolicy == nil {
-        do {
-          let owner = try storageGate.reserveOwner()
-          directOwner = owner
-          directUse = try owner.acquireUse()
-          guard bindWalletWork(owner) else { directUse?.close(); owner.close(); throw IOSVaultFailure.busy }
-          authorizationLifetime.beginBiometricSettings()
-          credentialOperations.didAdmitSecurityOwner()
-        } catch {
-          directOwner?.close()
-          result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
-            message: "Biometric settings are unavailable now.")); return
-        }
-      }
-      let identity: IOSWalletCredentialIdentity
-      let selectedSession: IOSWalletSelectionSession
-      do {
-        identity = try multiWallet.selectedCredentialIdentity()
-        selectedSession = try multiWallet.selectionSession()
-      } catch {
-        directUse?.close(); directOwner?.close()
-        result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
-      }
+      guard let admission = change.prepare(
+        gate: storageGate, selection: multiWallet, bind: bindWalletWork,
+        admitted: { self.credentialOperations.didAdmitSecurityOwner() }, result: result
+      ) else { return }
+      let identity = admission.identity
+      let selectedSession = admission.session
+      let authorizationLifetime = admission.lifetime
       let mutation = selectedAuthorizationMutationTicket()
       let backgroundEpoch = credentialBackgroundEpoch
       let provider = biometricSettingsProvider
@@ -3402,12 +3332,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         }
       }
       if requestedPolicy == nil {
-        guard let directOwner, let directUse,
+        guard let direct = admission.direct,
               let deadline = authorizationLifetime.successfulAttemptDeadline else {
-          directUse?.block(); directUse?.close(); directOwner?.close()
+          admission.direct?.use.block(); admission.direct?.use.close(); admission.direct?.owner.close()
           result(Self.biometricSettingsResponse(.failure(.storage))); return
         }
-        startSettings(directOwner, directUse, nil, deadline)
+        startSettings(direct.owner, direct.use, nil, deadline)
       } else {
         // Signing-policy changes retain fresh credential + enrolled factor.
         beginWalletAttempt(

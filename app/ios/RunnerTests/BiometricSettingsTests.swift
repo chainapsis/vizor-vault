@@ -1,3 +1,4 @@
+import Flutter
 import Foundation
 import LocalAuthentication
 import Security
@@ -942,5 +943,115 @@ final class BiometricSettingsTests: XCTestCase {
     XCTAssertTrue(harness.enabled)
     XCTAssertTrue(harness.retiredIdentities.isEmpty)
     XCTAssertEqual(harness.fallbackCalls, 0)
+  }
+}
+
+private final class SettingsSelectionFixture: IOSWalletSettingsSelection {
+  var events = [String]()
+  var identityByte: UInt8 = 1
+  var sessionByte: UInt8 = 2
+  var failSession = false
+
+  func selectedCredentialIdentity() throws -> IOSWalletCredentialIdentity {
+    events.append("identity")
+    let bytes = [UInt8(1)] + [UInt8](repeating: identityByte, count: 16)
+    return try bytes.withUnsafeBufferPointer(IOSWalletCredentialIdentity.init)
+  }
+
+  func selectionSession() throws -> IOSWalletSelectionSession {
+    events.append("session")
+    if failSession { throw IOSVaultFailure.cancelled }
+    return try IOSWalletSelectionSession(Data(repeating: sessionByte, count: 8))
+  }
+}
+
+final class WalletSettingsChannelTests: XCTestCase {
+  private let selection = SettingsSelectionFixture()
+  private let gate = IOSVaultStorageGate()
+
+  private func read(_ method: String, arguments: Any? = nil, available: Bool = true,
+                    change: () -> Void = {}) -> Any? {
+    var reply: Any?
+    IOSWalletSettingsChannel.read(
+      FlutterMethodCall(methodName: method, arguments: arguments), selection: selection,
+      available: { available },
+      enabled: { _ in self.selection.events.append("enabled"); change(); return true },
+      signing: { _ in self.selection.events.append("signing"); change(); return (.credential, true) },
+      result: { reply = $0 })
+    return reply
+  }
+
+  func testUnlockAndSigningKeepDifferentSelectionChecksAndReplyFields() throws {
+    let unlock = try XCTUnwrap(read("readVaultUnlockSettings") as? [String: Any])
+    XCTAssertEqual(selection.events, ["identity", "enabled", "identity"])
+    XCTAssertEqual(unlock["method"] as? String, "pin")
+    XCTAssertEqual(unlock["biometricEnabled"] as? Bool, true)
+    XCTAssertNil(unlock["policy"])
+    selection.events.removeAll()
+    let signing = try XCTUnwrap(read("readVaultSigningSettings") as? [String: Any])
+    XCTAssertEqual(selection.events, ["session", "identity", "signing", "session", "identity"])
+    XCTAssertEqual(signing["policy"] as? String, "credential")
+    XCTAssertEqual(signing["biometricEnabled"] as? Bool, true)
+  }
+
+  func testSelectionChangesRefusePublicationWithOperationSpecificErrors() {
+    let unlock = read("readVaultUnlockSettings") { self.selection.identityByte = 3 }
+    XCTAssertEqual((unlock as? FlutterError)?.code, "vault_unavailable")
+    selection.events.removeAll()
+    let signing = read("readVaultSigningSettings") { self.selection.sessionByte = 4 }
+    XCTAssertEqual((signing as? FlutterError)?.code, "vault_cancelled")
+    XCTAssertEqual(selection.events, ["session", "identity", "signing", "session"])
+    let swapped = read("readVaultSigningSettings") { self.selection.identityByte = 5 }
+    XCTAssertEqual((swapped as? FlutterError)?.code, "vault_cancelled")
+  }
+
+  func testBusyAndUnexpectedArgumentsStopBeforeSelection() {
+    for method in ["readVaultUnlockSettings", "readVaultSigningSettings"] {
+      XCTAssertEqual((read(method, arguments: NSNull()) as? FlutterError)?.code, "vault_busy")
+      XCTAssertEqual((read(method, available: false) as? FlutterError)?.code, "vault_busy")
+    }
+    XCTAssertTrue(selection.events.isEmpty)
+  }
+
+  func testMalformedChangeCannotBecomeAToggle() {
+    for method in ["configureVaultSigningSettings", "configureVaultBiometrics"] {
+      var code: String?
+      let call = FlutterMethodCall(methodName: method, arguments: ["version": 1])
+      XCTAssertNil(IOSWalletSettingsChange(call) { code = ($0 as? FlutterError)?.code })
+      XCTAssertEqual(code, "invalid_argument")
+    }
+  }
+
+  func testOnlyToggleAcquiresStorageAndStartsTheDeadlineBeforeSelection() throws {
+    let toggle = try XCTUnwrap(IOSWalletSettingsChange.biometrics.prepare(
+      gate: gate, selection: selection, bind: { _ in self.selection.events.append("bind"); return true },
+      admitted: { self.selection.events.append("admit") }, result: { _ in XCTFail() }))
+    XCTAssertEqual(selection.events, ["bind", "admit", "identity", "session"])
+    XCTAssertNotNil(toggle.lifetime.successfulAttemptDeadline)
+    XCTAssertThrowsError(try gate.reserveOwner())
+    toggle.direct?.use.close()
+    toggle.direct?.owner.close()
+    selection.events.removeAll()
+    let signing = try XCTUnwrap(IOSWalletSettingsChange.signing(.credential).prepare(
+      gate: gate, selection: selection, bind: { _ in XCTFail(); return false },
+      admitted: { XCTFail() }, result: { _ in XCTFail() }))
+    XCTAssertEqual(selection.events, ["identity", "session"])
+    XCTAssertNil(signing.direct)
+    XCTAssertNil(signing.lifetime.successfulAttemptDeadline)
+    try gate.reserveOwner().close()
+  }
+
+  func testFailedBindingAndSelectionBothDrainTheToggleOwner() throws {
+    for bound in [false, true] {
+      selection.failSession = true
+      var errors = [String]()
+      let admission = IOSWalletSettingsChange.biometrics.prepare(
+        gate: gate, selection: selection, bind: { _ in bound },
+        admitted: { XCTAssertTrue(bound) },
+        result: { if let error = $0 as? FlutterError { errors.append(error.code) } })
+      XCTAssertNil(admission)
+      XCTAssertEqual(errors, [bound ? "vault_storage" : "vault_busy"])
+      try gate.reserveOwner().close()
+    }
   }
 }
