@@ -64,7 +64,7 @@ pub(crate) fn check(
         .ok_or(PqError::Amounts)?;
     // Refuses a claim to any later key.
     let (mut outputs, claims) = outputs(pczt, account, RECEIVING_KEY)?;
-    keep(pczt, &mut outputs, &claims)?;
+    keep(pczt, &keys, &mut outputs, &claims)?;
     let inputs = keys
         .into_iter()
         .zip(digests(pczt)?)
@@ -104,14 +104,24 @@ fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
 /// proven ours. The transparent outputs come first in both lists. Every post-quantum
 /// output must claim this seed's key: `outputs` makes one claim for each that does.
 /// How the review shows such an output plays no part here.
-fn keep(pczt: &Pczt, outputs: &mut [PqReviewOutput], claims: &[Claim]) -> Result<(), PqError> {
+fn keep(
+    pczt: &Pczt,
+    input_keys: &[Key],
+    outputs: &mut [PqReviewOutput],
+    claims: &[Claim],
+) -> Result<(), PqError> {
     for (reviewed, output) in outputs.iter_mut().zip(pczt.transparent().outputs()) {
         let script = Script::from(output.script_pubkey());
-        let mut inputs = pczt.transparent().inputs().iter();
-        if !inputs.any(|input| Script::from(input.script_pubkey()) == script) {
-            return Err(PqError::Unsupported);
-        }
+        let (_, key) = pczt
+            .transparent()
+            .inputs()
+            .iter()
+            .zip(input_keys)
+            .find(|(input, _)| Script::from(input.script_pubkey()) == script)
+            .ok_or(PqError::Unsupported)?;
         reviewed.kind = PqOutputKind::TransparentChange;
+        // The matching input proves the return path even when the output omits it.
+        reviewed.unusual_index |= key.unusual_index();
     }
     if claims.len() != pczt.pq_transparent().outputs().len() {
         return Err(PqError::KeyOrigin);
@@ -339,12 +349,16 @@ mod tests {
         for output in &mut outputs {
             output.claimed_own_key = false;
         }
-        keep(&pczt, &mut outputs, &claims).unwrap();
+        let input_keys = keys(&account(&wallet), &pczt).unwrap();
+        keep(&pczt, &input_keys, &mut outputs, &claims).unwrap();
         // An output without a claim leaves the account, however it is shown.
         for output in &mut outputs {
             output.claimed_own_key = true;
         }
-        assert_eq!(keep(&pczt, &mut outputs, &[]), Err(PqError::KeyOrigin));
+        assert_eq!(
+            keep(&pczt, &input_keys, &mut outputs, &[]),
+            Err(PqError::KeyOrigin)
+        );
     }
 
     #[test]

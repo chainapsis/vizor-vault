@@ -822,9 +822,7 @@ fn outputs(
             address,
             value: output.value().into_u64(),
             claimed_own_key: false,
-            unusual_index: own_key.is_some_and(|key| {
-                key.child.index() > vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD
-            }),
+            unusual_index: own_key.is_some_and(|key| key.unusual_index()),
         });
     }
     for output in pczt.pq_transparent().outputs() {

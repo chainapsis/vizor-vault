@@ -176,6 +176,27 @@ fn a_move_in_reviews_its_external_pq_output_as_an_own_address_payment() {
 }
 
 #[test]
+fn a_pathless_return_uses_only_the_matching_proven_input_index() {
+    let limit = vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD;
+    let mut payment = wallet().move_in(0).unwrap();
+    payment.coins = vec![
+        wallet().coin(0, limit).unwrap(),
+        wallet().coin(1, limit + 1).unwrap(),
+    ];
+    for (scope, child, expected) in [(0, limit, false), (1, limit + 1, true)] {
+        payment.outputs.truncate(1);
+        payment.outputs.push(returning(scope, child));
+        let reviewed = accept(&export(&payment));
+        assert_eq!(reviewed.change_index_unusual(), expected);
+        assert_eq!(reviewed.kept_value(), SEND_VALUE);
+        assert_eq!(
+            reviewed.outputs()[0].kind(),
+            PqOutputKind::TransparentChange
+        );
+    }
+}
+
+#[test]
 fn every_input_must_be_proven_ours() {
     type Edit = fn(&mut Coin);
     let origin = PqError::KeyOrigin;

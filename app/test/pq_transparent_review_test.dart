@@ -121,7 +121,8 @@ Map<String, dynamic> _twoRecipients() => _review(
   ],
 );
 
-Map<String, dynamic> _moveIn() => _review(
+Map<String, dynamic> _moveIn({bool changeIndexUnusual = false}) => _review(
+  changeIndexUnusual: changeIndexUnusual,
   action: 'move_in',
   inputKind: 'transparent',
   headline: _returned,
@@ -633,7 +634,8 @@ void main() {
     testWidgets('a move-in leads with Quantum storage at $scale', (
       tester,
     ) async {
-      await pumpReview(tester, _moveIn(), scale: scale);
+      await pumpReview(tester, _moveIn(changeIndexUnusual: true), scale: scale);
+      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
       expect(headline(tester).action, ScreenCopy.youMove);
       expect(headline(tester).amountZat, _returned);
       expect(find.text(ScreenCopy.quantumStorageMoveInNote), findsOne);

@@ -600,6 +600,39 @@ fn a_scanned_move_in_is_reviewed_signed_and_shown() {
 }
 
 #[test]
+fn a_move_in_warns_for_a_distant_input_address_even_without_an_output_path() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let wallet = wallet();
+    let index = vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD + 1;
+    let mut payment = wallet.move_in(2).unwrap();
+    payment.coins[1] = wallet.coin(0, index).unwrap();
+    payment.outputs.push(Output {
+        to: wallet.own_address(0, index).unwrap(),
+        value: Some(SEND_VALUE),
+        origin: None,
+    });
+    let unsigned = wallet.build(&payment).unwrap();
+    let request = request(0x51, &unsigned);
+    let reviewed = review(&request).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+    let content = &shown["content"];
+    assert_eq!(content["outputs"][0]["role"], "verified_return");
+    assert_eq!(content["kept_zat"], SEND_VALUE);
+    assert_eq!(content["change_index_unusual"], true);
+
+    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
+    let (_, response) = displayed_move_in(handle);
+    response.verify_binding(&request).unwrap();
+    completes_move_in(&unsigned, &response, &wallet);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+}
+
+#[test]
 fn a_scanned_move_out_is_reviewed_signed_and_shown() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
