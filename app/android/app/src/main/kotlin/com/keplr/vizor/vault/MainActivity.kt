@@ -1227,7 +1227,12 @@ open class MainActivity : FlutterActivity() {
                                     if (cleanup.isFailure) result.error("vault_storage", null, null)
                                 }
                             })
-                    }) { it.fold(::reply, ::failed) }
+                    }) { outcome ->
+                        outcome.fold(::reply) { error ->
+                            val refusal = (error as? VaultFailure)?.takeIf { admission.owner != null }?.signingRefusal(id)
+                            if (refusal != null) reply(refusal) else failed(error)
+                        }
+                    }
                 }
             }
             "concealSharedSpendResponse" -> {

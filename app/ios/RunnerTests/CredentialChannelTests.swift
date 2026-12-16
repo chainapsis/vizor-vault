@@ -7,6 +7,36 @@ import UIKit
 final class CredentialChannelTests: XCTestCase {
   private let codec = FlutterStandardMethodCodec.sharedInstance()
 
+  func testAdmittedSigningRefusalsKeepPurposeAndCleanupPolicy() throws {
+    for failure in [IOSVaultFailure.bindingMismatch, .rustStatus(11), .storage, .denied, .unavailable] {
+      let work = IOSTestPrivateWork()
+      let owner = IOSCredentialOperationOwner(workEffects: IOSPrivateWorkEffects { _ in work },
+        safe: { true }, selectedSession: { nil }, sendRevoked: { _, _ in })
+      let id = String(repeating: "a", count: 64)
+      var reply: [String: Any]?
+      XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { _, _ in false },
+        reply: { reply = $0 as? [String: Any] }))
+      owner.didAdmitSecurityOwner()
+      var result = failure.signingErrorResult
+      result["diagnostic"] = ["version": 1]
+      let payload: [String: Any] = ["version": 1, "kind": "sharedSpend", "id": "request",
+        "phase": "error", "result": result]
+      owner.complete(id: id, value: payload)
+      let step = try XCTUnwrap(reply)
+      XCTAssertTrue(work.pending.isEmpty)
+      switch failure {
+      case .storage: XCTAssertEqual(step["code"] as? String, "cleanupUncertain")
+      case .denied: XCTAssertEqual(step["code"] as? String, "denied")
+      case .unavailable: XCTAssertEqual(step["code"] as? String, "unavailable")
+      default:
+        XCTAssertEqual(step["next"] as? String, "done")
+        let receipt = try XCTUnwrap(step["result"] as? [String: Any])
+        XCTAssertEqual(receipt["outcome"] as? String, "completed")
+        XCTAssertEqual(receipt["value"] as? NSDictionary, payload as NSDictionary)
+      }
+    }
+  }
+
   func testSessionProjectionRejectsInvalidAbiWithoutInventingState() throws {
     XCTAssertEqual(MemoryLayout<VaultSessionSnapshotResult>.size, 40)
     XCTAssertEqual(MemoryLayout<VaultWalletContextCheckResult>.size, 24)
