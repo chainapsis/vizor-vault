@@ -666,6 +666,21 @@ void main() {
     expect(
       () => NativeSigningRoundReview.fromNative({
         ...source,
+        'content': {
+          ...content,
+          'members': [
+            {
+              ...envelope,
+              'review': {...member, 'schema_version': 2.0},
+            },
+          ],
+        },
+      }, expectedBinding: sharedSpendFixtureHandle),
+      throwsFormatException,
+    );
+    expect(
+      () => NativeSigningRoundReview.fromNative({
+        ...source,
         'content': {...content, 'opening': '00'},
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,

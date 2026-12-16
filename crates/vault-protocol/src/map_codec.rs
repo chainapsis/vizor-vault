@@ -95,6 +95,18 @@ impl Drop for DecodedSignatures {
         }
     }
 }
+pub(crate) fn signature_count(bytes: &[u8], maximum: usize) -> Result<usize, Error> {
+    let count = Decoder::new(bytes)
+        .array()
+        .map_err(|_| Error::CborDecode)?
+        .ok_or(Error::IndefiniteCbor)?;
+    let count = usize::try_from(count).map_err(|_| Error::ResourceLimit)?;
+    if count == 0 || count > maximum {
+        return Err(Error::ActionSignatureCount(count));
+    }
+    Ok(count)
+}
+
 pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     let values = array_values(bytes, MAX_ACTION_SIGNATURES)?;
     // Allocate once for the bounded count. Growing the vector would move the
@@ -246,14 +258,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             let items = array_values(f.require(10)?, limits.members)?;
             let mut total = 0usize;
             for raw in &items {
-                let count = Decoder::new(raw)
-                    .array()
-                    .map_err(|_| Error::CborDecode)?
-                    .ok_or(Error::IndefiniteCbor)?;
-                let count = usize::try_from(count).map_err(|_| Error::ResourceLimit)?;
-                if count == 0 || count > MAX_ACTION_SIGNATURES {
-                    return Err(Error::ActionSignatureCount(count));
-                }
+                let count = signature_count(raw, MAX_ACTION_SIGNATURES)?;
                 total = total.checked_add(count).ok_or(Error::ResourceLimit)?;
                 if total > limits.signatures {
                     return Err(Error::ActionSignatureCount(total));

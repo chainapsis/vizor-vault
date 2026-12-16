@@ -464,6 +464,15 @@ fn ordinary_signatures_are_one_per_input_in_order() {
     };
     let count = |count: u32| (0..count).map(|index| (1, index, 64)).collect::<Vec<_>>();
     decode(&count(20)).unwrap();
+    // A malformed first signature must not be parsed before the family cap.
+    for n in [21, 64] {
+        let mut entries = count(n);
+        entries[0].2 = 63;
+        assert_eq!(
+            decode(&entries),
+            Err(Error::ActionSignatureCount(n as usize))
+        );
+    }
     for (entries, expected) in [
         (count(0), Error::ActionSignatureCount(0)),
         (count(21), Error::ActionSignatureCount(21)),

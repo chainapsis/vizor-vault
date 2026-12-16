@@ -1985,7 +1985,10 @@ fn preflight(fragment: &str, limits: UrAdmissionLimits) -> Result<Preflight, Err
         .checked_mul(part_data.len())
         .ok_or(Error::ClaimedMessageLength(message_length))?;
     let lower = padded.saturating_sub(part_data.len());
-    if message_length as usize > padded || message_length as usize <= lower {
+    if message_length as usize > padded
+        || message_length as usize <= lower
+        || part_data.len() != (message_length as usize).div_ceil(sequence_count as usize)
+    {
         return Err(Error::ClaimedMessageLength(message_length));
     }
     Ok(Preflight {
@@ -2013,7 +2016,10 @@ fn decode_ur_bytes_payload<T>(
 }
 
 fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
-    if value.is_empty() || (value.len() > 1 && value.starts_with('0')) {
+    if value.is_empty()
+        || !value.bytes().all(|b| b.is_ascii_digit())
+        || (value.len() > 1 && value.starts_with('0'))
+    {
         return Err(Error::InvalidUrFraming);
     }
     value.parse().map_err(|_| Error::InvalidUrFraming)

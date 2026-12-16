@@ -427,7 +427,10 @@ impl PqTransparentResponse {
         let f = fields(body, Schema::PqResponse)?;
         let signatures = match (f.get(4), f.get(5)) {
             (Some(raw), None) => Signatures::Pq(read_pq_signatures(raw)?),
-            (None, Some(raw)) => Signatures::Transparent(read_signatures(raw)?),
+            (None, Some(raw)) => {
+                crate::map_codec::signature_count(raw, MAX_PQ_TRANSPARENT_INPUTS)?;
+                Signatures::Transparent(read_signatures(raw)?)
+            }
             _ => return Err(Error::CborShape),
         };
         Self::from_parts(

@@ -661,7 +661,7 @@ NativeVotingRoundContent _voting(
       'context_digest',
       'required_signatures',
     });
-    if (member['schema_version'] != 2) throw const FormatException();
+    if (_uint(member['schema_version'], 2) != 2) throw const FormatException();
     final memberNetwork = _network(member['network']);
     final memberAccount = _hex(member['account_commitment'], 32);
     final memberConsensusBranchId = _uint(
