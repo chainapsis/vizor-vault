@@ -268,12 +268,6 @@ class PaymentCollectionReview extends StatelessWidget {
                   : 'to ${outputs.length} recipients',
             ),
           ),
-          if (round.network == SpendNetwork.testnet)
-            Text(
-              ScreenCopy.zcashTestnet,
-              textAlign: TextAlign.center,
-              style: context.type.footnote,
-            ),
         ],
       ),
       warnings: [
@@ -289,6 +283,11 @@ class PaymentCollectionReview extends StatelessWidget {
         sectionGap,
         Section(
           children: [
+            if (round.network == SpendNetwork.testnet)
+              const DetailRow(
+                label: ScreenCopy.networkLabel,
+                value: ScreenCopy.zcashTestnet,
+              ),
             ReviewFactWithWarning(
               fact: DetailRow(
                 label: batch ? 'Total fees' : 'Tx fee',
