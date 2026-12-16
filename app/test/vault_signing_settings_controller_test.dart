@@ -153,6 +153,37 @@ void main() {
     },
   );
 
+  for (final returnToSettings in [false, true]) {
+    test(
+      'late settings reads after leaving Settings, return=$returnToSettings',
+      () async {
+        final rig = await opened();
+        final unlock = Completer<VaultUnlockSettings>();
+        final signing = Completer<VaultSigningSettings>();
+        rig.vault.onReadUnlockSettings = () => unlock.future;
+        rig.vault.onReadSigningSettings = () => signing.future;
+        final unlockRead = rig.app.readVaultUnlockSettings();
+        final signingRead = rig.app.readVaultSigningSettings();
+        expect(rig.vault.unlockSettingsReads, 1);
+        expect(rig.vault.signingSettingsReads, 1);
+
+        if (returnToSettings) {
+          rig.app.openRecoveryGuide();
+          expect(rig.app.stage, AppStage.recoveryGuide);
+          await rig.app.closeRecoveryGuide();
+          expect(rig.app.canReadWalletUnlockSettings, isTrue);
+          expect(rig.app.canManageWalletSecurity, isTrue);
+        } else {
+          rig.app.selectSection(AppSection.home);
+        }
+        unlock.complete(rig.vault.unlockSettings);
+        signing.complete(_credential);
+        expect(await unlockRead, isNull);
+        expect(await signingRead, isNull);
+      },
+    );
+  }
+
   test('late read is rejected after selected wallet retirement', () async {
     final rig = await opened();
     final pending = Completer<VaultSigningSettings>();
@@ -170,12 +201,17 @@ void main() {
       final rig = await opened();
       final pending = Completer<VaultSigningSettings>();
       rig.vault.onReadSigningSettings = () => pending.future;
+      final unlock = Completer<VaultUnlockSettings>();
+      rig.vault.onReadUnlockSettings = () => unlock.future;
+      final oldUnlock = rig.app.readVaultUnlockSettings();
       final oldRead = rig.app.readVaultSigningSettings();
       rig.vault.onConfigureBiometrics = () async {};
       final revision = rig.app.walletSecuritySettingsRevision;
       await rig.app.configureVaultBiometrics();
       expect(rig.app.walletSecuritySettingsRevision, greaterThan(revision));
       pending.complete(_credential);
+      unlock.complete(rig.vault.unlockSettings);
+      expect(await oldUnlock, isNull);
       expect(await oldRead, isNull);
     },
   );

@@ -1816,34 +1816,29 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
-    if (!canReadWalletUnlockSettings) return null;
-    _settingsPresentation = null;
-    final epoch = walletPresentationEpoch;
-    final revision = _walletSecuritySettingsRevision;
-    final route = _state.stamp;
-    try {
-      final settings = await _vault.readUnlockSettings();
-      return canReadWalletUnlockSettings &&
-              epoch == walletPresentationEpoch &&
-              revision == _walletSecuritySettingsRevision &&
-              route == _state.stamp
-          ? settings
-          : null;
-    } on NativeFailure {
-      return null;
-    }
-  }
+  Future<VaultUnlockSettings?> readVaultUnlockSettings() => _readWalletSettings(
+    canRead: () => canReadWalletUnlockSettings,
+    read: _vault.readUnlockSettings,
+  );
 
-  Future<VaultSigningSettings?> readVaultSigningSettings() async {
-    if (!canManageWalletSecurity) return null;
+  Future<VaultSigningSettings?> readVaultSigningSettings() =>
+      _readWalletSettings(
+        canRead: () => canManageWalletSecurity,
+        read: _vault.readSigningSettings,
+      );
+
+  Future<T?> _readWalletSettings<T>({
+    required bool Function() canRead,
+    required Future<T> Function() read,
+  }) async {
+    if (!canRead()) return null;
     _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
     try {
-      final settings = await _vault.readSigningSettings();
-      return canManageWalletSecurity &&
+      final settings = await read();
+      return canRead() &&
               epoch == walletPresentationEpoch &&
               revision == _walletSecuritySettingsRevision &&
               route == _state.stamp
