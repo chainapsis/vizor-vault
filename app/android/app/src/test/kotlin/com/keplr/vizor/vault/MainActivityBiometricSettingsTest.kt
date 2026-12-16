@@ -209,6 +209,38 @@ class MainActivityBiometricSettingsTest {
         }
     }
 
+    @Test fun duplicateRemovalCompletionCannotReplaceAnAdmittedFallback() = Fixture(true).use { f ->
+        f.start()
+        val complete = checkNotNull(f.activity.removalResult)
+        complete(AndroidVaultBiometrics.Outcome.UNAVAILABLE)
+        complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+        assertEquals(0, f.replies)
+        assertEquals(0, f.activity.disableCalls)
+        assertTrue(f.activity.configured)
+        f.submit()
+        f.await()
+        assertEquals(1, f.firstFactors)
+        assertEquals(1, f.replies)
+        assertEquals(1, f.activity.disableCalls)
+        assertEquals(mapOf("version" to 1, "status" to "configured"), f.value)
+        assertNull(f.get("nativeScope"))
+    }
+
+    @Test fun enrollmentNeverOffersRemovalFallback() {
+        for (outcome in listOf(AndroidVaultBiometrics.Outcome.UNAVAILABLE,
+                AndroidVaultBiometrics.Outcome.INVALIDATED)) Fixture(false).use { f ->
+            f.start()
+            checkNotNull(f.activity.enrollmentResult)(outcome)
+            f.await()
+            f.assertNoCredential()
+            assertFalse(f.activity.configured)
+            assertEquals(0, f.firstFactors)
+            assertEquals(1, f.replies)
+            assertEquals(mapOf("version" to 1, "status" to "cancelled"), f.value)
+            assertNull(f.get("biometricConfiguration"))
+        }
+    }
+
     @Test fun cancellationNeverFallsBackOrChangesTheConfiguredFactor() {
         for (configured in listOf(false, true)) Fixture(configured).use { f ->
             f.start()
