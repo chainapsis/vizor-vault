@@ -1202,9 +1202,9 @@ class MainActivitySecretLockTest {
         set(f.activity, "wordDisplay", display)
         var publications = 0
         val publish: () -> Unit = { publications++ }
-        val wait = MainActivity::class.java.getDeclaredMethod("awaitPhrasePrivacy", Any::class.java,
+        val wait = AndroidSetupSession::class.java.getDeclaredMethod("awaitPhrasePrivacy", Any::class.java,
             WordDisplayOwner::class.java, kotlin.jvm.functions.Function0::class.java).apply { isAccessible = true }
-        wait.invoke(f.activity, engine, display, publish)
+        wait.invoke(f.activity.setupSession, engine, display, publish)
         assertEquals(0, publications)
         assertTrue(privacy.held)
         assertFalse(display.borrowed)
@@ -1220,7 +1220,7 @@ class MainActivitySecretLockTest {
         org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, publications)
         privacy.safeReturn()
-        wait.invoke(f.activity, engine, display, publish)
+        wait.invoke(f.activity.setupSession, engine, display, publish)
         display.close(WordDisplayEnd.CANCELLED)
         ready.invoke(f.activity, engine, checkNotNull(tuple))
         org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -1247,7 +1247,7 @@ class MainActivitySecretLockTest {
             val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> drain = done }, { clean ->
-            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "wordBorrowSettled",
+            ReflectionHelpers.callInstanceMethod<Void>(f.activity.setupSession, "wordBorrowSettled",
                 ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, clean))
         })
         set(f.activity, "wordDisplay", display)
@@ -1302,7 +1302,7 @@ class MainActivitySecretLockTest {
             val words = AndroidPhraseWords(ByteArray(52).also { it[51] = 1 })
             reply(Result.success(WordDisplayReply.Words(request, listOf("public", "sample"), words::wordIndex, words::close)))
         }, { _, done -> drain = done }, { result ->
-            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "wordBorrowSettled",
+            ReflectionHelpers.callInstanceMethod<Void>(f.activity.setupSession, "wordBorrowSettled",
                 ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, result))
         })
         set(f.activity, "wordDisplay", display)

@@ -615,65 +615,47 @@ open class MainActivity : FlutterActivity() {
     private var phraseAuthorizationReady: (() -> Unit)? = null
     private var extraWordInput: ExtraWordInputOwner? = null
 
-    private fun receiveExtraWordInput(method: String, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
-        val fields = arguments as? Map<*, *>
-        val id = fields?.get("id") as? String ?: "0".repeat(64)
-        val keys = if (method == "extraWord.submit") setOf("version", "id", "token", "primary", "confirmation")
-            else setOf("version", "id")
-        fun fail(code: VaultFailureCode) = reply(ExtraWordInputOwner.failure(id, VaultFailure(code)))
-        if (fields == null || fields.keys != keys || fields["version"] != 1 || !CredentialOperationProtocol.operation(id)) {
-            fail(VaultFailureCode.STORAGE); return
-        }
-        if (method == "extraWord.begin") {
-            when {
-                !isForeground || !screenIsInteractive() -> { fail(VaultFailureCode.INACTIVE); return }
-                appPrivacyCover.held -> { fail(VaultFailureCode.UNAVAILABLE); return }
-                custodyFault -> { fail(VaultFailureCode.STORAGE); return }
-                custodyBusy || extraWordInput?.hasWork == true -> { fail(VaultFailureCode.BUSY); return }
-            }
-            val scope = try { reserveScope(ScopeKind.PASSPHRASE, id) }
-                catch (error: Exception) { reply(ExtraWordInputOwner.failure(id, error)); return }
-            var reported = false
-            val owner = ExtraWordInputOwner(id, nativeVault, { isForeground && screenIsInteractive() }) { outcome ->
-                if (!reported) {
-                    reported = true
-                    finishScope(scope, verifiedCustodyCleanup(outcome, nativeVault.hasCleanupFault)) {
-                        appPrivacyCover.reconsiderSafety()
-                    }
-                }
-            }
-            extraWordInput = owner
-            scope.committed = true
-            try { owner.begin(reply) }
-            catch (error: Exception) {
-                owner.close { reply(ExtraWordInputOwner.failure(id, error)) }
-            }
-            return
-        }
-        val owner = extraWordInput?.takeIf { it.id == id }
-        if (owner == null) {
-            if (method == "extraWord.cancel" && !custodyFault)
-                reply(mapOf("version" to 1, "id" to id, "status" to "absent"))
-            else fail(VaultFailureCode.CANCELLED)
-            return
-        }
-        when (method) {
-            "extraWord.submit" -> {
-                if (appPrivacyCover.held) {
-                    owner.close { fail(VaultFailureCode.INACTIVE) }
-                } else owner.submit(fields, reply)
-            }
-            "extraWord.await" -> owner.awaitOpened(reply)
-            "extraWord.cancel" -> {
-                if (custodyFault) { fail(VaultFailureCode.STORAGE); return }
-                owner.close { outcome ->
-                    if (outcome.isFailure) fail(VaultFailureCode.STORAGE)
-                    else reply(mapOf("version" to 1, "id" to id, "status" to "closed"))
-                }
-            }
-            else -> fail(VaultFailureCode.STORAGE)
-        }
-    }
+    // Lifecycle callbacks and channel completions must see the same owners after an engine change.
+    internal val setupSession: AndroidSetupSession = AndroidSetupSession(this, object : AndroidSetupSession.Host {
+        override val nativeScope get() = this@MainActivity.nativeScope
+        override val isForeground get() = this@MainActivity.isForeground
+        override val custodyBusy get() = this@MainActivity.custodyBusy
+        override val custodyFault get() = this@MainActivity.custodyFault
+        override val credentialFlutterEngine get() = this@MainActivity.credentialFlutterEngine
+        override val nativeWindowFocused get() = this@MainActivity.nativeWindowFocused
+        override val probeExecutor get() = this@MainActivity.probeExecutor
+        override val idlePreferences get() = this@MainActivity.idlePreferences
+        override val privateWorkEffects get() = this@MainActivity.privateWorkEffects
+        override val appPrivacyCover get() = this@MainActivity.appPrivacyCover
+        override var pendingSetupInterruption: RecoverySetupInterruption? by this@MainActivity::pendingSetupInterruption
+        override var recoveryOwner: AndroidRecoveryOwner? by this@MainActivity::recoveryOwner
+        override var wordDisplay: WordDisplayOwner? by this@MainActivity::wordDisplay
+        override var phraseAuthorizationReady: (() -> Unit)? by this@MainActivity::phraseAuthorizationReady
+        override var extraWordInput: ExtraWordInputOwner? by this@MainActivity::extraWordInput
+        override var phraseStarting: Boolean by this@MainActivity::phraseStarting
+        override var phraseFault: Boolean by this@MainActivity::phraseFault
+        override var recoveryStarting: Boolean by this@MainActivity::recoveryStarting
+        override var recoveryFault: Boolean by this@MainActivity::recoveryFault
+        override var setupFlow: SetupFlowOwner? by this@MainActivity::setupFlow
+        override var setupScope: NativeScope? by this@MainActivity::setupScope
+        override var setupReceipt: Map<String, Any>? by this@MainActivity::setupReceipt
+        override var setupReceiptSavingRevision: Long? by this@MainActivity::setupReceiptSavingRevision
+        override var setupReceiptCanAwaitCompletion: Boolean by this@MainActivity::setupReceiptCanAwaitCompletion
+        override var setupBeginPending: Boolean by this@MainActivity::setupBeginPending
+        override fun screenIsInteractive() =
+            this@MainActivity.screenIsInteractive()
+        override fun reserveScope(kind: ScopeKind, id: String) =
+            this@MainActivity.reserveScope(kind, id)
+        override fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit) =
+            this@MainActivity.finishScope(scope, verified, delivery)
+        override fun bindScopeWork(scope: NativeScope, workKind: Int) =
+            this@MainActivity.bindScopeWork(scope, workKind)
+        override fun showWalletLockFailureGuidance() =
+            this@MainActivity.showWalletLockFailureGuidance()
+        override fun publishSessionRetirement(publicFramePainted: Boolean) =
+            this@MainActivity.publishSessionRetirement(publicFramePainted)
+    })
+
     private var phraseStarting = false
     private var phraseFault = false
     private var recoveryStarting = false
@@ -910,120 +892,6 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    internal fun handleBeginWalletAddition(arguments: Any?, result: MethodChannel.Result) {
-        val painted = PresentationRequest.lockWallet(arguments)
-        if (painted == null) {
-            result.error("invalid_argument", "Invalid wallet lock request.", null)
-            return
-        }
-        if (recoveryCustodyFault()) {
-            result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            return
-        }
-        if (!isForeground) {
-            result.error("vault_inactive", "Wallet lock is unavailable now.", null)
-            return
-        }
-        if (recoveryCustodyBusy() || nativeScope != null || cameraAdmissions.hasOwner) {
-            result.error("vault_busy", "Wallet lock is unavailable now.", null)
-            return
-        }
-        val owner = try {
-            AndroidVaultStorageGate.process.reserveOwner()
-        } catch (error: Exception) {
-            result.error(
-                vaultChannelCode(AndroidVaultStore.failureCode(error)),
-                "Wallet lock is unavailable now.",
-                null,
-            )
-            return
-        }
-        val admissionTicket = rustAdmission.ticket()
-        fun current(): Boolean = owner.isCurrent && isForeground &&
-            rustAdmission.isCurrent(admissionTicket)
-        probeExecutor.execute {
-            val capacity = runCatching { inspectOwnedNativeCapacityReached(owner) }
-            runOnUiThread {
-                if (!current()) {
-                    owner.close()
-                    result.error("vault_inactive", "Recovery was interrupted.", null)
-                    return@runOnUiThread
-                }
-                capacity.fold(
-                    onSuccess = { full ->
-                        if (full) {
-                            owner.close()
-                            result.success(mapOf("version" to 1, "status" to "full"))
-                            return@fold
-                        }
-                        // Cleared public entry paint may already cover this transfer; OS/fault plates still win.
-                        publishSessionRetirement(publicFramePainted = painted)
-                        probeExecutor.execute {
-                            var transfer = runCatching { beginNativeWalletAddition(::current) }
-                            var lockConfirmed = transfer.isSuccess
-                            if (transfer.isFailure && owner.isCurrent) {
-                                lockConfirmed = runCatching {
-                                    revokeNativeWalletAddition { owner.isCurrent }
-                                }.isSuccess
-                            } else if (transfer.isSuccess && !current()) {
-                                lockConfirmed = runCatching {
-                                    revokeNativeWalletAddition { owner.isCurrent }
-                                }.isSuccess
-                                transfer = Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
-                            }
-                            runOnUiThread {
-                                val deliveredCurrent = current()
-                                if (lockConfirmed) {
-                                    if (painted && transfer.isSuccess && deliveredCurrent && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
-                                    else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                                } else {
-                                    if (owner.isCurrent) owner.block()
-                                    showWalletLockFailureGuidance()
-                                }
-                                // Release the storage owner before publishing a
-                                // terminal result that may immediately admit setup.
-                                owner.close()
-                                transfer.fold(
-                                    onSuccess = {
-                                        if (deliveredCurrent) {
-                                            result.success(mapOf("version" to 1, "status" to "locked"))
-                                        } else {
-                                            result.error("vault_inactive", "Recovery was interrupted.", null)
-                                        }
-                                    },
-                                    onFailure = { error ->
-                                        val failure = (error as? VaultFailure)
-                                            ?: VaultFailure(VaultFailureCode.STORAGE)
-                                        val code = if (deliveredCurrent) {
-                                            vaultChannelCode(failure.code)
-                                        } else {
-                                            "vault_inactive"
-                                        }
-                                        result.error(
-                                            code,
-                                            if (lockConfirmed) {
-                                                "Wallet lock did not complete."
-                                            } else {
-                                                "Custody cleanup was not confirmed."
-                                            },
-                                            failure.diagnostic?.wire(),
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    },
-                    onFailure = {
-                        owner.close()
-                        result.error("vault_storage", "Vault capacity is unavailable.", null)
-                    },
-                )
-            }
-        }
-    }
-
-    private enum class RecoveryEntryAuthorization { EMPTY_STORE, CLAIMED_ADDITION }
-
     private var setupFlow: SetupFlowOwner? = null
     private var setupScope: NativeScope? = null
     private var setupReceipt: Map<String, Any>? = null
@@ -1034,581 +902,11 @@ open class MainActivity : FlutterActivity() {
     internal open fun setupBiometricAvailability() = AndroidVaultBiometrics.setupAvailability(this)
     internal open fun setupBiometricName() = AndroidVaultBiometrics.displayName(this)
 
-    private fun interruptSetupFlow() {
-        setupFlow?.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
-    }
+    internal open fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) =
+        setupSession.admitSetupFlow(request, result)
 
-    /** Admission and its exact storage owner survive the public Flutter Lock page. */
-    internal open fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
-        val engine = credentialFlutterEngine
-        when {
-            !isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
-            recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
-            setupFlow != null || recoveryCustodyBusy() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY)); return }
-        }
-        val launch = checkNotNull(request.launch)
-        val mode = launch.mode
-        val profile = launch.profile
-        val scope = try { reserveScope(ScopeKind.RECOVERY, java.util.UUID.randomUUID().toString()) }
-            catch (error: Exception) { setupCallFailure(result, error); return }
-        recoveryStarting = true
-        var session: AndroidRecoverySession? = null
-        var presented: AndroidRecoveryOwner? = null
-        var owner: SetupFlowOwner? = null
-        var reported = false
-        var presentationFailure: Result<Unit>? = null
-        var entryAuthorization: RecoveryEntryAuthorization? = null
-        var additionAttempt: ByteArray? = null
-        fun finish(outcome: Result<Unit>) {
-            val verified = verifiedCustodyCleanup(outcome, recoveryCustodyFault())
-            val actual = if (verified) outcome else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-            finishScope(scope, verified) {
-                val current = owner
-                if (current != null) {
-                    current.recordQuizFailure((outcome.exceptionOrNull() as? VaultFailure)?.code)
-                    if (current.quizProtected) wordDisplay?.takeIf { it.request.setup && it.request.id == current.id &&
-                        it.request.generation == current.generation }?.close(wordDisplayEnd(actual.exceptionOrNull()))
-                    // Receipt is published before callbacks can begin a successor.
-                    if (setupFlow === current) { setupFlow = null; setupScope = null }
-                    appPrivacyCover.reconsiderSafety()
-                    if (actual.isSuccess) runCatching { recordSetupCompletion(mode) }
-                    current.finish(actual) {
-                        setupReceipt = it
-                        setupReceiptSavingRevision = current.savingRevision
-                        setupReceiptCanAwaitCompletion = presented?.acceptedCreateSave == true
-                    }
-                    idlePreferences.endSecret(current)
-                    wordDisplay?.takeIf { it.request.setup && it.request.id == current.id &&
-                        it.request.generation == current.generation }?.close(wordDisplayEnd(actual.exceptionOrNull()))
-                    appPrivacyCover.wordBorrowSettled()
-                } else setupCallFailure(result, actual.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE))
-                pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, actual, verified && nativeScope == null)
-            }
-        }
-        fun report(result: Result<Unit>) {
-            if (reported) return
-            reported = true
-            val outcome = presentationFailure ?: result
-            if (entryAuthorization != RecoveryEntryAuthorization.CLAIMED_ADDITION || outcome.isSuccess) {
-                finish(outcome)
-                return
-            }
-            val mayRetry = owner?.cancellationAllowsAdditionRetry == true
-            probeExecutor.execute {
-                val revoked = runCatching {
-                    if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED &&
-                        isForeground && scope.owner.isCurrent && mayRetry) {
-                        renewNativeWalletAddition(checkNotNull(additionAttempt), scope.owner)
-                    } else revokeNativeWalletAddition { scope.owner.isCurrent }
-                }.onFailure { runCatching { revokeNativeWalletAddition { scope.owner.isCurrent } } }
-                runOnUiThread {
-                    finish(if (revoked.isSuccess) outcome else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-                }
-            }
-        }
-        try {
-            scope.committed = true
-            val inventory = inspectOwnedNativeInventory(scope.owner)
-            rustAdmission.transition {
-                cameraAdmissions.invalidate()?.invoke()
-                when (inventory.state) {
-                    VaultInventoryState.EMPTY -> {
-                        if (!resetNativeOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
-                        if (!WalletNative.lock()) throw VaultFailure(VaultFailureCode.BUSY)
-                        entryAuthorization = RecoveryEntryAuthorization.EMPTY_STORE
-                    }
-                    VaultInventoryState.LOCKED -> {
-                        additionAttempt = claimNativeWalletAdditionRecovery()
-                        entryAuthorization = RecoveryEntryAuthorization.CLAIMED_ADDITION
-                        if (!resetNativeOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
-                    }
-                    else -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                }
-            }
-            val ownerTicket = rustAdmission.ticket()
-            val recoveryNative = createRecoveryNative {
-                rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
-            }
-            val setupWork = bindScopeWork(scope, RustPrivateWork.SETUP)
-                ?: throw VaultFailure(VaultFailureCode.BUSY)
-            if (!setupWork.phase(PrivateWorkPhase.RETAINED)) throw VaultFailure(VaultFailureCode.INACTIVE)
-            val accepted = SetupFlowOwner(setupWork, request.id, setupBiometricName(), setupBiometricAvailability(),
-                startNative = start@{ method, biometrics ->
-                    try {
-                        if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
-                        if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
-                        presented?.let {
-                            it.restartCredential(checkNotNull(scope.credential), method, biometrics)
-                            return@start
-                        }
-                        lateinit var overlay: AndroidRecoveryOwner
-                        overlay = AndroidRecoveryOwner(privateWorkEffects, this, {
-                            AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
-                                .also { session = it }
-                        }, profile, nativeVault, mode = mode,
-                            setupMethod = method, setupUseBiometrics = biometrics,
-                            safe = { credentialFlutterEngine === engine && scope.owner.isCurrent &&
-                                isForeground && screenIsInteractive() && !isDestroyed && !isFinishing },
-                            credentialAccepted = { checkNotNull(owner).credentialAccepted() },
-                            credentialRewound = { checkNotNull(owner).rewindCredential() },
-                            credentialCancelled = { checkNotNull(owner).returnToSetupChoice() },
-                            publicPhase = { phase ->
-                                val current = checkNotNull(owner)
-                                if (setupFlow === current && !current.isTerminal) {
-                                    if (!overlay.detachForPublic()) throw VaultFailure(VaultFailureCode.STORAGE)
-                                    appPrivacyCover.reconsiderSafety()
-                                    current.publishPublic(phase,
-                                        if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizRound else null,
-                                        if (phase == SetupBackupPhase.QUIZ_READY) overlay.quizTriesLeft else null) { snapshot ->
-                                        if (phase == SetupBackupPhase.WORDS_READY)
-                                            installSetupWordDisplay(snapshot, scope, overlay, current)
-                                    }
-                                    if (!current.quizProtected) idlePreferences.endSecret(current)
-                                    if (phase == SetupBackupPhase.RESTORE_INPUT) idlePreferences.beginSecret(current)
-                                }
-                            }) { outcome ->
-                            if (recoveryOwner === overlay) recoveryOwner = null
-                            if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) recoveryFault = true
-                            report(outcome)
-                        }
-                        presented = overlay
-                        recoveryOwner = overlay
-                        overlay.start(checkNotNull(scope.credential))
-                    } catch (error: Exception) {
-                        val cleanup = runCatching { session?.close() }
-                        val code = if (cleanup.isFailure) VaultFailureCode.STORAGE else AndroidVaultStore.failureCode(error)
-                        if (code == VaultFailureCode.STORAGE) recoveryFault = true
-                        presentationFailure = Result.failure(VaultFailure(code))
-                        presented?.close() ?: report(checkNotNull(presentationFailure))
-                    }
-                },
-                mode = mode,
-                backupAction = { action ->
-                    try {
-                        if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
-                        if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
-                        if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
-                        val overlay = checkNotNull(presented)
-                        if (wordDisplay?.borrowed == true || !wordDisplaySafe(checkNotNull(engine)))
-                            throw VaultFailure(VaultFailureCode.CANCELLED)
-                        overlay.continuePublicBackup(action)
-                    } catch (error: Exception) {
-                        presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(error)))
-                        presented?.close() ?: report(checkNotNull(presentationFailure))
-                    }
-                },
-                cancelNative = { reason ->
-                    if (presented != null) {
-                        presented?.cancelSetup(reason)
-                    } else report(Result.failure(VaultFailure(reason)))
-                },
-                resumeCredential = {
-                    try {
-                        if (credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
-                        if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
-                        checkNotNull(presented).resumeCredential(checkNotNull(scope.credential))
-                    } catch (failure: Exception) {
-                        presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(failure)))
-                        presented?.close() ?: report(checkNotNull(presentationFailure))
-                    }
-                },
-            )
-            owner = accepted
-            setupFlow = accepted
-            setupScope = scope
-            setupReceipt = null
-            setupReceiptSavingRevision = null
-            setupReceiptCanAwaitCompletion = false
-            result.success(accepted.snapshot())
-        } catch (error: Exception) {
-            report(Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
-        } finally { recoveryStarting = false }
-    }
-
-    private fun setupCallFailure(result: MethodChannel.Result, error: Throwable) {
-        val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-        result.error(vaultChannelCode(code), "Setup is unavailable now.", null)
-    }
-
-    private fun receiveRecoveryInput(engine: Any, method: String, arguments: Any?,
-        reply: (Map<String, Any?>) -> Unit) {
-        val request = RecoveryInputRequest.parse(method, arguments)
-        if (request == null) { reply(emptyMap()); return }
-        fun failed(code: VaultFailureCode) = reply(request.reply("failed", mapOf("code" to
-            if (code in setOf(VaultFailureCode.BUSY, VaultFailureCode.INACTIVE, VaultFailureCode.CANCELLED,
-                VaultFailureCode.EXPIRED, VaultFailureCode.DENIED, VaultFailureCode.UNAVAILABLE))
-                vaultChannelCode(code) else "vault_storage")))
-        val parent = setupFlow
-        val owner = recoveryOwner
-        val scope = setupScope
-        if (parent == null || owner == null || scope == null || parent.id != request.id ||
-            parent.generation != request.generation) {
-            if (method == "recoveryInput.cancel") reply(request.reply("absent"))
-            else failed(VaultFailureCode.CANCELLED)
-            return
-        }
-        val frame = parent.snapshot()
-        if (frame["phase"] != SetupBackupPhase.RESTORE_INPUT.wire || frame["revision"] != request.revision ||
-            parent.isTerminal || credentialFlutterEngine !== engine || nativeScope !== scope || !scope.owner.isCurrent) {
-            failed(VaultFailureCode.CANCELLED); return
-        }
-        try {
-            if (method == "recoveryInput.cancel") {
-                reply(request.reply(if (owner.cancelInput(request.operation)) "closed" else "absent"))
-                return
-            }
-            if (recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
-            if (!wordDisplaySafe(engine)) throw VaultFailure(VaultFailureCode.INACTIVE)
-            when (method) {
-                "recoveryInput.begin" -> reply(request.reply("input", mapOf("token" to owner.beginInput(request.operation))))
-                "recoveryInput.submit" -> {
-                    val accepted = owner.submitInput(request.operation, checkNotNull(request.token), checkNotNull(request.indices))
-                    reply(request.reply(if (accepted) "accepted" else "invalidWords"))
-                }
-            }
-        } catch (error: Exception) { failed(AndroidVaultStore.failureCode(error)) }
-    }
-
-    internal fun handleSetupFlow(command: String, arguments: Any?, result: MethodChannel.Result) {
-        val request = SetupFlowRequest.parse(command, arguments)
-        if (request == null) {
-            result.error("invalid_argument", "Invalid setup request.", null)
-            return
-        }
-        if (command != "beginSetupFlow") {
-            val owner = setupFlow?.takeIf { it.matches(request) }
-            val receipt = setupReceipt?.takeIf { it["id"] == request.id && it["generation"] == request.generation }
-            try {
-                when (command) {
-                    "readSetupFlow" -> result.success(owner?.snapshot() ?: receipt ?: SetupFlowRequest.absent(request))
-                    "awaitSetupTermination" -> if (owner != null) owner.awaitTermination(request, result::success)
-                        else result.success(receipt ?: SetupFlowRequest.absent(request))
-                    "awaitSetupCompletion" -> when {
-                        owner != null -> owner.awaitCompletion(request, result::success)
-                        receipt == null -> result.success(SetupFlowRequest.absent(request))
-                        !setupReceiptCanAwaitCompletion -> throw VaultFailure(VaultFailureCode.CANCELLED)
-                        request.revision == receipt["revision"] || request.revision == setupReceiptSavingRevision -> result.success(receipt)
-                        else -> throw VaultFailure(VaultFailureCode.CANCELLED)
-                    }
-                    "cancelSetupFlow" -> if (owner != null) owner.cancel(VaultFailureCode.CANCELLED, result::success)
-                        else result.success(receipt ?: SetupFlowRequest.absent(request))
-                    "continueSetupFlow" -> {
-                        if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
-                        val parent = owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                        if (parent.displaySuspended && request.action != "resumeDisplay") throw VaultFailure(VaultFailureCode.INACTIVE)
-                        val scope = setupScope?.takeIf { nativeScope === it && it.owner.isCurrent }
-                            ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                        if (request.action == "resumeDisplay") {
-                            if (wordDisplay?.isTerminal == false || wordDisplay?.cleanupUncertain == true ||
-                                parent.quizAdvancePending || recoveryCustodyFault() || !screenIsInteractive() || !nativeWindowFocused)
-                                throw VaultFailure(VaultFailureCode.INACTIVE)
-                            parent.continueFlow(request, result::success)
-                            return
-                        }
-                        val admission = result as? CredentialOperationAdmission ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                        parent.continueFlow(request, result::success, admitted = {
-                            scope.credential = admission.admit(
-                                { setupFlow === parent && nativeScope === scope && scope.owner.isCurrent },
-                                { if (setupFlow === parent) parent.cancel(VaultFailureCode.CANCELLED) })
-                        })
-                    }
-                }
-            } catch (error: Exception) { setupCallFailure(result, error) }
-            return
-        }
-        when {
-            !isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
-            recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
-            setupBeginPending || setupFlow != null || recoveryCustodyBusy() -> {
-                setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY)); return
-            }
-        }
-        setupBeginPending = true
-        val engine = credentialFlutterEngine
-        val ticket = rustAdmission.ticket()
-        val storageTicket = AndroidVaultStorageGate.process.observationTicket()
-        probeExecutor.execute {
-            val inventory = runCatching { inspectNativeInventory() }
-            runOnUiThread {
-                setupBeginPending = false
-                when {
-                    recoveryCustodyFault() -> setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
-                    credentialFlutterEngine !== engine -> setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
-                    !isForeground || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
-                        !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
-                        setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
-                    setupFlow != null || recoveryCustodyBusy() -> setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY))
-                    inventory.getOrNull()?.state !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED) ->
-                        setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
-                    else -> admitSetupFlow(request, result)
-                }
-            }
-        }
-    }
-
-    private fun recordSetupCompletion(mode: AndroidRecoverySession.Mode) {
-        val ticket = captureSecurityLogTicket() ?: return
-        if (!ticket.hidden) WalletSecurityLog.forApp(this).record(ticket,
-            if (mode == AndroidRecoverySession.Mode.CREATE) SecurityEventKind.CREATED else SecurityEventKind.RESTORED) {
-            securityLogWorkerCurrent(ticket)
-        }
-    }
-
-    private fun installSetupWordDisplay(snapshot: Map<String, Any>, scope: NativeScope,
-        overlay: AndroidRecoveryOwner, parent: SetupFlowOwner) {
-        if (wordDisplay?.isTerminal == false) throw VaultFailure(VaultFailureCode.BUSY)
-        val engine = credentialFlutterEngine ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        val quiz = snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire
-        val request = WordDisplayRequest(parent.id, parent.generation, snapshot["revision"] as Long,
-            if (quiz) snapshot["round"] as Int else null)
-        lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(privateWorkEffects, request, engine,
-            admission = {
-                val current = parent.snapshot()
-                when {
-                    setupFlow !== parent || setupScope !== scope || nativeScope !== scope || !scope.owner.isCurrent ||
-                        wordDisplay !== display || parent.isTerminal || current["phase"] != (if (quiz) "quizReady" else "wordsReady") ||
-                        current["revision"] != request.revision -> WordDisplayFailure.STALE_READ
-                    recoveryCustodyFault() -> WordDisplayFailure.CLEANUP_UNCERTAIN
-                    !wordDisplaySafe(engine) -> WordDisplayFailure.INACTIVE
-                    else -> null
-                }
-            }, read = { reply ->
-                parent.displayReadStarted(request)
-                if (quiz) idlePreferences.beginSecret(parent)
-                if (!quiz) idlePreferences.beginSecret(display)
-                reply(runCatching { if (quiz) overlay.consumePublicQuiz(request) else overlay.consumePublicWords(request) }
-                    .onFailure { if (quiz) parent.recordQuizFailure((it as? VaultFailure)?.code) })
-            },
-            closeNative = { reason, done ->
-                if (reason == WordDisplayEnd.SUSPENDED) {
-                    parent.suspendDisplay()
-                    val clean = runCatching(overlay::suspendDisplay).isSuccess
-                    idlePreferences.endSecret(display)
-                    idlePreferences.endSecret(parent)
-                    done(clean)
-                    if (!clean) parent.cancel(VaultFailureCode.STORAGE)
-                    return@WordDisplayOwner
-                }
-                if (quiz) {
-                    // The read's own indices were wiped after synchronous packet encoding.
-                    // Do not erase the successor that Rust prepared during choose.
-                    if (reason != WordDisplayEnd.CONTINUED) parent.recordQuizCleanup(reason, true)
-                    done(true)
-                    if (reason != WordDisplayEnd.CONTINUED) parent.cancel(if (reason == WordDisplayEnd.CANCELLED)
-                        VaultFailureCode.CANCELLED else if (reason == WordDisplayEnd.EXPIRED) VaultFailureCode.EXPIRED
-                        else VaultFailureCode.RECOVERY_INTERRUPTED)
-                    return@WordDisplayOwner
-                }
-                val erased = runCatching(overlay::clearPublicWords).isSuccess
-                if (!erased) recoveryFault = true
-                if (parent.quizProtected && !erased) {
-                    parent.recordQuizCleanup(WordDisplayEnd.INTERRUPTED, false)
-                    idlePreferences.endSecret(display)
-                    done(false)
-                    parent.cancel(VaultFailureCode.STORAGE)
-                    return@WordDisplayOwner
-                }
-                if (reason == WordDisplayEnd.CONTINUED && erased) {
-                    idlePreferences.endSecret(display)
-                    done(true)
-                }
-                else parent.cancel(if (reason == WordDisplayEnd.EXPIRED) VaultFailureCode.EXPIRED
-                    else if (reason == WordDisplayEnd.CANCELLED) VaultFailureCode.CANCELLED
-                    else VaultFailureCode.RECOVERY_INTERRUPTED) {
-                    idlePreferences.endSecret(display)
-                    done(erased && !recoveryFault && !nativeVault.hasCleanupFault && it["code"] != "vault_storage")
-                }
-            }, settled = ::wordBorrowSettled)
-        wordDisplay = display
-        if (quiz) display.receive(engine, request, false) { ended ->
-            if (ended is WordDisplayReply.Failed) parent.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
-        }
-    }
-
-    private fun receiveSetupDisplay(engine: Any, method: String, request: WordDisplayRequest,
-        reply: (WordDisplayReply) -> Unit) {
-        val identity = request.copy(slot = null)
-        fun reject(code: WordDisplayFailure) = reply(WordDisplayReply.Failed(identity, code))
-        val parent = setupFlow
-        val scope = setupScope
-        val overlay = recoveryOwner
-        if (parent == null || scope == null || overlay == null || request.id != parent.id || request.generation != parent.generation) {
-            reject(WordDisplayFailure.STALE_READ); return
-        }
-        parent.displayFailure(identity)?.let { reject(it); return }
-        if (nativeScope !== scope || !scope.owner.isCurrent || recoveryCustodyFault()) {
-            reject(WordDisplayFailure.CLEANUP_UNCERTAIN); return
-        }
-        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
-        if (parent.quizAdvancePending) { reject(WordDisplayFailure.BUSY); return }
-        val display = wordDisplay
-        try {
-            if (method == "quizDisplay.setup.choose") {
-                if (request.round == null || request.slot == null) { reject(WordDisplayFailure.INVALID_REQUEST); return }
-                if (display?.request != identity || !display.delivered || parent.quizReadAnswered) {
-                    reject(WordDisplayFailure.STALE_READ); return
-                }
-                parent.reserveQuizAnswer(identity)
-                overlay.choosePublicQuiz(overlay.quizGeneration, request.slot - 1)
-                reply(WordDisplayReply.Answered(identity, !overlay.quizWrong, overlay.quizTriesLeft))
-            } else if (request.round == null) {
-                if (display?.request != identity || !display.delivered || parent.quizProtected || !parent.hasTerminationObserver) {
-                    reject(WordDisplayFailure.STALE_READ); return
-                }
-                parent.protectQuizBeforeWordsRelease(identity)
-                idlePreferences.beginSecret(parent)
-                display.close(WordDisplayEnd.CONTINUED) { clean ->
-                    if (clean && setupFlow === parent && !parent.isTerminal) parent.wordsReleased(identity)
-                    else parent.cancel(VaultFailureCode.STORAGE)
-                    reply(WordDisplayReply.Retired(identity, !clean))
-                }
-            } else {
-                if (!parent.hasTerminationObserver || !parent.quizProtected) { reject(WordDisplayFailure.STALE_READ); return }
-                val first = display?.request != identity && display?.isTerminal != false
-                if (!first && (display?.request != identity || !display.delivered || !parent.quizReadAnswered)) {
-                    reject(WordDisplayFailure.STALE_READ); return
-                }
-                parent.beginQuizAdvance(identity)
-                fun advance(clean: Boolean) {
-                    try {
-                        if (!clean) {
-                            parent.cancel(VaultFailureCode.STORAGE)
-                            reject(WordDisplayFailure.CLEANUP_UNCERTAIN); return
-                        }
-                        if (setupFlow !== parent) { reject(WordDisplayFailure.STALE_READ); return }
-                        parent.displayFailure(identity)?.let { reject(it); return }
-                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
-                        if (!first) overlay.advancePublicQuiz()
-                        // Public publication can synchronously install the global cover and
-                        // retire this parent. Never deliver or install its successor after that.
-                        if (setupFlow !== parent || parent.isTerminal || nativeScope !== scope ||
-                            !scope.owner.isCurrent) {
-                            reject(WordDisplayFailure.STALE_READ); return
-                        }
-                        if (!wordDisplaySafe(engine)) { reject(WordDisplayFailure.INACTIVE); return }
-                        val snapshot = parent.snapshot()
-                        if (snapshot["phase"] == SetupBackupPhase.QUIZ_READY.wire) {
-                            installSetupWordDisplay(snapshot, scope, overlay, parent)
-                            val successor = checkNotNull(wordDisplay)
-                            successor.receive(engine, successor.request, true, reply)
-                        } else {
-                            check(snapshot["phase"] in setOf(SetupBackupPhase.CONFIRMED.wire, SetupBackupPhase.EXHAUSTED.wire))
-                            idlePreferences.endSecret(parent)
-                            reply(WordDisplayReply.Advanced(WordDisplayRequest(parent.id, parent.generation,
-                                snapshot["revision"] as Long), if (snapshot["phase"] == SetupBackupPhase.CONFIRMED.wire)
-                                SetupBackupPhase.CONFIRMED else SetupBackupPhase.EXHAUSTED))
-                        }
-                    } finally { parent.endQuizAdvance() }
-                }
-                if (first) advance(true) else checkNotNull(display).close(WordDisplayEnd.CONTINUED, ::advance)
-            }
-        } catch (error: Exception) {
-            parent.endQuizAdvance()
-            parent.cancel(AndroidVaultStore.failureCode(error))
-            reject(wordDisplayFailure(error))
-        }
-    }
-
-    internal fun presentPhrase(id: String, admission: CredentialOperationAdmission? = null,
-        completion: (Result<Unit>) -> Unit) {
-        when {
-            !isForeground -> { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
-            custodyFault -> { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
-            custodyBusy -> { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        }
-        val engine = credentialFlutterEngine
-        if (admission == null || engine == null) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))); return
-        }
-        val scope = try { reserveScope(ScopeKind.PHRASE, id) }
-            catch (error: Exception) { completion(Result.failure(error)); return }
-        val child = try { admission.admit(
-            { nativeScope === scope && scope.owner.isCurrent && credentialFlutterEngine === engine },
-            { if (nativeScope === scope) wordDisplay?.interrupt() })
-        } catch (failure: Exception) { finishScope(scope, true) { completion(Result.failure(failure)) }; return }
-        scope.credential = child
-        scope.committed = true
-        val request = WordDisplayRequest(id)
-        val securityLogTicket = captureSecurityLogTicket()
-        var authorized = false
-        lateinit var display: WordDisplayOwner
-        display = WordDisplayOwner(privateWorkEffects, request, engine,
-            admission = {
-                when {
-                    nativeScope !== scope || !scope.owner.isCurrent || wordDisplay !== display -> WordDisplayFailure.STALE_READ
-                    !authorized -> WordDisplayFailure.DENIED
-                    custodyFault -> WordDisplayFailure.CLEANUP_UNCERTAIN
-                    !wordDisplaySafe(engine) -> WordDisplayFailure.INACTIVE
-                    else -> null
-                }
-            },
-            read = { reply ->
-                idlePreferences.beginSecret(display)
-                nativeVault.consumePhrase(id) { result ->
-                    reply(result.mapCatching { packet ->
-                        val words = AndroidPhraseWords(checkNotNull(packet))
-                        WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close,
-                            published = {
-                                securityLogTicket?.let { ticket ->
-                                    WalletSecurityLog.forApp(this).record(ticket, SecurityEventKind.PHRASE_VIEWED) {
-                                        securityLogWorkerCurrent(ticket)
-                                    }
-                                }
-                            })
-                    })
-                }
-            },
-            closeNative = { _, done ->
-                if (wordDisplay === display) phraseAuthorizationReady = null
-                nativeVault.closePhrase(id) { cleanup ->
-                    val clean = cleanup.isSuccess && !custodyFault
-                    if (!clean) phraseFault = true
-                    finishScope(scope, clean) { idlePreferences.endSecret(display); done(clean) }
-                }
-            }, settled = ::wordBorrowSettled)
-        wordDisplay = display
-        phraseStarting = true
-        try {
-            nativeVault.revealPhrase(id, android.os.SystemClock.elapsedRealtime() + 120_000,
-                { failure -> display.close(wordDisplayEnd(failure)) },
-                { publish -> awaitPhrasePrivacy(engine, display) { authorized = true; publish() } }) { result ->
-                if (result.isFailure) {
-                    if (!child.completedSuccessfully) completion(result.map { Unit })
-                    display.close(wordDisplayEnd(result.exceptionOrNull()))
-                }
-            }
-        } catch (error: Exception) {
-            if (!child.completedSuccessfully) completion(Result.failure(error))
-            display.close(wordDisplayEnd(error))
-        } finally { phraseStarting = false }
-    }
-
-    private val phraseDictionary by lazy { consumeRecoveryDictionary(NativeBridge.vaultDictionary()) }
-    private fun wordDisplaySafe(engine: Any) = credentialFlutterEngine === engine && isForeground && nativeWindowFocused &&
-        screenIsInteractive() && !isDestroyed && !isFinishing && window.decorView.isAttachedToWindow && !appPrivacyCover.held
-    private fun awaitPhrasePrivacy(engine: Any, display: WordDisplayOwner, publish: () -> Unit) {
-        if (credentialFlutterEngine !== engine || wordDisplay !== display || display.isTerminal)
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        // The coordinator keeps its original grant, selected owner, deadline and timer.
-        phraseAuthorizationReady = {
-            if (wordDisplay === display && !display.isTerminal && !custodyFault && wordDisplaySafe(engine)) {
-                phraseAuthorizationReady = null
-                val root = nativeScope?.takeIf { it.kind == ScopeKind.PHRASE && it.id == display.request.id }?.owner
-                if (root?.privateWork?.phase(PrivateWorkPhase.PRIVATE) == true) publish()
-            }
-        }
-        phraseAuthorizationReady?.invoke()
-    }
-    private fun wordBorrowSettled(clean: Boolean) {
-        if (!clean) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
-        appPrivacyCover.wordBorrowSettled()
-    }
-    private fun wordDisplayEnd(error: Throwable?): WordDisplayEnd = when ((error as? VaultFailure)?.code) {
-        VaultFailureCode.EXPIRED -> WordDisplayEnd.EXPIRED
-        VaultFailureCode.CANCELLED -> WordDisplayEnd.CANCELLED
-        else -> WordDisplayEnd.INTERRUPTED
-    }
+    internal fun handleSetupFlow(command: String, arguments: Any?, result: MethodChannel.Result) =
+        setupSession.handleSetupFlow(command, arguments, result)
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -1716,7 +1014,7 @@ open class MainActivity : FlutterActivity() {
                     if (display?.request?.setup == true) display.close(WordDisplayEnd.SUSPENDED)
                     else display?.takeIf { it.borrowed }?.interrupt()
                 } else {
-                    if (parent?.quizProtected == true) interruptSetupFlow()
+                    if (parent?.quizProtected == true) setupSession.interruptSetupFlow()
                     wordDisplay?.takeIf { it.borrowed }?.interrupt()
                 }
             }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
@@ -1758,27 +1056,9 @@ open class MainActivity : FlutterActivity() {
         operationTransport = CredentialOperationChannel(flutterEngine.dartExecutor.binaryMessenger, registry,
             publishSessionState = ::publishSessionState,
             sessionDeliveryFailed = { if (credentialOperationChannel === operationTransport) sessionDeliveryDidFail() },
-            wordInterrupted = {
-                extraWordInput?.close()
-                if (recoveryOwner?.restoreInputActive == true) interruptSetupFlow()
-                wordDisplay?.takeIf { !it.isTerminal }?.let {
-                    appPrivacyCover.protectForOsTransition()
-                    it.interrupt()
-                }
-            }, secretInput = { method, arguments, reply ->
-                if (method.startsWith("extraWord.")) receiveExtraWordInput(method, arguments, reply)
-                else receiveRecoveryInput(flutterEngine, method, arguments, reply)
-            }) { method, request, reply ->
-            if (method == "wordDisplay.setup.advance" || method == "quizDisplay.setup.choose")
-                receiveSetupDisplay(flutterEngine, method, request, reply)
-            else {
-                val owner = wordDisplay
-                if (request.setup && setupFlow?.snapshot()?.get("phase") == SetupBackupPhase.QUIZ_READY.wire)
-                    reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ))
-                else if (owner == null) reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ))
-                else owner.receive(flutterEngine, request, method.endsWith(".consume"), reply)
-            }
-        }
+            wordInterrupted = setupSession::interruptWords,
+            secretInput = { method, arguments, reply -> setupSession.receiveInput(flutterEngine, method, arguments, reply) },
+        ) { method, request, reply -> setupSession.receiveDisplay(flutterEngine, method, request, reply) }
         credentialOperationChannel = operationTransport
         appPrivacyCover.bind(flutterEngine) { tuple ->
             if (credentialFlutterEngine === flutterEngine) operationTransport.privacyCover(tuple)
@@ -1902,6 +1182,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (scanSession.handle(call, result)) return@setMethodCallHandler
+                if (setupSession.handle(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleSelection(call, result)) return@setMethodCallHandler
                 if (vaultObservations.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
@@ -1983,68 +1264,6 @@ open class MainActivity : FlutterActivity() {
                             result.error(vaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null)
                         }
                     }
-                    "launchPhraseView" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid phrase viewing request.", null)
-                        else presentPhrase(id, result as? CredentialOperationAdmission) { outcome -> deliverPhraseViewResult(id, outcome, result) }
-                    }
-                    "cancelPhraseView" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        val owner = wordDisplay?.takeIf { !it.request.setup && it.request.id == id && !it.isTerminal }
-                        if (id == null) result.error("invalid_argument", null, null)
-                        else if (owner == null) result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
-                        else owner.close(if (owner.delivered) WordDisplayEnd.CLOSED else WordDisplayEnd.CANCELLED) { clean ->
-                            if (!clean) result.error("vault_storage", null, null)
-                            else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
-                        }
-                    }
-                    "closePassphraseWallet" -> {
-                        val arguments = call.arguments as? Map<*, *>
-                        val id = arguments?.get("id") as? String
-                        val valid = arguments != null && arguments.size == 2 && arguments["version"] == 1 &&
-                            id != null && id.matches(Regex("^[0-9a-f]{64}$"))
-                        if (!valid) {
-                            result.error("invalid_argument", "Invalid vault close request.", null)
-                        } else if (!isForeground) {
-                            result.error("vault_inactive", "Vault closure is unavailable now.", null)
-                        } else {
-                            fun closeSelected() {
-                                val scope = try { reserveScope(ScopeKind.PASSPHRASE, checkNotNull(id)) }
-                                catch (error: Exception) {
-                                    result.error(
-                                        vaultChannelCode(AndroidVaultStore.failureCode(error)),
-                                        "Vault closure is unavailable now.",
-                                        null,
-                                    )
-                                    return
-                                }
-                                scope.committed = true
-                                nativeVault.closePassphraseContext(SystemClock.elapsedRealtime() + 120_000) { outcome ->
-                                    val failure = outcome.exceptionOrNull() as? VaultFailure
-                                    finishScope(scope, outcome.isSuccess && !nativeVault.hasCleanupFault) {
-                                        if (outcome.isFailure) result.error(
-                                            vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                                            "Vault closure was not confirmed.",
-                                            null,
-                                        ) else result.success(mapOf(
-                                            "version" to 1,
-                                            "id" to id,
-                                            "status" to if (outcome.getOrThrow()) "closed" else "absent",
-                                        ))
-                                    }
-                                }
-                            }
-                            val overlay = extraWordInput?.takeIf { it.hasWork }
-                            if (overlay != null && overlay.id == id) overlay.close { cleanup ->
-                                if (cleanup.isFailure) result.error(
-                                    "vault_storage", "Vault closure was not confirmed.", null,
-                                ) else closeSelected()
-                            } else closeSelected()
-                        }
-                    }
-                    "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "awaitSetupCompletion", "awaitSetupTermination" -> {
-                        handleSetupFlow(call.method, call.arguments, result)
-                    }
                     "networkState" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
                         else try { result.success(runtimeNetworkState()) }
@@ -2067,7 +1286,7 @@ open class MainActivity : FlutterActivity() {
                         else result.success(mapOf("version" to 1, "id" to id, "status" to if (qrPresentation.end(id)) "ended" else "absent"))
                     }
                     "beginWalletAddition" -> {
-                        handleBeginWalletAddition(call.arguments, result)
+                        setupSession.handleBeginWalletAddition(call.arguments, result)
                     }
                     "lockVaultWallet" -> {
                         val painted = PresentationRequest.lockWallet(call.arguments)
@@ -2123,7 +1342,7 @@ open class MainActivity : FlutterActivity() {
             // retain a Current grant or an idle setup draft. Engine replacement must retire both.
             credentialFlutterEngine = null
             walletFlow?.close()
-            interruptSetupFlow()
+            setupSession.interruptSetupFlow()
             wordDisplay?.interrupt()
             credentialOperationChannel?.close()
             credentialOperationChannel = null
@@ -2399,7 +1618,7 @@ open class MainActivity : FlutterActivity() {
         autoLockOwner = null
         walletFlow?.close()
         qrPresentation.revokeAll()
-        interruptSetupFlow()
+        setupSession.interruptSetupFlow()
         recoveryOwner?.interrupt()
         if (!isChangingConfigurations) pendingSetupInterruption = null
         wordDisplay?.interrupt()

@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -91,12 +92,23 @@ class MainActivityWalletAdditionTest {
     }
 
     @Test
+    fun setupDispatchLeavesUnknownCallsUntouchedAndRejectsMalformedPhraseRequests() {
+        val activity = activity<WalletAdditionActivity>()
+        val reply = Reply()
+        assertFalse(activity.setupSession.handle(MethodCall("unknown", null), reply))
+        assertEquals(1L, reply.delivered.count)
+        assertTrue(activity.setupSession.handle(MethodCall("launchPhraseView", null), reply))
+        assertEquals("invalid_argument", reply.error)
+        assertEquals(0, activity.transferCalls)
+    }
+
+    @Test
     fun fullPrecheckLeavesTheSourceOpenWithoutTransferOrCover() {
         val activity = activity<WalletAdditionActivity>().apply { full = true }
         var observationAtDelivery: Long? = null
         val reply = Reply { observationAtDelivery = AndroidVaultStorageGate.process.observationTicket() }
 
-        activity.handleBeginWalletAddition(mapOf("version" to 1), reply)
+        activity.setupSession.handleBeginWalletAddition(mapOf("version" to 1), reply)
         await(reply)
 
         assertEquals(mapOf("version" to 1, "status" to "full"), reply.value)
@@ -113,7 +125,7 @@ class MainActivityWalletAdditionTest {
         val activity = activity<WalletAdditionActivity>()
         var observationAtDelivery: Long? = null
         val reply = Reply { observationAtDelivery = AndroidVaultStorageGate.process.observationTicket() }
-        activity.handleBeginWalletAddition(mapOf("version" to 1), reply)
+        activity.setupSession.handleBeginWalletAddition(mapOf("version" to 1), reply)
         await(reply)
         assertEquals(mapOf("version" to 1, "status" to "locked"), reply.value)
         assertNull(reply.error)
@@ -159,7 +171,7 @@ class MainActivityWalletAdditionTest {
             shadowOf(Looper.getMainLooper()).idle()
             if (!covered) assertEquals("released", privacy.ready(engine, events.last()).fields()["status"])
             val reply = Reply()
-            activity.handleBeginWalletAddition(mapOf("version" to 1, "publicFramePainted" to true), reply)
+            activity.setupSession.handleBeginWalletAddition(mapOf("version" to 1, "publicFramePainted" to true), reply)
             await(reply)
             assertEquals(mapOf("version" to 1, "status" to "locked"), reply.value)
             assertEquals(1, activity.transferCalls)
