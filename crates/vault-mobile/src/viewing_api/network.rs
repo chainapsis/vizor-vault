@@ -445,28 +445,24 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         if target == NetworkId::Mainnet && authorization.is_some() {
             return Err(VaultNativeStatus::InvalidInput);
         }
-        if target == NetworkId::Testnet
-            && !owner
+        // Testnet staging continues the verified intent, including time spent
+        // authenticating. Mainnet has no preceding authorization.
+        let opened_at = if target == NetworkId::Testnet {
+            owner
                 .network
                 .authorization
                 .as_ref()
-                .is_some_and(|authorization| {
-                    authorization.verified
-                        && authorization.custody_generation == generation
-                        && authorization_is_current(&owner, authorization)
+                .filter(|proof| {
+                    proof.verified
+                        && proof.custody_generation == generation
+                        && authorization_is_current(&owner, proof)
+                        && authorization == Some(proof.token.as_slice())
                 })
-        {
-            return Err(VaultNativeStatus::InvalidLease);
-        }
-        if target == NetworkId::Testnet
-            && !owner
-                .network
-                .authorization
-                .as_ref()
-                .is_some_and(|proof| authorization == Some(proof.token.as_slice()))
-        {
-            return Err(VaultNativeStatus::InvalidLease);
-        }
+                .ok_or(VaultNativeStatus::InvalidLease)?
+                .opened_at
+        } else {
+            Instant::now()
+        };
         let identity = owner.network.caches[index(target)]
             .as_ref()
             .and_then(|cache| {
@@ -478,7 +474,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
         owner.network.authorization = None;
         owner.network.pending = Some(PendingSwitch {
             token: Zeroizing::new(token.bytes),
-            opened_at: Instant::now(),
+            opened_at,
             source_epoch: ACTIVATION_EPOCH.load(Ordering::Acquire),
             source_generation: owner.generation,
             source_wallet_epoch: owner.wallet_epoch,
@@ -811,6 +807,15 @@ pub(crate) fn begin_with_verified_fixture(
     target: u32,
     generation: &[u8; 32],
 ) -> VaultNetworkSwitchResult {
+    begin_with_verified_fixture_at(target, generation, Instant::now())
+}
+
+#[cfg(test)]
+fn begin_with_verified_fixture_at(
+    target: u32,
+    generation: &[u8; 32],
+    opened_at: Instant,
+) -> VaultNetworkSwitchResult {
     // Activation/retirement unit fixtures install viewing owners directly, without
     // a credential store. Model the preceding verified operation in those tests.
     // Real credential/ACK, bypass, cancellation and replay tests use the C ABI.
@@ -819,7 +824,7 @@ pub(crate) fn begin_with_verified_fixture(
         let token = random_handle().unwrap();
         owner.network.authorization = Some(SwitchAuthorization {
             token: Zeroizing::new(token.bytes),
-            opened_at: Instant::now(),
+            opened_at,
             source_epoch: activation_epoch(),
             source_generation: owner.generation,
             source_wallet_epoch: owner.wallet_epoch,
@@ -928,6 +933,51 @@ mod tests {
             NetworkId::Testnet
         );
         assert_ne!(selected.generation, old.generation);
+    }
+
+    #[test]
+    fn testnet_staging_preserves_the_authorization_start_with_and_without_cache() {
+        let _guard = crate::global_c_abi_test_guard();
+        let mainnet = install_mainnet();
+        let stage = |age| {
+            let opened_at = Instant::now() - age;
+            let result =
+                begin_with_verified_fixture_at(NetworkId::Testnet as u32, &[1; 32], opened_at);
+            assert_eq!(result.status, VaultNativeStatus::Ok);
+            let owner = healthy_lock().unwrap();
+            assert_eq!(owner.network.pending.as_ref().unwrap().opened_at, opened_at);
+            result
+        };
+        let fresh = stage(INSTALL_TIMEOUT / 2);
+        assert_eq!(fresh.requires_read, 1);
+        assert_eq!(
+            prepare(fresh.token.clone(), mainnet.as_slice()),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            vault_network_switch_commit(fresh.token),
+            VaultNativeStatus::Ok
+        );
+        let back = begin(NetworkId::Mainnet, &[1; 32]);
+        assert_eq!(back.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_network_switch_commit(back.token),
+            VaultNativeStatus::Ok
+        );
+        let cached = stage(INSTALL_TIMEOUT / 2);
+        assert_eq!(cached.requires_read, 0);
+        assert_eq!(
+            vault_network_switch_cancel(cached.token),
+            VaultNativeStatus::Ok
+        );
+        let expired = begin_with_verified_fixture_at(
+            NetworkId::Testnet as u32,
+            &[1; 32],
+            Instant::now() - INSTALL_TIMEOUT,
+        );
+        assert_eq!(expired.status, VaultNativeStatus::InvalidLease);
+        assert!(healthy_lock().unwrap().network.pending.is_none());
+        assert_eq!(selected_network(), NetworkId::Mainnet);
     }
 
     #[test]
