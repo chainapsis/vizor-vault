@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -21,7 +22,7 @@ class _CameraPlatform {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
-  Future<void> mount({bool reduced = false}) async {
+  Future<void> mount({bool reduced = false, Future<void>? start}) async {
     expect(defaultTargetPlatform, platform);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
@@ -34,6 +35,7 @@ class _CameraPlatform {
           MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
           (call) async {
             calls.add(call);
+            if (call.method == 'start') await start;
             return null;
           },
         );
@@ -92,6 +94,41 @@ class _CameraPlatform {
 }
 
 void main() {
+  testWidgets('replacement view owns results and delayed start errors', (
+    tester,
+  ) async {
+    final start = Completer<void>();
+    final camera = _CameraPlatform(tester, TargetPlatform.iOS);
+    await camera.mount(start: start.future);
+    final oldId = camera.ids.single;
+    final nextId = oldId + 1;
+    final channel = MethodChannel('com.keplr.vizor.vault/qr-camera/$nextId');
+    camera.messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      camera.messenger.setMockMethodCallHandler(channel, null);
+    });
+    tester.widget<UiKitView>(find.byType(UiKitView)).onPlatformViewCreated!(
+      nextId,
+    );
+    await tester.pump();
+    await camera.emit(null, method: 'result');
+    start.completeError(PlatformException(code: 'replaced'));
+    await tester.pump();
+    expect(camera.results, isEmpty);
+    expect(camera.calls.where((call) => call.method == 'stop'), hasLength(1));
+    await camera.messenger.handlePlatformMessage(
+      channel.name,
+      _codec.encodeMethodCall(
+        MethodCall('result', Uint8List.fromList(utf8.encode('{"ok":true}'))),
+      ),
+      (_) {},
+    );
+    expect(camera.results, [
+      {'ok': true},
+    ]);
+  }, variant: TargetPlatformVariant({TargetPlatform.iOS}));
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     void platformTest(
       String name,
@@ -163,6 +200,13 @@ void main() {
       await camera.firstFrame();
       await tester.pump(const Duration(milliseconds: 90));
       expect(camera.opacity, 0);
+      await camera.emit(
+        Uint8List.fromList(utf8.encode('{"ok":true}')),
+        method: 'result',
+      );
+      expect(camera.results, [
+        {'ok': true},
+      ]);
       expect(tester.state(view), same(before));
       expect(camera.ids, hasLength(1));
       expect(camera.calls.where((c) => c.method == 'stop'), isEmpty);
@@ -220,6 +264,38 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(camera.opacity, 1);
       expect(camera.results, isEmpty);
+    });
+
+    platformTest(
+      '$platform ignores results and start failure after background',
+      (tester) async {
+        final start = Completer<void>();
+        final camera = _CameraPlatform(tester, platform);
+        await camera.mount(start: start.future);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await camera.emit(
+          Uint8List.fromList(utf8.encode('{"ok":true}')),
+          method: 'result',
+        );
+        await camera.emit(null, method: 'result');
+        start.completeError(PlatformException(code: 'closed'));
+        await tester.pump();
+        expect(camera.results, isEmpty);
+      },
+    );
+
+    platformTest('$platform reports a current start failure', (tester) async {
+      final start = Completer<void>();
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount(start: start.future);
+      start.completeError(PlatformException(code: 'unavailable'));
+      await tester.pump();
+      expect(camera.results, [
+        {'ok': false, 'error': 'camera_start_failed'},
+      ]);
     });
 
     platformTest('$platform disposed view ignores a late first-frame event', (
