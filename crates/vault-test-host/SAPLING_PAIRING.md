@@ -120,3 +120,79 @@ Run the synthetic checks from the workspace root.
 ```sh
 cargo test --locked -p vault-test-host --test sapling_profile_vectors --test sapling_viewing_profile --test sapling_owned_padding
 ```
+
+## Recovery with an independent current record
+
+**Decision remains pending.** The [host model](src/sapling_recovery.rs)
+assumes a trusted Vault retains a complete current record outside the Wallet
+backup domain. Authentication here means exact comparison with that record
+in the same process. There is no new signature format, persistent monotonic
+counter, QR message or SDK interface.
+
+### Trust and issuance
+
+1. For a known fresh public fixture, restore account zero on the selected
+   network separately from the scanned body. Compare the full candidate ID
+   (including profile, policy and ordered scopes), network, derivation
+   fingerprint and requested mode. The confirmation flag models an explicit
+   decision. A product still needs an authenticated comparison ceremony and
+   cancellation handling. The test shows how a pin taken from the altered
+   body itself would accept a changed fingerprint.
+2. Start with an explicit empty list. Each transition retains the ID, advances
+   the generation once and may raise the PQ floor or append one local issuance,
+   or do both. Check the PQ binding and compare the receiver list with the
+   restored account. A plain rescan cannot replace a quantum record.
+3. The ordered snapshot includes every purpose, scope, actual diversifier
+   index and receiver. External issuance searches from the requested index.
+   The internal fixture supports only the default change receiver. Duplicate
+   indices within a scope and duplicate receivers fail. Only a confirmed
+   match supplies an index for a discovered note. Independently rederive
+   internal change from the original account before accepting it.
+4. During an outstanding write, block use of both snapshots. Confirm only
+   after exact readback of the pending snapshot and fresh admission of the
+   corresponding body. Recheck the confirmed record on restart. A chain
+   rewind must never rewind this state.
+
+The [rollback controls](tests/sapling_profile_vectors/recovery.rs) restore
+the old body, minimum mode, generation and address list together. The
+independent record rejects that combination. Recreating the authority from
+the same seed accepts it again. Without an independently current record,
+stop recovery and issuance. A genuine old signature cannot prove freshness.
+Product design must specify durable pending state, how to reconcile an
+interrupted confirmation and how to recover when both backups are stale.
+
+### Disclosure boundary
+
+The fixture owner reconstructs the UFVK locally. Only the bounded profile
+and typed issuance data cross into the model. Recovery rejects the current
+account export, UFVK, Sapling DFVK, serialized external incoming viewing key
+and raw diversifier key, including attempts to add a field to a valid body.
+The incoming container contains the same external diversifier key. Keep
+standard UIVK exports out of the scoped path as well. The scanner receives
+only scope viewing components. Historical disclosure and unknown history
+remain subject to the combined-capability warning.
+
+Separate review must inventory backups, device transfer, database journals,
+SDK exports, caches, diagnostics and QR responses. Closed input grammar
+alone cannot establish absence of disclosure or prove cryptographic scope
+separation. Neither a new ID nor a fresh pairing revokes prior access.
+
+### WalletRead acceptance criteria
+
+The [file test](tests/sapling_profile_vectors/witness.rs) uses one external
+note on each network and surrounding commitments from a second account. It
+persists a real incremental witness with the position, commitment, receiver,
+nullifier, root and height. A separate known-good checkpoint supplies a
+witness checksum before decoding. After reopening, append one commitment,
+detect corruption, rewind and compare a replacement branch against full
+tree replay. The address generation and PQ floor stay current throughout.
+
+This fixture retains the source note and trusted checkpoint in memory.
+A production WalletRead adapter still needs atomic note and unspent-set
+updates, durable chain metadata, witness checkpoints and verified recovery
+of those inputs. Deduplicate by account, pool, transaction and output.
+Keep an unknown index null until authenticated issuance matches. Compare
+balances, selected inputs, spend detection, roots, paths, actual proofs
+and transaction extraction with full replay, including internal change.
+A missing trusted checkpoint requires a rescan from an authenticated height.
+Do not persist proof-generation keys with the checkpoint.

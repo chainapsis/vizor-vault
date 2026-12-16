@@ -253,3 +253,6 @@ fn self_consistent_scope_swap_still_fails_the_pin() {
         Err(Error::Identity)
     ));
 }
+
+#[path = "recovery.rs"]
+mod recovery;
