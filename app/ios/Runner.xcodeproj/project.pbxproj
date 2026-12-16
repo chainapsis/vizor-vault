@@ -59,6 +59,7 @@
 		7D53504C4000000100000001 /* NativeBridge+Camera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D53504C4000000200000001 /* NativeBridge+Camera.swift */; };
 		BDA8311866B34B2AB3E2DDC0 /* SettingsGuidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DC61B6367B47E1895E1698 /* SettingsGuidance.swift */; };
 		CC1DA364ED1B4F68AB8E8243 /* SigningRoundChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E626CD77244F098B901C2F /* SigningRoundChannel.swift */; };
+		50831257B3FA41E2A4FA9E51 /* WalletAuthorizationDeadline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125D7DFCDF9346AD923417A4 /* WalletAuthorizationDeadline.swift */; };
 		FA33D10189AB4D8B97A658CD /* ViewingInstallOwner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC5BA0BC5DFB47FEB6A92C65 /* ViewingInstallOwner.swift */; };
 		EA6BB27DD8494C88AEBF3F3E /* AccountReveal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E1CC390BC1A4A35952E07F9 /* AccountReveal.swift */; };
 		A8CE5BEBF6644B09B2A8405F /* SelectedWalletAuthorizationRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD76232C8EB41889073924B /* SelectedWalletAuthorizationRequests.swift */; };
@@ -225,6 +226,7 @@
 		7D53504C4000000200000001 /* NativeBridge+Camera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NativeBridge+Camera.swift"; sourceTree = "<group>"; };
 		18DC61B6367B47E1895E1698 /* SettingsGuidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsGuidance.swift"; sourceTree = "<group>"; };
 		B7E626CD77244F098B901C2F /* SigningRoundChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SigningRoundChannel.swift"; sourceTree = "<group>"; };
+		125D7DFCDF9346AD923417A4 /* WalletAuthorizationDeadline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WalletAuthorizationDeadline.swift"; sourceTree = "<group>"; };
 		BC5BA0BC5DFB47FEB6A92C65 /* ViewingInstallOwner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewingInstallOwner.swift"; sourceTree = "<group>"; };
 		3E1CC390BC1A4A35952E07F9 /* AccountReveal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AccountReveal.swift"; sourceTree = "<group>"; };
 		FCD76232C8EB41889073924B /* SelectedWalletAuthorizationRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SelectedWalletAuthorizationRequests.swift"; sourceTree = "<group>"; };
@@ -464,6 +466,7 @@
 				7D53504C4000000200000001 /* NativeBridge+Camera.swift */,
 				18DC61B6367B47E1895E1698 /* SettingsGuidance.swift */,
 				B7E626CD77244F098B901C2F /* SigningRoundChannel.swift */,
+				125D7DFCDF9346AD923417A4 /* WalletAuthorizationDeadline.swift */,
 				BC5BA0BC5DFB47FEB6A92C65 /* ViewingInstallOwner.swift */,
 				3E1CC390BC1A4A35952E07F9 /* AccountReveal.swift */,
 				FCD76232C8EB41889073924B /* SelectedWalletAuthorizationRequests.swift */,
@@ -826,6 +829,7 @@
 				7D53504C4000000100000001 /* NativeBridge+Camera.swift in Sources */,
 				BDA8311866B34B2AB3E2DDC0 /* SettingsGuidance.swift in Sources */,
 				CC1DA364ED1B4F68AB8E8243 /* SigningRoundChannel.swift in Sources */,
+				50831257B3FA41E2A4FA9E51 /* WalletAuthorizationDeadline.swift in Sources */,
 				FA33D10189AB4D8B97A658CD /* ViewingInstallOwner.swift in Sources */,
 				EA6BB27DD8494C88AEBF3F3E /* AccountReveal.swift in Sources */,
 				A8CE5BEBF6644B09B2A8405F /* SelectedWalletAuthorizationRequests.swift in Sources */,
