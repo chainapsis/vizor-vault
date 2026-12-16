@@ -26,7 +26,7 @@ fn checksums(network: NetworkId) -> (&'static str, &'static str) {
     }
 }
 
-fn candidate_id(input: &[u8]) -> AccountCommitment {
+pub(super) fn candidate_id(input: &[u8]) -> AccountCommitment {
     let hash = Sha256::new()
         .chain_update(DOMAIN)
         .chain_update(input)

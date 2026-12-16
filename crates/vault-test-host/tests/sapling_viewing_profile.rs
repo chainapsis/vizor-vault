@@ -31,16 +31,20 @@ struct ScopeViews {
     internal: [u8; 96],
 }
 
-fn public_account() -> DiversifiableFullViewingKey {
+fn public_export() -> vault_protocol::AccountExport {
     // Same public test account as sapling_owned_padding.
     let mut words = [0; 24];
     words[23] = 102;
-    let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+    VaultDraft::restore_for_network(&words, NetworkId::Testnet)
         .unwrap()
         .complete_restore()
         .unwrap()
         .account_export()
-        .unwrap();
+        .unwrap()
+}
+
+fn public_account() -> DiversifiableFullViewingKey {
+    let export = public_export();
     UnifiedFullViewingKey::decode(&NETWORK, &export.canonical_ufvk)
         .unwrap()
         .sapling()
@@ -120,7 +124,22 @@ fn scope_slots_preserve_viewing_components() {
 fn scoped_views_track_receipts_change_and_spends_at_global_positions() {
     let account = public_account();
     let views = project(&account);
-    let scans = scanner(&views);
+    use vault_test_host::sapling_pairing::{Admission, Mode, Projection};
+    let pin = Projection::from_local(&public_export())
+        .unwrap()
+        .pin()
+        .unwrap();
+    let frame = Projection::from_local(&public_export())
+        .unwrap()
+        .encode(None, None)
+        .unwrap();
+    let verified = Admission::verify(&frame, &pin, Mode::Plain).unwrap();
+    let received = ScopeViews {
+        external: *verified.profile().external(),
+        internal: *verified.profile().internal(),
+    };
+    assert!(views.external == received.external && views.internal == received.internal);
+    let scans = scanner(&received);
     let foreign = zcash_keys::keys::sapling::spending_key(
         &SYNTHETIC_RECIPIENT_SEED,
         NETWORK.network_type().coin_type(),
