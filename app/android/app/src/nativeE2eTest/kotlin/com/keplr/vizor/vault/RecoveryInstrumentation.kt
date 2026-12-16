@@ -2121,7 +2121,8 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
         }
         if (fixture.case in setOf("base-owned-sapling-ironwood", "base-external-sapling-ironwood")) {
-            revealFlutter("Anyone who scans this can see this vault's Sapling activity.")
+            revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
+            check(flutterNode("Anyone who scans this can see this vault's Sapling activity.") == null)
         }
         if (completeResponse) {
             revealFlutter("Signed")

@@ -155,10 +155,10 @@ abstract final class ScreenCopy {
   static String publicRecipients(int count, {bool multipleRecipients = false}) {
     if (count == 1) {
       return multipleRecipients
-          ? 'The address and amount for 1 recipient are public.'
-          : 'The recipient’s address and amount are public.';
+          ? 'The address and amount for 1 recipient'
+          : 'The recipient’s address and amount';
     }
-    return 'The addresses and amounts for $count recipients are public.';
+    return 'The addresses and amounts for $count recipients';
   }
 
   static String? reviewDisclosure({
@@ -168,29 +168,35 @@ abstract final class ScreenCopy {
     required bool saplingToIronwood,
     required bool otherPoolTransfers,
   }) {
-    final facts = <String>[];
-    if (transparentFunds) {
-      facts.add(switch (publicCount) {
-        0 => '$transparentAmounts are public.',
-        1 => '$transparentAmounts are public, including those for 1 recipient.',
-        _ =>
-          '$transparentAmounts are public, including those for $publicCount recipients.',
-      });
-    } else if (publicCount > 0) {
-      facts.add(
-        publicRecipients(publicCount, multipleRecipients: multipleRecipients),
-      );
-    }
-    final visibility = facts.isEmpty ? 'public' : 'also public';
-    if (otherPoolTransfers) {
-      facts.add('$crossPoolAmounts are $visibility.');
-      if (saplingToIronwood) {
-        facts.add('This includes the amount leaving Sapling.');
+    final addresses = switch ((transparentFunds, publicCount)) {
+      (true, 0) => transparentAmounts,
+      (true, 1) => '$transparentAmounts for this vault and 1 recipient',
+      (true, _) =>
+        '$transparentAmounts for this vault and $publicCount recipients',
+      (false, 0) => null,
+      (false, _) => publicRecipients(
+        publicCount,
+        multipleRecipients: multipleRecipients,
+      ),
+    };
+    if (addresses == null) {
+      if (!otherPoolTransfers) {
+        return saplingToIronwood ? '$saplingOutflow is public.' : null;
       }
-    } else if (saplingToIronwood) {
-      facts.add('$saplingOutflow is $visibility.');
+      return saplingToIronwood
+          ? '$crossPoolAmounts, including the amount leaving Sapling, are public.'
+          : '$crossPoolAmounts are public.';
     }
-    return facts.isEmpty ? null : facts.join(' ');
+    final transfers = switch ((otherPoolTransfers, saplingToIronwood)) {
+      (true, true) =>
+        'amounts moving between pools (including the amount leaving Sapling)',
+      (true, false) => 'amounts moving between pools',
+      (false, true) => 'the amount leaving Sapling',
+      (false, false) => null,
+    };
+    return transfers == null
+        ? '$addresses are public.'
+        : '$addresses, along with $transfers, are public.';
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';
@@ -662,8 +668,6 @@ abstract final class ScreenCopy {
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
       'On Vizor Wallet, send a smaller amount or fund fewer gift cards, then scan the new request.';
-  static const saplingResponseViewingWarning =
-      "Anyone who scans this can see this vault's Sapling activity.";
   static const externalSaplingRecipientRefusal =
       "Vault can't send Sapling funds to a Sapling address";
   static const externalSaplingRecipientRefusalDetail =

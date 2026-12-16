@@ -178,8 +178,8 @@ void main() {
             expect(
               find.textContaining(
                 scenario == 'unlabelled-multi'
-                    ? 'The address and amount for 1 recipient are public.'
-                    : 'The recipient’s address and amount are public.',
+                    ? 'The address and amount for 1 recipient'
+                    : 'The recipient’s address and amount',
               ),
               findsOneWidget,
             );

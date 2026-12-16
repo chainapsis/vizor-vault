@@ -24,7 +24,6 @@ import '../../../core/copy/model_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
-import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
@@ -652,8 +651,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
-      final disclosesSaplingViewing =
-          showingResponse && roundReview?.disclosesSaplingViewing == true;
       if (!showingResponse) {
         _responseHelpDisplayId = null;
       }
@@ -1045,21 +1042,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     ),
                                               ),
                                             ),
-                                            details: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                const SizedBox(height: 8),
-                                                responseInstructionLabel(),
-                                                if (disclosesSaplingViewing) ...[
-                                                  const SizedBox(height: 12),
-                                                  const Note(
-                                                    ScreenCopy
-                                                        .saplingResponseViewingWarning,
-                                                    tone: NoteTone.warn,
-                                                  ),
-                                                ],
-                                              ],
+                                            details: Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 8,
+                                              ),
+                                              child: responseInstructionLabel(),
                                             ),
                                           )
                                         else if (showingReview) ...[
