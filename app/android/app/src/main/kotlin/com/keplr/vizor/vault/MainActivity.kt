@@ -583,8 +583,8 @@ open class MainActivity : FlutterActivity() {
     private val qrPresentation by lazy {
         QrPresentationController(AndroidWindowQrPresentationEffects(window, idlePreferences))
     }
-    private val cameraAdmissions = CameraAdmissionRegistry()
-    private val rustAdmission = AndroidRustAdmission()
+    internal val cameraAdmissions = CameraAdmissionRegistry()
+    internal val rustAdmission = AndroidRustAdmission()
     internal var privateWorkFactory: (Int) -> PrivateWork = ::RustPrivateWork
     private val privateWorkEffects = PrivateWorkEffects { privateWorkFactory(it) }
     internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
@@ -592,7 +592,7 @@ open class MainActivity : FlutterActivity() {
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
         { cameraAdmissions.invalidate()?.invoke() },
     ) }
-    private val addressScans by lazy { AndroidVaultAddressScan(
+    internal val addressScans by lazy { AndroidVaultAddressScan(
         nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
         { rustAdmission.transition { NativeBridge.beginAddressScan() } },
         { address -> NativeBridge.classifyAddressCandidate(address) },
@@ -606,7 +606,7 @@ open class MainActivity : FlutterActivity() {
     ) }
     internal open fun signingRoundNative(): SigningRoundNative = DirectSigningRoundNative
 
-    private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
+    internal val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), nativeVault, { isForeground },
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
         { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
@@ -616,7 +616,7 @@ open class MainActivity : FlutterActivity() {
         approvalPresentationClear = frozenPreview::absent,
         native = signingRoundNative(),
     ) }
-    private val unifiedScans: AndroidUnifiedScanCoordinator by lazy { AndroidUnifiedScanCoordinator(
+    internal val unifiedScans: AndroidUnifiedScanCoordinator by lazy { AndroidUnifiedScanCoordinator(
         SystemVaultScheduler(),
         object : UnifiedScanNative {
             override fun begin() = rustAdmission.transition { NativeBridge.unifiedScanBegin() }
@@ -697,7 +697,7 @@ open class MainActivity : FlutterActivity() {
         },
         releaseCapture = ::releaseCaptureSlot,
     ) }
-    private val frozenPreview by lazy { AndroidFrozenPreviewHandoff(
+    internal val frozenPreview by lazy { AndroidFrozenPreviewHandoff(
         SystemVaultScheduler(),
         { findViewById<ViewGroup>(android.R.id.content) },
         { id -> nativeScope?.takeIf { it.id == id && it.owner.isCurrent && isForeground }?.owner },
@@ -3892,11 +3892,6 @@ open class MainActivity : FlutterActivity() {
         }catch(_:Exception){result.error("vault_storage","Profile image could not be accessed.",null)}
         return true
     }
-    internal fun reserveCamera(viewId: Int, handle: String): CameraAdmission? {
-        if (!cameraAllowed(handle)) return null
-        return cameraAdmissions.reserve(viewId, handle)
-    }
-
     @Volatile private var currentCapture: ScanCaptureRecord? = null
 
     internal fun createCaptureRecord(admission: CameraAdmission, resources: ScanCaptureResources): ScanCaptureRecord? {
@@ -3920,8 +3915,6 @@ open class MainActivity : FlutterActivity() {
         return scope.owner.acquireUse()
     }
 
-    internal fun currentCameraConsumer(physical: CameraAdmission): CameraAdmission? = cameraAdmissions.currentConsumer(physical)
-
     /** firstVideoFrame metadata only. Do not reuse this read-only check for scan/start/ACK admission. */
     internal fun cameraPreviewPresentation(record: ScanCaptureRecord, physical: CameraAdmission,
         viewId: Int): CapturePreviewPresentation? {
@@ -3936,22 +3929,6 @@ open class MainActivity : FlutterActivity() {
         val consumer = cameraAdmissions.currentConsumer(physical) ?: return null
         if (consumer.token != physical.token || consumer.viewId != viewId || consumer.generation != physical.generation) return null
         return record.previewPresentation
-    }
-
-    internal fun canPublishCameraPreview(record: ScanCaptureRecord, physical: CameraAdmission,
-        viewId: Int, expectedEpoch: Long): Boolean {
-        val state = cameraPreviewPresentation(record, physical, viewId) ?: return false
-        if (state.consumerEpoch != expectedEpoch) return false
-        val consumer = cameraAdmissions.currentConsumer(physical) ?: return false
-        if (state.ingressOpen) return isCameraActive(consumer)
-        // The successful endpoint rebind can precede selection ACK. The same
-        // visible preview is informational; its decoder ingress remains closed.
-        val binding = state.pausedBinding ?: return false
-        return physical.purpose == CameraPurpose.UNIFIED &&
-            binding.rootGeneration == record.source.rootGeneration && binding.id == record.source.id &&
-            binding.captureGeneration == physical.generation && binding.captureToken == physical.token &&
-            binding.viewId == viewId && binding.consumerEpoch == expectedEpoch && binding.purpose == CameraPurpose.SHARED_SPEND &&
-            consumer.handle == binding.handle && consumer.purpose == binding.purpose && cameraAdmissions.isActive(consumer)
     }
 
     internal fun cancelCaptureConsumer(record: ScanCaptureRecord, admission: CameraAdmission, reason: VaultFailureCode) {
@@ -4029,119 +4006,14 @@ open class MainActivity : FlutterActivity() {
         return true
     }
 
-    internal fun attachCamera(admission: CameraAdmission, close: () -> Unit,
-        stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null, freeze: (() -> Boolean)? = null): Boolean =
-        cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close, stop, freeze)
+    internal fun canDeliverCameraPreflight(): Boolean = screenIsInteractive() && !custodyUnavailable
 
-    internal fun freezeUnifiedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
-        isCameraActive(admission) && frozenPreview.freeze(admission, preview)
-    internal fun observeSelectedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
-        isCameraActive(admission) && frozenPreview.observeSelected(admission, preview)
-
-    internal fun ownsCamera(admission: CameraAdmission): Boolean = when (admission.purpose) {
-        CameraPurpose.UNIFIED -> unifiedScans.ownsCamera(admission.handle)
-        CameraPurpose.SHARED_SPEND -> sharedSpends.ownsCamera(admission.handle)
-        CameraPurpose.RECEIVE_ADDRESS -> addressScans.ownsCamera(admission.handle)
-    }
-
-    internal fun acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean = rustAdmission.transition {
-        if (admission.purpose != CameraPurpose.UNIFIED || !isCameraActive(admission)) { bytes.fill(0); false }
-        else unifiedScans.frame(admission, bytes)
-    }
-
-    internal fun failUnifiedCamera(admission: CameraAdmission, code: VaultFailureCode) = rustAdmission.transition {
-        if (admission.purpose == CameraPurpose.UNIFIED && cameraAdmissions.isActive(admission)) unifiedScans.cameraFailure(admission.handle, code)
-    }
-    internal fun unsupportedUnifiedCamera(admission: CameraAdmission) = rustAdmission.transition {
-        if (admission.purpose == CameraPurpose.UNIFIED && isCameraActive(admission)) unifiedScans.unsupported(admission.handle)
-    }
-
-    internal fun isCameraActive(admission: CameraAdmission): Boolean =
-        cameraAllowed(admission.handle) && cameraAdmissions.isActive(admission) &&
-            cameraAdmissions.recordFor(admission)?.ingressOpen != false
-
-    internal fun rejectSharedSpendCameraResource(admission: CameraAdmission): Boolean =
-        admission.purpose == CameraPurpose.SHARED_SPEND && isCameraActive(admission) &&
-            sharedSpends.rejectResourceLimit(admission.handle)
-
-    private fun cameraAllowed(handle: String): Boolean =
+    internal fun cameraAllowed(handle: String): Boolean =
         isForeground && !custodyUnavailable && !sharedSpends.hasCleanupFault &&
             !unifiedScans.hasCleanupFault && unifiedPrivacyId == null && (!unifiedScans.hasOwner || unifiedScans.allowsCamera(handle)) &&
             !addressScans.hasCleanupFault && addressPrivacyId == null &&
             (!sharedSpends.hasOwner || sharedSpends.allowsCamera(handle)) &&
             (!addressScans.hasOwner || addressScans.allowsCamera(handle))
-
-    internal fun dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
-        if (admission.purpose != CameraPurpose.SHARED_SPEND ||
-            payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
-        if (admission.purpose == CameraPurpose.SHARED_SPEND) {
-            val progress = rustAdmission.transition {
-                if (!isCameraActive(admission)) null else sharedSpends.scanFrame(admission.handle, payload)
-            } ?: return null
-            return progress.fold(
-                { value -> JSONObject()
-                    .put("ok", true)
-                    .put("handle", admission.handle)
-                    .put("status", if (value.complete) "preflightComplete" else "incomplete")
-                    .put("uniqueFragments", value.uniqueFragments)
-                    .put("expectedFragments", value.expectedFragments)
-                    .toString().encodeToByteArray() },
-                { error -> if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE) return null
-                    JSONObject()
-                    .put("ok", false)
-                    .put("handle", admission.handle)
-                    .put("error", ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT))
-                    .toString().encodeToByteArray() },
-            )
-        }
-        return null
-    }
-
-    internal fun acceptAddressCamera(admission: CameraAdmission, text: String): Boolean = rustAdmission.transition {
-        admission.purpose == CameraPurpose.RECEIVE_ADDRESS && isCameraActive(admission) &&
-            addressScans.acceptCandidate(admission.handle, text) { cameraAdmissions.completeIntake(admission) }
-    }
-
-    internal fun confirmAddressCameraStopped(admission: CameraAdmission): Boolean =
-        admission.purpose == CameraPurpose.RECEIVE_ADDRESS && addressScans.cameraStopped(admission.handle)
-
-    internal fun acceptSharedSpendPreflight(admission: CameraAdmission): Boolean =
-        // CAPTURE_STOPPING deliberately closes isCameraActive/new-frame
-        // admission. Only the exact still-owned camera may deliver the
-        // terminal response that starts physical-stop observation.
-        // A final frame that lands during transient inactivity still stops the
-        // camera; the stage then waits behind the cover for hidden acknowledgement.
-        admission.purpose == CameraPurpose.SHARED_SPEND && screenIsInteractive() && !custodyUnavailable &&
-            !sharedSpends.hasCleanupFault && cameraAdmissions.isActive(admission) &&
-            sharedSpends.allowsTerminalResponse(admission.handle)
-
-    internal fun confirmSharedSpendCameraStopped(admission: CameraAdmission): Boolean = rustAdmission.transition {
-        admission.purpose == CameraPurpose.SHARED_SPEND && cameraAdmissions.isActive(admission) &&
-            cameraAdmissions.recordFor(admission)?.closedAndDrained == true && sharedSpends.cameraStopped(admission.handle)
-    }
-
-    internal fun cancelSharedSpendCamera(admission: CameraAdmission) {
-        if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
-    }
-
-    internal fun cancelAddressCamera(admission: CameraAdmission) {
-        if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS) addressScans.cancelHandle(admission.handle)
-    }
-
-    internal fun cancelCamera(admission: CameraAdmission) {
-        if (!isCameraActive(admission)) return
-        if (sharedSpends.cancelHandle(admission.handle)) return
-        if (addressScans.ownsHandle(admission.handle)) { addressScans.cancelHandle(admission.handle); return }
-        cameraAdmissions.clearHandle(admission.handle)?.invoke()
-    }
-
-    internal fun releaseCamera(admission: CameraAdmission) {
-        if (cameraAdmissions.release(admission)) {
-            frozenPreview.cameraDisposed(admission)
-            if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
-            if (addressScans.ownsHandle(admission.handle)) addressScans.cancelHandle(admission.handle)
-        }
-    }
 
     private fun ByteArray.decodeJsonOrNull(): JSONObject? =
         runCatching { JSONObject(toString(Charsets.UTF_8)) }.getOrNull()
@@ -4333,7 +4205,6 @@ open class MainActivity : FlutterActivity() {
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"
-        const val MAX_NATIVE_BYTES = 256 * 1024
         const val MAX_CAMERA_RESULT_BYTES = 128 * 1024
         val INVALID_INPUT = "{\"ok\":false,\"error\":\"invalid_input\"}".encodeToByteArray()
         val SESSION_INACTIVE =
