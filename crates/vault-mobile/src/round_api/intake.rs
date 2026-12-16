@@ -992,7 +992,7 @@ pub(super) fn acknowledge_hidden_mode(
         terminal_cancel,
         opened_at,
         generation,
-        origin: _,
+        origin,
         identity,
         policy,
         limits,
@@ -1009,6 +1009,7 @@ pub(super) fn acknowledge_hidden_mode(
         terminal_cancel,
         opened_at,
         generation,
+        origin,
         intake_scan: Some(hidden.0.clone()),
     };
     if deferred {
