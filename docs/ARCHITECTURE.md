@@ -651,11 +651,14 @@ recipient or change output. Ordinary self/Max and multiple-owned-output cases,
 Immediate migration and ordered rounds have explicit local policies. Preserve
 the baseline ordinary flow and the [protocol pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy).
 
-Each vault currently derives account 0; five vault slots hold different seeds.
+Each vault derives only account 0. The five vault slots hold different seeds.
+Vault includes the [account name (key 21)](../crates/vault-protocol/PROTOCOL.md#vv-account)
+in every account QR as a display label. Importers accept an absent name.
+The label does not select an account or change its ID.
+
 Do not add dormant account selection. A future account policy must change
 derivation, identity/generation, authorization, continuation and disclosure
-together, retiring old grants/requests/responses before replacement. Account QR
-name metadata at key 21 remains deferred.
+together, retiring old grants/requests/responses before replacement.
 
 ## QR messages
 
