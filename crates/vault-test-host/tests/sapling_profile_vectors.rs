@@ -178,3 +178,6 @@ mod admission;
 
 #[path = "sapling_profile_vectors/storage.rs"]
 mod storage;
+
+#[path = "sapling_profile_vectors/export.rs"]
+mod export;

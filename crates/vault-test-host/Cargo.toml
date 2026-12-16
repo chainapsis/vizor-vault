@@ -61,6 +61,8 @@ bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "
 pq_keys = { package = "zakura-pq-keys", version = "=0.2.0-rc.3", default-features = false }
 # Custody-free transaction validation under test. This workspace.
 vault-core = { path = "../vault-core" }
+# Reissue account bindings for the fixed synthetic export only. This workspace.
+vault-pq = { path = "../vault-pq" }
 # Native custody, storage and secret signing. This workspace.
 vault-store = { path = "../vault-store", features = ["test-authorization"] }
 # QR wire messages and UR transport under test. This workspace.
@@ -95,7 +97,5 @@ zcash_proofs = { package = "zakura-proofs", version = "=7.0.0", default-features
 [dev-dependencies]
 # File-backed admission and restart tests using the host wallet's SQLite version. MIT.
 rusqlite = { version = "=0.37.0", default-features = false }
-# Allocation bound of the post-quantum funding parser. This workspace.
-vault-pq = { path = "../vault-pq" }
 # Temporary output directories for fixture tests. MIT OR Apache-2.0.
 tempfile = "3"

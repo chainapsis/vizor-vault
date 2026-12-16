@@ -83,6 +83,44 @@ independently of the signer's choice of nonce.
 | Plain body without name | `827a0eda46e01de5d0b51be2aca9cd1147153f6f97d08e75a9090ccf1433fcf1` | `8649b6a2ab9115e1d16b5626a39ca8f3a6d2a6d813b2c67b53303db1b6137939` |
 | PQ binding digest | `48dadb15b33ad9d0c4ad441738137d23b4fa31aff02f6f97bab74b264b71fa01` | `03b80911f66587e756a294a37d4eea0752f401ffc7f56bf605ca5611b5687839` |
 
+## Export rehearsal before independent review
+
+[SyntheticExport](src/sapling_pairing/export.rs) restores only the public
+fixture above. The caller supplies a network, previously trusted pin, mode
+and optional synthetic label. On every export the producer reconstructs
+the viewing identity, projects the local account and checks network, ID
+and fingerprint before PQ reissue. In quantum mode it compares both
+receivers with the current material-backed export. The host uses the
+existing vault-pq issuer with the fixed fixture seed and the locally
+computed scoped ID. It checks admission again before returning the body.
+This does not grant access to a real seed or model reveal authorization.
+
+The [transport vectors](tests/sapling_profile_vectors/export.rs) give the
+maximum UR text bytes and QR side in modules per primary cycle. They cover
+both networks, no name and a 64-byte UTF-8 name. Each cycle must recover
+the exact candidate bytes. The test uses uppercase QR text at error
+correction M and checks the shared 117-module limit.
+
+| Profile | Body bytes | 2 frames | 4 frames | 8 frames |
+| --- | ---: | ---: | ---: | ---: |
+| Plain | 446 | 498 / 73 | 276 / 57 | 164 / 45 |
+| Plain with name | 513 | 568 / 77 | 310 / 57 | 182 / 49 |
+| Quantum | 608 | 662 / 85 | 356 / 61 | 204 / 49 |
+| Quantum with name | 675 | 730 / 85 | 390 / 65 | 222 / 53 |
+
+The host uses a same-length synthetic label internally. It never exports
+a product QR. The control compares the primary fragments from the host
+fountain encoder and the current account encoder on current-format public
+fixtures. QR rendering and UR reassembly are separate checks. These values
+do not measure camera performance, mobile display JSON or device memory.
+
+A paired ID change also changes the payment request digest. On each
+network the current Vault accepts the original PQ payment for preparation
+and rejects the same transaction under the scoped ID with WrongAccount.
+The current product decoder must continue to reject candidate account
+bodies. Changing these expectations requires a coordinated review of
+identity, signing and response ownership across both applications.
+
 ## Persistence and recovery requirements
 
 The [single-slot SQLite model](tests/sapling_profile_vectors/storage.rs)
