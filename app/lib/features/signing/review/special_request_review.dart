@@ -17,7 +17,8 @@ import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
-import 'signing_intent_review.dart' show reviewMoveMemoRows, reviewHasNoExpiry;
+import 'signing_intent_review.dart'
+    show reviewMoveMemoRows, reviewExpiryWarning;
 
 enum SpecialRequestKind {
   vote,
@@ -227,8 +228,8 @@ class SpecialRequestReview extends StatelessWidget {
         warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
       ),
       if (!compact) stays,
-      if (reviewHasNoExpiry(spends))
-        const DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+      if (reviewExpiryWarning(spends) case final expiry?)
+        DetailRow(label: ScreenCopy.expiry, value: expiry),
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewTotalDebit,
         child: DetailRow(

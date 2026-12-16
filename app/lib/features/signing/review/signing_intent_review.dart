@@ -40,10 +40,14 @@ Iterable<SpendOutput> _primaryOutputs(SpendReview review) =>
     ? review.outputs.where((output) => output.amountZat > 0)
     : review.paymentDestinations;
 
-/// Expiry is a summary warning only when every transaction is unbounded.
-/// Each member's exact height stays in its transaction details.
-bool reviewHasNoExpiry(List<SpendReview> spends) =>
-    spends.isNotEmpty && spends.every((spend) => spend.expiryHeight == 0);
+/// Count unbounded payments before approval. Heights stay in member details.
+String? reviewExpiryWarning(List<SpendReview> spends) {
+  final count = spends.where((spend) => spend.expiryHeight == 0).length;
+  if (count == 0) return null;
+  return spends.length == 1
+      ? ScreenCopy.noExpiry
+      : ScreenCopy.batchNoExpiry(count);
+}
 
 /// A move has no separate recipient card to carry its message.
 Iterable<Widget> reviewMoveMemoRows(List<SpendReview> spends) sync* {
@@ -67,8 +71,8 @@ List<Widget> _expiryAndTotalRows({
   required int debitZat,
   required SpendNetwork network,
 }) => [
-  if (reviewHasNoExpiry(spends))
-    const DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+  if (reviewExpiryWarning(spends) case final expiry?)
+    DetailRow(label: ScreenCopy.expiry, value: expiry),
   VaultIdentifiedSemantics(
     identifier: VaultSemanticIds.reviewTotalDebit,
     child: DetailRow(
@@ -1053,11 +1057,11 @@ class SigningIntentReview extends StatelessWidget {
                   ),
                 ],
                 const Divider(),
-                if (reviewHasNoExpiry(spends)) ...[
+                if (reviewExpiryWarning(spends) case final expiry?) ...[
                   IntentSummaryRow(
                     dense: singlePayment,
                     label: ScreenCopy.expiry,
-                    value: ScreenCopy.noExpiry,
+                    value: expiry,
                   ),
                   const Divider(),
                 ],

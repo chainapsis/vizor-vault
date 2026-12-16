@@ -397,6 +397,9 @@ abstract final class ScreenCopy {
   static const expiresAtBlock = 'Expires at block';
   static const expiry = 'Expiry';
   static const noExpiry = 'No expiry';
+  static String batchNoExpiry(int count) => count == 1
+      ? '1 transaction has no expiry'
+      : '$count transactions have no expiry';
   static String expiryLabel(int height) =>
       height == 0 ? expiry : expiresAtBlock;
   static String expiryValue(int height) => height == 0 ? noExpiry : '$height';

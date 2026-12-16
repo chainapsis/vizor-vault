@@ -567,6 +567,8 @@ void main() {
         ),
       );
       expect(find.text(ScreenCopy.votingPower), findsOneWidget);
+      expect(find.text(ScreenCopy.noExpiry), findsNothing);
+      expect(find.textContaining('no expiry'), findsNothing);
       expect(find.text(ScreenCopy.delegationRecipientLabel), findsOneWidget);
       expect(
         tester.widget<VaultChunkedValue>(find.byType(VaultChunkedValue)).value,
