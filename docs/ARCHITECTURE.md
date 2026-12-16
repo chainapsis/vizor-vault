@@ -38,6 +38,14 @@ to library-private owners that read live app state across asynchronous work.
   transfer from an open vault and cancellation before setup takes over.
 - [Context changes](../app/lib/app/wallet_context_change.dart) own extra-word
   transitions, their presentation deadline and verified display refresh.
+- [Phrase view](../app/lib/app/phrase_view.dart) and
+  [account reveal](../app/lib/app/account_reveal.dart) each track their own
+  presentation receipt, cancellation and cleanup across route exits.
+- [Scan routes](../app/lib/app/scan_routes.dart) coordinate selection, review
+  and dismissal through the existing scan handoff owner.
+- [Recovery guidance](../app/lib/app/recovery_guide.dart) retains the return
+  path. [Home notices](../app/lib/app/wallet_notices.dart) match each dismissal
+  to the occurrence shown, even when a later notice has the same text.
 
 The [wallet retirement owner](../app/lib/app/wallet_retirement.dart) tracks the
 selected wallet’s removal attempt through launch, cancellation, receipt
