@@ -109,33 +109,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .context("producer canonical UFVK")?;
     verify_account_provenance(label, producer, producer_ufvk, &account)?;
     let account_bytes = Message::AccountExport(account.clone()).encode()?;
-    let Message::AccountExport(source_account) = Message::decode_for_ur_type(
-        UrMessageType::Account.as_str(),
-        &fs::read(source.join("account.cbor"))?,
-    )?
-    else {
-        bail!("{label}: retained account has the wrong message type");
-    };
-    ensure!(
-        source_account.network == network,
-        "{label}: retained account envelope network differs"
-    );
-    ensure!(
-        source_account.account_index == account.account_index,
-        "{label}: retained account envelope index differs"
-    );
-    ensure!(
-        source_account.seed_fingerprint == account.seed_fingerprint,
-        "{label}: retained account envelope fingerprint differs"
-    );
-    ensure!(
-        source_account.local_ufvk()? == account.local_ufvk()?,
-        "{label}: retained account envelope O+S+T UFVK differs"
-    );
-    ensure!(
-        source_account.account_commitment == account.account_commitment,
-        "{label}: retained account envelope is not bound to the current O+S+T identity"
-    );
+    verify_retained_account(label, &fs::read(source.join("account.cbor"))?, &account)?;
 
     let request = SigningRoundRequest::decode(&fs::read(source.join("request.cbor"))?)
         .with_context(|| format!("{label}: decode retained round request"))?;
@@ -241,6 +215,39 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
+fn verify_retained_account(
+    label: &str,
+    bytes: &[u8],
+    account: &vault_protocol::AccountExport,
+) -> Result<()> {
+    let Message::AccountExport(source_account) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes)?
+    else {
+        bail!("{label}: retained account has the wrong message type");
+    };
+    ensure!(
+        source_account.network == account.network,
+        "{label}: retained account envelope network differs"
+    );
+    ensure!(
+        source_account.account_index == account.account_index,
+        "{label}: retained account envelope index differs"
+    );
+    ensure!(
+        source_account.seed_fingerprint == account.seed_fingerprint,
+        "{label}: retained account envelope fingerprint differs"
+    );
+    ensure!(
+        source_account.profile() == account.profile(),
+        "{label}: retained account envelope scoped profile differs"
+    );
+    ensure!(
+        source_account.account_commitment == account.account_commitment,
+        "{label}: retained account envelope is not bound to the current O+S+T identity"
+    );
+    Ok(())
+}
+
 fn public_vault(network: NetworkId) -> Result<VaultMaterial> {
     // Published BIP39 256-bit entropy-zero vector: 23 `abandon`, then `art`.
     let mut words = [0_u16; 24];
@@ -335,4 +342,36 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_account_matches_without_local_ufvk_and_rejects_swapped_scopes() -> Result<()> {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let account = public_vault(network)?.account_export().unwrap();
+            let bytes = Message::AccountExport(account.clone()).encode()?;
+            verify_retained_account("current", &bytes, &account)?;
+
+            let profile = account.profile();
+            let swapped = vault_protocol::AccountExport::from_scoped(
+                network,
+                account.account_index,
+                account.seed_fingerprint,
+                *profile.orchard(),
+                *profile.transparent(),
+                *profile.internal(),
+                *profile.external(),
+            )?;
+            let other = Message::AccountExport(swapped).encode()?;
+            let error = verify_retained_account("swapped", &other, &account).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "swapped: retained account envelope scoped profile differs"
+            );
+        }
+        Ok(())
+    }
 }
