@@ -842,6 +842,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         policy.consensus_branch,
         !pczt.sapling().outputs().is_empty(),
         &required,
+        &inputs,
     )?;
 
     let transparent_output_zat = sum_outputs(&outputs, ReviewPool::Transparent)?;
@@ -1020,17 +1021,26 @@ fn revalidate_validated_spend(validated: &ValidatedSpend) -> Result<ValidatedSpe
 
 // Mirror ZIP 219's wallet creation rule per transaction, including padded
 // Sapling outputs. Every transparent input and real shielded spend requires
-// authorization here. Verified preauthorized dummy Actions do not.
+// authorization here. Check the analyzed inputs too: absence from the signature
+// list alone is not evidence of a ZIP 318 receiving dummy.
 fn validate_sapling_sources(
     branch: crate::SupportedConsensusBranch,
     has_sapling_outputs: bool,
     required: &[SignatureLocation],
+    shielded_inputs: &[SpendInput],
 ) -> Result<(), SpendError> {
-    if branch == crate::SupportedConsensusBranch::Nu8
-        && has_sapling_outputs
-        && required
-            .iter()
-            .any(|input| input.pool != ReviewPool::Sapling)
+    if branch != crate::SupportedConsensusBranch::Nu8 || !has_sapling_outputs {
+        return Ok(());
+    }
+    if required
+        .iter()
+        .any(|location| location.pool != ReviewPool::Sapling)
+        || shielded_inputs.iter().any(|input| {
+            input.pool != ReviewPool::Sapling
+                && !(input.pool == ReviewPool::Ironwood
+                    && input.authorization == InputAuthorization::PreauthorizedDummy
+                    && input.value_zat == 0)
+        })
     {
         return Err(SpendError::UnsupportedSapling);
     }
@@ -2222,7 +2232,7 @@ mod tests {
             pool: ReviewPool::Sapling,
             action_index: 0,
         };
-        assert!(validate_sapling_sources(Nu8, true, std::slice::from_ref(&sapling)).is_ok());
+        assert!(validate_sapling_sources(Nu8, true, std::slice::from_ref(&sapling), &[]).is_ok());
         for pool in [
             ReviewPool::Transparent,
             ReviewPool::Orchard,
@@ -2236,13 +2246,69 @@ mod tests {
                 },
             ];
             assert!(matches!(
-                validate_sapling_sources(Nu8, true, &required),
+                validate_sapling_sources(Nu8, true, &required, &[]),
                 Err(SpendError::UnsupportedSapling)
             ));
-            assert!(validate_sapling_sources(Nu8, false, &required).is_ok());
+            assert!(validate_sapling_sources(Nu8, false, &required, &[]).is_ok());
             for branch in [Nu6_3, Nu7] {
-                assert!(validate_sapling_sources(branch, true, &required).is_ok());
+                assert!(validate_sapling_sources(branch, true, &required, &[]).is_ok());
             }
+        }
+    }
+
+    #[test]
+    fn nu8_only_exempts_verified_zero_ironwood_inputs_outside_sapling() {
+        use crate::SupportedConsensusBranch::{Nu7, Nu8};
+        let required = [SignatureLocation {
+            pool: ReviewPool::Sapling,
+            action_index: 0,
+        }];
+        for (pool, authorization, value_zat, allowed) in [
+            (
+                ReviewPool::Ironwood,
+                InputAuthorization::PreauthorizedDummy,
+                0,
+                true,
+            ),
+            (
+                ReviewPool::Ironwood,
+                InputAuthorization::PreauthorizedDummy,
+                1,
+                false,
+            ),
+            (ReviewPool::Ironwood, InputAuthorization::Required, 0, false),
+            (ReviewPool::Orchard, InputAuthorization::Required, 0, false),
+            (
+                ReviewPool::Orchard,
+                InputAuthorization::PreauthorizedDummy,
+                0,
+                false,
+            ),
+            (ReviewPool::Sapling, InputAuthorization::Required, 1, true),
+            (
+                ReviewPool::Sapling,
+                InputAuthorization::PreauthorizedDummy,
+                0,
+                true,
+            ),
+        ] {
+            let inputs = [SpendInput {
+                pool,
+                action_index: 0,
+                value_zat,
+                nullifier: [0; 32],
+                randomized_key: [0; 32],
+                authorization,
+                address_source: AddressSource::Standard,
+            }];
+            let result = validate_sapling_sources(Nu8, true, &required, &inputs);
+            if allowed {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(SpendError::UnsupportedSapling)));
+            }
+            validate_sapling_sources(Nu8, false, &required, &inputs).unwrap();
+            validate_sapling_sources(Nu7, true, &required, &inputs).unwrap();
         }
     }
 

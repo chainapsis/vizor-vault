@@ -797,9 +797,14 @@ On NU8, Vault also enforces the [ZIP 219](https://zips.z.cash/zip-0219)
 wallet creation rule at authorization. A transaction containing any Sapling
 output, including zero-value padding, cannot also spend a transparent input
 or a real Orchard or Ironwood input (`UnsupportedSapling`). This applies per
-member, even when Sapling spends cover every Sapling output. Verified
-preauthorized dummy spends on receiving Actions do not count as sources.
-The nonnegative pool balance rule above still applies independently.
+member, even when Sapling spends cover every Sapling output. A required
+signature counts even on a zero-value note. The only outside-pool exception
+is a zero-value Ironwood spend verified as `PreauthorizedDummy` (including
+the dummy nullifier, randomized key and signature checks). This permits the
+receiving Action in a Sapling-source [ZIP 318](https://zips.z.cash/zip-0318)
+migration without requiring every withdrawal to follow that schedule.
+This additional restriction does not apply before NU8 or to a transaction
+without Sapling outputs. The nonnegative pool balance rule still applies.
 
 **Sapling destinations.** With positive Sapling input, funds may reach only:
 
