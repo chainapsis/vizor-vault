@@ -39,58 +39,21 @@ Iterable<SpendOutput> _primaryOutputs(SpendReview review) =>
     ? review.outputs.where((output) => output.amountZat > 0)
     : review.paymentDestinations;
 
-Iterable<({String label, String value})> reviewExpiryFacts(
-  List<SpendReview> spends,
-) sync* {
-  if (spends.isEmpty) return;
-  // A common positive height is available in transaction details.
-  if (spends.first.expiryHeight > 0 &&
-      spends.every((s) => s.expiryHeight == spends.first.expiryHeight)) {
-    return;
-  }
-  if (spends.every((s) => s.expiryHeight == 0)) {
-    yield (label: ScreenCopy.expiry, value: ScreenCopy.noExpiry);
-    return;
-  }
-  for (final (index, spend) in spends.indexed) {
-    yield (
-      label: 'Transaction ${index + 1} · ${ScreenCopy.expiry}',
-      value: spend.expiryHeight == 0
-          ? ScreenCopy.noExpiry
-          : 'Block ${formatBlockHeight(spend.expiryHeight)}',
-    );
-  }
-}
+/// Expiry is a summary warning only when every transaction is unbounded.
+/// Each member's exact height stays in its transaction details.
+bool reviewHasNoExpiry(List<SpendReview> spends) =>
+    spends.isNotEmpty && spends.every((spend) => spend.expiryHeight == 0);
 
-Iterable<Widget> reviewMemoRows(
-  List<SpendReview> spends, {
-  List<SpendOutput> displayed = const [],
-  bool identify = false,
-}) sync* {
-  // Suppress only the exact output already presented with its recipient.
-  final shown = Set<SpendOutput>.identity()..addAll(displayed);
-  for (final (tx, spend) in spends.indexed) {
-    for (final (index, output) in spend.outputs.indexed) {
+/// A move has no separate recipient card to carry its message.
+Iterable<Widget> reviewMoveMemoRows(List<SpendReview> spends) sync* {
+  for (final spend in spends) {
+    for (final output in spend.outputs) {
       final memo = output.memo;
-      if (shown.contains(output) ||
-          memo == null ||
-          memo.kind == ReviewMemoKind.empty) {
-        continue;
-      }
+      if (memo == null || memo.kind == ReviewMemoKind.empty) continue;
       final text = memo.kind == ReviewMemoKind.arbitrary
           ? ScreenCopy.memoDataDetails
           : memo.decodedText;
-      if (text == null || text.isEmpty) continue;
-      yield ReviewMessageRow(
-        label: identify
-            ? [
-                ScreenCopy.memo,
-                if (spends.length > 1) 'Transaction ${tx + 1}',
-                ScreenCopy.outputOrdinal(index + 1),
-              ].join(' · ')
-            : ScreenCopy.memo,
-        value: text,
-      );
+      if (text != null && text.isNotEmpty) yield ReviewMessageRow(value: text);
     }
   }
 }
@@ -99,8 +62,8 @@ List<Widget> _expiryAndTotalRows({
   required List<SpendReview> spends,
   required int debitZat,
 }) => [
-  for (final fact in reviewExpiryFacts(spends))
-    DetailRow(label: fact.label, value: fact.value),
+  if (reviewHasNoExpiry(spends))
+    const DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
   VaultIdentifiedSemantics(
     identifier: VaultSemanticIds.reviewTotalDebit,
     child: DetailRow(
@@ -365,7 +328,7 @@ class SigningIntentReview extends StatelessWidget {
                   label: ScreenCopy.networkLabel,
                   value: ScreenCopy.zcashTestnet,
                 ),
-              ...reviewMemoRows(spends),
+              ...reviewMoveMemoRows(spends),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
@@ -437,7 +400,6 @@ class SigningIntentReview extends StatelessWidget {
                     ? ScreenCopy.memoDataDetails
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
-              ...reviewMemoRows(spends, displayed: outputs, identify: true),
               if ((round?.network ?? review!.network) == SpendNetwork.testnet)
                 const DetailRow(
                   label: ScreenCopy.networkLabel,
@@ -540,7 +502,6 @@ class SigningIntentReview extends StatelessWidget {
           ],
           Section(
             children: [
-              ...reviewMemoRows(spends, displayed: outputs, identify: true),
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.signingWith,
@@ -1104,11 +1065,11 @@ class SigningIntentReview extends StatelessWidget {
                   ),
                 ],
                 const Divider(),
-                for (final fact in reviewExpiryFacts(spends)) ...[
+                if (reviewHasNoExpiry(spends)) ...[
                   IntentSummaryRow(
                     dense: singlePayment,
-                    label: fact.label,
-                    value: fact.value,
+                    label: ScreenCopy.expiry,
+                    value: ScreenCopy.noExpiry,
                   ),
                   const Divider(),
                 ],

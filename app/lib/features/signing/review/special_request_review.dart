@@ -15,7 +15,7 @@ import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
-import 'signing_intent_review.dart' show reviewMemoRows, reviewExpiryFacts;
+import 'signing_intent_review.dart' show reviewMoveMemoRows, reviewHasNoExpiry;
 
 enum SpecialRequestKind {
   vote,
@@ -221,14 +221,14 @@ class SpecialRequestReview extends StatelessWidget {
           label: ScreenCopy.networkLabel,
           value: ScreenCopy.zcashTestnet,
         ),
-      ...reviewMemoRows(spends),
+      ...reviewMoveMemoRows(spends),
       ReviewFactWithWarning(
         fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
         warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
       ),
       if (!compact) stays,
-      for (final fact in reviewExpiryFacts(spends))
-        DetailRow(label: fact.label, value: fact.value),
+      if (reviewHasNoExpiry(spends))
+        const DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewTotalDebit,
         child: DetailRow(
