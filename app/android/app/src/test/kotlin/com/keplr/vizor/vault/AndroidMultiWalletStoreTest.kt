@@ -125,6 +125,21 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun capacityUsesTheCurrentOwnerOnlyUntilRetirement() {
+        fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            fixture.wallet.capacityFull = true
+            expect(VaultFailureCode.BUSY) { fixture.publicCapacityOnSameGate() }
+            assertTrue(fixture.ownedCapacity())
+            fixture.retireOwner()
+            expect(VaultFailureCode.CANCELLED) { fixture.ownedCapacity() }
+            assertTrue(fixture.publicCapacityOnSameGate())
+            assertEquals(2, fixture.wallet.capacityHintCalls)
+            fixture.assertReplacementOwnerAvailable()
+        }
+    }
+
+    @Test
     fun additionTransferPollsItsDrainThenClaimIsSingleUse() {
         val fixture = fixture()
         fixture.wallet.additionBeginOutcomes.addAll(listOf(7, 0))
@@ -1605,27 +1620,31 @@ class AndroidMultiWalletStoreTest {
             store = createStore()
         }
 
-        fun ordinaryInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(
+        fun ordinaryInventory(): AndroidVaultInventory = MultiWalletInventory.read(
             gate,
             files,
             keys,
             wallet,
         )
 
-        fun cleanupInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(
+        fun cleanupInventory(): AndroidVaultInventory = MultiWalletInventory.read(
             AndroidVaultStorageGate(),
             files,
             keys,
             wallet,
         )
 
-        fun capacityReached(): Boolean = AndroidMultiWalletStore.capacityReached(
+        fun capacityReached(): Boolean = MultiWalletInventory.capacityReached(
             AndroidVaultStorageGate(),
             files,
             wallet,
         )
 
-        fun ownedInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventoryForOwner(
+        fun publicCapacityOnSameGate() = MultiWalletInventory.capacityReached(gate, files, wallet)
+
+        fun ownedCapacity() = MultiWalletInventory.capacityReachedForOwner(owner, files, wallet)
+
+        fun ownedInventory(): AndroidVaultInventory = MultiWalletInventory.readForOwner(
             owner,
             files,
             keys,

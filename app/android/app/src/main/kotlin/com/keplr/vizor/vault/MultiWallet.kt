@@ -115,3 +115,63 @@ internal object WalletNative : WalletNativeClient {
         }
     }
 }
+
+internal fun walletRefusal(reply: WalletReply): VaultFailure = when (reply.outcome) {
+    1 -> VaultFailure(VaultFailureCode.PASSCODE_MISMATCH, waitMs = reply.waitMs)
+    2 -> VaultFailure(VaultFailureCode.PASSCODE_UNAVAILABLE)
+    3 -> VaultFailure(VaultFailureCode.WALLET_FULL)
+    4 -> VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = reply.waitMs)
+    6 -> VaultFailure(VaultFailureCode.CANCELLED)
+    7 -> VaultFailure(VaultFailureCode.BUSY)
+    8 -> VaultFailure(VaultFailureCode.INVALID_INPUT)
+    else -> VaultFailure(VaultFailureCode.STORAGE)
+}
+
+private const val WALLET_OPERATION_DEADLINE_MS = 120_000L
+
+/**
+ * Transfers the exact selected-wallet action into Rust's post-lock setup
+ * permission. A pending reply only polls the drain started by this call.
+ */
+internal fun WalletNativeClient.beginAdditionTransfer(
+    current: () -> Boolean,
+    now: () -> Long = SystemClock::elapsedRealtime,
+    pause: (Long) -> Unit = Thread::sleep,
+) {
+    val deadline = now() + WALLET_OPERATION_DEADLINE_MS
+    while (true) {
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        call(17).use { reply ->
+            when (reply.outcome) {
+                0 -> return
+                7 -> if (now() >= deadline) throw VaultFailure(VaultFailureCode.STORAGE)
+                else -> throw walletRefusal(reply)
+            }
+        }
+        pause(10)
+    }
+}
+
+/** Claims the one pending Rust permission for the first occupied recovery entry. */
+internal fun WalletNativeClient.claimAdditionRecovery(): ByteArray {
+    call(18).use { reply ->
+        if (reply.outcome != 0) throw walletRefusal(reply)
+        if (reply.extra.size != 8) throw VaultFailure(VaultFailureCode.STORAGE)
+        return reply.extra.copyOf()
+    }
+}
+
+/** Finishes generic Lock without allowing a stale owner to reach a successor. */
+internal fun WalletNativeClient.lockUntilSettled(
+    current: () -> Boolean = { true },
+    now: () -> Long = SystemClock::elapsedRealtime,
+    pause: (Long) -> Unit = Thread::sleep,
+) {
+    val deadline = now() + WALLET_OPERATION_DEADLINE_MS
+    while (true) {
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (lock()) return
+        if (now() >= deadline) throw VaultFailure(VaultFailureCode.STORAGE)
+        pause(10)
+    }
+}

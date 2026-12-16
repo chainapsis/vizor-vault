@@ -288,3 +288,21 @@ internal object SecurityLogSource {
         return session to kind
     }
 }
+
+/**
+ * Wrong PIN or password entries reported by successful checks and not yet written. The count
+ * lives in process memory only, outside any Activity, until the standard vault's log is
+ * reachable; later reports add to it, saturating at 255.
+ */
+internal object ClearedFailureReports {
+    @Volatile var listener: (() -> Unit)? = null
+    private var pending = 0
+    fun publish(count: Int) {
+        synchronized(this) { pending = minOf(255, pending + count) }
+        runCatching { listener?.invoke() }
+    }
+    @Synchronized fun pending(): Int = pending
+    @Synchronized fun take(): Int = pending.also { pending = 0 }
+    /** Puts back a taken count whose write did not happen, without asking for another write. */
+    @Synchronized fun restore(count: Int) { pending = minOf(255, pending + count) }
+}

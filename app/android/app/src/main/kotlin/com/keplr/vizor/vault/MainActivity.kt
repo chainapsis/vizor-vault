@@ -404,20 +404,20 @@ open class MainActivity : FlutterActivity() {
         DirectRecoveryNative(resetIfOwned)
     internal open fun resetNativeOwner(): Boolean = NativeBridge.resetOwner()
 
-    internal open fun inspectNativeInventory(): AndroidVaultInventory = AndroidMultiWalletStore.inventory(this)
+    internal open fun inspectNativeInventory(): AndroidVaultInventory = MultiWalletInventory.read(this)
     internal open fun inspectNativeCapacityReached(): Boolean =
-        AndroidMultiWalletStore.capacityReached(this)
+        MultiWalletInventory.capacityReached(this)
     internal open fun inspectOwnedNativeCapacityReached(
         owner: AndroidVaultStorageGate.Owner,
-    ): Boolean = AndroidMultiWalletStore.capacityReachedForOwner(applicationContext, owner)
+    ): Boolean = MultiWalletInventory.capacityReachedForOwner(applicationContext, owner)
     internal open fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory =
-        AndroidMultiWalletStore.inventoryForOwner(applicationContext, owner)
+        MultiWalletInventory.readForOwner(applicationContext, owner)
     internal open fun beginNativeWalletAddition(current: () -> Boolean) =
         WalletNative.beginAdditionTransfer(current)
     internal open fun claimNativeWalletAdditionRecovery() =
         WalletNative.claimAdditionRecovery()
     internal open fun renewNativeWalletAddition(attempt: ByteArray, owner: AndroidVaultStorageGate.Owner) =
-        AndroidMultiWalletStore.renewAdditionRecovery(applicationContext, owner, attempt)
+        MultiWalletInventory.renewAdditionRecovery(applicationContext, owner, attempt)
     internal open fun revokeNativeWalletAddition(current: () -> Boolean = { true }) =
         WalletNative.lockUntilSettled(current)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
