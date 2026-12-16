@@ -122,7 +122,7 @@ final class _WalletInventory {
       return;
     }
     _app.sessionProjection.invalidateObservation();
-    _app._additionPresentationCovered = false;
+    _app._addition.uncover();
     _flight = null;
     _pending = null;
     _authenticationEpoch = null;
