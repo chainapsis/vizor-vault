@@ -1,0 +1,143 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
+import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
+import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
+
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  test(
+    'local editing accepts bounded visible ASCII only and respects retirement',
+    () {
+      final editor = VaultPasswordController();
+      addTearDown(editor.dispose);
+      for (final code in [null, 0, 32, 127, 233, 0x10000]) {
+        expect(editor.editPassword(code), isFalse);
+      }
+      for (var i = 0; i < 64; i++) {
+        expect(editor.editPassword(65), isTrue);
+      }
+      expect(editor.editPassword(66), isFalse);
+      expect(editor.editPassword(null), isTrue);
+      expect(editor.editPassword(66), isTrue);
+      final bytes = editor.takeBytes();
+      try {
+        expect(bytes.length, 64);
+        expect(bytes.last, 66);
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+      expect(editor.isEmpty, isTrue);
+      expect(editor.editPassword(65), isFalse);
+      for (final other in [
+        VaultPasswordController.recoveryWord(),
+        VaultPasswordController.extraWord(),
+      ]) {
+        expect(other.editPassword(65), isFalse);
+        other.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'readback resolves a lost write without replay and unknown is not off',
+    (tester) async {
+      var stored = false, invalid = false, writes = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (call) async {
+          if (call.method == 'passwordKeyboardWrite') {
+            writes++;
+            stored = call.arguments['enabled'] as bool;
+            throw PlatformException(code: 'lost_reply');
+          }
+          return {'version': 1, 'enabled': invalid ? 1 : stored};
+        },
+      );
+      final pref = PasswordKeyboardPreference();
+      addTearDown(pref.dispose);
+      await pref.load();
+      expect(pref.enabled, isFalse);
+      final change = pref.set(true);
+      await pref.set(false);
+      await change;
+      expect(pref.enabled, isTrue);
+      expect(writes, 1);
+      final restart = PasswordKeyboardPreference();
+      addTearDown(restart.dispose);
+      await restart.load();
+      expect(restart.enabled, isTrue);
+      invalid = true;
+      await restart.load();
+      expect(restart.enabled, isNull);
+    },
+  );
+
+  for (final width in [320.0, 375.0, 393.0]) {
+    testWidgets('all 94 public key labels are reachable at $width', (
+      tester,
+    ) async {
+      int? actual;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Center(
+            child: MediaQuery(
+              data: MediaQueryData(
+                disableAnimations: true,
+                textScaler: TextScaler.linear(width == 320 ? 2 : 1),
+              ),
+              child: SizedBox(
+                width: width,
+                height: 300,
+                child: VaultPasswordKeyboard(
+                  onKey: (code) => actual = code,
+                  onDelete: () => actual = null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> press(String id) async {
+        final key = vaultControl('vault.credential.keyboard.$id');
+        await tester.ensureVisible(key);
+        await tester.pump();
+        expect(tester.getSize(key).shortestSide, greaterThanOrEqualTo(48));
+        await tester.tap(key);
+        await tester.pump();
+      }
+
+      final seen = <int>{};
+      for (final page in [0, 1, 2]) {
+        await press('page.$page');
+        final codes = [
+          for (int code = 33; code <= 126; code++)
+            if (vaultControl('vault.credential.keyboard.key.$code')
+                .evaluate()
+                .isNotEmpty)
+              code,
+        ];
+        for (final code in codes) {
+          await press('key.$code');
+          expect(actual, code);
+          expect(seen.add(code), isTrue);
+          if (page == 0) {
+            await press('shift');
+            await press('key.${code - 32}');
+            expect(actual, code - 32);
+            expect(seen.add(code - 32), isTrue);
+          }
+        }
+      }
+      expect(seen.length, 94);
+      await press('delete');
+      expect(actual, isNull);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    });
+  }
+}

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import '../../settings/state/password_keyboard_preference.dart';
+import 'password_keyboard.dart';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -135,7 +138,25 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   int _remainingMs = 0;
 
   CredentialFormState get frame => widget.frame;
-  bool get _enabled => !_retired && widget.controller.inputEnabled;
+  bool? _builtIn;
+  bool get _awaitingPreference =>
+      frame.method == CredentialMethod.password &&
+      widget.controller.passwordKeyboard != null &&
+      _builtIn == null;
+  bool get _enabled =>
+      !_retired && !_awaitingPreference && widget.controller.inputEnabled;
+
+  void _type(int? code) {
+    if (!mounted || !_enabled || _builtIn != true) return;
+    final second =
+        frame.combinedPassword &&
+        (_confirmationFocus.hasFocus ||
+            (!_primaryFocus.hasFocus &&
+                _focusedPasswordField == _confirmationField));
+    final field = second ? _confirmation : _password;
+    if (field.editPassword(code)) _passwordChanged();
+  }
+
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
   CredentialFeedback get _visibleFeedback =>
@@ -544,7 +565,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
             key: _headingTitleShape,
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: frame.method == CredentialMethod.password
+                minHeight:
+                    frame.method == CredentialMethod.password &&
+                        _builtIn != true
                     ? _passwordPublicHeadingHeight
                     : 0,
               ),
@@ -1282,6 +1305,40 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
+    final pref = widget.controller.passwordKeyboard;
+    if (frame.method != CredentialMethod.password || pref == null) {
+      return _systemForm(context);
+    }
+    final preference = pref();
+    return ListenableBuilder(
+      listenable: preference,
+      builder: (context, _) {
+        // Choose once per admitted prompt, including retries. Never silently
+        // attach system input while a stored opt-in is unknown.
+        if (!preference.busy) _builtIn ??= preference.enabled;
+        if (_builtIn != true) return _systemForm(context);
+        return PasswordKeyboardLayout(
+          signing: frame.signing != null,
+          form: KeyboardInsetScope(
+            progress: 0,
+            shownInset: 0,
+            targetInset: 0,
+            child: Builder(builder: _buildPage),
+          ),
+          keyboard: _enabled
+              ? _passwordRegion(
+                  VaultPasswordKeyboard(
+                    onKey: _type,
+                    onDelete: () => _type(null),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        );
+      },
+    );
+  }
+
+  Widget _systemForm(BuildContext context) {
     final media = MediaQuery.of(context);
     final inset = media.viewInsets.bottom;
     final progress = KeyboardInsetScope.progressOf(context);
@@ -1344,6 +1401,29 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       );
     }
     return _buildPage(context);
+  }
+
+  Widget _preferenceStatus(BuildContext context) {
+    final pref = widget.controller.passwordKeyboard!();
+    if (pref.busy) return const SizedBox.shrink();
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              PasswordKeyboardPreference.unavailable,
+              style: context.type.body,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            VaultButton(label: 'Try again', onPressed: pref.load),
+            ..._switches(context),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildPage(BuildContext context) {
@@ -1469,17 +1549,22 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       _passwordEndpointGaps = endpoint.gaps;
       _passwordEndpointLogo = endpoint.logo;
       _passwordEndpointOverlap = endpoint.overlap;
-      final fit = _passwordFitMotion.resolve(
-        inset: MediaQuery.viewInsetsOf(context).bottom,
-        targetInset: KeyboardInsetScope.targetInsetOf(context),
-        initial: (gaps: 0, overlap: 0, logo: 0),
-        target: KeyboardInsetScope.targetInsetOf(context) > 0
-            ? endpoint
-            : (gaps: 0, overlap: 0, logo: 0),
-      );
+      // A local panel already occupies a measured part of this window.
+      // Spend empty space and compress the header before scrolling the field.
+      final fit = _builtIn == true
+          ? endpoint
+          : _passwordFitMotion.resolve(
+              inset: MediaQuery.viewInsetsOf(context).bottom,
+              targetInset: KeyboardInsetScope.targetInsetOf(context),
+              initial: (gaps: 0, overlap: 0, logo: 0),
+              target: KeyboardInsetScope.targetInsetOf(context) > 0
+                  ? endpoint
+                  : (gaps: 0, overlap: 0, logo: 0),
+            );
       _passwordGaps = fit.gaps;
       _passwordLogo = fit.logo;
-      _passwordOverlap = fit.overlap;
+      // Never let a scrolled local heading intersect the navigation control.
+      _passwordOverlap = _builtIn == true ? 0 : fit.overlap;
     }
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
@@ -1548,6 +1633,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                         key: _primaryField,
                                         label: 'Password',
                                         controller: _password,
+                                        useVaultKeyboard: _builtIn == true,
+                                        showKeyboardDismissAction:
+                                            _builtIn != true,
                                         identifier: VaultSemanticIds
                                             .credentialPasswordPrimary,
                                         enabled: _enabled,
@@ -1579,6 +1667,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                                           label: 'Enter it again',
                                           semanticLabel: 'Confirm password',
                                           controller: _confirmation,
+                                          useVaultKeyboard: _builtIn == true,
+                                          showKeyboardDismissAction:
+                                              _builtIn != true,
                                           identifier: VaultSemanticIds
                                               .credentialPasswordConfirmation,
                                           enabled: _enabled,
@@ -1667,6 +1758,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               );
             },
           );
+    final nextField =
+        _builtIn == true &&
+        _enabled &&
+        frame.combinedPassword &&
+        _focusedPasswordField != _confirmationField &&
+        _confirmation.isEmpty;
     final page = Semantics(
       key: _pageShape,
       container: true,
@@ -1700,22 +1797,30 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               ? null
               : SizedBox(key: _navigationShape, child: navigationControl),
           navigationAtEnd: trailingClose,
-          body: body,
+          body: _awaitingPreference ? _preferenceStatus(context) : body,
           bodyTopOverlap: pin ? _pinOverlap : _passwordOverlap,
-          actions: pin
+          actions: pin || _awaitingPreference
               ? const []
               : [
                   VaultButton(
                     key: _submitShape,
                     identifier: VaultSemanticIds.credentialSubmit,
-                    label: _checking
+                    label: nextField
+                        ? 'Next'
+                        : _checking
                         ? frame.purpose == CredentialPurpose.unlock
                               ? 'Unlocking…'
                               : 'Checking…'
                         : frame.purpose == CredentialPurpose.unlock
                         ? 'Unlock'
                         : 'Continue',
-                    onPressed: _canSubmitPassword ? _submitPassword : null,
+                    onPressed: nextField && _passwordReady(_password)
+                        ? () {
+                            if (_enabled) _confirmationFocus.requestFocus();
+                          }
+                        : _canSubmitPassword
+                        ? _submitPassword
+                        : null,
                   ),
                   ..._switches(context),
                 ],

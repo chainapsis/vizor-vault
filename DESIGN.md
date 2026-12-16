@@ -1024,6 +1024,31 @@ The toolbar publishes this viewport inset to its content; screen layout owns
 scrolling and bottom action placement.
 PIN's own keypad and remaining native word screens are excluded.
 
+### Optional Vault keyboard
+
+Settings → Security offers **Vault keyboard for passwords** below Auto-lock.
+The installation preference defaults off. Choose the input surface once per
+password prompt. While the preference is unknown, do not open an editor or
+attach platform input. Offer retry on read failure. Only Vault app passwords
+participate. PIN, extra words, recovery words and OS prompts remain independent.
+
+When enabled, keep the existing masked field, caret, reveal, checks and action
+dock. Use Next to focus the second field and Continue only for a matching pair.
+The built-in panel does not attach a system text client, show the OS Done
+accessory, accept clipboard input or echo the last key. The system option
+continues to support direct physical typing. The panel uses focusable buttons
+with static character names, distinct case, named punctuation and selected
+page and Shift semantics. Do not announce typed values or add key sounds.
+
+Keep a fixed letter order, one-shot Shift, Delete, ABC, 123 and #+= pages.
+Together they cover all 94 visible ASCII characters without a space key.
+Use seven columns at regular phone widths, five for narrow or enlarged layouts,
+and four in tighter panes. Keep page controls reachable while rows scroll.
+Use ordinary press colors without key travel or character pop-ups. Place the
+keyboard under the form or in the companion pane on a fitting wide window.
+Keep input and focus in the same form across rotation and hinge changes.
+The panel has no independent credential buffer or submission authority.
+
 Credential automation roles are static public semantics identifiers. PIN keys
 use `vault.credential.pin.key.0` through `.9`, and Delete uses
 `vault.credential.pin.delete`. The password field's optional `identifier` names

@@ -1,4 +1,5 @@
 import '../features/settings/native/app_appearance_client.dart';
+import '../features/settings/state/password_keyboard_preference.dart';
 import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
@@ -309,6 +310,7 @@ class AppController extends ChangeNotifier {
     addListener(_recordHomeConnectionEvents);
     connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
+    unawaited(passwordKeyboard.load());
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load());
@@ -326,6 +328,7 @@ class AppController extends ChangeNotifier {
   }
 
   final VaultController signer;
+  final passwordKeyboard = PasswordKeyboardPreference();
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
   final ExperimentalSettingController oneTimeAddressVerification;
@@ -4543,6 +4546,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    passwordKeyboard.dispose();
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
     _inventoryFlight?.presented();

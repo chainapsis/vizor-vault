@@ -20,6 +20,22 @@ final class AppThemePreferencesTests: XCTestCase {
     XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
   }
 
+  func testPasswordKeyboardDefaultsOffAndPersistsIndependentlyOfTheme() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    XCTAssertFalse(try store.passwordKeyboard())
+    let preference = AppThemePreferences { store }
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("passwordKeyboardWrite", arguments: ["version": 1, "enabled": 1])?.first, 1)
+    XCTAssertEqual(messenger.call("passwordKeyboardWrite", arguments: ["version": 1, "enabled": true])?.first, 0)
+    try store.writeAppTheme(.dark)
+    XCTAssertTrue(try IOSVaultPresentationStore(directory: path).passwordKeyboard())
+    XCTAssertFalse(try store.passwordKeyboard(writing: false))
+    XCTAssertEqual(try store.readAppTheme(), .dark)
+  }
+
   func testColdReadPastTheBudgetCannotRepaintTheSystemFallback() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }

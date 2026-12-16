@@ -163,6 +163,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         widget.credentialClient ?? PlatformCredentialOperationClient();
     _credentials = CredentialRouteController(
       _secretClient,
+      passwordKeyboard: () => _appController.passwordKeyboard,
       contextFor: (flow) => _appController.credentialContext(flow),
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,

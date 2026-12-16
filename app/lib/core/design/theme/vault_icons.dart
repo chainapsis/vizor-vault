@@ -68,6 +68,9 @@ abstract final class VaultIcons {
     0xe195,
     fontFamily: _symbols,
   ); // airplanemode_active
+  static const keyboard = IconData(0xe312, fontFamily: _symbols);
+  static const keyboardShift = IconData(0xe5d8, fontFamily: _symbols);
+  static const keyboardDelete = IconData(0xe14a, fontFamily: _symbols);
   static const delete = IconData(0xe872, fontFamily: _symbols);
   static const rotate = IconData(0xe863, fontFamily: _symbols); // autorenew
   static const vote = IconData(0xe175, fontFamily: _symbols); // how_to_vote

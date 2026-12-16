@@ -51,6 +51,9 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
       if (call.method == 'appAppearanceRead') {
         return {'version': 1, 'theme': 'system'};
       }
+      if (call.method == 'passwordKeyboardRead') {
+        return {'version': 1, 'enabled': false};
+      }
       throw MissingPluginException(call.method);
     },
   );

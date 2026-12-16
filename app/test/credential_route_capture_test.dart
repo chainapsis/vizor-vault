@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
+import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
@@ -181,6 +185,7 @@ void main() {
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     for (final brightness in Brightness.values) {
       for (final layout in [
+        (name: 'duo', size: const Size(900, 700), scale: 1.0, keyboard: 0.0),
         (name: '393', size: const Size(393, 852), scale: 1.0, keyboard: 0.0),
         (
           name: '375-short',
@@ -217,6 +222,7 @@ void main() {
         ]) {
           if (variant != 'none' && layout.name != '393') continue;
           for (final scenario in _scenarios) {
+            if (layout.name == 'duo' && scenario.method != 'password') continue;
             if (variant != 'none') {
               final allowed = switch (variant) {
                 'confirmationMismatch' => const {
@@ -240,6 +246,7 @@ void main() {
               if (!allowed.contains(scenario.name)) continue;
             }
             if (layout.name != '393' &&
+                layout.name != 'duo' &&
                 !const {
                   'unlock-pin',
                   'setup-create-password',
@@ -285,13 +292,27 @@ void main() {
                 final native = CredentialOperationActor();
                 native.onSubmit = (_, _) => Completer<CredentialStep>().future;
                 final flow = CredentialFlow.values.byName(scenario.flow);
+                const keyboard = bool.fromEnvironment(
+                  'VAULT_CAPTURE_PASSWORD_KEYBOARD',
+                );
+                final pref = PasswordKeyboardPreference();
+                addTearDown(pref.dispose);
+                if (keyboard) {
+                  tester.binding.defaultBinaryMessenger
+                      .setMockMethodCallHandler(
+                        PlatformAppAppearanceClient.channel,
+                        (call) async => {'version': 1, 'enabled': true},
+                      );
+                  await pref.load();
+                }
                 final controller = CredentialRouteController(
                   native,
+                  passwordKeyboard: keyboard ? () => pref : null,
                   contextFor: (_) => CredentialContext(
                     flow,
                     signing: flow == CredentialFlow.signing
                         ? CredentialSigningHeader.amount(
-                            layout.name == '393'
+                            layout.name == '393' || layout.name == 'duo'
                                 ? '1.25 ZEC'
                                 : '20999999.12345678 ZEC',
                           )
@@ -305,9 +326,9 @@ void main() {
                         ].contains(scenario.flow)
                         ? null
                         : CredentialVaultLabel(
-                            layout.name == '393'
+                            layout.name == '393' || layout.name == 'duo'
                                 ? 'Public fixture vault'
-                                : 'Public fixture vault with a long name',
+                                : 'Public fixture vault long',
                             1,
                           ),
                   ),
@@ -368,8 +389,32 @@ void main() {
                     findsOneWidget,
                   );
                 }
+                if (keyboard &&
+                    scenario.method == 'password' &&
+                    variant == 'none') {
+                  expect(tester.testTextInput.hasAnyClients, isFalse);
+                  final panel = find.byType(VaultPasswordKeyboard);
+                  expect(panel, findsOneWidget);
+                  if (layout.name == 'duo') {
+                    expect(
+                      tester.getRect(panel).left,
+                      greaterThan(
+                        tester
+                            .getRect(find.byType(VaultSecretTextField).first)
+                            .right,
+                      ),
+                    );
+                  }
+                }
                 if (variant == 'invalidFormat') {
-                  tester.testTextInput.enterText('12345678');
+                  if (keyboard) {
+                    final keys = tester.widget<VaultPasswordKeyboard>(
+                      find.byType(VaultPasswordKeyboard),
+                    );
+                    '12345678'.codeUnits.forEach(keys.onKey);
+                  } else {
+                    tester.testTextInput.enterText('12345678');
+                  }
                   await _paint(tester);
                   expect(
                     tester
@@ -391,11 +436,20 @@ void main() {
                           .onDigit(2);
                     }
                   } else {
-                    tester.testTextInput.enterText('PublicFixture1!');
-                    await tester.pump();
-                    await tester.testTextInput.receiveAction(
-                      TextInputAction.done,
-                    );
+                    if (keyboard) {
+                      final keys = tester.widget<VaultPasswordKeyboard>(
+                        find.byType(VaultPasswordKeyboard),
+                      );
+                      'PublicFixture1!'.codeUnits.forEach(keys.onKey);
+                      await tester.pump();
+                      await tester.tap(find.byType(VaultButton));
+                    } else {
+                      tester.testTextInput.enterText('PublicFixture1!');
+                      await tester.pump();
+                      await tester.testTextInput.receiveAction(
+                        TextInputAction.done,
+                      );
+                    }
                   }
                   await _paint(tester);
                 }

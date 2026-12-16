@@ -300,6 +300,30 @@ void main() {
     },
   );
 
+  testWidgets('Vault keyboard switch saves without credential entry', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+    var enabled = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'appAppearanceRead') {
+        return {'version': 1, 'theme': 'system'};
+      }
+      if (call.method == 'passwordKeyboardWrite') {
+        enabled = call.arguments['enabled'] as bool;
+      }
+      return {'version': 1, 'enabled': enabled};
+    });
+    await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Vault keyboard for passwords');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsPasswordKeyboard));
+    await tester.pumpAndSettle();
+    expect(enabled, isTrue);
+    expect(find.text('Vault keyboard for passwords'), findsOneWidget);
+  });
+
   testWidgets('passcode change recovers an optional Settings Vault ID', (
     tester,
   ) async {
