@@ -903,7 +903,7 @@ class E2EMainActivity : MainActivity() {
         if (!coordinatorDelegate.isInitialized()) return state
         val coordinator = coordinatorDelegate.value as AndroidVaultCoordinator
         state.put("nativeBusy", coordinator.isBusy).put("nativeCleanupFault", coordinator.hasCleanupFault)
-        val operation = walkthroughField(coordinator, AndroidVaultCoordinator::class.java, "operation")
+        val operation = walkthroughField(coordinator, VaultOperationLifecycle::class.java, "operation")
         state.put("operationPresent", operation != null)
         if (operation != null) {
             state.put("operationPhase", (walkthroughField(operation, operation.javaClass, "phase") as Enum<*>).name)

@@ -3256,7 +3256,7 @@ class VaultCoordinatorTest {
         var ordinaryReplies = 0
         var cleanup: Result<Unit>? = null
         submission.submit(byteArrayOf(49,50,51,52,53,54)) { ordinaryReplies++ }
-        val operation = AndroidVaultCoordinator::class.java.getDeclaredField("operation").apply { isAccessible = true }
+        val operation = VaultOperationLifecycle::class.java.getDeclaredField("operation").apply { isAccessible = true }
         f.scheduler.until { operation.get(f.coordinator) == null }
         assertTrue(f.blobs.contains())
         assertNull(submission.terminalOutcome)
