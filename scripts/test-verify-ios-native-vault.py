@@ -18,6 +18,34 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
+def simulator_source_selectors():
+    """Build a host test fixture from RunnerTests declarations, not execution evidence."""
+    selectors = set()
+    for path in sorted((MODULE.ROOT / "app/ios/RunnerTests").glob("*.swift")):
+        suite = None
+        for line in path.read_text().splitlines():
+            # RunnerTests uses top-level XCTestCase classes and extensions.
+            declaration = re.match(r"^(?:(?:final )?class (\w+): XCTestCase|extension (\w+Tests)\b)", line)
+            if declaration:
+                suite = declaration[1] or declaration[2]
+            elif line.startswith("}"):
+                suite = None
+            method = re.match(r"^ +func (test\w+\(\))", line)
+            if not method:
+                continue
+            if not suite:
+                raise AssertionError(f"Unclassified test in {path.name}: {line}")
+            identifier = f"{suite}/{method[1]}"
+            # RecoveryTests.swift gates these behind VAULT_APP_E2E and
+            # VAULT_NATIVE_POLISH_CAPTURE respectively, absent from ios-tests.
+            if suite == "SetupBusyCaptureGateTests" or identifier == "RecoveryTests/testPolishRoundOneCredentialAvailability()":
+                continue
+            if identifier in selectors:
+                raise AssertionError(f"Duplicate selector: {identifier}")
+            selectors.add(identifier)
+    return selectors
+
+
 class IOSNativeVaultVerifierTests(unittest.TestCase):
     @staticmethod
     def capture_skip_details():
@@ -102,25 +130,42 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     MODULE.verify_no_recovery_design_attachments(Path("result"))
 
-    @staticmethod
-    def inventory():
-        cases = {name: {"nodeType": "Test Case", "nodeIdentifier": name, "result": "Passed"}
-                 for name in MODULE.REQUIRED_TESTS}
-        for suite, minimum in MODULE.MINIMUM_SUITE_PASSES.items():
-            count = sum(name.startswith(suite + "/") for name in cases)
-            for index in range(max(0, minimum - count)):
-                name = f"{suite}/testPublicInventoryFiller{index}()"
-                cases[name] = {"nodeType": "Test Case", "nodeIdentifier": name, "result": "Passed"}
+    @classmethod
+    def setUpClass(cls):
+        cls.selectors = simulator_source_selectors()
+
+    def inventory(self):
+        cases = [{"nodeType": "Test Case", "nodeIdentifier": name, "result": "Passed"}
+                 for name in sorted(self.selectors)]
         summary = {"result": "Passed", "failedTests": 0, "expectedFailures": 0,
                    "skippedTests": 0, "passedTests": len(cases),
                    "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}]}
-        return summary, {"testNodes": list(cases.values())}
+        return summary, {"testNodes": cases}
 
     def test_complete_current_inventory_passes(self):
         summary, tree = self.inventory()
         counts = MODULE.verify_test_inventory(summary, tree)
-        self.assertEqual(counts, MODULE.MINIMUM_SUITE_PASSES)
-        self.assertEqual(counts["RecoveryTests"], len(MODULE.RECOVERY_TESTS))
+        self.assertEqual(set(counts), set(MODULE.MINIMUM_SUITE_PASSES))
+        self.assertEqual({name for name in self.selectors if name.startswith("RecoveryTests/")},
+                         set(MODULE.RECOVERY_TESTS))
+        self.assertNotIn("SetupBusyCaptureGateTests", counts)
+        self.assertNotIn("RecoveryTests/testPolishRoundOneCredentialAvailability()", self.selectors)
+        self.assertNotIn("VaultTests/testSetupPrivateWork()", self.selectors)
+
+    def test_required_suite_cases_cannot_be_replaced_by_unrelated_passes(self):
+        suites = {"AppThemePreferencesTests", "PrivateCredentialWorkTests", "PrivateWorkEffectsTests",
+                  "PrivateWorkRootDrainTests", "QrBoundaryVectorTests", "WalletPresentationChannelTests",
+                  "WalletSettingsChannelTests"}
+        for suite in sorted(suites):
+            names = {name for name in self.selectors if name.startswith(suite + "/")}
+            self.assertTrue(names, suite)
+            self.assertEqual(MODULE.MINIMUM_SUITE_PASSES.get(suite), len(names))
+            for omitted in sorted(names):
+                summary, tree = self.inventory()
+                row = next(row for row in tree["testNodes"] if row["nodeIdentifier"] == omitted)
+                row["nodeIdentifier"] = suite + "/testUnrelatedPass()"
+                with self.subTest(omitted=omitted), self.assertRaisesRegex(AssertionError, re.escape(omitted)):
+                    MODULE.verify_test_inventory(summary, tree)
 
     def test_prepared_receive_and_account_choices_are_required_without_the_removed_preference(self):
         self.assertNotIn("PqTransparentSigningPreferenceTests", MODULE.MINIMUM_SUITE_PASSES)
@@ -219,12 +264,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertIn('"native-pairing-qr-evidence.json"', body)
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
-        aliases = {"ScanPreviewPresentationTests": "UnifiedScanTests", "QrCameraTeardownTests": "VaultTests",
-                   "WordDisplayTests": "CredentialChannelTests", "QuizDisplayTests": "CredentialChannelTests"}
-        for identifier in MODULE.REQUIRED_TESTS:
-            suite, selector = identifier.removesuffix("()").split("/", 1)
-            path = MODULE.ROOT / "app/ios/RunnerTests" / (aliases.get(suite, suite) + ".swift")
-            self.assertIsNotNone(re.search(rf"\bfunc\s+{re.escape(selector)}\s*\(", path.read_text()), identifier)
+        self.assertFalse(set(MODULE.REQUIRED_TESTS) - self.selectors)
         self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()", MODULE.REQUIRED_TESTS)
@@ -248,7 +288,9 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_missing_native_case_cannot_publish_partial_pass_reports(self):
         summary, tree = self.inventory()
-        tree["testNodes"] = tree["testNodes"][1:]; summary["passedTests"] -= 1
+        tree["testNodes"] = [row for row in tree["testNodes"]
+                             if row["nodeIdentifier"] != MODULE.REQUIRED_TESTS[0]]
+        summary["passedTests"] -= 1
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             with self.assertRaises(AssertionError): self._run_main(root, summary, tree)
