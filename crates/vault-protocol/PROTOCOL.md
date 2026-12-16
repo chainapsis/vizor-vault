@@ -27,6 +27,11 @@ increasing order. Maps and arrays have definite lengths. Integers and lengths
 use their shortest representation. Duplicate keys, non-canonical ordering,
 indefinite containers, trailing bytes, and non-minimal encodings are invalid.
 
+For nested maps in information values, compare the complete deterministic
+encoding of each key by byte length first, then lexicographically by unsigned
+byte for equal lengths. Require a strict increase. For example, the empty
+text key (`60` hex) precedes unsigned 24 (`18 18` hex).
+
 There is no encoded format-version field. In each top-level message body,
 key `1` is reserved and invalid.
 Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
@@ -221,6 +226,25 @@ inputs and no duplicate consumption. Host-declared edges grant no exemption.
 Outside-request parents are independently validated inputs. No earlier approval
 is asserted and future requests cannot suppress a current change warning.
 
+Within one request, reject repeated real shielded inputs by (pool, nullifier)
+and repeated transparent inputs by (previous transaction ID, output index).
+Preauthorized dummy inputs do not participate. Join each shielded input to
+outputs by pool and note commitment. Require equal positive value, identical
+recipient bytes and a verified owned role (external self-payment or internal).
+Join each transparent input by previous transaction ID and output index to
+the parent effect hash and output index. Require equal positive value and
+the script of the verified spending key. A matched transparent output marked
+external counts as owned in the aggregate only. For either join, no match
+means independent input. A second match, same or later parent, mismatched
+facts or reuse of a parent output coordinate invalidates the request.
+
+While a response owner is live, replay requires equality of request family,
+operation ID, network, account ID, request digest and member count. Replay
+redisplays the retained response without a new approval, review or signature.
+Every distinct request needs a fresh operation ID. Replacement retains the
+same network and account and requires its own approval. Retirement ends this
+comparison window. The signer provides no durable replay history.
+
 ### `vv-round-response`
 
 `{2:operation_id b32, 3:network u8, 4:account_id b32, 7:request_hash b32,
@@ -236,6 +260,14 @@ retained originals and verified current-request reviews, then verify every
 signature at its exact member and coordinate. Each child has 1 to 64 signatures;
 the request has at most 96 total. Missing, extra, swapped, duplicate or foreign
 members cannot pass. There is no cross-request response authority.
+
+For each member, derive required coordinates from verified ownership in the
+original PCZT. Use the zero-based transparent input, Sapling spend, Orchard
+action or Ironwood action index within its own pool, without renumbering
+around dummy inputs. Exclude preauthorized dummies. Voting requires exactly
+(Ironwood, 0). Require exact set equality in canonical order. Use
+`vault_core::signing_round_verification::prepare_request` and the prepared
+round's `verify_response` before applying signatures.
 
 #### Scoped Sapling proof-key responses
 
@@ -572,6 +604,21 @@ domain version 1 is independent of the message and review schema versions.
   version. It binds the request and account, transaction policy, scope, effects, sighash,
   verified inputs/outputs, fees, totals, required signatures, and resource
   usage. Its frozen enum discriminants are part of the preimage.
+  Only inside this schema-1 array, assign consecutive integers starting at
+  zero to each list below. These are local codes, independent of wire
+  NetworkId and PoolId, including in nested coordinates.
+
+  | Field | Values in order from zero |
+  | --- | --- |
+  | Network | Testnet, Mainnet |
+  | Pool | Transparent, Sapling, Orchard, Ironwood |
+  | Input authorization | Required, preauthorized dummy |
+  | Output role | External payment, owned external payment, owned internal |
+  | Address | Unified, Sapling, transparent, TEX |
+  | Receiver | Transparent, Sapling, Orchard |
+  | Memo | None, empty, text, arbitrary |
+
+  Single scope is the one-element array `[0]`.
 - **Voting child review**: `SHA256("vizor-vault/voting-delegation-review/v1"
   || NUL || review_cbor)`. `governance/validation.rs::encode_review_into`
   emits the exact 20-element array `["voting_delegation", request_id,
@@ -579,6 +626,10 @@ domain version 1 is independent of the message and review schema versions.
   snapshot_height, raw_zat, delegated_zat, ballots, hotkey_address,
   hotkey_receiver, effect_hash, shielded_sighash, context_digest,
   "all_proposals", Ironwood_pool_id, 0]`.
+  `context_digest` is SHA-256 of the exact canonical `vv:governance` CBOR
+  value, excluding its key. `shielded_sighash` is the pinned PCZT
+  `Signer::shielded_sighash()` on the field-resolved, verified V6 transaction.
+  Keep this digest distinct from the transaction effect hash.
 - **Independent review hash (Hreview)**:
   `SHA256("vizor-vault/independent-review/v1" || NUL ||
   dcbor([Hreq,purpose,members,aggregate]))`.
@@ -593,6 +644,15 @@ domain version 1 is independent of the message and review schema versions.
   local order. Compute terminal flags after verified current-request consumption;
   retain raw member `change_index_unusual` separately. That display-only raw flag
   remains excluded from the unchanged schema-1 member CBOR/hash.
+  Use one member and one flag per child in request order. Always include
+  Transparent, Orchard and Ironwood, inserting Sapling second exactly when
+  a member has a Sapling input. Sum verified inputs, owned outputs (including
+  self-payments and consumed transparent intermediates) and other external
+  outputs by pool. Ignore unclassified padding. Net is input minus owned
+  output. Sum fees and OR the fee warnings. Total leaving is external output
+  plus fees and must equal the sum of signed nets. OR the terminal flags for
+  the aggregate change warning. Each intermediate identifies its parent
+  output and value in dependency order.
   Voting aggregate is `[election_round_id,round_name,snapshot_height,
   hotkey_address,hotkey_receiver,raw_amount_zat,delegated_amount_zat,ballot_count]`.
   All members share verified election/hotkey context, network and account; reject
@@ -656,6 +716,25 @@ request and original PCZT, rechecks owner/generation/pending state immediately
 before commit, then atomically stores the result and accepted marker. Partial,
 missing, duplicate, ambiguous, cancelled, completed, or late responses are not
 adopted. There is no response ACK QR.
+
+Persist the pending family, request identity, original inputs and local owner
+generation before accepting a response. A round response matches operation
+ID, network, account ID, Hreq and child count. Recompute Hreview locally.
+A PQ response matches request ID and recomputed request hash, which binds
+network, account, PCZT and ordered funding. Require the input family and
+exact count from that original. Hold an exclusive claim through validation
+and application, including any Sapling proving and redaction. Cancellation,
+replacement or owner change invalidates the claim. Only a still-current
+claim may commit. Discard partial results on failure.
+
+For Bonsai, reconstruct each signing message via the original PCZT's
+`sign_bonsai` callback. Check the input index, funding key commitment and
+public key and require `bonsai::is_canonical` for that key, digest and
+signing context, including the smallest qualifying counters. For move-in,
+rebuild the NU8 V7 effects with transparent delta equal to the fee and fee
+delta its negative. Use `V7SignatureHashes` with each indexed transparent
+signable input and verify the low-S compact SIGHASH_ALL signature against
+its corresponding key. Never accept on request hash alone.
 
 ### Pool policy
 
