@@ -1147,10 +1147,11 @@ produces no signatures or response QR for it. Refusal cannot revoke signatures
 already released for earlier requests. Vault never schedules, proves, finalizes
 or broadcasts.
 Clear owned transient signing material before publishing the response.
-An approved Sapling response still carries scoped proving and viewing
-authority. Keep its keys and encoded bytes in zeroizing owners while the
-response is available for display or replay. Clear them when the response
-owner retires and its outstanding work drains.
+An approved Sapling response carries [durable proving and viewing
+authority](#scoped-sapling-signing-responses). Keep its keys and
+encoded bytes in zeroizing owners while the response is available for display
+or replay. Clear them when the response owner retires and its outstanding
+work drains.
 
 Preserve the public PCZT/CBOR/UR wire and use the
 [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
@@ -1378,17 +1379,20 @@ custody.
 
 ### Scoped Sapling signing responses
 
-A canonical Sapling response discloses only the required external/internal
-`(ak, nsk)` scopes after approval and fresh account validation. This is stable
-proving and viewing authority: it permits deriving `nk`/incoming IVK, decrypting
-incoming notes and detecting spends. It never reveals `ask` or independently
-authorizes a spend. The full DFVK was disclosed at pairing. Each Sapling
-response still discloses scoped viewing and proving authority to anyone who
-scans it. The account QR retains its viewing warning. Signing review, details
-and the response screen omit that reminder, so users receive no separate
-warning about this disclosure at signing time.
-Preserve ordinary response ownership and concealment. Scope restriction does not
-make the disclosed key revocable or single-use.
+After approval and fresh account validation, emit only the required Sapling
+entries and reject missing, extra or mismatched entries as specified in the
+[response contract](../crates/vault-protocol/PROTOCOL.md#scoped-sapling-proof-key-responses).
+Treat disclosure of even one entry to a holder of the paired account's full
+Sapling DFVK as a durable release of **both scopes' proving capability**.
+The scope check enforces request integrity. It cannot confine the recipient
+to the approved scope or transaction. Spend authorization still requires
+a separate signature.
+
+A response also exposes viewing authority for the included scopes to anyone
+who scans it. The account QR warns about viewing access. Signing review,
+details and the response screen give no separate disclosure warning.
+Concealment and cleanup protect local copies only. They cannot revoke a
+recipient's retained capability.
 
 Keep expanded keys and response fields in fixed-size zeroizing owners. Response
 models cannot clone raw key bytes or bulk-encode them. CBOR/UR buffers use
