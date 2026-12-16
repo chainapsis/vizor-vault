@@ -209,7 +209,13 @@ class RoundDetailsScreen extends StatelessWidget {
               children: [
                 ...reviewOutputRows(
                   member.review.review,
-                  move: owned,
+                  move:
+                      owned ||
+                      (fromBatchSummary &&
+                          member.review.review.paymentDestinations.isEmpty &&
+                          reviewProvesOwnedDestinations([
+                            member.review.review,
+                          ])),
                   isIntermediate: (output) =>
                       round.isIntermediateOutput(member.ordinal, output),
                 ),

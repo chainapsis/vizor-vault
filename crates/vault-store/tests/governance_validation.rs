@@ -598,11 +598,7 @@ fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_bin
         .finish()
         .serialize()
         .unwrap();
-    let renamed = validate_delegation(&paired, policy, &request(&paired, raw)).unwrap();
-    assert_eq!(renamed.shielded_sighash(), original.shielded_sighash());
-    assert_eq!(renamed.effect_hash(), original.effect_hash());
-    assert_ne!(renamed.request_digest(), original.request_digest());
-    assert_ne!(renamed.review_hash(), original.review_hash());
+    assert!(validate_delegation(&paired, policy, &request(&paired, raw)).is_err());
 }
 
 #[test]
@@ -714,6 +710,16 @@ fn governance_predicate_binds_exposed_memo_to_exact_round_and_raw_amount() {
         let mut different = matching.clone();
         different["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
             serde_json::json!({"MemoPlaintext": changed.as_bytes()});
+        let mut encrypted = Pczt::parse(&raw_pczt(different.clone())).unwrap();
+        encrypted.resolve_fields().unwrap();
+        assert!(
+            validate_delegation(
+                &paired,
+                policy,
+                &request(&paired, encrypted.serialize().unwrap())
+            )
+            .is_err()
+        );
         assert!(matches!(
             validate_delegation(&paired, policy, &request(&paired, raw_pczt(different))),
             Err(Error::Witness)

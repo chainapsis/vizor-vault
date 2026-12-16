@@ -699,6 +699,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     ? roundReview!.shieldedValueIncreaseZat
                     : internalMove || linkedInternalMove
                     ? roundReview!.internalOutputZat
+                    : collection != null && roundReview!.hasExternalPayment
+                    ? roundReview.externalOutgoingZat
                     : roundReview!.paymentOutputZat
               : null) ??
           0;

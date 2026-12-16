@@ -397,7 +397,8 @@ final class NativeSigningRoundReview {
       members.every((member) {
         final review = member.review.review;
         return !review.isShieldedSaplingMove &&
-            review.transparentInputs.isNotEmpty &&
+            review.transparentInputs.any((input) => input.valueZat > 0) &&
+            review.shieldedValueIncreaseZat > 0 &&
             review.paymentDestinations.isEmpty &&
             review.internalOutputs.any(
               (output) =>
@@ -854,22 +855,12 @@ String _boundedText(Object? value, int maximumBytes) {
 
 String _roundName(Object? value) {
   final name = _boundedText(value, _maximumRoundNameBytes);
-  if (name.runes.any(
-    (rune) =>
-        rune == 0 ||
-        rune == 0x0a ||
-        rune == 0x0b ||
-        rune == 0x0c ||
-        rune == 0x0d ||
-        rune == 0x85 ||
-        rune == 0x61c ||
-        rune == 0x200e ||
-        rune == 0x200f ||
-        rune == 0x2028 ||
-        rune == 0x2029 ||
-        (rune >= 0x202a && rune <= 0x202e) ||
-        (rune >= 0x2066 && rune <= 0x2069),
-  )) {
+  // Rust enforces NFC before projecting the immutable title. Recheck
+  // invisible and non-text scalars at the presentation boundary.
+  if (RegExp(
+    r'[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}]',
+    unicode: true,
+  ).hasMatch(name)) {
     throw const FormatException();
   }
   return name;

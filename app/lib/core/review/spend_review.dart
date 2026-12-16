@@ -538,7 +538,7 @@ final class SpendReview {
       poolBalances.any(
         (balance) => balance.pool == SpendPool.ironwood && balance.netZat < 0,
       ) &&
-      (isShieldedSaplingMove ? outputs : paymentDestinations).any(
+      outputs.any(
         (output) => output.pool == SpendPool.ironwood && output.amountZat > 0,
       );
 

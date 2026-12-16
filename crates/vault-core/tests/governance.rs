@@ -133,6 +133,17 @@ fn governance_codec_rejects_noncanonical_truncated_and_expanded_encodings() {
 fn governance_codec_rejects_invalid_layout_values_fields_and_titles() {
     let valid = first();
     for title in [
+        "a\u{1}b",
+        "a\u{ad}b",
+        "a\u{200b}b",
+        "a\u{200c}b",
+        "a\u{200d}b",
+        "a\u{2060}b",
+        "a\u{feff}b",
+        "e\u{301}",
+        "a\u{e000}b",
+        "a\u{ffff}b",
+        "a\u{fe0f}b",
         "",
         "a\0b",
         "a\nb",
