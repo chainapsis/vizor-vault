@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 import java.lang.ref.WeakReference
 
 /** This numeric group controls refusal rollback and the post-admission event. */
@@ -63,20 +62,7 @@ internal class AndroidSigningRoundAdapter(
         }
         // Exact review authority in the next caller action confirms delivery.
         current.handoff?.erase(); current.handoff = null
-        val approved = runCatching {
-            val packet = native.approve(review.handle, review.binding, current.terminal!!)
-            try {
-                requirePacket(packet, 40)
-                val value = ByteBuffer.wrap(packet); value.position(36)
-                // Validate the bounded action deadline before creating a lease owner.
-                requireTokenAt(packet, 4)
-                val deadline = protectedActionDeadline(scheduler.now(), value.int.toLong())
-                    ?: fail(VaultFailureCode.NATIVE)
-                // A valid budget can elapse between validation and the lease copy.
-                if (scheduler.now() >= deadline) return@runCatching null
-                packet.copyOfRange(4, 36) to deadline
-            } finally { packet.fill(0) }
-        }
+        val approved = runCatching { approveReview(review, current.terminal!!) }
         if (approved.isFailure) { terminate(id) { completion(Result.failure(approved.exceptionOrNull()!!)) }; return }
         val (lease, actionDeadline) = approved.getOrThrow()
             ?: return completion(failure(VaultFailureCode.EXPIRED))
@@ -93,14 +79,7 @@ internal class AndroidSigningRoundAdapter(
                 }
                 val failure = (result.exceptionOrNull() as? VaultFailure)?.code
                 if (failure == VaultFailureCode.CANCELLED && live(current)) {
-                    val rolledBack = runCatching {
-                        val packet = native.rollback(lease)
-                        try {
-                            requirePacket(packet, 4)
-                        } finally {
-                            packet.fill(0)
-                        }
-                    }
+                    val rolledBack = runCatching { rollbackApproval(lease) }
                     if (rolledBack.isSuccess) {
                         current.lease?.fill(0)
                         current.lease = null

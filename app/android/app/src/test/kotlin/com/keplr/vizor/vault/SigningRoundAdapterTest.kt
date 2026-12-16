@@ -311,7 +311,11 @@ class SigningRoundAdapterTest {
     // The fake sees JNI packets, not copies made after JNI returns. Check the
     // compiled ownership/copy boundary too; inspecting only packets misses leaks.
     private fun adapterClasses(): List<ClassNode> {
-        val owners = listOf(AndroidSigningRoundAdapter::class.java, SigningRoundLifecycle::class.java)
+        val owners = listOf(
+            AndroidSigningRoundAdapter::class.java,
+            SigningRoundLifecycle::class.java,
+            SigningRoundPackets::class.java,
+        )
         val prefixes = owners.map { it.name.replace('.', '/') }
         val seen = mutableMapOf<String, ClassNode>()
         fun read(name: String) {
