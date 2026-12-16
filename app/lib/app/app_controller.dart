@@ -52,6 +52,7 @@ import '../features/wallet/native/vault_client.dart';
 import '../core/native/custody_fault.dart';
 import 'storage/vault_problem.dart';
 import 'navigation/app_state.dart';
+import 'navigation/settings_navigation.dart';
 import '../core/native/private_operation.dart';
 import '../features/settings/state/auto_lock_controller.dart';
 import '../features/settings/state/experimental_setting_controller.dart';
@@ -1724,7 +1725,6 @@ class AppController extends ChangeNotifier {
   ({_SettingsPresentationKey key, SettingsPresentation value})?
   _settingsPresentation;
   Object? _settingsNavigation;
-  static const _settingsPreparationBudget = Duration(milliseconds: 300);
 
   _SettingsPresentationKey get _settingsPresentationKey => (
     wallet: walletPresentationEpoch,
@@ -1785,30 +1785,22 @@ class AppController extends ChangeNotifier {
     return true;
   }
 
+  (_SettingsPresentationKey, AppRouteStamp, int, AppSection)
+  get _settingsNavigationStamp =>
+      (_settingsPresentationKey, _state.stamp, _navigationEpoch, section);
+
   Future<void> openSettings() async {
     if (!canManageWallet || _settingsNavigation != null) return;
-    final key = _settingsPresentationKey;
-    final route = _state.stamp;
-    final navigation = _navigationEpoch;
-    final selectedSection = section;
+    final source = _settingsNavigationStamp;
     final token = Object();
     _settingsNavigation = token;
     try {
-      var expired = false;
-      final prepared = await _prepareSettingsPresentation().timeout(
-        _settingsPreparationBudget,
-        onTimeout: () {
-          expired = true;
-          return false;
-        },
-      );
-      if ((prepared || expired) &&
+      if (await settingsPreparationAllowsEntry(
+            _prepareSettingsPresentation(),
+          ) &&
           identical(_settingsNavigation, token) &&
           canManageWallet &&
-          key == _settingsPresentationKey &&
-          route == _state.stamp &&
-          navigation == _navigationEpoch &&
-          selectedSection == section) {
+          source == _settingsNavigationStamp) {
         selectSection(AppSection.settings);
       }
     } finally {
@@ -4643,23 +4635,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> openOfflineUpdate() async {
     if (!canManageWallet || section != AppSection.settings) return;
-    final key = _settingsPresentationKey;
-    final route = _state.stamp;
-    final navigation = _navigationEpoch;
-    var expired = false;
-    final prepared = await _prepareSettingsPresentation().timeout(
-      _settingsPreparationBudget,
-      onTimeout: () {
-        expired = true;
-        return false;
-      },
-    );
-    if (!prepared && !expired) return;
-    if (!canManageWallet ||
-        section != AppSection.settings ||
-        key != _settingsPresentationKey ||
-        route != _state.stamp ||
-        navigation != _navigationEpoch) {
+    final source = _settingsNavigationStamp;
+    if (!await settingsPreparationAllowsEntry(_prepareSettingsPresentation()) ||
+        !canManageWallet ||
+        source != _settingsNavigationStamp) {
       return;
     }
     _dispatch(AppEvent.openOfflineUpdate);
