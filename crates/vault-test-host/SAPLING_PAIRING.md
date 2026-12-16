@@ -172,16 +172,18 @@ counter, QR message or SDK interface.
 1. For a known fresh public fixture, restore account zero on the selected
    network separately from the scanned body. Compare the full candidate ID
    (including profile, policy and ordered scopes), network, derivation
-   fingerprint and requested mode. The confirmation flag models an explicit
-   decision. A product still needs an authenticated comparison ceremony and
-   cancellation handling. The test shows how a pin taken from the altered
+   fingerprint and minimum mode. A single-use selection requires an exact
+   independent receipt with a fresh random 32-byte epoch. The epoch stays
+   outside the pairing body. A product still needs an authenticated
+   comparison ceremony and cancellation handling. The test shows how a pin taken from the altered
    body itself would accept a changed fingerprint.
 2. Start with an explicit empty list. Each transition retains the ID, advances
    the generation once and may raise the PQ floor or append one local issuance,
    or do both. Check the PQ binding and compare the receiver list with the
    restored account. A plain rescan cannot replace a quantum record.
-3. The ordered snapshot includes every purpose, scope, actual diversifier
-   index and receiver. External issuance searches from the requested index.
+3. The snapshot binds the PQ promotion generation and each issuance
+   generation, purpose, scope, actual diversifier index and receiver.
+   External issuance searches from the requested index.
    The internal fixture supports only the default change receiver. Duplicate
    indices within a scope and duplicate receivers fail. Only a confirmed
    match supplies an index for a discovered note. Independently rederive
@@ -193,9 +195,15 @@ counter, QR message or SDK interface.
 
 The [rollback controls](tests/sapling_profile_vectors/recovery.rs) restore
 the old body, minimum mode, generation and address list together. The
-independent record rejects that combination. Recreating the authority from
-the same seed accepts it again. Without an independently current record,
-stop recovery and issuance. A genuine old signature cannot prove freshness.
+authority borrows an independent history across reopenings. Pending and
+confirmed records survive closing this handle. The fixture compares the
+whole fixed-width local record byte for byte, including unused addresses.
+A new enrollment for the same seed rejects the previous receipt and saved
+record. Missing history stops recovery and issuance. This assumes a trusted
+controller distinguishes new enrollment from recovery. A newly authorized
+plain enrollment can still accept an identical unversioned plain body.
+Rolling back the trusted history itself is outside this model.
+A genuine old signature cannot prove freshness.
 Product design must specify durable pending state, how to reconcile an
 interrupted confirmation and how to recover when both backups are stale.
 
@@ -203,11 +211,12 @@ interrupted confirmation and how to recover when both backups are stale.
 
 The fixture owner reconstructs the UFVK locally. Only the bounded profile
 and typed issuance data cross into the model. Recovery rejects the current
-account export, UFVK, Sapling DFVK, serialized external incoming viewing key
-and raw diversifier key, including attempts to add a field to a valid body.
-The incoming container contains the same external diversifier key. Keep
-standard UIVK exports out of the scoped path as well. The scanner receives
-only scope viewing components. Historical disclosure and unknown history
+account export, UFVK, Sapling DFVK, serialized external incoming viewing key,
+full encoded UIVK and raw diversifier key. Tests also reject each viewing
+container added as an extra field to an otherwise valid body.
+The vectors round-trip a real UIVK for each network before testing rejection.
+Its Sapling incoming component contains the external diversifier key.
+The scanner receives only scope viewing components. Historical disclosure and unknown history
 remain subject to the combined-capability warning.
 
 Separate review must inventory backups, device transfer, database journals,
@@ -225,12 +234,24 @@ witness checksum before decoding. After reopening, append one commitment,
 detect corruption, rewind and compare a replacement branch against full
 tree replay. The address generation and PQ floor stay current throughout.
 
-This fixture retains the source note and trusted checkpoint in memory.
-A production WalletRead adapter still needs atomic note and unspent-set
-updates, durable chain metadata, witness checkpoints and verified recovery
-of those inputs. Deduplicate by account, pool, transaction and output.
-Keep an unknown index null until authenticated issuance matches. Compare
-balances, selected inputs, spend detection, roots, paths, actual proofs
-and transaction extraction with full replay, including internal change.
-A missing trusted checkpoint requires a rescan from an authenticated height.
-Do not persist proof-generation keys with the checkpoint.
+The [two-input test](src/sapling_signing_measurement/recovery.rs) reopens
+SQLite and reconstructs external and internal notes at positions zero and
+two, separated by a foreign leaf. Indices stay null until issuance matches.
+The first fork spends the external note. Replacing that fork restores both
+inputs. The test compares the new root with replay and feeds the restored
+paths into the signing builder. Run the extraction variant with existing
+public proving parameters on both fixture networks.
+
+```sh
+VAULT_NU8_SAPLING_PARAMS="$HOME/.zcash-params" cargo test --locked -p vault-test-host --lib extract_from_reopened_replacement_branch -- --ignored
+```
+
+The current UFVK contract still authorizes signing. The scope views are
+used to check the restored inputs and apply proof keys. This experiment
+does not authorize transactions under the candidate ID. It closes SQLite
+connections within one process and retains trusted checkpoints in memory.
+WalletRead integration still needs atomic note and unspent-set updates,
+durable chain checkpoints, deduplication by account, pool, transaction and
+output, and process restart and rescan comparison with full replay. Missing
+trusted checkpoints require rescan from an authenticated height. Never
+persist proof-generation keys with a checkpoint.

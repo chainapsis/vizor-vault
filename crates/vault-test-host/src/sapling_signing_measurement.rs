@@ -215,6 +215,26 @@ fn build_notes_with_version(
     target: u32,
     version: Option<TxVersion>,
 ) -> Result<Pczt> {
+    build_with_paths(
+        network,
+        spends,
+        destination,
+        provided,
+        target,
+        version,
+        None,
+    )
+}
+
+fn build_with_paths(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    provided: Option<Vec<(sapling::keys::FullViewingKey, Note)>>,
+    target: u32,
+    version: Option<TxVersion>,
+    restored: Option<Vec<sapling::MerklePath>>,
+) -> Result<Pczt> {
     ensure!((1..=64).contains(&spends), "public spend count is 1..64");
     let chained = provided.is_some();
     let params = crate::fixture::synthetic_schedule(network);
@@ -259,16 +279,32 @@ fn build_notes_with_version(
             .collect()
     });
     let input_total: u64 = notes.iter().map(|(_, note)| note.value().inner()).sum();
-    for (_, note) in &notes {
-        tree.append(Node::from_cmu(&note.cmu()), Retention::Marked)
-            .unwrap();
+    ensure!(notes.len() == spends, "unexpected public input count");
+    let paths = if let Some(paths) = restored {
+        ensure!(paths.len() == spends, "missing restored witness");
+        paths
+    } else {
+        for (_, note) in &notes {
+            tree.append(Node::from_cmu(&note.cmu()), Retention::Marked)
+                .unwrap();
+        }
+        tree.checkpoint(target - 1).unwrap();
+        (0..spends)
+            .map(|i| {
+                tree.witness_at_checkpoint_depth((i as u64).into(), 0)
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let root = paths[0].root(Node::from_cmu(&notes[0].1.cmu()));
+    for ((_, note), path) in notes.iter().zip(&paths) {
+        ensure!(
+            path.root(Node::from_cmu(&note.cmu())) == root,
+            "inconsistent witness root"
+        );
     }
-    tree.checkpoint(target - 1).unwrap();
-    let first = tree
-        .witness_at_checkpoint_depth(0.into(), 0)
-        .unwrap()
-        .unwrap();
-    let anchor = first.root(Node::from_cmu(&notes[0].1.cmu())).into();
+    let anchor = root.into();
     let has_orchard = matches!(destination, Destination::Orchard);
     let has_ironwood = matches!(
         destination,
@@ -319,15 +355,9 @@ fn build_notes_with_version(
             ironwood_padding: BundlePadding::DEFAULT,
         },
     );
-    for (i, (fvk, note)) in notes.into_iter().enumerate() {
+    for ((fvk, note), path) in notes.into_iter().zip(paths) {
         builder
-            .add_sapling_spend::<StandardFeeRule>(
-                fvk,
-                note,
-                tree.witness_at_checkpoint_depth((i as u64).into(), 0)
-                    .unwrap()
-                    .unwrap(),
-            )
+            .add_sapling_spend::<StandardFeeRule>(fvk, note, path)
             .map_err(|e| anyhow!("public Sapling input: {e:?}"))?;
     }
     // ZIP317 counts max(S spends, S outputs), plus the two O/I actions.
@@ -521,6 +551,26 @@ fn measure_original(
     params: Option<&Path>,
     capture: Option<&Path>,
 ) -> Result<Value> {
+    measure_with_views(
+        network,
+        spends,
+        destination,
+        original,
+        params,
+        capture,
+        None,
+    )
+}
+
+fn measure_with_views(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    original: Pczt,
+    params: Option<&Path>,
+    capture: Option<&Path>,
+    views: Option<&[sapling::keys::FullViewingKey; 2]>,
+) -> Result<Value> {
     let branch =
         vault_core::SupportedConsensusBranch::try_from(*original.global().consensus_branch_id())
             .map_err(debug_error)?;
@@ -659,7 +709,10 @@ fn measure_original(
     let response = verified.response();
     let verification_ms = verification_start.elapsed().as_secs_f64() * 1000.0;
     let effects = effect_hash(&original_bytes)?;
-    let signed = apply_verified_original(network, &export.canonical_ufvk, original, response)?;
+    let signed = match views {
+        Some(pair) => apply_scoped(pair, original, response)?,
+        None => apply_verified_original(network, &export.canonical_ufvk, original, response)?,
+    };
     let scopes = response.sapling_proof_keys().len();
     let signature_count = response.children()[0].signatures().len();
     let response_bytes = completed.canonical_response().len();
@@ -881,6 +934,18 @@ fn apply_verified_original(
     let ufvk = zcash_keys::keys::UnifiedFullViewingKey::decode(&params_network, ufvk)
         .map_err(debug_error)?;
     let dfvk = ufvk.sapling().context("selected Sapling viewing key")?;
+    apply_scoped(
+        &[dfvk.fvk().clone(), dfvk.to_internal_fvk()],
+        original,
+        response,
+    )
+}
+
+fn apply_scoped(
+    views: &[sapling::keys::FullViewingKey; 2],
+    original: Pczt,
+    response: &vault_protocol::signing_round::SigningRoundResponse,
+) -> Result<Pczt> {
     let effects =
         crate::fixture::txid_from_io_finalized_pczt(original.clone()).map_err(debug_error)?;
     let original_sighash = Signer::new(original.clone())
@@ -893,23 +958,17 @@ fn apply_verified_original(
         .update_sapling_with(|mut bundle| {
             for index in 0..bundle.bundle().spends().len() {
                 let spend = &bundle.bundle().spends()[index];
-                let external = spend.verify_nullifier(Some(dfvk.fvk())).is_ok()
-                    && spend.verify_rk(Some(dfvk.fvk())).is_ok();
-                let internal = spend
-                    .verify_nullifier(Some(&dfvk.to_internal_fvk()))
-                    .is_ok()
-                    && spend.verify_rk(Some(&dfvk.to_internal_fvk())).is_ok();
+                let external = spend.verify_nullifier(Some(&views[0])).is_ok()
+                    && spend.verify_rk(Some(&views[0])).is_ok();
+                let internal = spend.verify_nullifier(Some(&views[1])).is_ok()
+                    && spend.verify_rk(Some(&views[1])).is_ok();
                 assert_ne!(external, internal, "exactly one original spend scope");
                 let scope = if external {
                     SaplingProofKeyScope::External
                 } else {
                     SaplingProofKeyScope::Internal
                 };
-                let fvk = if external {
-                    dfvk.fvk().clone()
-                } else {
-                    dfvk.to_internal_fvk()
-                };
+                let fvk = if external { &views[0] } else { &views[1] };
                 let raw = response
                     .sapling_proof_keys()
                     .iter()
@@ -1804,3 +1863,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recovery;

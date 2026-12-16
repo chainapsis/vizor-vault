@@ -100,7 +100,8 @@ fn account(network: NetworkId) -> vault_core::AccountContext {
 fn restart_and_fork_replay_preserve_position_and_never_rewind_pairing() {
     for network in NETWORKS {
         let (plain, pq) = frames(network);
-        let mut authority = Authority::enroll_fixture(network, Mode::Plain, &plain, true).unwrap();
+        let mut history = super::enroll(network, Mode::Plain, &plain).unwrap();
+        let mut authority = Authority::open(Some(&mut history)).unwrap();
         let old = authority.confirmed().unwrap().clone();
         let pin = Projection::from_local(&public_export(network, false))
             .unwrap()
@@ -158,7 +159,7 @@ fn restart_and_fork_replay_preserve_position_and_never_rewind_pairing() {
         let latest = authority
             .prepare(&old, &pq, Mode::Quantum, Some(Issue::Receive(index)))
             .unwrap();
-        authority.confirm(&latest, &pq).unwrap();
+        authority.confirm(&latest.fixture_record(), &pq).unwrap();
         assert!(
             authority
                 .issued_index(&latest, &pq, Scope::External, &address)
