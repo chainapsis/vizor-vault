@@ -402,6 +402,10 @@ final class IOSSigningRoundReview {
   /// The same bound total used by the preceding Rust review. Native formats
   /// it once; Dart receives no recipient, fee or amount arithmetic.
   var pinSigningDetail: [String: Any]? {
+    Self.pinSigningDetail(for: review)
+  }
+
+  static func pinSigningDetail(for review: [String: Any]) -> [String: Any]? {
     if review["purpose"] as? String == "voting_delegation" { return ["kind": "vote"] }
     guard let purpose = review["purpose"] as? String,
           purpose == "payment" || purpose == "pq_transparent",
@@ -414,7 +418,7 @@ final class IOSSigningRoundReview {
     let whole = String(total / 100_000_000)
     let amount = fraction.isEmpty ? whole : whole + "." + fraction
     let unit: String
-    switch IOSVaultNetwork.selected.label {
+    switch review["network"] as? String {
     case "mainnet": unit = "ZEC"
     #if DEBUG && VAULT_APP_E2E
     case "testnet": unit = "TAZ"

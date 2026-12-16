@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
@@ -33,7 +35,11 @@ class SigningRoundReviewBody extends StatelessWidget {
   final String? detailsSemanticsIdentifier;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: review.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) {
     final accountLabel =
         walletName ??
         (isPassphraseWallet ? ModelCopy.account0 : accountName.signingLabel);
@@ -262,7 +268,11 @@ class SpendReviewBody extends StatelessWidget {
   final String? detailsSemanticsIdentifier;
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: review.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) => Semantics(
     container: true,
     explicitChildNodes: true,
     child: Column(

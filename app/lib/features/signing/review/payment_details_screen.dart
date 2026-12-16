@@ -1,8 +1,10 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/review/spend_review.dart';
-import '../../../core/review/review_format.dart'
-    show formatZat, formatBlockHeight;
+import '../../../core/review/review_format.dart' show formatBlockHeight;
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -11,7 +13,6 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
-import 'review_presentation.dart';
 import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
 import 'review_decision_facts.dart';
@@ -38,9 +39,6 @@ class PaymentDetailsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasTransparent =
-        review.transparentInputs.isNotEmpty ||
-        review.outputs.any((output) => output.pool == SpendPool.transparent);
     final shieldedNotes = <SpendPool, int>{};
     for (final input in review.inputs) {
       if (input.authorization == SpendInputAuthorization.required) {
@@ -55,17 +53,15 @@ class PaymentDetailsScreen extends StatelessWidget {
     final t = context.type;
     final move = moveZat;
     final owned = reviewProvesOwnedDestinations([review]);
-    final unit = review.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
-    String amount(int value) => move == null
-        ? formatZat(value)
-        : '${formatReviewZecAmount(value)} $unit';
-
+    final amount = review.network.amount;
     final publicOutputs = review.outputs
         .where(
           (output) =>
               output.pool == SpendPool.transparent && output.amountZat > 0,
         )
         .length;
+    final warnings = reviewExposures([review]);
+    final hasExposure = warnings.isNotEmpty || publicOutputs > 0;
     final page = StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
@@ -110,7 +106,7 @@ class PaymentDetailsScreen extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(top: 1),
-                          child: hasTransparent
+                          child: hasExposure
                               ? const SizedBox.square(
                                   dimension: 20,
                                   child: Center(child: WarnMark(size: 17)),
@@ -119,16 +115,23 @@ class PaymentDetailsScreen extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text(
-                            !hasTransparent
-                                ? 'Stays shielded'
-                                : publicOutputs > 0
-                                ? '$publicOutputs ${publicOutputs == 1 ? 'output is' : 'outputs are'} transparent'
-                                : ScreenCopy.publicInputPrivacy,
-                            style: t.callout.copyWith(
-                              color: hasTransparent ? c.warnInk : c.ok,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final line in [
+                                if (!hasExposure) 'Stays shielded',
+                                if (publicOutputs > 0)
+                                  '$publicOutputs ${publicOutputs == 1 ? 'output is' : 'outputs are'} transparent',
+                                ...warnings,
+                              ])
+                                Text(
+                                  line,
+                                  style: t.callout.copyWith(
+                                    color: hasExposure ? c.warnInk : c.ok,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ],

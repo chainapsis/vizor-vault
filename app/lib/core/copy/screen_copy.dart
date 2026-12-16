@@ -84,13 +84,17 @@ abstract final class ScreenCopy {
   static const turnOffWifi = 'Turn off Wi-Fi';
   static const turnOffBluetooth = 'Turn off Bluetooth';
   static String get amountUnit => reviewAmountUnit;
-  static String amountWithUnit(String amount) => '$amount $amountUnit';
-  static String approvingAmount(String action, String amount) =>
-      'Approving $action: ${amountWithUnit(amount)}';
-  static String approvingPayment(String amount, int recipients) =>
-      recipients == 1
-      ? 'Approving ${amountWithUnit(amount)} to the address above'
-      : 'Approving ${amountWithUnit(amount)} to $recipients recipients';
+  static String amountWithUnit(String amount, {String? unit}) =>
+      '$amount ${unit ?? amountUnit}';
+  static String approvingAmount(String action, String amount, {String? unit}) =>
+      'Approving $action: ${amountWithUnit(amount, unit: unit)}';
+  static String approvingPayment(
+    String amount,
+    int recipients, {
+    String? unit,
+  }) => recipients == 1
+      ? 'Approving ${amountWithUnit(amount, unit: unit)} to the address above'
+      : 'Approving ${amountWithUnit(amount, unit: unit)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
@@ -541,14 +545,14 @@ abstract final class ScreenCopy {
   static const requestHidden = 'Request hidden';
   static const shieldVerb = 'shield';
   static const moveFundsVerb = 'move funds';
-  static String sendAmountVerb(String amount) =>
-      'send ${amountWithUnit(amount)}';
-  static String protectAmountVerb(String amount) =>
-      'protect ${amountWithUnit(amount)}';
-  static String moveAmountVerb(String amount) =>
-      'move ${amountWithUnit(amount)}';
-  static String delegateAmountVerb(String amount) =>
-      'delegate ${amountWithUnit(amount)}';
+  static String sendAmountVerb(String amount, {String? unit}) =>
+      'send ${amountWithUnit(amount, unit: unit)}';
+  static String protectAmountVerb(String amount, {String? unit}) =>
+      'protect ${amountWithUnit(amount, unit: unit)}';
+  static String moveAmountVerb(String amount, {String? unit}) =>
+      'move ${amountWithUnit(amount, unit: unit)}';
+  static String delegateAmountVerb(String amount, {String? unit}) =>
+      'delegate ${amountWithUnit(amount, unit: unit)}';
   static const thisAccount = 'This account';
   static const delegateVotingPower = 'Delegate voting power';
   static const reviewShielding = 'Review shielding';

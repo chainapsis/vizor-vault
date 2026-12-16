@@ -1551,7 +1551,8 @@ final class SharedRequestController extends ChangeNotifier {
       _responseFailureCode ??= _boundedResponseFailureCode(failure.code);
     }
     if (failure is CustodyFault) _custodyFault ??= failure;
-    if (failure is NativeFailure && failure.code == 'storage') {
+    if (failure is NativeFailure &&
+        NativeFailureInfo(failure).kind == NativeFailureKind.storage) {
       _cleanupFault = true;
     }
   }
@@ -1589,7 +1590,7 @@ final class SharedRequestController extends ChangeNotifier {
     _custodyFault ??= current.terminalFault;
     if (failure is NativeFailure &&
         failure is! CustodyFault &&
-        failure.code == 'storage') {
+        NativeFailureInfo(failure).kind == NativeFailureKind.storage) {
       _cleanupFault = true;
     }
     phase = _cleanupFault || _custodyFault != null
@@ -1619,12 +1620,16 @@ final class SharedRequestController extends ChangeNotifier {
       ControllerMessage.biometricPolicyChanged(
         BiometricPolicyChange.fromCode(code)!,
       ),
-    NativeFailure(code: 'expired') => expiredMessage,
-    NativeFailure(code: 'denied') =>
+    NativeFailure()
+        when NativeFailureInfo(failure).kind == NativeFailureKind.expired =>
+      expiredMessage,
+    NativeFailure()
+        when NativeFailureInfo(failure).kind == NativeFailureKind.denied =>
       signing
           ? const ControllerMessage(ControllerMessageCode.signingNotApproved)
           : const ControllerMessage(ControllerMessageCode.requestNotApproved),
-    NativeFailure(code: 'cancelled') =>
+    NativeFailure()
+        when NativeFailureInfo(failure).kind == NativeFailureKind.cancelled =>
       signing
           ? const ControllerMessage(ControllerMessageCode.signingStopped)
           : const ControllerMessage(ControllerMessageCode.requestStopped),

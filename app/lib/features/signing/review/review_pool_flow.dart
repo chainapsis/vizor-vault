@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -8,7 +10,6 @@ import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
 
 String reviewPoolName(SpendPool pool) => switch (pool) {
@@ -82,7 +83,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
                               label: reviews.length > 1
                                   ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · ${reviewPoolName(pool.pool)}'
                                   : reviewPoolName(pool.pool),
-                              value: formatZat(
+                              value: review.network.amount(
                                 input ? pool.inputZat : pool.outputZat,
                               ),
                             ),

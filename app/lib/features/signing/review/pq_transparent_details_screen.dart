@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -7,8 +9,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/review/native_signing_round_review.dart';
-import '../../../core/review/review_format.dart'
-    show formatZat, formatBlockHeight;
+import '../../../core/review/review_format.dart' show formatBlockHeight;
 import '../../../core/review/spend_review.dart' show SpendNetwork;
 import 'pq_output_kind.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
@@ -66,7 +67,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
               label: review.inputKind == PqInputKind.transparent
                   ? 'Inputs · ${ScreenCopy.transparent}'
                   : 'Inputs · ${ScreenCopy.quantumStorage}',
-              value: formatZat(review.inputZat),
+              value: review.network.amount(review.inputZat),
             ),
           ],
         ),
@@ -77,7 +78,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
             for (final output in review.outputs)
               DetailRow(
                 label: _label(output),
-                value: formatZat(output.amountZat),
+                value: review.network.amount(output.amountZat),
                 below: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -90,7 +91,10 @@ class PqTransparentDetailsScreen extends StatelessWidget {
                   ],
                 ),
               ),
-            DetailRow(label: 'Fee', value: formatZat(review.feeZat)),
+            DetailRow(
+              label: 'Fee',
+              value: review.network.amount(review.feeZat),
+            ),
           ],
         ),
         sectionGap,

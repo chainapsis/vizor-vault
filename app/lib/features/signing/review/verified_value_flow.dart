@@ -1,6 +1,7 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/review/review_format.dart' show formatZat;
 import '../../../core/review/spend_review.dart'
     show SpendAddressKind, SpendOutputRole;
 import '../../../core/design/theme/app_theme.dart';
@@ -221,7 +222,7 @@ class VerifiedValueFlow extends StatelessWidget {
                   ? facts.source.accountLabel
                   : ScreenCopy.accountLabel,
               facts.source.amountLabel,
-              formatZat(facts.source.selectedInputZat),
+              ReviewCurrency.amount(context, facts.source.selectedInputZat),
               facts.source.poolLabel,
               facts.source.addressSourceLabel,
             ),
@@ -404,7 +405,7 @@ class VerifiedOutputDetails extends StatelessWidget {
                 Semantics(
                   label: ScreenCopy.amountSemantics(
                     title(output),
-                    formatZat(output.amountZat),
+                    ReviewCurrency.amount(context, output.amountZat),
                   ),
                   excludeSemantics: true,
                   child: Text(
@@ -543,7 +544,7 @@ class VerifiedRecipient extends StatelessWidget {
                     ),
                     label: ScreenCopy.amountSemantics(
                       ScreenCopy.recipientOf(index + 1, count),
-                      formatZat(output.amountZat),
+                      ReviewCurrency.amount(context, output.amountZat),
                     ),
                     excludeSemantics: true,
                     child: Text(
@@ -680,7 +681,7 @@ class VerifiedRecipient extends StatelessWidget {
               count == 1
                   ? ScreenCopy.toRecipient
                   : ScreenCopy.recipientOf(index + 1, count),
-              formatZat(output.amountZat),
+              ReviewCurrency.amount(context, output.amountZat),
             ),
             excludeSemantics: true,
             child: Text(
@@ -788,12 +789,15 @@ Widget reviewMemoDisclosure({
       label,
       style: style.copyWith(color: context.secondaryText),
     );
+    // Indexed batch labels can fill the disclosure width by themselves.
+    // Stack only the disclosure so the two-line memo threshold is unchanged.
+    final stackPreview = stacked || (summaryRow && label != ScreenCopy.memo);
     final preview = Text(
       visibleText,
       style: style,
       semanticsLabel: text,
       textDirection: TextDirection.ltr,
-      textAlign: stacked ? TextAlign.start : TextAlign.end,
+      textAlign: stackPreview ? TextAlign.start : TextAlign.end,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );
@@ -803,7 +807,7 @@ Widget reviewMemoDisclosure({
         const EdgeInsetsDirectional.only(end: 28, bottom: 14),
       ),
       title: title,
-      collapsedTitle: stacked
+      collapsedTitle: stackPreview
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [title, const SizedBox(height: 4), preview],

@@ -1,3 +1,5 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
 import '../../../core/design/widgets/vault_identity.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -171,11 +173,6 @@ class SpecialRequestReview extends StatelessWidget {
     }
 
     final shielding = kind == SpecialRequestKind.shielding;
-    final spend = round.members.single.review.review;
-    final publicSource =
-        spend.transparentInputs.isNotEmpty ||
-        spend.internalOutputs.any((o) => o.pool == SpendPool.transparent);
-    final crossPool = spend.poolBalances.where((p) => p.netZat != 0).length > 1;
     final notes = shielding
         ? null
         : round.members.single.review.review.inputs
@@ -223,7 +220,10 @@ class SpecialRequestReview extends StatelessWidget {
         ),
       ...reviewMemoRows(spends),
       ReviewFactWithWarning(
-        fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+        fact: DetailRow(
+          label: 'Tx fee',
+          value: round.network.amount(round.feeZat),
+        ),
         warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
       ),
       if (!compact) stays,
@@ -233,7 +233,7 @@ class SpecialRequestReview extends StatelessWidget {
         identifier: VaultSemanticIds.reviewTotalDebit,
         child: DetailRow(
           label: 'Total leaving',
-          value: formatZat(round.totalLeavingZat),
+          value: round.network.amount(round.totalLeavingZat),
           emphasis: true,
         ),
       ),
@@ -265,23 +265,11 @@ class SpecialRequestReview extends StatelessWidget {
           SizedBox(
             height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
           ),
-        if (publicSource) ...[
-          Note(
-            shielding
-                ? ScreenCopy.shieldingPublicSourceDetail
-                : ScreenCopy.retainedPublicInputPrivacy,
-            tone: NoteTone.warn,
-          ),
-          const SizedBox(height: 16),
-        ],
-        if (!shielding && crossPool) ...[
-          const Note(ScreenCopy.retainedCrossPoolPrivacy, tone: NoteTone.warn),
-          const SizedBox(height: 16),
-        ],
-        if (kind == SpecialRequestKind.saplingToIronwood) ...[
-          const Note(ScreenCopy.saplingToIronwoodPrivacy, tone: NoteTone.warn),
-          const SizedBox(height: 16),
-        ],
+        for (final message in reviewExposures(
+          spends,
+          round: round,
+          shielding: shielding,
+        )) ...[Note(message, tone: NoteTone.warn), const SizedBox(height: 16)],
       ],
       keyRows: [Section(children: facts)],
       details: ReviewDetailsEntry.transaction(onPressed: openDetails),

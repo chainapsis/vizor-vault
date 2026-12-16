@@ -1,3 +1,6 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -57,15 +60,13 @@ class PqTransparentReview extends StatelessWidget {
   /// Transaction details always names the vault and network.
   final VoidCallback? onOpenDetails;
 
-  String get _note => switch (review.action) {
-    PqReviewAction.send => ScreenCopy.quantumStoragePaymentNote,
-    PqReviewAction.shielding => ScreenCopy.quantumStorageShieldNote,
-    PqReviewAction.moveOut => ScreenCopy.quantumStorageMoveOutNote,
-    PqReviewAction.moveIn => ScreenCopy.quantumStorageMoveInNote,
-  };
-
+  String get _note => quantumExposure(review.action);
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: review.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) {
     final headline = review.outputs.where((output) => output.headline).toList();
     final ordered = [
       ...headline,
@@ -111,7 +112,7 @@ class PqTransparentReview extends StatelessWidget {
                           ScreenCopy.toOwnAddress,
                         PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
                       },
-                      value: formatZat(output.amountZat),
+                      value: review.network.amount(output.amountZat),
                     ),
             ),
           ),
@@ -125,7 +126,10 @@ class PqTransparentReview extends StatelessWidget {
                 value: ScreenCopy.zcashTestnet,
               ),
             ReviewFactWithWarning(
-              fact: DetailRow(label: 'Tx fee', value: formatZat(review.feeZat)),
+              fact: DetailRow(
+                label: 'Tx fee',
+                value: review.network.amount(review.feeZat),
+              ),
               warning: review.feeAboveStandard
                   ? const NetworkFeeWarning()
                   : null,
@@ -138,7 +142,7 @@ class PqTransparentReview extends StatelessWidget {
               identifier: VaultSemanticIds.reviewTotalDebit,
               child: DetailRow(
                 label: 'Total leaving',
-                value: formatZat(review.totalLeavingZat),
+                value: review.network.amount(review.totalLeavingZat),
                 emphasis: true,
               ),
             ),
