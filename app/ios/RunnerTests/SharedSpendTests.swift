@@ -1786,6 +1786,46 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[1E+0]"))
   }
 
+  func testResponseFrameRouterForwardsOnlyParsedRequestsAndPreservesDeferredReplies() {
+    let id = String(repeating: "a", count: 64)
+    let displayId = String(repeating: "b", count: 64)
+    let request: [String: Any] = ["version": 1, "id": id, "displayId": displayId, "index": 7]
+    var malformed = request
+    malformed.removeValue(forKey: "displayId")
+    XCTAssertFalse(IOSSharedSpendResponseFrameRouter.route(
+      malformed, signingRoundFrame: { _, _, _, _ in XCTFail("Unexpected frame request") },
+      completion: { _, _ in XCTFail("Unexpected reply") }
+    ))
+
+    for success in [true, false] {
+      var pending: ((IOSSharedSpendResponseFrameRouter.Reply) -> Void)?
+      var replies = 0
+      XCTAssertTrue(IOSSharedSpendResponseFrameRouter.route(
+        request, signingRoundFrame: { receivedID, display, index, reply in
+          XCTAssertEqual(receivedID, id)
+          XCTAssertEqual(display, displayId)
+          XCTAssertEqual(index, 7)
+          XCTAssertNil(pending)
+          pending = reply
+        }, completion: { receivedID, result in
+          replies += 1
+          XCTAssertEqual(receivedID, id)
+          switch result {
+          case .success(let frame):
+            XCTAssertTrue(success)
+            XCTAssertEqual(frame["index"] as? Int, 7)
+          case .failure(let failure):
+            XCTAssertFalse(success)
+            XCTAssertEqual(failure, .busy)
+          }
+        }
+      ))
+      XCTAssertEqual(replies, 0)
+      pending?(success ? .success(["index": 7]) : .failure(.busy))
+      XCTAssertEqual(replies, 1)
+    }
+  }
+
   func testSigningRoundRequestParsersRequireExactDisplayOwnershipShapes() {
     let id = String(repeating: "a", count: 64)
     let displayId = String(repeating: "b", count: 64)
