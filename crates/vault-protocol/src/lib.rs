@@ -1438,16 +1438,47 @@ impl SensitiveEncoder {
     /// The pieces that a frame mixes: one for a primary frame, some for a repair frame.
     /// The choice is upstream's, made from the frame's header without its data.
     fn pieces(&self, sequence: u32, sequence_count: u32) -> Result<Vec<usize>, Error> {
-        let header = encode_fountain_part_sensitive(
-            sequence,
-            sequence_count,
-            self.message_length,
-            self.checksum,
-            &[0],
-        )?;
-        let part: ur::fountain::Part = minicbor::decode(&header).map_err(|_| Error::UrEncode)?;
-        Ok(part.indexes())
+        fountain_indexes(sequence, sequence_count, self.message_length, self.checksum)
     }
+}
+
+fn fountain_indexes(
+    sequence: u32,
+    sequence_count: u32,
+    message_length: u32,
+    checksum: u32,
+) -> Result<Vec<usize>, Error> {
+    let header =
+        encode_fountain_part_sensitive(sequence, sequence_count, message_length, checksum, &[0])?;
+    let part: ur::fountain::Part = minicbor::decode(&header).map_err(|_| Error::UrEncode)?;
+    Ok(part.indexes())
+}
+
+// XOR is independent of order. Keep one fixed-size key per distinct set of
+// source pieces within the active geometry, bounded by the unique frame budget.
+type PieceSet = [u8; (UNIFIED_TRANSPORT.source_parts as usize).div_ceil(8)];
+
+fn source_pieces(sequence: u32, metadata: SessionMetadata) -> Result<PieceSet, Error> {
+    let mut pieces = PieceSet::default();
+    let mut include = |index: usize| -> Result<(), Error> {
+        *pieces.get_mut(index / 8).ok_or(Error::InvalidUrFraming)? |= 1 << (index % 8);
+        Ok(())
+    };
+    if sequence <= metadata.sequence_count {
+        include((sequence - 1) as usize)?;
+    } else {
+        for index in fountain_indexes(
+            sequence,
+            metadata.sequence_count,
+            metadata.message_length,
+            metadata.checksum,
+        )
+        .map_err(|_| Error::InvalidUrFraming)?
+        {
+            include(index)?;
+        }
+    }
+    Ok(pieces)
 }
 
 fn encode_single_primary_fragment(payload: &[u8], ur_type: &'static str) -> Result<String, Error> {
@@ -1616,7 +1647,7 @@ struct BoundedUrReassembler {
     seen: HashMap<[u8; 32], usize>,
     geometry_epoch: usize,
     geometry_unique_fragments: usize,
-    simple_parts: HashMap<u32, [u8; 32]>,
+    piece_hashes: HashMap<PieceSet, [u8; 32]>,
 }
 
 enum BoundedReceiveStatus<T> {
@@ -1735,7 +1766,7 @@ impl BoundedUrReassembler {
             seen: HashMap::new(),
             geometry_epoch: 0,
             geometry_unique_fragments: 0,
-            simple_parts: HashMap::new(),
+            piece_hashes: HashMap::new(),
         }
     }
 
@@ -1850,7 +1881,7 @@ impl BoundedUrReassembler {
                 return Err(Error::MixedSession);
             }
             self.decoder = ur::Decoder::default();
-            self.simple_parts.clear();
+            self.piece_hashes.clear();
             self.geometry_epoch += 1;
             self.geometry_unique_fragments = 0;
         }
@@ -1867,17 +1898,16 @@ impl BoundedUrReassembler {
         if last_geometry.is_none() && self.seen.len() >= self.limits.unique_fragments {
             return Err(Error::UniqueFragmentLimit);
         }
-        if parsed.sequence <= metadata.sequence_count {
-            let data_hash: [u8; 32] = Sha256::digest(&parsed.part_data).into();
-            if self
-                .simple_parts
-                .get(&parsed.sequence)
-                .is_some_and(|previous| *previous != data_hash)
-            {
-                return Err(Error::MixedSession);
-            }
-            self.simple_parts.insert(parsed.sequence, data_hash);
+        let pieces = source_pieces(parsed.sequence, metadata)?;
+        let data_hash: [u8; 32] = Sha256::digest(&parsed.part_data).into();
+        if self
+            .piece_hashes
+            .get(&pieces)
+            .is_some_and(|previous| *previous != data_hash)
+        {
+            return Err(Error::MixedSession);
         }
+        self.piece_hashes.insert(pieces, data_hash);
         self.seen.insert(fragment_hash, self.geometry_epoch);
         self.geometry_unique_fragments += 1;
 
