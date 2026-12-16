@@ -17,8 +17,43 @@ abstract final class ScreenCopy {
   static const rotateAddress = 'Rotate address';
   static const checkAnAddress = 'Check an address';
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
+  static String quantumSafeReceiveWallet(String wallet) =>
+      '$wallet · transparent';
+  static const quantumSafeSealHint = 'Tap to show';
+  static const shieldedAddressKind = 'Shielded';
+  static const quantumSafeAddressKind = 'Quantum-Safe';
+  static const showQuantumSafeAddress = 'Show Quantum-Safe address';
+  static const quantumSafeKeys = 'Shielded + Quantum-Safe keys';
+  static const quantumSafePublic = 'Quantum-Safe payments are public on chain.';
+  static const showQr = 'Show QR';
+  static const shieldedOnly = 'Shielded only';
+  static const addKeysLater = 'You can add Quantum-Safe keys later.';
+  static const chooseAccountQr =
+      'Choose what to include in the QR. Tap Show QR, then confirm.';
+  static const carriesShielded = 'Shielded';
+  static const carriesQuantumStorage = 'Quantum storage';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
+  static const quantumStorage = 'Quantum storage';
+  static const moveToQuantumStorage = 'Move to Quantum storage';
+  static const withdrawFromQuantumStorage = 'Withdraw from Quantum storage';
+  static const sendFromQuantumStorage = 'Send from Quantum storage';
+  static const paymentToOwnAddress = 'Payment to your own address';
+  static const toOwnAddress = 'To your own address';
+  static const quantumStorageOwnPaymentCheckedAtSigning =
+      'Vault checks that payments to your own Quantum storage addresses use your keys when you sign.';
+  static const quantumStorageNotOwnedTitle =
+      "Quantum storage address doesn't match";
+  static const quantumStorageMoveInNote =
+      'Funds in Quantum storage are public. Moving them out costs a higher fee.';
+  static const quantumStorageShieldNote =
+      'This move is public. Once shielded, your funds stay private.';
+  static const quantumStorageMoveOutNote =
+      'This move is public, and so is your transparent balance.';
+  static const quantumStoragePaymentNote =
+      'Your recipient and amount are public.';
+  static const shieldedYours = 'Shielded · yours';
+  static const transparentYours = 'Transparent · yours';
   static const settingOff = 'Off';
   static const openControlCenterAdvice =
       'Open Control Center and turn on Airplane Mode.';
@@ -515,8 +550,6 @@ abstract final class ScreenCopy {
   static String delegateAmountVerb(String amount) =>
       'delegate ${amountWithUnit(amount)}';
   static const thisAccount = 'This account';
-  static const stepTwoOfTwo = 'Step 2 of 2';
-  static const continueVotingDelegation = 'Continue voting delegation';
   static const delegateVotingPower = 'Delegate voting power';
   static const reviewShielding = 'Review shielding';
   static const reviewTransactions = 'Review transactions';
@@ -526,19 +559,9 @@ abstract final class ScreenCopy {
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
   static const signed = 'Signed';
-  static String signedOf(int index, int count) => 'Signed $index of $count';
-  static String closesIn(int minutes, int seconds) =>
-      'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';
-  static const reviewClosesIn = 'Review closes in';
-  static const reviewOneMinuteAnnouncement =
-      'One minute left to review this request.';
-  static const scanNextRequest = 'Scan next request';
-  static const signNextRound = 'Sign next round';
-  static String voteResponseStep(int index, int count) =>
-      'Round $index of $count · $stepTwoOfTwo';
   static const done = 'Done';
   static String slideTo(String action) => 'Slide to $action';
   static String capitalizedAction(String action) =>
@@ -557,7 +580,6 @@ abstract final class ScreenCopy {
       'Return to Vizor Wallet to prepare a new request.';
   static const checkWalletBeforeSigning =
       'Check Vizor Wallet before signing again.';
-  static String requestOf(int index, int count) => 'Request $index of $count';
   static String responseBoundary(String boundary) =>
       'Response boundary: $boundary';
   static String failureCode(String code) => supportCode(code);
@@ -568,9 +590,6 @@ abstract final class ScreenCopy {
   static String keystoreStatus(int status) => 'Keystore status: $status';
   static const paymentCannotBeSigned = "This payment can't be signed here";
   static const scanARequest = 'Scan a request';
-  static const signedResponseExpired = 'Signed response expired';
-  static const signedResponseExpiredBody =
-      'This response is no longer available on this phone. Start a new request in Vizor Wallet.';
   static const signedResponseUnavailable = 'Signed response unavailable';
   static const reviewExpired = 'Review expired';
   static const wrongNetwork = 'Wrong network';
@@ -583,6 +602,7 @@ abstract final class ScreenCopy {
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';
   static const expiryTooEarly = 'Expiry height is too early';
+  static const expiryOutOfRange = 'Expiry height is out of range';
   static const requestVerificationFailed = "Couldn't verify this request";
   static const requestNotApproved = 'Request not approved';
   static const signingNotApproved = 'Signing not approved';
@@ -635,6 +655,10 @@ abstract final class ScreenCopy {
       'This request would expire during a network upgrade';
   static const upgradeExpiryRefusalDetail =
       'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor Wallet.';
+  static const expiryOutOfRangeRefusal =
+      'This request has no valid expiry height';
+  static const expiryOutOfRangeRefusalDetail =
+      'Its expiry height is missing or higher than the network accepts. Start a new request on Vizor Wallet.';
   static const scanAgain = 'Scan again';
   static const backToHome = 'Back to home';
   static const verifyingRequestAnnouncement =
@@ -654,8 +678,6 @@ abstract final class ScreenCopy {
   static String get zecSuffix => ' $amountUnit';
   static String get zecNonBreakingSuffix => '\u00a0$amountUnit';
   static const sendVerbPrefix = 'send ';
-  static String phaseTime(String label, int minutes, int seconds) =>
-      '$label $minutes:${seconds.toString().padLeft(2, '0')}';
   static String transactionOf(int index, int count) =>
       'Transaction $index of $count';
 

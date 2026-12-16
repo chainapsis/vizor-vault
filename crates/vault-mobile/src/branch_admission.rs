@@ -27,6 +27,8 @@ pub(crate) fn failure(error: vault_core::Error) -> VaultNativeStatus {
             VaultNativeStatus::ResourceLimit
         }
         vault_core::Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+        vault_core::Error::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
+        vault_core::Error::UnsupportedPcztEncoding => VaultNativeStatus::UnsupportedVersion,
         _ => VaultNativeStatus::InvalidInput,
     }
 }
@@ -67,3 +69,7 @@ impl RoundAdmission {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "branch_admission/tx1_profile_tests.rs"]
+mod tx1_profile_tests;

@@ -8,6 +8,7 @@ import 'security_log_screen.dart';
 import 'vault_signing_settings_screen.dart';
 import '../native/auto_lock_client.dart';
 import '../state/auto_lock_controller.dart';
+import '../state/experimental_setting_controller.dart';
 
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
 // settings_widgets.dart. Values and actions come from Vault's selected wallet.
@@ -49,6 +50,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -265,35 +267,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   _ProfileSummary _currentProfile() {
     if (_retainingNetworkProfile) return _networkProfile!.profile;
-    final unavailable =
-        controller.hasViewingContext && !controller.hasPassphraseWallet;
-    return (
-      name: controller.hasPassphraseWallet
-          ? controller.homeWalletName
-          : controller.accountNames.busy
-          ? ShellCopy.loading
-          : controller.accountNameAvailable
-          ? controller.homeWalletName
-          : controller.settingsAccountNamePresentation?.customLabel ??
-                (unavailable
-                    ? ShellCopy.couldnTLoadTapToRetry
-                    : controller.homeWalletName),
-      detail:
-          unavailable &&
-              controller.accountAvatars.allowed &&
-              !controller.accountAvatars.available &&
-              !controller.accountAvatars.loading
-          ? ShellCopy.imageUnavailableTapToRetry
-          : 'Name and picture',
-      avatar: controller.hasPassphraseWallet
-          ? controller.homeAvatar
-          : controller.accountAvatar,
-      nameIsNotice:
-          unavailable &&
-          !controller.accountNames.busy &&
-          !controller.accountNameAvailable &&
-          controller.settingsAccountNamePresentation?.customLabel == null,
-    );
+    return controller.displayOwner.settingsProfile;
   }
 
   Future<T?> _showBoundSheet<T>({
@@ -361,7 +335,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _confirmReturn() async {
     final token = controller.walletDisplayContextToken;
-    final baseName = controller.returnVaultName ?? 'Vault';
+    final name = controller.returnVaultName;
+    final baseName = name == null || name.isEmpty ? 'Vault' : name;
     final confirmed = await _showBoundSheet<bool>(
       title: 'Return to $baseName?',
       content: (sheetContext) => Column(
@@ -618,11 +593,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _networkSelectionFailed = false;
       // The native switch keeps this exact vault selected. Retain only public
       // profile paint while inventory and target-network metadata are reread.
-      _networkProfile = (
-        epoch: epoch,
-        profile: _currentProfile(),
-        walletName: controller.homeWalletName,
-      );
+      // A derived base-empty persona belongs only to the live context DTO.
+      // Only an actual saved base profile may enter retained network paint.
+      _networkProfile = controller.accountNames.value.isDefault
+          ? null
+          : (
+              epoch: epoch,
+              profile: _currentProfile(),
+              walletName: controller.homeWalletName,
+            );
     });
     try {
       final session = await controller.captureNetworkEdit();
@@ -641,6 +620,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  List<Widget> _experimentalRows(
+    ExperimentalSettingController setting, {
+    required String title,
+    required IconData icon,
+    required String identifier,
+    required Color iconColor,
+    required String recheckKey,
+    required Future<void> Function(bool) onChanged,
+  }) => [
+    _BoolRow(
+      icon: icon,
+      title: title,
+      identifier: identifier,
+      value: setting.enabled,
+      available: setting.available,
+      changing: setting.changing,
+      temporarilyBusy: setting.busy,
+      iconColor: iconColor,
+      onChanged: !controller.busy && !setting.busy && setting.available
+          ? (on) => unawaited(onChanged(on))
+          : null,
+    ),
+    if (setting.message case final message?
+        when !isVaultToastCode(message.code))
+      _PreferenceNotice(text: controllerMessageText(message)),
+    if (!setting.available && !setting.busy && setting.message != null)
+      KeyedSubtree(
+        key: ValueKey(recheckKey),
+        child: _Row(
+          icon: VaultIcons.rotate,
+          title: ShellCopy.checkSettingAgain,
+          // A latched native fault requires an explicit OFF write. Enabling
+          // still takes a separate toggle after native confirmation.
+          onPressed: controller.busy
+              ? null
+              : () => unawaited(
+                  setting.needsRepair ? onChanged(false) : setting.load(),
+                ),
+        ),
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
@@ -652,6 +673,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     builder: (context, _) {
       final c = context.colors;
       final profile = _currentProfile();
+      // Only a required native persona waits for this projection. A confirmed
+      // saved base alias remains usable if its optional ID/avatar read fails.
+      final personaFailed = controller.basePersonaNameFailed;
+      final profilePending = controller.displayOwner.profilePending;
       final hiddenPresentation =
           controller.hasPassphraseWallet ||
           (controller.closingPassphrasePresentation &&
@@ -706,13 +731,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
             content: _entryContent([
               _ProfileCard(
-                name: profile.name,
-                detail: profile.detail,
-                shortId: controller.walletDisplayIdentity?.shortId,
-                avatar: profile.avatar,
+                loading: profilePending,
+                name: personaFailed
+                    ? ShellCopy.couldnTLoadTapToRetry
+                    : profile.name,
+                detail: personaFailed ? ShellCopy.checkWallet : profile.detail,
+                shortId: personaFailed
+                    ? null
+                    : controller.walletDisplayIdentity?.shortId,
+                avatar: personaFailed ? null : profile.avatar,
                 avatarSize: _avatarSize,
-                nameIsNotice: profile.nameIsNotice,
-                onPressed: hidden
+                nameIsNotice: personaFailed || profile.nameIsNotice,
+                onPressed: profilePending
+                    ? null
+                    : personaFailed
+                    ? controller.busy
+                          ? null
+                          : () => unawaited(controller.refreshInventory())
+                    : hidden
                     ? explainHidden
                     : controller.canManageWallet &&
                           controller.hasViewingContext &&
@@ -940,45 +976,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const _PreferenceNotice(
                       text: 'The network could not be changed. Try again.',
                     ),
-                  _BoolRow(
-                    icon: VaultIcons.oneTimeAddress,
+                  ..._experimentalRows(
+                    controller.oneTimeAddressVerification,
                     title: 'One-time address signing',
+                    icon: VaultIcons.oneTimeAddress,
                     identifier:
                         VaultSemanticIds.settingsOneTimeAddressVerification,
-                    value: controller.oneTimeAddressVerification.enabled,
-                    available: controller.oneTimeAddressVerification.available,
-                    changing: controller.oneTimeAddressVerification.changing,
-                    temporarilyBusy: controller.oneTimeAddressVerification.busy,
                     iconColor: c.warnInk,
-                    onChanged:
-                        !controller.busy &&
-                            !controller.oneTimeAddressVerification.busy &&
-                            controller.oneTimeAddressVerification.available
-                        ? (on) => unawaited(
-                            controller.setOneTimeAddressVerification(on),
-                          )
-                        : null,
+                    recheckKey: 'one-time-address-verification-recheck',
+                    onChanged: controller.setOneTimeAddressVerification,
                   ),
-                  if (controller.oneTimeAddressVerification.message
-                      case final message? when !isVaultToastCode(message.code))
-                    _PreferenceNotice(text: controllerMessageText(message)),
-                  if (!controller.oneTimeAddressVerification.available &&
-                      !controller.oneTimeAddressVerification.busy &&
-                      controller.oneTimeAddressVerification.message != null)
-                    KeyedSubtree(
-                      key: const ValueKey(
-                        'one-time-address-verification-recheck',
-                      ),
-                      child: _Row(
-                        icon: VaultIcons.rotate,
-                        title: ShellCopy.checkSettingAgain,
-                        onPressed: controller.busy
-                            ? null
-                            : () => unawaited(
-                                controller.oneTimeAddressVerification.load(),
-                              ),
-                      ),
-                    ),
                 ],
               ),
               gap,
@@ -1030,7 +1037,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       );
-      return page;
+      return VaultTaskFrame(
+        backgroundColor: c.canvas,
+        // Reserve the title bar and a visible row of the scrolling list.
+        minimum: VaultTaskMinimum.withoutDock(context, 60),
+        child: page,
+      );
     },
   );
 }
@@ -1185,7 +1197,7 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
           widget.controller.isActive &&
           !widget.controller.busy &&
           !preference.busy;
-      return _SettingsLayout(
+      final page = _SettingsLayout(
         current: false,
         child: StepScaffold(
           title: 'Auto-lock',
@@ -1240,6 +1252,12 @@ class _AutoLockSettingsState extends State<_AutoLockSettings> {
             ],
           ],
         ),
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the title bar and a scrollable delay option in a clear pane.
+        minimum: VaultTaskMinimum.withoutDock(context, 60),
+        child: page,
       );
     },
   );
@@ -1305,6 +1323,7 @@ class _Section extends StatelessWidget {
 
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
+    required this.loading,
     required this.name,
     required this.detail,
     required this.shortId,
@@ -1313,6 +1332,7 @@ class _ProfileCard extends StatelessWidget {
     required this.nameIsNotice,
     required this.onPressed,
   });
+  final bool loading;
   final String name, detail;
   final String? shortId;
   final AccountAvatar? avatar;
@@ -1324,6 +1344,61 @@ class _ProfileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    if (loading) {
+      return Semantics(
+        identifier: VaultSemanticIds.settingsName,
+        label: ShellCopy.loading,
+        enabled: false,
+        container: true,
+        excludeSemantics: true,
+        child: Container(
+          padding: const EdgeInsets.all(18),
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VaultRadius.card),
+            ),
+            shadows: VaultShadows.raised(c),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: avatarSize,
+                height: avatarSize,
+                decoration: BoxDecoration(
+                  color: c.surfaceSunken,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FractionallySizedBox(
+                      widthFactor: .6,
+                      child: ColoredBox(
+                        color: c.surfaceSunken,
+                        child: const SizedBox(height: 20),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    FractionallySizedBox(
+                      widthFactor: .4,
+                      child: ColoredBox(
+                        color: c.surfaceSunken,
+                        child: const SizedBox(height: 14),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Pressable(
       identifier: VaultSemanticIds.settingsName,
       semanticLabel: [
@@ -2009,7 +2084,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final fenced = _applying || controller.busy;
       final active =
           settings != null && !fenced && controller.canManageWalletSecurity;
-      return _SettingsLayout(
+      final page = _SettingsLayout(
         current: false,
         child: StepScaffold(
           title: 'Unlock method',
@@ -2116,6 +2191,12 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           ],
         ),
       );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the title bar and one scrollable settings row in a clear pane.
+        minimum: VaultTaskMinimum.withoutDock(context, 60),
+        child: page,
+      );
     },
   );
 }
@@ -2191,7 +2272,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
       }),
     ).sections;
     void done() => Navigator.of(context).pop();
-    return StepScaffold(
+    final page = StepScaffold(
       centered: true,
       onBack: done,
       hero: Column(
@@ -2242,6 +2323,12 @@ class _OfflineCheckState extends State<_OfflineCheck> {
       ),
       content: sections,
       actions: [VaultButton(label: 'Done', onPressed: done)],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Reserve the navigation bar, Done dock and one visible check.
+      minimum: VaultTaskMinimum.withContent(context, 54),
+      child: page,
     );
   }
 }

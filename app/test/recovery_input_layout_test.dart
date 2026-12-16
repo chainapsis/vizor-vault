@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,72 @@ void main() {
     await loadCaptureFonts();
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
+  testWidgets(
+    'split restore keeps its empty editor and dock together above the keyboard',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final (flow, native) = await input.restoreFlow();
+      addTearDown(flow.dispose);
+      final actor = input.InputActor();
+      await input.mount(tester, flow, actor);
+      await tester.pumpAndSettle();
+      final field = find.byType(VaultSecretTextField);
+      final original = tester.widget<VaultSecretTextField>(field);
+      final dock = find.byKey(
+        const ValueKey('vault.recovery.input.actionSlot'),
+      );
+      final back = find.bySemanticsIdentifier('vault.action.back');
+      for (final inset in [0.0, 450.0, 0.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pumpAndSettle();
+        for (final target in [
+          field,
+          dock,
+          back,
+          find.text('Enter your secret passphrase'),
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        expect(tester.getRect(dock).bottom, lessThanOrEqualTo(800 - inset));
+        final editor = tester.widget<VaultSecretTextField>(field);
+        expect(editor.controller, same(original.controller));
+        expect(editor.controller.isEmpty, isTrue);
+        expect(editor.focusNode!.hasFocus, isTrue);
+        expect(field.hitTestable(), findsOneWidget);
+        if (inset > 0) {
+          final scroll = Scrollable.of(tester.element(field)).position;
+          expect(scroll.maxScrollExtent, greaterThan(0));
+          final fixed = tester.getRect(dock);
+          await tester.drag(
+            find.byType(SingleChildScrollView).first,
+            const Offset(0, -100),
+          );
+          await tester.pumpAndSettle();
+          expect(scroll.pixels, greaterThan(0));
+          expect(tester.getRect(dock), fixed);
+        }
+      }
+      expect(actor.begins, hasLength(1));
+      expect(actor.submissions, 0);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(native.cancellations, 1);
+      expect(actor.cancelled, hasLength(1));
+    },
+  );
+
   testWidgets('mini restore reserves the card, status and one action slot', (
     tester,
   ) async {

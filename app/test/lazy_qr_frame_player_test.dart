@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/core/qr/qr_frame_source.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/signing/response/shared_response_frame_source.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -22,21 +23,20 @@ import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
 class _LoadCall {
-  _LoadCall(this.index, {required this.repair});
+  _LoadCall(this.position);
 
-  final int index;
-  final bool repair;
+  final int position;
   final completer = Completer<QrFrame>();
 }
 
 class _FakeSource implements QrFrameSource {
-  _FakeSource(this.frameCount, {this.hasRepairFrames = false});
+  _FakeSource(this.frameCount, {this.repairFrameCount = 0});
 
   @override
   final int frameCount;
 
   @override
-  final bool hasRepairFrames;
+  final int repairFrameCount;
 
   @override
   bool isClosed = false;
@@ -46,8 +46,8 @@ class _FakeSource implements QrFrameSource {
   int maximumActiveLoads = 0;
 
   @override
-  Future<QrFrame> load(int index, {bool repair = false}) {
-    final call = _LoadCall(index, repair: repair);
+  Future<QrFrame> load(int position) {
+    final call = _LoadCall(position);
     calls.add(call);
     activeLoads++;
     if (activeLoads > maximumActiveLoads) maximumActiveLoads = activeLoads;
@@ -137,7 +137,7 @@ Future<void> _showFirst(
   await tester.pumpWidget(
     _host(source, onUnavailable: onUnavailable ?? (_) {}),
   );
-  expect(source.calls.map((call) => call.index), [0]);
+  expect(source.calls.map((call) => call.position), [0]);
   source.calls.single.completer.complete(_frame(0));
   await tester.pump();
   expect(_plate, findsOneWidget);
@@ -155,7 +155,7 @@ void main() {
         boundaryKey: boundary,
         onUnavailable: (_) => fail('source unavailable'),
         maxWidth: 327,
-        maximumFrameCount: 128,
+        maximumFrameCount: ResponseLimits.maximumPlaybackFrames,
 
         helpOpen: open,
         onHelp: () => helpTaps++,
@@ -199,7 +199,7 @@ void main() {
       );
       expect(find.text('Part 1 of 40'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
-      expect(source.calls.last.index, 39);
+      expect(source.calls.last.position, 39);
       source.calls.last.completer.complete(_frame(39));
       await tester.pump();
       expect(find.text('Part 40 of 40'), findsOneWidget);
@@ -207,7 +207,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(source.calls, hasLength(2));
       await tester.tap(_next);
-      expect(source.calls.last.index, 0);
+      expect(source.calls.last.position, 0);
       source.calls.last.completer.complete(_frame(0));
       await tester.pump();
       expect(find.text('Part 1 of 40'), findsOneWidget);
@@ -631,7 +631,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 499));
     expect(source.calls.length, 1);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(source.calls.map((call) => call.index), [0, 1]);
+    expect(source.calls.map((call) => call.position), [0, 1]);
     expect(source.maximumActiveLoads, 1);
     final second = _frame(1);
     source.calls[1].completer.complete(second);
@@ -643,7 +643,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 499));
     expect(source.calls.length, 2);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(source.calls.map((call) => call.index), [0, 1, 2]);
+    expect(source.calls.map((call) => call.position), [0, 1, 2]);
     expect(source.maximumActiveLoads, 1);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -652,19 +652,24 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('every second pass of playback shows repair frames', (
+  testWidgets('playback continues into repair frames, then starts again', (
     tester,
   ) async {
-    final source = _FakeSource(3, hasRepairFrames: true);
+    final source = _FakeSource(3, repairFrameCount: 5);
     await _showFirst(tester, source);
-    for (var position = 1; position < 10; position++) {
+    for (var position = 1; position < 12; position++) {
       await tester.pump(const Duration(milliseconds: 500));
       source.calls.last.completer.complete(_frame(position));
       await tester.pump();
-      expect(source.calls.last.index, position % 3);
-      expect(source.calls.last.repair, (position ~/ 3).isOdd);
+      expect(source.calls.last.position, position % 8);
+      await tester.pump();
+      // Repair frames continue the parts' count.
+      expect(
+        tester.widget<QrHelpPlayback>(find.byType(QrHelpPlayback)).index,
+        position % 8 % 3,
+      );
     }
-    expect(source.calls, hasLength(10));
+    expect(source.calls, hasLength(12));
 
     // A source without them repeats its frames.
     final plain = _FakeSource(2);
@@ -674,14 +679,64 @@ void main() {
       plain.calls.last.completer.complete(_frame(position));
       await tester.pump();
     }
-    expect(plain.calls.map((call) => call.repair), everyElement(isFalse));
+    expect(plain.calls.map((call) => call.position), [0, 1, 0, 1, 0, 1]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('playback admits the last cycle frame and rejects one over', (
+    tester,
+  ) async {
+    const limit = ResponseLimits.maximumPlaybackFrames;
+    final source = _FakeSource(limit);
+    await tester.pumpWidget(
+      _host(
+        source,
+        maximumFrameCount: limit,
+        helpOpen: true,
+        onUnavailable: (_) => fail('unexpected refusal'),
+      ),
+    );
+    source.calls.single.completer.complete(_frame(0));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+    expect(source.calls.last.position, limit - 1);
+    source.calls.last.completer.complete(_frame(limit - 1));
+    await tester.pump();
+    final over = _FakeSource(limit + 1);
+    NativeFailure? failure;
+    await tester.pumpWidget(
+      _host(
+        over,
+        maximumFrameCount: limit,
+        onUnavailable: (value) => failure = value,
+      ),
+    );
+    await tester.pump();
+    expect(over.calls, isEmpty);
+    expect(failure?.code, 'invalid_shared_spend_frame');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a source with too many repair frames is unavailable', (
+    tester,
+  ) async {
+    for (final repairFrameCount in [-1, 1025]) {
+      NativeFailure? failure;
+      final source = _FakeSource(3, repairFrameCount: repairFrameCount);
+      await tester.pumpWidget(
+        _host(source, onUnavailable: (value) => failure = value),
+      );
+      await tester.pump();
+      expect(failure?.code, 'invalid_shared_spend_frame');
+      expect(source.calls, isEmpty);
+    }
     await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a paused player shows the part that its label names', (
     tester,
   ) async {
-    final source = _FakeSource(3, hasRepairFrames: true);
+    final source = _FakeSource(3, repairFrameCount: 6);
     await _showFirst(tester, source);
     Future<void> load(int marker) async {
       source.calls.last.completer.complete(_frame(marker));
@@ -692,26 +747,26 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await load(position);
     }
-    expect((source.calls.last.index, source.calls.last.repair), (1, true));
+    expect(source.calls.last.position, 4);
 
     await tester.tap(_playPause);
     await tester.pump();
-    expect((source.calls.last.index, source.calls.last.repair), (1, false));
+    expect(source.calls.last.position, 1);
     await load(5);
     expect(_paintedFrame(tester).isDark(5, 0), isTrue);
     await tester.tap(_next);
     await tester.pump();
-    expect((source.calls.last.index, source.calls.last.repair), (2, false));
+    expect(source.calls.last.position, 2);
     await load(6);
     await tester.tap(_next);
     await tester.pump();
-    expect((source.calls.last.index, source.calls.last.repair), (0, false));
+    expect(source.calls.last.position, 0);
     await load(7);
 
     // Playback goes on from there.
     await tester.tap(_playPause);
     await tester.pump(const Duration(milliseconds: 500));
-    expect((source.calls.last.index, source.calls.last.repair), (1, false));
+    expect(source.calls.last.position, 1);
     await load(8);
 
     // A step back from a repair frame shows the part before it.
@@ -719,12 +774,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await load(position + 7);
     }
-    expect((source.calls.last.index, source.calls.last.repair), (2, true));
+    expect(source.calls.last.position, 5);
     await tester.pump();
     expect(tester.widget<QrHelpPlayback>(find.byType(QrHelpPlayback)).index, 2);
     await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
     await tester.pump();
-    expect((source.calls.last.index, source.calls.last.repair), (1, false));
+    expect(source.calls.last.position, 1);
     await load(13);
     await tester.pump();
     expect(tester.widget<QrHelpPlayback>(find.byType(QrHelpPlayback)).index, 1);
@@ -858,7 +913,7 @@ void main() {
     await _showFirst(tester, source);
     final first = _paintedFrame(tester);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(source.calls.map((call) => call.index), [0, 1]);
+    expect(source.calls.map((call) => call.position), [0, 1]);
 
     await tester.tap(vaultControl(VaultSemanticIds.qrPause));
     await tester.pump();
@@ -911,7 +966,8 @@ void main() {
             'phase': 'response',
             'displayId': displayId,
             'frameCount': 3,
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+            'coarserFrameCounts': <int>[],
+            'repairFrameCount': 0,
           };
         }
         if (call.method == 'sharedSpendResponseFrame') {
@@ -1000,7 +1056,7 @@ void main() {
     final source = _FakeSource(4);
     await _showFirst(tester, source);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(source.calls.map((call) => call.index), [0, 1]);
+    expect(source.calls.map((call) => call.position), [0, 1]);
 
     await tester.tap(vaultControl(VaultSemanticIds.qrPause));
     await tester.pump();
@@ -1012,7 +1068,7 @@ void main() {
     source.calls[1].completer.complete(staleAuto);
     await tester.pump();
     expect(staleAuto.isDark(1, 0), isFalse);
-    expect(source.calls.map((call) => call.index), [0, 1, 1]);
+    expect(source.calls.map((call) => call.position), [0, 1, 1]);
     expect(source.maximumActiveLoads, 1);
 
     await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
@@ -1036,7 +1092,7 @@ void main() {
     await _showFirst(tester, oldSource);
     final oldCurrent = _paintedFrame(tester);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(oldSource.calls.map((call) => call.index), [0, 1]);
+    expect(oldSource.calls.map((call) => call.position), [0, 1]);
 
     await tester.pumpWidget(_host(newSource, onUnavailable: (_) {}));
     expect(_plate, findsNothing);
@@ -1046,7 +1102,7 @@ void main() {
     oldSource.calls[1].completer.complete(stale);
     await tester.pump();
     expect(stale.isDark(1, 0), isFalse);
-    expect(newSource.calls.map((call) => call.index), [0]);
+    expect(newSource.calls.map((call) => call.position), [0]);
     expect(_plate, findsNothing);
 
     final current = _frame(2);
@@ -1119,7 +1175,7 @@ void main() {
     expect(first.isDark(0, 0), isFalse);
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(source.calls.map((call) => call.index), [0, 0]);
+    expect(source.calls.map((call) => call.position), [0, 0]);
     final resumed = _frame(2);
     source.calls[1].completer.complete(resumed);
     await tester.pump();
@@ -1134,7 +1190,7 @@ void main() {
     await tester.pumpWidget(
       _host(source, onUnavailable: (_) {}, tickerEnabled: true),
     );
-    expect(source.calls.map((call) => call.index), [0, 0, 0]);
+    expect(source.calls.map((call) => call.position), [0, 0, 0]);
     source.calls[2].completer.complete(_frame(3));
     await tester.pump();
     await tester.pump();
@@ -1164,7 +1220,7 @@ void main() {
     expect(current.isDark(0, 0), isFalse);
     navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(source.calls.map((call) => call.index), [0, 0]);
+    expect(source.calls.map((call) => call.position), [0, 0]);
     source.calls[1].completer.complete(_frame(1));
     await tester.pump();
     await tester.pump();
@@ -1208,7 +1264,7 @@ void main() {
         expect(source.calls, isEmpty);
         expect(unavailable, 1);
       } else {
-        expect(source.calls.single.index, 0);
+        expect(source.calls.single.position, 0);
         source.calls.single.completer.complete(_frame(0));
         await tester.pump();
         await tester.pump();
@@ -1355,8 +1411,10 @@ void main() {
           );
           int pixel(int x, int y, int channel) =>
               bytes!.getUint8((y * image.width + x) * 4 + channel);
-          expect(pixel(28, 28, 0), 255);
-          expect(pixel(28, 28, 1), 255);
+          // The quiet zone takes the theme's QR plate.
+          final plate = brightness == Brightness.dark ? 0xEB : 0xFF;
+          expect(pixel(28, 28, 0), plate);
+          expect(pixel(28, 28, 1), plate);
           expect(pixel(44, 44, 0), 0);
           expect(pixel(44, 44, 1), 0);
           image.dispose();
@@ -1365,7 +1423,7 @@ void main() {
         await tester.tap(_playPause);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        expect(source.calls.map((call) => call.index), [0, 1]);
+        expect(source.calls.map((call) => call.position), [0, 1]);
         final next = _frame(1);
         source.calls[1].completer.complete(next);
         await tester.pump();

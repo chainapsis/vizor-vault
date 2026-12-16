@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -18,6 +23,7 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 import 'account_name_app_controller_test.dart'
     show RecordingAccountDisplayNameStore;
 
@@ -52,11 +58,7 @@ final class _LifecycleRig {
     service = RecordingSharedSpendService(
       canonicalRound: canonicalRound,
       roundReviewBuilder: remainingRounds
-          ? (id) => {
-              ...service.defaultRoundReview(id),
-              'roundCount': 3,
-              'final_round': false,
-            }
+          ? (id) => {...service.defaultRoundReview(id)}
           : null,
     );
     request = service;
@@ -355,6 +357,86 @@ void main() {
     },
   );
 
+  for (final (code, variant, retryId) in [
+    ('native', VaultResultVariant.retry, VaultSemanticIds.actionRetry),
+    (
+      'expired',
+      VaultResultVariant.retry,
+      VaultSemanticIds.actionScanNewRequest,
+    ),
+    ('signing_failed', VaultResultVariant.closeOnly, null),
+  ]) {
+    testWidgets('request error keeps $code actions in one pane', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final service = rig.request;
+      service.onStart = (_) async => throw NativeFailure(code);
+      await rig.app.openRequestReview();
+      expect(rig.app.stage, AppStage.requestReview);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final result = tester.widget<VaultResult>(find.byType(VaultResult));
+      expect(result.variant, variant);
+      expect(result.handlesSystemBack, isFalse);
+      final close = vaultControl(VaultSemanticIds.actionCloseRequest);
+      for (final target in [
+        find.text(result.title),
+        if (result.detail.isNotEmpty) find.text(result.detail),
+        close,
+        if (retryId != null) vaultControl(retryId),
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      for (final id in [
+        VaultSemanticIds.actionRetry,
+        VaultSemanticIds.actionScanNewRequest,
+      ]) {
+        expect(vaultControl(id), id == retryId ? findsOneWidget : findsNothing);
+      }
+      if (code == 'native') {
+        final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
+        expect(tester.getRect(support).right, lessThanOrEqualTo(420));
+        await tester.tap(support);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Network: '), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(close.hitTestable(), findsOneWidget);
+      }
+      if (retryId != null) {
+        await tester.tap(vaultControl(retryId));
+        await tester.pumpAndSettle();
+      }
+      expect(service.starts, hasLength(retryId == null ? 1 : 2));
+      if (code == 'native') {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(close);
+      }
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(service.approvals, isEmpty);
+    });
+  }
+
   testWidgets(
     'request close stays on its route through cleanup then shows Home without inventory',
     (tester) async {
@@ -417,6 +499,60 @@ void main() {
       await opening;
       expect(rig.app.stage, AppStage.shell);
       expect(rig.app.requests.hasOwner, isFalse);
+    },
+  );
+
+  testWidgets(
+    'blocked storage keeps cleanup guidance and recovery in one pane',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      rig.request.onCancel = (_) async => throw const NativeFailure('storage');
+      await rig.openAt(RequestPhase.scanning);
+      await rig.app.requests.close();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.requests.hasCleanupFault, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final problem = rig.app.storageProblem;
+      final recovery = find.text('Review recovery steps');
+      for (final target in [
+        find.text(problem.title),
+        find.text(problem.description),
+        find.byKey(const ValueKey('storage-primary-action-dock')),
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      expect(find.text('Check again'), findsNothing);
+      expect(find.text('Details for support'), findsNothing);
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      expect(rig.app.guideFromStorage, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(recovery.hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.request.starts, hasLength(1));
     },
   );
 
@@ -562,7 +698,7 @@ void main() {
     await rig.app.refreshInventory();
     await rig.openAt(RequestPhase.responded);
     rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
-    expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+    expect(rig.app.requests.response, isNotNull);
 
     rig.app.onLifecycle(AppLifecycleState.resumed);
     rig.app.onLifecycle(AppLifecycleState.inactive);
@@ -598,21 +734,23 @@ void main() {
 
       expect(rig.app.stage, AppStage.requestReview);
       expect(rig.app.requests.hasOwner, isTrue);
-      expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+      expect(rig.app.requests.response, isNotNull);
       expect(rig.app.recoveryMessage, isNull);
     },
   );
 
   for (final interruption in ['active', 'inactive', 'background']) {
     test(
-      'accepted next-round scan handles $interruption during concealment',
+      'Done drains concealment and closes without scanning through $interruption',
       () async {
         await rig.dispose();
         rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
         await rig.app.refreshInventory();
         await rig.openAt(RequestPhase.responded);
         final id = rig.app.requests.operationId!;
-        expect(rig.app.requests.responseHasNextRound, isTrue);
+        expect(rig.app.requests.response, isNotNull);
+        final approvals = rig.request.approvals.length;
+        final reads = rig.app.requests.protectedReadSerial;
 
         final concealEntered = Completer<void>();
         final frameDrained = Completer<void>();
@@ -640,6 +778,12 @@ void main() {
           rig.app.onLifecycle(AppLifecycleState.hidden);
           rig.app.onLifecycle(AppLifecycleState.paused);
         }
+        if (interruption != 'active') {
+          expect(rig.app.requests.covered, isTrue);
+        }
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.responseSource, isNull);
+        expect(rig.app.requests.hasOwner, isTrue);
 
         frameDrained.complete();
         await _settle();
@@ -649,24 +793,28 @@ void main() {
         await continuing;
         await _settle();
 
-        if (interruption == 'background') {
-          await _settleUntil(() => rig.app.stage == AppStage.shell);
-          expect(rig.request.starts, [id]);
-          expect(rig.app.requests.hasOwner, isFalse);
-          expect(rig.request.terminated, [id]);
-        } else {
-          expect(
-            rig.request.starts,
-            [id, id],
-            reason:
-                'An accepted Scan next request must resume without another tap',
-          );
-          expect(rig.app.stage, AppStage.requestReview);
-          expect(rig.app.requests.phase, RequestPhase.scanning);
-          expect(rig.app.requests.operationId, id);
-          expect(rig.app.requests.hasOwner, isTrue);
-          expect(rig.request.terminated, isEmpty);
-        }
+        await _settleUntil(() => rig.app.stage == AppStage.shell);
+        expect(rig.request.starts, [id]);
+        expect(rig.app.requests.hasOwner, isFalse);
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.canRedisplayResponse, isFalse);
+        expect(rig.request.terminated, [id]);
+        expect(rig.request.approvals, hasLength(approvals));
+        expect(rig.app.requests.protectedReadSerial, reads);
+        final acknowledgements = List<String>.of(
+          rig.request.roundScanAcknowledgements,
+        );
+        rig.request.emitScanReady(id);
+        rig.request.emitProgress(
+          id,
+          uniqueFragments: 100,
+          expectedFragments: 101,
+        );
+        await _settle();
+        expect(rig.app.requests.response, isNull);
+        expect(rig.app.requests.hasOwner, isFalse);
+        expect(rig.request.roundScanAcknowledgements, acknowledgements);
+        expect(rig.request.starts, [id]);
       },
     );
   }

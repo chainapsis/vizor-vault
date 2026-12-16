@@ -129,8 +129,8 @@ Primary actions use the primary fill and on-primary ink. On press, use the
 crimson fill and on-primary-pressed ink. Accent highlights guidance such as
 the secret passphrase protection badge. Pair status colors with an icon or
 explicit status text. Use the dedicated danger role for PIN errors, wait
-states and vault removal. Draw QR modules in black on a white plate in either
-theme.
+states and vault removal. Draw QR modules in black on a light plate: white in
+light mode and #EBEBEB in dark mode, so the plate doesn't glare on a dark page.
 
 ## Themes
 
@@ -195,7 +195,8 @@ at the first character, including the prefix. Shorten an address only in a
 summary with the full verified address available in the flow. Preserve verified amount precision.
 Allow display titles to wrap at word boundaries and leave room for the full
 glyph height. Keep words, controls and explanations readable at large text.
-Balanced public copy must not narrow a line below its widest word. Native
+Balanced public copy must not narrow a line below its widest word or a
+nonbreaking product-name group that fits the available width. Native
 tracking uses logical points, including at enlarged system text sizes; convert
 to Android em units using the final rendered font size.
 
@@ -205,6 +206,8 @@ The spacing scale follows an 8-point grid with a 4-point half step and 24-point
 page insets. Measurements use logical points or density-independent units.
 Keep content inside system safe areas. The shared step scaffold centres the
 heading and places its action in a 52-point top bar with a leading control.
+A page may put one secondary action at the end of that bar as a round icon
+button matching Close, with the action's name as its accessible label.
 Setup progress occupies the centre of that bar when present. Without progress,
 a hero or a custom body, place the title there in 17/22 semibold system type
 and omit the duplicate body title. Allow the bar to grow for large text so
@@ -247,6 +250,29 @@ view when it fits. Otherwise scroll the complete heading beyond the pinned
 header rather than leaving a partially clipped line.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
+
+VaultTaskMinimum reserves 272 points of width for a standard task. Add the
+scaled height of the visible content to the fixed controls, normally a
+52-point bar and a 74-point action dock. Scale the content once as a unit.
+
+Measure the usable window before a scaffold consumes insets. Count overlapping
+keyboard and safe-area insets once. Separate regions at hinges and half-open
+creases, then avoid cutouts. A flat crease with no thickness leaves one region.
+Use a compact frame below 600 points of usable width. Centre wider single
+frames and cap each frame at 680 points including the page insets.
+
+Consider a companion only for content the current task already shows. Require
+at least 840 usable points across the window, excluding any vertical hinge.
+Allow a 24-point gap including the physical separation. Each pane needs at
+least 360 points after page insets and enough space for its measured content
+and controls at the current text scale. Stack across a horizontal hinge only
+when both regions fit. Otherwise keep the task in one clear region. Preserve
+the same task and focus as the window changes.
+
+When a hinge or half-open fold leaves a second clear pane unused, centre a
+static, subdued Vault mark in that pane. Match the task canvas and keep the
+mark out of hit testing and accessibility. Leave gutters, cutouts and occupied
+companion panes clear of decoration.
 
 ## Elevation & Depth
 
@@ -385,6 +411,9 @@ radius and a 3-point stroke.
   the main action. Typed refusal corrections retain their existing callback
   and availability below Close. System Back keeps the same exit owner.
   Variants never create admission, retries, exits or recovery authority.
+  StaticResultScreen frames a fixed badge or close-only result in one task
+  pane. Reserve the action dock when a single action is present, even while
+  disabled. The caller owns its availability and system Back.
   The unsupported-request-version page retains the Vault lock mark, primary
   How to update, secondary Back to home and its existing header exit. Home
   connection warnings retain their large Wi-Fi illustration, hidden title
@@ -453,7 +482,14 @@ radius and a 3-point stroke.
   on the decision review, never in Details. A fact and its warning share one
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
-  and dashed-circle-Z geometry. Collection rows place the pool below the amount.
+  and dashed-circle-Z geometry.
+  A Quantum storage (post-quantum) address card is PayeeCard
+  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum storage" in
+  primary ink, not the transparent warning ink. Its address and amount are still
+  public on chain; the review's info note under the amount says so. The note at
+  the end that Vault checks the address at signing appears only for Quantum
+  storage outputs claimed as this vault's, since signing checks no others.
+  Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with
   that member's immutable facts and native terminal-change warning flag, then
@@ -515,8 +551,9 @@ radius and a 3-point stroke.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
   and caption. Mark them **Signed**, or **Signed n of N** for continuing
-  requests; voting keeps its native round label. Retain their native timer,
-  continuation action, help/playback row and applicable viewing-data warnings.
+  requests; voting keeps its native round label. Retain their continuation
+  action, help/playback row and applicable viewing-data warnings. QR
+  presentation has no countdown.
 - **Round details.** The shared read-only content groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
@@ -542,7 +579,7 @@ radius and a 3-point stroke.
   ordinary rows. Remove duplicate summaries and hashes. Error-screen support
   details and all native review/approval facts remain unchanged.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
-  across density changes. Account and response QR use a 327pt white square when space
+  across density changes. Account and response QR use a 327pt square plate when space
   permits, shrinking toward the canonical compact plate on constrained layouts.
   Its reserved row initially shows **Scan not working?** only. That action
   selects the first coarser level once and replaces the row with Previous,
@@ -555,12 +592,15 @@ radius and a 3-point stroke.
   label ink within the highlight using even leading and measured, text-scaled
   SF/Roboto optical adjustments. A response that is still one part after help
   retains the slot without playback controls. Other multipart displays retain
-  their visible part and playback controls. Preserve applicable receipt and
-  time controls.
-- **My address QR.** Keep the existing order and actions. Size the plate from
-  the room left after the actual address/owner content, capped at 240pt. Retain
-  the 200pt compact limit on narrow or larger-text layouts, the four-module
-  quiet zone, and at least 24pt between Rotate address and Check an address.
+  their visible part and playback controls. Receipt actions and closure or
+  expiry messages belong to the owning screen. Shared QR players and playback
+  chrome show no countdown.
+- **My address QR.** Check an address is the round action at the end of the
+  top bar; the dock holds Done. Size the plate from the room left after the
+  actual address/owner content and the Rotate row, capped at 312pt; the
+  Quantum-Safe view keeps the Rotate row's space so both views share one
+  plate size. Retain the 200pt compact limit on narrow or larger-text layouts
+  and the four-module quiet zone.
 
 ### Motion
 
@@ -624,6 +664,34 @@ or authentication callbacks. Do not insert an Opening your wallet page. First My
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
+On both networks, My address shows a Shielded | Quantum-Safe switch above the plate.
+Quantum-Safe closes the shielded display and covers the plate with a seal:
+a dark plate whose fixed hexagon is lit from behind by slowly moving light.
+In light mode the plate is white, the
+light is a lavender glow (about #BFBBE0 at the hexagon's edge) that fades
+before the plate's edge, and the label uses ink. While the seal is still, the
+light-mode glow swings and ripples more than the dark light so its motion still
+shows on white; it calms to the dark motion as the seal opens. Choosing the
+view leaves the address concealed. Tapping the seal shows the prepared address
+without another credential prompt in the active vault. Once the native display is
+adopted, the light brightens, the hexagon turns 60 degrees and settles, and
+the plate breaks from the centre outward into squares that drift away inside
+the plate over 1.6 s, uncovering the selected network's address of post-quantum key 0; the address text
+then fades in. The QR and address never move. Reduce Motion holds the light
+still and replaces the opening with a 100 ms fade. The owner row reads
+"{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
+no rotation. The two choices stack when either label cannot fit on one line;
+in a row one thumb slides under them over 160 ms. Switching views moves the
+plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
+curve: the view being left steps back 6% and half fades, drawn without its
+address, as the chosen one comes forward. Reduce Motion switches at once.
+On both networks, Connect Vizor Wallet offers **Show QR with Quantum storage** and
+**Shielded only** for both base and hidden vaults. The footnote warns that
+Quantum storage payments are public on chain.
+Each account QR reveal requires the vault's credential and any
+biometric check required by its signing policy. An account QR
+whose native display reports Quantum storage keys shows Shielded and Quantum
+storage pills above its details; one without keys shows none.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
@@ -1206,7 +1274,8 @@ design and keep their recovery presentation.
   in Settings under **Name and picture**. Hidden vaults keep their fixed label
   and have no stored name or profile picture.
 - Home puts the selected vault's picture and name at the top and Settings at
-  the trailing edge, level with the 40 pt picture. Render the bundled 3D
+  the trailing edge, level with the 40 pt picture. Keep the header, lock,
+  Scan request and both shortcuts in one clear window segment. Render the bundled 3D
   padlock, studio environment and material look in a 186 × 286 pt slot.
   Place **Scan request** below it and keep **Connect Vizor Wallet** and
   **My address** in a two-column row. The faint ASCII field is decorative.
@@ -1263,8 +1332,8 @@ design and keep their recovery presentation.
   Home at 375×812 without scrolling. The verified network fact remains on review
   and address screens. Account QR omits the Mainnet Network row; Testnet keeps
   its warning-colored network fact.
-- Experimental row icons use the existing warning ink: Testnet uses science,
-  One-time address signing uses counter_1.
+- Experimental row icons use the existing warning ink. Testnet uses science
+  and One-time address signing uses counter_1.
 - Connection gating and its explicit ignore choice follow the
   [connection warning boundary](docs/SECURITY.md#connection-warning). The sheet
   presents observed causes, unavailable checks, recheck and confirmation actions.
@@ -1292,6 +1361,8 @@ design and keep their recovery presentation.
 ### Scan, review and response
 
 - Use the labelled Close control and corner-bracket viewfinder in Scan.
+  Keep the camera preview, viewfinder, status and controls in one clear
+  window segment. Use the same frame for camera permission states.
   Request and address permission waiting, retry and denied states share one fullscreen dark
   page with a title at the start and Close at the end, without a card or grip.
   Use a neutral 56-point scan mark, 20 points before the title, 12 before the
@@ -1301,8 +1372,9 @@ design and keep their recovery presentation.
   Offer the labelled flashlight toggle when available and show
   **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.
-- Build review from verified facts and keep the selected wallet name in
-  context. Present ordinary payments, multiple recipients, batches,
+- Keep the scrollable review, Close and the approval slider in one clear
+  window segment. Build review from verified facts and keep the selected
+  wallet name in context. Present ordinary payments, multiple recipients, batches,
   votes, shielding and pool moves with their matching review sections.
   Keep the fee, recipient amounts, change and external debit distinct.
   Use the complete verified address and decision facts in Details. Exclude zero padding from
@@ -1338,14 +1410,13 @@ design and keep their recovery presentation.
   existing coarser density and reveals playback for multipart responses.
   Keep response pacing and the complete native frame-count metadata. Below
   the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
-  this request.**, followed by the native timer and Sapling warning when
-  applicable. Signed labels use the existing positive ink in both themes.
-  When timer and Sapling warning appear together at ordinary text sizes,
-  measure all that chrome and let only the plate yield enough room to keep
-  it above Done without scrolling. Preserve the 272pt compact minimum (or
-  the available width when narrower); when the complete chrome cannot fit
-  above that minimum, scroll the heading and metadata instead of collapsing
-  the code.
+  this request.**, followed by the Sapling warning when applicable. Signed
+  labels use the existing positive ink in both themes. Size the plate from
+  the body height left after the rendered heading, capped at 327pt. Preserve
+  the 272pt compact minimum (or the available width when narrower). Reserve
+  the help/playback row below the plate and place the instruction and warning
+  after it; this footer does not shrink the plate. When the complete content
+  exceeds the available body height, scroll it above the fixed action Dock.
   A continuing vote offers **Sign next round** and **Done**; other continuing
   requests retain **Scan next request** and **Done**. **Done**
   ends the acknowledged exchange and returns to Home.

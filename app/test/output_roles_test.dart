@@ -1,8 +1,5 @@
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
@@ -15,6 +12,7 @@ import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 
 import 'support/spend_review_fixtures.dart';
+import 'support/payment_round_test_fixtures.dart';
 
 void main() {
   Future<void> details(WidgetTester tester, SpendReview review) async {
@@ -37,24 +35,20 @@ void main() {
       find.descendant(of: outputs(), matching: find.text(label));
 
   for (final (fixture, expectedKind) in [
-    ('signing_round_one_time_mixed_review', ReviewInputAddressKind.shielded),
-    ('signing_round_owned_transparent_review', ReviewInputAddressKind.tex),
-    (
-      'output-roles/plain-t-mainnet.native-review',
-      ReviewInputAddressKind.transparent,
-    ),
-    (
-      'output-roles/self-mainnet.native-review',
-      ReviewInputAddressKind.shielded,
-    ),
-    ('output-roles/orchard-to-ironwood-mainnet.native-review', null),
+    ('mixed.json', ReviewInputAddressKind.shielded),
+    ('owned-transparent.json', ReviewInputAddressKind.tex),
+    ('plain-t-mainnet.json', ReviewInputAddressKind.transparent),
+    ('owned-external.json', ReviewInputAddressKind.shielded),
+    ('synthetic-orchard-move', null),
   ]) {
     testWidgets(
-      'native $fixture preserves facts and exposes only recipient type',
+      'current or synthetic $fixture preserves facts and exposes only recipient type',
       (tester) async {
-        final raw = jsonDecode(
-          File('../fixtures/app/$fixture.json').readAsStringSync(),
-        ) as Map<String, dynamic>;
+        final raw = fixture == 'synthetic-orchard-move'
+            ? syntheticHistoricalPaymentRound(
+                'output-roles/orchard-to-ironwood-mainnet.native-review.json',
+              )
+            : currentPaymentRound(fixture);
         final review = NativeSigningRoundReview.fromNative(
           raw,
           expectedBinding: raw['review_binding'] as String,

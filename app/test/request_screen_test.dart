@@ -1,4 +1,5 @@
 import 'support/credential_terminal_fixture.dart';
+import 'support/account_display_native_fake.dart';
 
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 
@@ -78,6 +79,8 @@ void main() {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         mockCredentialMethods(messenger, _sharedChannel, (call) async {
+          final display = accountDisplayNativeReply(call);
+          if (display != null) return display;
           channelCalls.add(call);
           final arguments = Map<String, dynamic>.from(call.arguments as Map);
           final id = arguments['id'] as String;
@@ -87,9 +90,8 @@ void main() {
               'id': id,
               'handle': sharedSpendFixtureHandle,
               'phase': 'scanning',
-              'stagedFinalCandidate': false,
+              'replacementCandidate': false,
               'signingRound': true,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'acknowledgeSigningScanHidden' => acknowledgement.future,
             'finishSharedSpend' => {
@@ -97,15 +99,16 @@ void main() {
               'id': id,
               'phase': 'response',
               'displayId': sharedSpendFixtureDisplayId,
-              'frameCount': 1,
-              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+              'frameCount': service.reviewedFrameCount(id),
+              'coarserFrameCounts': <int>[],
+              'repairFrameCount': 0,
             },
             'sharedSpendResponseFrame' => {
               'version': 1,
               'id': id,
               'displayId': sharedSpendFixtureDisplayId,
               'index': arguments['index'],
-              'count': 1,
+              'count': service.reviewedFrameCount(id),
               'size': 21,
               'modules': Uint8List.fromList('1${'0' * 440}'.codeUnits),
             },
@@ -119,6 +122,7 @@ void main() {
               'version': 1,
               'id': id,
               'status': 'revoked',
+              'retained': false,
             },
             'concealSharedSpendResponse' => {
               'version': 1,
@@ -288,7 +292,12 @@ void main() {
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
         expect(find.text('Done'), findsOneWidget);
-        expect(find.byType(LazyQrFramePlayer), findsOneWidget);
+        final player = find.byType(LazyQrFramePlayer);
+        expect(player, findsOneWidget);
+        expect(
+          tester.widget<LazyQrFramePlayer>(player).source.frameCount,
+          service.reviewedFrameCount(firstId),
+        );
         expect(
           channelCalls.where((call) => call.method == 'beginQrPresentation'),
           hasLength(1),

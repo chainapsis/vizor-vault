@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/qr/response_limits.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../native/signing_round_client.dart';
@@ -24,6 +25,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
@@ -31,6 +33,8 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
+import '../review/pq_transparent_details_screen.dart';
+import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
 import '../../scanning/widgets/qr_camera.dart';
@@ -133,19 +137,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
   final _scroll = ScrollController();
   final _approvalProgress = ValueNotifier<double>(0);
   final _platformPresentation = PlatformQrPresentationClient();
-  final _lastMinuteAnnouncements = <String>{};
-  final _backgroundedTimedRequests = <String>{};
   String? _contentIdentity;
   String? _responseHelpDisplayId;
-  late AppLifecycleState _lifecycleState;
   final _scanCompletion = GlobalKey<RequestScanCompletionState>();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _lifecycleState =
-        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
   }
 
   @override
@@ -255,32 +254,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
-    final controller = widget.controller;
-    final operationId = controller.operationId;
-    if (operationId != null && controller.hasTimedBudget) {
-      if (state == AppLifecycleState.resumed) {
-        if (_backgroundedTimedRequests.remove(operationId) &&
-            controller.remaining > Duration.zero &&
-            controller.remaining <= const Duration(minutes: 1)) {
-          _lastMinuteAnnouncements.add(operationId);
-        }
-      } else {
-        _backgroundedTimedRequests.add(operationId);
-      }
-    }
     if (mounted) setState(() {});
-  }
-
-  bool _claimLastMinuteAnnouncement(SharedRequestController controller) {
-    final operationId = controller.operationId;
-    return _lifecycleState == AppLifecycleState.resumed &&
-        operationId != null &&
-        controller.phase == RequestPhase.reviewing &&
-        controller.hasTimedBudget &&
-        controller.remaining > Duration.zero &&
-        controller.remaining <= const Duration(minutes: 1) &&
-        _lastMinuteAnnouncements.add(operationId);
   }
 
   void _approve(String operationId, SharedReviewReady frozen) {
@@ -313,18 +287,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     );
   }
 
-  Widget? _remainingRoundClose(
-    SharedRequestController controller, {
-    String label = ScreenCopy.closeRequest,
-  }) => controller.remainingRoundExitFence == null
-      ? null
-      : VaultCloseButton(
-          padding: const EdgeInsets.only(right: 16),
-          label: label,
-          identifier: VaultSemanticIds.actionClose,
-          onPressed: () => unawaited(widget.onExit()),
-        );
-
   Widget _scanPage(
     SharedRequestController controller,
     String? id,
@@ -335,7 +297,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final nativeVerifying = controller.phase == RequestPhase.verifying;
     final completing = visual?.received ?? false;
     final verifying = visual?.verifyingOverlay ?? nativeVerifying;
-    final roundLabel = _visibleRoundLabel(controller);
     final pending = controller.busy || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
@@ -348,7 +309,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (!pending &&
         cameraNotice != null &&
         isScanPermissionNotice(cameraNotice.code)) {
-      final roundClose = controller.remainingRoundExitFence != null;
       return _ReviewPhaseSemantics(
         phase: controller.phase,
         ownsScreenIdentifier: false,
@@ -361,12 +321,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           message: controllerMessageText(cameraNotice),
           camera: const SizedBox.shrink(),
           onCancel: widget.onExit,
-          cancelLabel: roundClose || controller.phase == RequestPhase.scanning
+          cancelLabel: controller.phase == RequestPhase.scanning
               ? ScreenCopy.cancelScan
               : ScreenCopy.cancelRequest,
-          cancelIdentifier: roundClose
-              ? VaultSemanticIds.actionClose
-              : VaultSemanticIds.requestCancel,
+          cancelIdentifier: VaultSemanticIds.requestCancel,
           bottomNavigationBar: cameraSettings
               ? widget.onOpenApplicationSettings == null
                     ? null
@@ -414,7 +372,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               : const ColoredBox(color: Colors.black),
           completionVisual: visual,
           message: scanMessage,
-          contextLabel: roundLabel,
           progress: completing || nativeVerifying ? 1 : estimate,
           fragmentCounts: estimate == null
               ? null
@@ -443,9 +400,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           cancelLabel: controller.phase == RequestPhase.reviewing
               ? ScreenCopy.cancelRequest
               : ScreenCopy.cancelScan,
-          cancelIdentifier: controller.remainingRoundExitFence != null
-              ? VaultSemanticIds.actionClose
-              : VaultSemanticIds.requestCancel,
+          cancelIdentifier: VaultSemanticIds.requestCancel,
           onCancel: widget.onExit,
         ),
       );
@@ -454,9 +409,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final beforeApproval =
         controller.phase == RequestPhase.idle &&
         controller.approvalAttempt == 0 &&
-        (controller.visibleRoundIndex ?? 0) == 0 &&
         !controller.hasUnconfirmedResponse &&
-        !controller.signedResponseExpired;
+        !(controller.canRedisplayResponse &&
+            controller.message == SharedRequestController.mixedPurposeMessage);
     final refusalPresentation = beforeApproval
         ? requestRefusalPresentation(
             controller.message,
@@ -498,35 +453,45 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         identifier: VaultSemanticIds.actionCloseRequest,
         onPressed: widget.onExit,
       );
+      final result = VaultResult(
+        variant: controller.hasCleanupFault
+            ? VaultResultVariant.recoveryBlocked
+            : canRetry
+            ? VaultResultVariant.retry
+            : VaultResultVariant.closeOnly,
+        title: status.title,
+        detail: _requestStatusMessage(controller) ?? '',
+        onClose: () => unawaited(widget.onExit()),
+        handlesSystemBack: false,
+        supportDetails: support,
+        primaryAction: canRetry
+            ? VaultResultAction(
+                label:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? ScreenCopy.scanNewRequest
+                    : ScreenCopy.tryAgain,
+                identifier:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? VaultSemanticIds.actionScanNewRequest
+                    : VaultSemanticIds.actionRetry,
+                onPressed: controller.start,
+              )
+            : close,
+        secondaryActions: [if (canRetry) close],
+      );
       return _ReviewPhaseSemantics(
         phase: controller.phase,
-        child: VaultResult(
-          variant: controller.hasCleanupFault
-              ? VaultResultVariant.recoveryBlocked
-              : canRetry
-              ? VaultResultVariant.retry
-              : VaultResultVariant.closeOnly,
-          title: status.title,
-          detail: _requestStatusMessage(controller) ?? '',
-          onClose: () => unawaited(widget.onExit()),
-          handlesSystemBack: false,
-          supportDetails: support,
-          primaryAction: canRetry
-              ? VaultResultAction(
-                  label:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? ScreenCopy.scanNewRequest
-                      : ScreenCopy.tryAgain,
-                  identifier:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? VaultSemanticIds.actionScanNewRequest
-                      : VaultSemanticIds.actionRetry,
-                  onPressed: controller.start,
-                )
-              : close,
-          secondaryActions: [if (canRetry) close],
+        child: VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Keep the bar, action dock and a line of guidance visible.
+          minimum: VaultTaskMinimum.withContent(
+            context,
+            22,
+            fixedHeight:
+                VaultTaskMinimum.barAndDock +
+                (canRetry ? VaultTaskMinimum.extraAction : 0),
+          ),
+          child: result,
         ),
       );
     }
@@ -539,16 +504,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           leadingWidth: 68,
           leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
           title: const Text(ScreenCopy.scanRequest),
-          trailing:
-              _remainingRoundClose(controller, label: ScreenCopy.cancelScan) ??
-              VaultCloseButton(
-                padding: const EdgeInsets.only(right: 16),
-                label: controller.phase == RequestPhase.scanning
-                    ? ScreenCopy.cancelScan
-                    : ScreenCopy.cancelRequest,
-                identifier: VaultSemanticIds.requestCancel,
-                onPressed: () => unawaited(widget.onExit()),
-              ),
+          trailing: VaultCloseButton(
+            padding: const EdgeInsets.only(right: 16),
+            label: controller.phase == RequestPhase.scanning
+                ? ScreenCopy.cancelScan
+                : ScreenCopy.cancelRequest,
+            identifier: VaultSemanticIds.requestCancel,
+            onPressed: () => unawaited(widget.onExit()),
+          ),
         ),
         body: SafeArea(
           child: VaultPage(
@@ -649,6 +612,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
+      final pqTransparent = roundReview?.pqTransparent;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -692,13 +656,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          roundReview?.isPayment == true;
+          (pqTransparent != null || roundReview?.isPayment == true);
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
-      final responseTimeLeft = controller.hasTimedResponseDeadline
-          ? controller.responseRemaining
-          : null;
       final responseHelpOpen =
           response != null && _responseHelpDisplayId == response.displayId;
       void openResponseHelp() {
@@ -710,32 +671,29 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       }
 
       final showingReview = frozen != null && response == null;
-      final roundLabel = _visibleRoundLabel(controller);
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding = roundShielding;
+      final shielding =
+          roundShielding || pqTransparent?.action == PqReviewAction.shielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove = roundReview?.allMembersInternalMove ?? false;
+      final internalMove = pqTransparent != null
+          ? pqTransparent.action != PqReviewAction.send
+          : roundReview?.allMembersInternalMove ?? false;
       final linkedInternalMove =
           roundReview?.isPayment == true &&
           roundReview!.intermediates.isNotEmpty &&
           roundReview.members.every(
             (member) => member.review.review.paymentDestinations.every(
-              (output) => roundReview.isIntermediateOutput(
-                member.globalOrdinal,
-                output,
-              ),
+              (output) =>
+                  roundReview.isIntermediateOutput(member.ordinal, output),
             ),
           );
-      final privateRoundTransfer =
-          roundReview != null &&
-          roundReview.roundCount > 1 &&
-          (migrationOutput != null || internalMove);
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
+          pqTransparent?.headlineZat ??
           (roundReview?.isPayment == true
               ? roundShielding
                     ? roundReview!.shieldedValueIncreaseZat
@@ -749,8 +707,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.delegateAmountVerb(approvalAmount)
           : shielding
           ? ScreenCopy.protectAmountVerb(approvalAmount)
-          : privateRoundTransfer
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
           : migrationOutput != null
           ? ScreenCopy.moveAmountVerb(approvalAmount)
           : batchRound && !roundReview.hasPaymentRecipient
@@ -765,10 +721,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
             )
-          : shielding ||
-                privateRoundTransfer ||
-                migrationOutput != null ||
-                internalMove
+          : shielding || migrationOutput != null || internalMove
           ? ScreenCopy.approvingAmount(
               shielding ? ScreenCopy.shieldVerb : ScreenCopy.moveFundsVerb,
               approvalAmount,
@@ -783,7 +736,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       (sum, member) =>
                           sum + member.review.review.paymentDestinations.length,
                     )
-                  : presentationReview?.paymentDestinations.length ?? 1),
+                  : pqTransparent?.recipientCount ??
+                        presentationReview?.paymentDestinations.length ??
+                        1),
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
@@ -813,18 +768,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
+                : pqTransparent != null
+                ? switch (pqTransparent.action) {
+                    PqReviewAction.send => ScreenCopy.sendFromQuantumStorage,
+                    PqReviewAction.moveIn => ScreenCopy.moveToQuantumStorage,
+                    PqReviewAction.moveOut || PqReviewAction.shielding =>
+                      ScreenCopy.withdrawFromQuantumStorage,
+                  }
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
-                ? (roundReview!.roundIndex > 0
-                      ? ScreenCopy.continueVotingDelegation
-                      : ScreenCopy.delegateVotingPower)
+                ? ScreenCopy.delegateVotingPower
                 : shielding
                 ? ScreenCopy.reviewShielding
                 : batchRound
                 ? ScreenCopy.reviewTransactions
-                : privateRoundTransfer
-                ? ScreenCopy.reviewTransfer
                 : internalMove && migrationOutput == null
                 ? ScreenCopy.reviewInternalMove
                 : (migrationOutput == null
@@ -839,7 +797,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           });
         }
 
-        return ScanPresentationCommit(
+        final page = ScanPresentationCommit(
           binding:
               showingReview &&
                   presentationReady &&
@@ -901,10 +859,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                 );
                           final contentPadding = EdgeInsets.fromLTRB(
                             inset,
-                            showingResponse ||
-                                    (showingReview &&
-                                        roundLabel != null &&
-                                        votingRound == null)
+                            showingResponse
                                 ? 8
                                 : showingReview && familyReview
                                 ? currentPresentation
@@ -921,13 +876,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           const responseMaxSide = 327.0;
                           Widget? responseHeading;
                           if (showingResponse) {
-                            final responseLabel =
-                                votingRound != null && roundReview != null
-                                ? ScreenCopy.voteResponseStep(
-                                    roundReview.roundIndex + 1,
-                                    roundReview.roundCount,
-                                  )
-                                : _signedResponseLabel(controller);
+                            const responseLabel = ScreenCopy.signed;
                             final labelStyle = context.type.headline.copyWith(
                               fontWeight: MediaQuery.boldTextOf(context)
                                   ? FontWeight.bold
@@ -1002,14 +951,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   context,
                                                   bounds.maxWidth - inset * 2,
                                                 ),
-                                            fitDetails:
-                                                responseTimeLeft != null &&
-                                                roundReview
-                                                        ?.disclosesSaplingViewing ==
-                                                    true &&
-                                                MediaQuery.textScalerOf(context)
-                                                        .scale(16) <=
-                                                    20,
                                             heading: responseHeading!,
                                             qr: QrPresentationSurface(
                                               boostBrightness: true,
@@ -1035,12 +976,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     ScreenCopy.signedResponseQr,
                                                 maximumFrameCount:
                                                     response.isSigningRound
-                                                    ? 128
+                                                    ? ResponseLimits
+                                                          .maximumPlaybackFrames
                                                     : 12,
                                                 frameInterval: Duration(
                                                   milliseconds:
                                                       response.isSigningRound
-                                                      ? 250
+                                                      ? 167
                                                       : 500,
                                                 ),
                                                 maxSide: responseMaxSide,
@@ -1071,12 +1013,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     ScreenCopy.signedResponseQr,
                                                 maximumFrameCount:
                                                     response.isSigningRound
-                                                    ? 128
+                                                    ? ResponseLimits
+                                                          .maximumPlaybackFrames
                                                     : 12,
                                                 frameInterval: Duration(
                                                   milliseconds:
                                                       response.isSigningRound
-                                                      ? 250
+                                                      ? 167
                                                       : 500,
                                                 ),
                                                 semanticsIdentifierForPosition:
@@ -1098,16 +1041,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               children: [
                                                 const SizedBox(height: 8),
                                                 responseInstructionLabel(),
-                                                if (responseTimeLeft !=
-                                                    null) ...[
-                                                  const SizedBox(height: 12),
-                                                  Center(
-                                                    child: ResponseQrTimeLeft(
-                                                      remaining:
-                                                          responseTimeLeft,
-                                                    ),
-                                                  ),
-                                                ],
+
                                                 if (roundReview
                                                         ?.disclosesSaplingViewing ==
                                                     true) ...[
@@ -1137,7 +1071,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           if (votingRound != null &&
                                               roundReview != null) ...[
                                             BalancedText(
-                                              'Voting power · Round ${roundReview.roundIndex + 1} of ${roundReview.roundCount}',
+                                              ScreenCopy.votingPower,
                                               textAlign: TextAlign.center,
                                               style: context.type.footnote
                                                   .copyWith(
@@ -1145,55 +1079,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ),
                                             ),
                                             const SizedBox(height: 8),
-                                          ],
-                                          if (roundLabel != null &&
-                                              votingRound == null) ...[
-                                            BalancedText(
-                                              roundLabel,
-                                              key: const ValueKey(
-                                                'review-request-subtitle',
-                                              ),
-                                              textAlign: TextAlign.center,
-                                              style: context.type.headline
-                                                  .copyWith(
-                                                    fontWeight:
-                                                        MediaQuery.boldTextOf(
-                                                          context,
-                                                        )
-                                                        ? FontWeight.bold
-                                                        : FontWeight.w600,
-                                                    color: context.colors.ink,
-                                                  ),
-                                            ),
-                                            const SizedBox(height: 12),
-                                          ],
-                                          if (controller.hasTimedBudget &&
-                                              controller.remaining <=
-                                                  const Duration(
-                                                    minutes: 1,
-                                                  )) ...[
-                                            if (_claimLastMinuteAnnouncement(
-                                              controller,
-                                            ))
-                                              Semantics(
-                                                key: ValueKey(
-                                                  'review-last-minute-${controller.operationId}',
-                                                ),
-                                                container: true,
-                                                liveRegion: true,
-                                                label: ScreenCopy
-                                                    .reviewOneMinuteAnnouncement,
-                                                child: const SizedBox.shrink(),
-                                              ),
-                                            _PhaseTime(
-                                              label: ScreenCopy.reviewClosesIn,
-                                              remaining: controller.remaining,
-                                            ),
-                                            SizedBox(
-                                              height: fidelitySinglePayment
-                                                  ? 8
-                                                  : 16,
-                                            ),
                                           ],
                                           if (specialReview != null)
                                             SpecialRequestReview(
@@ -1211,6 +1096,29 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   frozen,
                                                   roundReview,
                                                   specialReview,
+                                                ),
+                                              ),
+                                            )
+                                          else if (pqTransparent != null)
+                                            PqTransparentReview(
+                                              review: pqTransparent,
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
+                                              connectionWarning:
+                                                  widget.connectionWarning,
+                                              onOpenDetails: () => unawaited(
+                                                _openBoundReviewPage(
+                                                  frozen,
+                                                  (
+                                                    back,
+                                                  ) => PqTransparentDetailsScreen(
+                                                    review: pqTransparent,
+                                                    walletName:
+                                                        _reviewWalletName,
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
+                                                    onBack: back,
+                                                  ),
                                                 ),
                                               ),
                                             )
@@ -1279,7 +1187,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     : (internalMove ||
                                                           migrationOutput !=
                                                               null ||
-                                                          privateRoundTransfer ||
                                                           (batchRound &&
                                                               !roundReview
                                                                   .hasPaymentRecipient))
@@ -1387,25 +1294,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               bottomNavigationBar: showingResponse
                   ? Dock(
                       children: [
-                        if (controller.responseHasNextRound) ...[
-                          foundation.VaultButton(
-                            label: votingRound != null
-                                ? ScreenCopy.signNextRound
-                                : ScreenCopy.scanNextRequest,
-                            identifier: VaultSemanticIds.actionScanNextRequest,
-                            onPressed: widget.onResponseDone ?? widget.onExit,
-                          ),
-                          foundation.VaultButton.secondary(
-                            label: ScreenCopy.done,
-                            identifier: VaultSemanticIds.actionClose,
-                            onPressed: widget.onExit,
-                          ),
-                        ] else
-                          foundation.VaultButton(
-                            label: ScreenCopy.done,
-                            identifier: VaultSemanticIds.responseDone,
-                            onPressed: widget.onResponseDone ?? widget.onExit,
-                          ),
+                        foundation.VaultButton(
+                          label: ScreenCopy.done,
+                          identifier: VaultSemanticIds.responseDone,
+                          onPressed: widget.onResponseDone ?? widget.onExit,
+                        ),
                       ],
                     )
                   : showingReview && id != null
@@ -1444,6 +1337,24 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ),
           ),
         );
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          minimum: showingResponse
+              ? const Size(
+                  VaultQrPlate.responseSide,
+                  VaultQrPlate.responseSide +
+                      kToolbarHeight +
+                      VaultSizing.action,
+                )
+              // Reserve the compact review width, bar, slider and one visible row.
+              : VaultTaskMinimum.withContent(
+                  context,
+                  54,
+                  fixedHeight:
+                      kToolbarHeight + VaultSizing.slider + VaultSpacing.md,
+                ),
+          child: page,
+        );
       });
     },
   );
@@ -1454,21 +1365,19 @@ class _ResponseQrContent extends MultiChildRenderObjectWidget {
   _ResponseQrContent({
     required this.availableHeight,
     required this.controlsHeight,
-    required this.fitDetails,
     required Widget heading,
     required Widget qr,
     required Widget details,
   }) : super(children: [heading, qr, details]);
   final double availableHeight, controlsHeight;
-  final bool fitDetails;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _ResponseQrContentBox(availableHeight, controlsHeight, fitDetails);
+      _ResponseQrContentBox(availableHeight, controlsHeight);
 
   @override
   void updateRenderObject(BuildContext context, _ResponseQrContentBox box) =>
-      box.update(availableHeight, controlsHeight, fitDetails);
+      box.update(availableHeight, controlsHeight);
 }
 
 class _ResponseQrParentData extends ContainerBoxParentData<RenderBox> {}
@@ -1483,23 +1392,15 @@ class _ResponseQrContentBox extends RenderBox
           RenderBox,
           ContainerBoxParentData<RenderBox>
         > {
-  _ResponseQrContentBox(
-    this._availableHeight,
-    this._controlsHeight,
-    this._fitDetails,
-  );
+  _ResponseQrContentBox(this._availableHeight, this._controlsHeight);
   double _availableHeight, _controlsHeight;
-  bool _fitDetails;
 
-  void update(double height, double controls, bool fit) {
-    if (_availableHeight == height &&
-        _controlsHeight == controls &&
-        _fitDetails == fit) {
+  void update(double height, double controls) {
+    if (_availableHeight == height && _controlsHeight == controls) {
       return;
     }
     _availableHeight = height;
     _controlsHeight = controls;
-    _fitDetails = fit;
     markNeedsLayout();
   }
 
@@ -1519,10 +1420,7 @@ class _ResponseQrContentBox extends RenderBox
     final columnWidth = BoxConstraints.tightFor(width: width);
     heading.layout(columnWidth, parentUsesSize: true);
     details.layout(columnWidth, parentUsesSize: true);
-    final remaining =
-        _availableHeight -
-        heading.size.height -
-        (_fitDetails ? _controlsHeight + details.size.height : 0);
+    final remaining = _availableHeight - heading.size.height;
     final largest = math.min(327.0, width);
     final minimum = math.min(VaultQrPlate.responseSide, largest);
     final side = remaining.clamp(minimum, largest).toDouble();
@@ -1554,9 +1452,6 @@ class _ResponseQrContentBox extends RenderBox
 }
 
 String? _requestStatusMessage(SharedRequestController controller) {
-  if (controller.signedResponseExpired) {
-    return ScreenCopy.signedResponseExpiredBody;
-  }
   final message = controller.message;
   if (message == null) {
     return ScreenCopy.requestScanGuidance;
@@ -1597,23 +1492,6 @@ String? _requestStatusMessage(SharedRequestController controller) {
   return controllerMessageText(message);
 }
 
-String? _visibleRoundLabel(SharedRequestController controller) {
-  final index = controller.visibleRoundIndex;
-  final count = controller.visibleRoundCount;
-  if (index == null || count == null || count <= 1 || index >= count) {
-    return null;
-  }
-  return ScreenCopy.requestOf(index + 1, count);
-}
-
-String _signedResponseLabel(SharedRequestController controller) {
-  final index = controller.visibleRoundIndex;
-  final count = controller.visibleRoundCount;
-  return index == null || count == null || count <= 1 || index >= count
-      ? ScreenCopy.signed
-      : ScreenCopy.signedOf(index + 1, count);
-}
-
 Widget? _supportDetails(SharedRequestController controller) {
   if (isBiometricPolicyChangeControllerMessage(controller.message)) return null;
   final boundary = controller.responseFailureBoundary;
@@ -1652,17 +1530,18 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.mixedPurposeMessage,
       SharedRequestController.signingFailedMessage,
+      SharedRequestController.quantumStorageNotOwnedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
       const ControllerMessage(
         ControllerMessageCode.roundContinuationUnavailable,
       ),
-    }.contains(controller.message) ||
-    controller.signedResponseExpired;
+    }.contains(controller.message);
 
 ({VaultGlyph icon, String title}) _requestStatusPresentation(
   SharedRequestController controller, {
@@ -1675,9 +1554,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == null) {
     return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
   }
-  if (controller.signedResponseExpired) {
-    return (icon: VaultGlyph.timerOff, title: ScreenCopy.signedResponseExpired);
-  }
+
   if (controller.hasUnconfirmedResponse) {
     return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
   }
@@ -1712,11 +1589,20 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.signingFailedMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
   }
+  if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
+    return (
+      icon: VaultGlyph.poolQuantumSafe,
+      title: ScreenCopy.quantumStorageNotOwnedTitle,
+    );
+  }
   if (message == SharedRequestController.resourceLimitMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);
   }
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
+  }
+  if (message == SharedRequestController.expiryOutOfRangeMessage) {
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryOutOfRange);
   }
   if (message.code == ControllerMessageCode.requestVerificationRetry) {
     return (
@@ -1753,7 +1639,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
 }
 
 bool _requestStatusShowsSupport(SharedRequestController controller) {
-  if (controller.signedResponseExpired) return false;
   if (controller.hasUnconfirmedResponse) return true;
   return {
     ControllerMessageCode.requestSigningFailed,
@@ -1768,18 +1653,6 @@ bool _requestStatusShowsSupport(SharedRequestController controller) {
     ControllerMessageCode.unconfirmedSigningResponse,
     ControllerMessageCode.unconfirmedVotingSignature,
   }.contains(controller.message?.code);
-}
-
-class _PhaseTime extends StatelessWidget {
-  const _PhaseTime({required this.label, required this.remaining});
-  final String label;
-  final Duration remaining;
-
-  @override
-  Widget build(BuildContext context) {
-    final seconds = (remaining.inMilliseconds / 1000).ceil();
-    return Text(ScreenCopy.phaseTime(label, seconds ~/ 60, seconds % 60));
-  }
 }
 
 class _ReviewPhaseSemantics extends StatelessWidget {

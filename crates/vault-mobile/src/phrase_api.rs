@@ -39,16 +39,16 @@ impl SessionOwner {
         }
         let handle = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         self.state = SessionState::Phrase(PhraseSession {
-            handle,
+            handle: handle.bytes,
             opened_at: now,
             stage: PhraseStage::Reserved,
         });
-        Ok(VaultNativeToken { bytes: handle })
+        Ok(handle)
     }
 
     fn phrase_claim(
         &mut self,
-        handle: VaultNativeToken,
+        handle: &VaultNativeToken,
         now: Instant,
     ) -> Result<(), VaultNativeStatus> {
         let SessionState::Phrase(current) = &self.state else {
@@ -73,7 +73,7 @@ impl SessionOwner {
 
     fn phrase_commit(
         &mut self,
-        handle: VaultNativeToken,
+        handle: &VaultNativeToken,
         computed: Result<Zeroizing<[u8; WORD_BYTES]>, VaultNativeStatus>,
         now: Instant,
     ) -> Result<Zeroizing<[u8; WORD_BYTES]>, VaultNativeStatus> {
@@ -170,12 +170,12 @@ pub unsafe extern "C" fn vault_custody_reveal_phrase(
         if payload.is_null() || payload_len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
-        native_api::with_owner(|owner| owner.phrase_claim(handle, Instant::now()))??;
+        native_api::with_owner(|owner| owner.phrase_claim(&handle, Instant::now()))??;
         admitted = true;
         // SAFETY: The native caller owns the exact immutable protected region.
         let computed = compute(unsafe { std::slice::from_raw_parts(payload, payload_len) });
         native_api::with_owner(|owner| {
-            let words = owner.phrase_commit(handle, computed, Instant::now())?;
+            let words = owner.phrase_commit(&handle, computed, Instant::now())?;
             // Keep the final 48-byte copy within the exact commit boundary;
             // cancellation must not interleave between commit and publication.
             // SAFETY: Validated caller output; the zeroizing source is separate.
@@ -198,7 +198,7 @@ pub unsafe extern "C" fn vault_custody_reveal_phrase(
 #[cfg(any(target_os = "android", test))]
 pub(super) fn deliver_phrase_packet<T>(
     status: VaultNativeStatus,
-    handle: VaultNativeToken,
+    handle: &VaultNativeToken,
     packet: &[u8],
     deliver: impl FnOnce(VaultNativeStatus, &[u8]) -> Result<T, VaultNativeStatus>,
     cancel: impl FnOnce(VaultNativeToken) -> VaultNativeStatus,
@@ -206,7 +206,7 @@ pub(super) fn deliver_phrase_packet<T>(
     let delivered = catch_unwind(AssertUnwindSafe(|| deliver(status, packet)))
         .unwrap_or(Err(VaultNativeStatus::Internal));
     if status == VaultNativeStatus::Ok && delivered.is_err() {
-        let cleaned = catch_unwind(AssertUnwindSafe(|| cancel(handle)))
+        let cleaned = catch_unwind(AssertUnwindSafe(|| cancel(handle.clone())))
             .unwrap_or(VaultNativeStatus::Internal);
         if !matches!(
             cleaned,
@@ -252,9 +252,9 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let token = owner.phrase_begin(now).unwrap();
-        owner.phrase_claim(token, now).unwrap();
+        owner.phrase_claim(&token, now).unwrap();
         let result = owner
-            .phrase_commit(token, compute(payload().as_slice()), now)
+            .phrase_commit(&token, compute(payload().as_slice()), now)
             .unwrap();
         assert_eq!(result.len(), 48);
         assert!(result[..46].iter().all(|byte| *byte == 0));
@@ -265,15 +265,15 @@ mod tests {
                 .all(|word| u16::from_be_bytes([word[0], word[1]]) < 2048)
         );
         assert_eq!(
-            owner.phrase_claim(token, now),
+            owner.phrase_claim(&token, now),
             Err(VaultNativeStatus::Pending)
         );
         assert!(
             matches!(&owner.state, SessionState::Phrase(phrase) if phrase.stage == PhraseStage::Revealed && phrase.opened_at == now)
         );
-        owner.cancel_handle(token.bytes, now).unwrap();
+        owner.cancel_handle(&token.bytes, now).unwrap();
         assert_eq!(
-            owner.phrase_claim(token, now),
+            owner.phrase_claim(&token, now),
             Err(VaultNativeStatus::InvalidHandle)
         );
         assert_eq!(std::mem::size_of::<VaultPhraseBeginResult>(), 36);
@@ -298,16 +298,16 @@ mod tests {
             let token = owner.phrase_begin(now).unwrap();
             if at_claim {
                 assert_eq!(
-                    owner.phrase_claim(token, now + SESSION_TIMEOUT),
+                    owner.phrase_claim(&token, now + SESSION_TIMEOUT),
                     Err(VaultNativeStatus::Expired)
                 );
             } else {
                 owner
-                    .phrase_claim(token, now + SESSION_TIMEOUT - Duration::from_millis(1))
+                    .phrase_claim(&token, now + SESSION_TIMEOUT - Duration::from_millis(1))
                     .unwrap();
                 assert_eq!(
                     owner
-                        .phrase_commit(token, compute(payload().as_slice()), now + SESSION_TIMEOUT)
+                        .phrase_commit(&token, compute(payload().as_slice()), now + SESSION_TIMEOUT)
                         .err(),
                     Some(VaultNativeStatus::Expired)
                 );
@@ -318,14 +318,14 @@ mod tests {
         let mut owner = SessionOwner::default();
         let token = owner.phrase_begin(now).unwrap();
         let last = now + SESSION_TIMEOUT - Duration::from_millis(1);
-        owner.phrase_claim(token, last).unwrap();
+        owner.phrase_claim(&token, last).unwrap();
         owner
-            .phrase_commit(token, compute(payload().as_slice()), last)
+            .phrase_commit(&token, compute(payload().as_slice()), last)
             .unwrap();
         assert!(!owner.is_expired(now + SESSION_TIMEOUT));
-        assert_eq!(owner.active_handle(), Some(token.bytes));
+        assert_eq!(owner.active_handle(), Some(&token.bytes));
         owner
-            .cancel_handle(token.bytes, now + SESSION_TIMEOUT)
+            .cancel_handle(&token.bytes, now + SESSION_TIMEOUT)
             .unwrap();
     }
 
@@ -336,27 +336,27 @@ mod tests {
             let mut owner = SessionOwner::default();
             let old = owner.phrase_begin(now).unwrap();
             assert_eq!(
-                owner.phrase_claim(VaultNativeToken { bytes: [0; 32] }, now),
+                owner.phrase_claim(&VaultNativeToken { bytes: [0; 32] }, now),
                 Err(VaultNativeStatus::InvalidHandle)
             );
-            owner.phrase_claim(old, now).unwrap();
+            owner.phrase_claim(&old, now).unwrap();
             assert_eq!(
-                owner.phrase_claim(old, now),
+                owner.phrase_claim(&old, now),
                 Err(VaultNativeStatus::Pending)
             );
             let computed = compute(payload().as_slice());
             let later = if expired { now + SESSION_TIMEOUT } else { now };
             if !expired {
-                owner.cancel_handle(old.bytes, later).unwrap();
+                owner.cancel_handle(&old.bytes, later).unwrap();
             }
             let replacement = owner.phrase_begin(later).unwrap();
             assert_eq!(
-                owner.phrase_commit(old, computed, later).err(),
+                owner.phrase_commit(&old, computed, later).err(),
                 Some(VaultNativeStatus::InvalidHandle)
             );
-            assert_eq!(owner.active_handle(), Some(replacement.bytes));
-            assert!(owner.cancel_handle(old.bytes, later).is_err());
-            assert_eq!(owner.active_handle(), Some(replacement.bytes));
+            assert_eq!(owner.active_handle(), Some(&replacement.bytes));
+            assert!(owner.cancel_handle(&old.bytes, later).is_err());
+            assert_eq!(owner.active_handle(), Some(&replacement.bytes));
         }
     }
 
@@ -366,46 +366,46 @@ mod tests {
 
         let mut claim_owner = SessionOwner::default();
         let old = claim_owner.phrase_begin(now).unwrap();
-        claim_owner.cancel_handle(old.bytes, now).unwrap();
+        claim_owner.cancel_handle(&old.bytes, now).unwrap();
         let replacement = claim_owner.phrase_begin(now).unwrap();
         assert_eq!(
-            claim_owner.phrase_claim(old, now + SESSION_TIMEOUT),
+            claim_owner.phrase_claim(&old, now + SESSION_TIMEOUT),
             Err(VaultNativeStatus::InvalidHandle)
         );
-        assert_eq!(claim_owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(claim_owner.active_handle(), Some(&replacement.bytes));
         assert_eq!(
-            claim_owner.phrase_claim(replacement, now + SESSION_TIMEOUT),
+            claim_owner.phrase_claim(&replacement, now + SESSION_TIMEOUT),
             Err(VaultNativeStatus::Expired)
         );
 
         let mut commit_owner = SessionOwner::default();
         let old = commit_owner.phrase_begin(now).unwrap();
-        commit_owner.phrase_claim(old, now).unwrap();
-        commit_owner.cancel_handle(old.bytes, now).unwrap();
+        commit_owner.phrase_claim(&old, now).unwrap();
+        commit_owner.cancel_handle(&old.bytes, now).unwrap();
         let replacement = commit_owner.phrase_begin(now).unwrap();
         assert_eq!(
             commit_owner
-                .phrase_commit(old, compute(payload().as_slice()), now + SESSION_TIMEOUT,)
+                .phrase_commit(&old, compute(payload().as_slice()), now + SESSION_TIMEOUT,)
                 .err(),
             Some(VaultNativeStatus::InvalidHandle)
         );
-        assert_eq!(commit_owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(commit_owner.active_handle(), Some(&replacement.bytes));
         assert_eq!(
-            commit_owner.phrase_claim(replacement, now + SESSION_TIMEOUT),
+            commit_owner.phrase_claim(&replacement, now + SESSION_TIMEOUT),
             Err(VaultNativeStatus::Expired)
         );
 
         let mut cancel_owner = SessionOwner::default();
         let old = cancel_owner.phrase_begin(now).unwrap();
-        cancel_owner.cancel_handle(old.bytes, now).unwrap();
+        cancel_owner.cancel_handle(&old.bytes, now).unwrap();
         let replacement = cancel_owner.phrase_begin(now).unwrap();
         assert!(matches!(
-            cancel_owner.cancel_handle(old.bytes, now + SESSION_TIMEOUT),
+            cancel_owner.cancel_handle(&old.bytes, now + SESSION_TIMEOUT),
             Err(StableError::InvalidHandle)
         ));
-        assert_eq!(cancel_owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(cancel_owner.active_handle(), Some(&replacement.bytes));
         assert!(matches!(
-            cancel_owner.cancel_handle(replacement.bytes, now + SESSION_TIMEOUT),
+            cancel_owner.cancel_handle(&replacement.bytes, now + SESSION_TIMEOUT),
             Err(StableError::SessionExpired)
         ));
         assert_eq!(cancel_owner.active_handle(), None);
@@ -418,7 +418,7 @@ mod tests {
         let expired = owner.phrase_begin(now).unwrap();
         let replacement = owner.phrase_begin(now + SESSION_TIMEOUT).unwrap();
         assert_ne!(replacement.bytes, expired.bytes);
-        assert_eq!(owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(owner.active_handle(), Some(&replacement.bytes));
     }
 
     #[test]
@@ -433,14 +433,14 @@ mod tests {
             let now = Instant::now();
             let mut owner = SessionOwner::default();
             let token = owner.phrase_begin(now).unwrap();
-            owner.phrase_claim(token, now).unwrap();
+            owner.phrase_claim(&token, now).unwrap();
             assert_eq!(
-                owner.phrase_commit(token, Err(error), now).err(),
+                owner.phrase_commit(&token, Err(error), now).err(),
                 Some(error)
             );
             assert!(matches!(owner.state, SessionState::Idle));
             assert_eq!(
-                owner.phrase_claim(token, now),
+                owner.phrase_claim(&token, now),
                 Err(VaultNativeStatus::InvalidHandle)
             );
         }
@@ -458,7 +458,7 @@ mod tests {
                     } else {
                         VaultNativeStatus::InvalidHandle
                     },
-                    handle,
+                    &handle,
                     &[0; 48],
                     |_, _| {
                         if panicked {
@@ -492,7 +492,7 @@ mod tests {
         ] {
             let delivered: Result<(), _> = deliver_phrase_packet(
                 VaultNativeStatus::Ok,
-                handle,
+                &handle,
                 &[0; 48],
                 |_, _| Err(VaultNativeStatus::Unavailable),
                 |_| cleaned,
@@ -515,7 +515,7 @@ mod tests {
         }
         let delivered: Result<(), _> = deliver_phrase_packet(
             VaultNativeStatus::Ok,
-            handle,
+            &handle,
             &[0; 48],
             |_, _| Err(VaultNativeStatus::Unavailable),
             |_| panic!("synthetic cleanup failure"),
@@ -528,19 +528,19 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let old = owner.phrase_begin(now).unwrap();
-        owner.phrase_claim(old, now).unwrap();
+        owner.phrase_claim(&old, now).unwrap();
         let words = owner
-            .phrase_commit(old, compute(payload().as_slice()), now)
+            .phrase_commit(&old, compute(payload().as_slice()), now)
             .unwrap();
-        owner.cancel_handle(old.bytes, now).unwrap();
+        owner.cancel_handle(&old.bytes, now).unwrap();
         let replacement = owner.phrase_begin(now).unwrap();
         let delivered: Result<(), _> = deliver_phrase_packet(
             VaultNativeStatus::Ok,
-            old,
+            &old,
             words.as_slice(),
             |_, _| Err(VaultNativeStatus::Unavailable),
             |exact| {
-                if owner.cancel_handle(exact.bytes, now).is_err() {
+                if owner.cancel_handle(&exact.bytes, now).is_err() {
                     VaultNativeStatus::InvalidHandle
                 } else {
                     VaultNativeStatus::Ok
@@ -548,6 +548,6 @@ mod tests {
             },
         );
         assert_eq!(delivered, Err(VaultNativeStatus::Unavailable));
-        assert_eq!(owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(owner.active_handle(), Some(&replacement.bytes));
     }
 }

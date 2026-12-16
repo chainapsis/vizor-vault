@@ -1,20 +1,20 @@
 import 'dart:convert';
 
+import 'package:vizor_vault/core/qr/response_limits.dart';
+
 /// Repeats a single independent member for bounded rendering tests only.
 /// This projection is not a native-admitted operation or capacity measurement.
 Map<String, dynamic> repeatIndependentRoundMembers(
   Map<String, dynamic> source, {
   required int count,
 }) {
-  if (count < 1 || count > 40) throw RangeError.range(count, 1, 40);
+  RangeError.checkValueInInterval(count, 1, ResponseLimits.maximumMembers);
   final result = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
   final content = result['content'] as Map<String, dynamic>;
   final original = (content['members'] as List).single as Map<String, dynamic>;
-  final first = result['first_ordinal'] as int;
-  result['end_ordinal'] = first + count;
+  result['member_count'] = count;
   content['members'] = [
-    for (var index = 0; index < count; index++)
-      {...original, 'global_ordinal': first + index},
+    for (var index = 0; index < count; index++) {...original, 'ordinal': index},
   ];
   for (final key in ['fee_zat', 'total_leaving_zat']) {
     content[key] = (content[key] as int) * count;

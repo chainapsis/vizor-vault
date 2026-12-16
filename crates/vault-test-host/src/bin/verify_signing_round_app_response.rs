@@ -7,7 +7,9 @@ use vault_protocol::{
     MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
     signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
-use vault_test_host::signing_round_verification_fixture::verify_captured_signing_round_response;
+use vault_test_host::signing_round_verification_fixture::{
+    CapturedSigningRoundVerification, verify_captured_signing_round_response,
+};
 
 /// The frames JSON may hold at most the cumulative UR bytes plus quoting and separators.
 const MAX_FRAMES_JSON_BYTES: usize = MAX_CUMULATIVE_UR_BYTES + MAX_INGEST_ATTEMPTS * 4 + 2;
@@ -44,7 +46,12 @@ fn run() -> Result<()> {
         "usage: verify_signing_round_app_response <case> <round> <decoded-frames.json>"
     );
     let frames = read_frames(Path::new(&frames_path))?;
-    let receipt = verify_frames(&case, round, &frames)?;
+    let receipt = verify_frames(
+        &case,
+        round,
+        &frames,
+        verify_captured_signing_round_response,
+    )?;
     println!("{}", serde_json::to_string(&receipt)?);
     Ok(())
 }
@@ -84,12 +91,67 @@ fn check_frame_bounds(frames: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVerification> {
+    use sha2::{Digest as _, Sha256};
+    use vault_protocol::{
+        ReassemblyLifetime,
+        pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus},
+    };
+    ensure!(
+        round == 0 && frames.len() == 209,
+        "expected the full PQ16 primary cycle"
+    );
+    ensure!(
+        frames
+            .iter()
+            .enumerate()
+            .all(|(i, frame)| frame.len() <= MAX_UR_FRAGMENT_BYTES
+                && frame.starts_with(&format!("ur:vv-pq-response/{}-209/", i + 1))),
+        "expected ordered PQ16 primary fragments"
+    );
+    let mut decoder = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
+    for (index, frame) in frames.iter().enumerate() {
+        match decoder.receive(frame, Duration::from_millis(index as u64))? {
+            PqTransparentReceiveStatus::Pending { .. } => continue,
+            PqTransparentReceiveStatus::Complete(response) if index + 1 == frames.len() => {
+                let (request, expected, unsigned) = vault_test_host::pq_wallet::pq16_fixture()?;
+                response.verify_binding(&request)?;
+                ensure!(
+                    response == expected && response.signatures().len() == 16,
+                    "PQ16 signature mismatch"
+                );
+                let signatures = response
+                    .signatures()
+                    .iter()
+                    .map(|s| (s.input_index(), s.signature()))
+                    .collect::<Vec<_>>();
+                unsigned.complete(&signatures)?;
+                let bytes = response.encode()?;
+                ensure!(bytes.len() == 125_145, "PQ16 response length changed");
+                return Ok(CapturedSigningRoundVerification {
+                    case: "pq16".to_owned(),
+                    round_index: round,
+                    response_sha256: format!("{:x}", Sha256::digest(bytes.as_slice())),
+                    child_count: 1,
+                    signature_count: 16,
+                });
+            }
+            _ => bail!("unexpected PQ16 frame sequence"),
+        }
+    }
+    bail!("incomplete PQ16 response")
+}
+
 fn verify_frames(
     case: &str,
     round: u32,
     frames: &[String],
-) -> Result<vault_test_host::signing_round_verification_fixture::CapturedSigningRoundVerification> {
+    verify_capture: impl FnOnce(&str, u32, &[u8]) -> Result<CapturedSigningRoundVerification>,
+) -> Result<CapturedSigningRoundVerification> {
     ensure!(!frames.is_empty(), "decoded response frames are empty");
+    if case == "pq16" {
+        return verify_pq16(round, frames);
+    }
     check_frame_bounds(frames)?;
     let mut reassembler = SigningRoundResponseReassembler::new();
     let mut response = None;
@@ -135,23 +197,55 @@ fn verify_frames(
         ensure!(round == 0, "voting app fixture has one round");
         vault_test_host::governance_app_fixture::verify_response(case, &canonical)
     } else {
-        verify_captured_signing_round_response(case, round, &canonical)
+        verify_capture(case, round, &canonical)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::fs;
+    use vault_test_host::signing_round_verification_fixture::{
+        InjectedFailure, generate_to_absent_destination, verify_captured_signing_round_response_at,
+    };
 
     use vault_protocol::{UrFragmentEncoder, signing_round::SigningRoundResponse};
 
     use super::*;
 
     #[test]
+    fn pq16_display_cycle_verifies_original_and_rejects_partial_capture() {
+        let (request, response, unsigned) = vault_test_host::pq_wallet::pq16_fixture().unwrap();
+        let count = UrFragmentEncoder::for_pq_transparent_request(&request, 200)
+            .unwrap()
+            .fragment_count();
+        assert_eq!((count, unsigned.fee), (23, 795_000));
+        let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
+        let frames = (0..encoder.fragment_count())
+            .map(|_| encoder.next_fragment().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(frames.len(), 209);
+        let check = |frames: &[String]| {
+            verify_frames("pq16", 0, frames, |_, _, _| panic!("ordinary verifier"))
+        };
+        assert!(check(&frames[..208]).is_err());
+        assert_eq!(check(&frames).unwrap().signature_count, 16);
+        let mut duplicated = frames;
+        duplicated[1] = duplicated[0].clone();
+        assert!(check(&duplicated).is_err());
+    }
+
+    #[test]
     fn decoded_frames_reassemble_before_original_bound_verification() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("fixtures/signing-round-v1");
+        // Use the same current authority as the app packager. The checked-in
+        // corpus predates independent requests and cannot be decoded directly.
+        let stage = tempfile::tempdir().unwrap();
+        let root = stage.path().join("capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
+        let verify = |frames: &[String]| {
+            verify_frames("base-ordinary-ironwood", 0, frames, |case, round, bytes| {
+                verify_captured_signing_round_response_at(&root, case, round, bytes)
+            })
+        };
         let bytes =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
         let response = SigningRoundResponse::decode(&bytes).unwrap();
@@ -159,12 +253,12 @@ mod tests {
         let frames = (0..encoder.fragment_count())
             .map(|_| encoder.next_fragment().unwrap())
             .collect::<Vec<_>>();
-        let receipt = verify_frames("base-ordinary-ironwood", 0, &frames).unwrap();
+        let receipt = verify(&frames).unwrap();
         assert_eq!(receipt.signature_count, 1);
 
         let mut duplicate = frames.clone();
         duplicate.insert(1, duplicate[0].clone());
-        assert!(verify_frames("base-ordinary-ironwood", 0, &duplicate).is_err());
+        assert!(verify(&duplicate).is_err());
     }
 
     #[test]

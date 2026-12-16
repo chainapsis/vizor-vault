@@ -7,9 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D20261214000000100000001 /* prepared-round-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = D20261214000000200000001 /* prepared-round-frames.json */; };
+		B26121200000000100000001 /* QrBoundaryVectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26121200000000200000001 /* QrBoundaryVectorTests.swift */; };
+		B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B26121200000000200000002 /* qr-transport-boundaries.tsv */; };
 		F20261212000000100000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000005 /* PrivacyInfo.xcprivacy */; };
 		F20261206000000100000001 /* credential_operation_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261206000000200000001 /* credential_operation_v1.json */; };
 		F20261210000000100000004 /* privacy-cover-transitions.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261210000000200000004 /* privacy-cover-transitions.json */; };
+		F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000001 /* pq-public-vault-testnet.json */; };
+		F20261212000000100000002 /* response-schedules.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000002 /* response-schedules.json */; };
+		97E4A56C19F3E17CCAEFA0FF /* response-limits.json in Resources */ = {isa = PBXBuildFile; fileRef = 498E0850C9A2731CAE603C54 /* response-limits.json */; };
 		4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000004 /* CredentialProtocolTestClient.swift */; };
 		4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */; };
 		4A4352454400000100000002 /* IOSAppPrivacyCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000002 /* IOSAppPrivacyCover.swift */; };
@@ -27,6 +33,7 @@
 		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
 		F20261201000000100000001 /* HomePresentationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000001 /* HomePresentationEffects.swift */; };
 		7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5341504C00000200000001 /* sapling-self-only-native-review.json */; };
+		7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5051523600000200000001 /* pq-transparent-reviews.json */; };
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
@@ -39,7 +46,7 @@
 		7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* MultiWalletTests.swift */; };
 		D2C0A1100000000100000001 /* NativeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000001 /* NativeCopy.swift */; };
 		D2C0A1100000000100000002 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000002 /* Localizable.xcstrings */; };
-		7D5345414C00000100000091 /* QrLifetime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000091 /* QrLifetime.swift */; };
+		7D5345414C00000100000091 /* ProtectedActionDeadline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000091 /* ProtectedActionDeadline.swift */; };
 		7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000041 /* PresentationPreferences.swift */; };
 		7D5345414C0000010000002A /* VaultRetirement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000002A /* VaultRetirement.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -62,14 +69,21 @@
 		7D5345414C00000100000004 /* VaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000004 /* VaultTests.swift */; };
 		7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000042 /* PresentationPreferencesTests.swift */; };
 		7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000043 /* SharedSpendCoordinator.swift */; };
+		79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */; };
 		7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000044 /* SharedSpendTests.swift */; };
 		F10000000000000100000001 /* UnifiedScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000001 /* UnifiedScanTests.swift */; };
 		F10000000000000100000002 /* UnifiedScanCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000002 /* UnifiedScanCoordinator.swift */; };
 		7D5345414C00000100000093 /* round-review-schema2.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000093 /* round-review-schema2.json */; };
+		19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */; };
+		19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE402 /* batch-review.json */; };
+		19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE502 /* voting-review.json */; };
+		19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE602 /* pq-review.json */; };
+		19BE12D04B7E0ABF35DBE701 /* response-metadata.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE702 /* response-metadata.json */; };
 		7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D4F5449564B000200000001 /* one-time-mixed-round-review.json */; };
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
+		439A26150000000100000001 /* independent-native-reviews in Resources */ = {isa = PBXBuildFile; fileRef = 439A26150000000200000001 /* independent-native-reviews */; };
 		7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */ = {isa = PBXBuildFile; fileRef = 7D54524E5350000200000045 /* transparent-operation-native-vault */; };
 		7D5345414C00000100000021 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000050 /* mainnet-account-export.cbor */; };
@@ -90,6 +104,7 @@
 		B5E8A0D95F5A4D1D8D602A3D /* IOSCurrentSharedPairingE2E.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */; };
 		3119BCDBB3BD3C60EBF7D6DE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 296FE114B6694136E308B737 /* Foundation.framework */; };
 		88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */; };
+		1D786E826EDCA11AE4DA2370 /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */; };
 		F822E40A280C87C415E05493 /* review.json in Resources */ = {isa = PBXBuildFile; fileRef = 01FFDF511171A56F4325DDBC /* review.json */; };
 		7D5345414C00000100000022 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000023 /* VaultPhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000023 /* VaultPhrase.swift */; };
@@ -140,8 +155,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D20261214000000200000001 /* prepared-round-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "Fixtures/prepared-round-frames.json"; sourceTree = "<group>"; };
+		B26121200000000200000001 /* QrBoundaryVectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrBoundaryVectorTests.swift; sourceTree = "<group>"; };
+		B26121200000000200000002 /* qr-transport-boundaries.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../../../fixtures/qr-transport-boundaries.tsv"; sourceTree = "<group>"; };
 		F20261212000000200000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F20261210000000200000004 /* privacy-cover-transitions.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/privacy-cover-transitions.json"; sourceTree = "<group>"; };
+		F20261212000000200000001 /* pq-public-vault-testnet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/pq-public-vault-testnet.json"; sourceTree = "<group>"; };
+		F20261212000000200000002 /* response-schedules.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/response-schedules.json"; sourceTree = "<group>"; };
+		498E0850C9A2731CAE603C54 /* response-limits.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/response-limits.json"; sourceTree = "<group>"; };
 		F20261206000000200000001 /* credential_operation_v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/app/credential_operation_v1.json"; sourceTree = "<group>"; };
 		4A4352454400000200000004 /* CredentialProtocolTestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProtocolTestClient.swift; sourceTree = "<group>"; };
 		4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialNativeSurface.swift; sourceTree = "<group>"; };
@@ -160,6 +181,7 @@
 		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
 		F20261201000000200000001 /* HomePresentationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffects.swift; sourceTree = "<group>"; };
 		7D5341504C00000200000001 /* sapling-self-only-native-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sapling-self-only-native-review.json"; path = "../../../fixtures/app/sapling-self-only-native-review.json"; sourceTree = "<group>"; };
+		7D5051523600000200000001 /* pq-transparent-reviews.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "pq-transparent-reviews.json"; path = "../../../fixtures/app/pq-transparent-reviews.json"; sourceTree = "<group>"; };
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
@@ -172,7 +194,7 @@
 		7D4D57414C00000200000003 /* MultiWalletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletTests.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000001 /* NativeCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCopy.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000002 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
-		7D5345414C00000200000091 /* QrLifetime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrLifetime.swift; sourceTree = "<group>"; };
+		7D5345414C00000200000091 /* ProtectedActionDeadline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedActionDeadline.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000041 /* PresentationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferences.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000002A /* VaultRetirement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultRetirement.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -205,14 +227,21 @@
 		7D5041535300000200000062 /* PassphraseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
+		EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseLimits.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000044 /* SharedSpendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000001 /* UnifiedScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000002 /* UnifiedScanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanCoordinator.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000093 /* round-review-schema2.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "round-review-schema2.json"; sourceTree = "<group>"; };
+		19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/ordinary-send-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE402 /* batch-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/batch-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE502 /* voting-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/voting-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE602 /* pq-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE702 /* response-metadata.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/response-metadata.json"; sourceTree = SOURCE_ROOT; };
 		7D4F5449564B000200000001 /* one-time-mixed-round-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "one-time-mixed-round-review.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
+		439A26150000000200000001 /* independent-native-reviews */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../fixtures/independent-native-reviews"; sourceTree = SOURCE_ROOT; };
 		7D54524E5350000200000045 /* transparent-operation-native-vault */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../fixtures/transparent-operations/shield-ephemeral-testnet"; sourceTree = "<group>"; };
 		7D5345414C00000200000021 /* receive-addresses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/receive-addresses.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000050 /* mainnet-account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor"; sourceTree = "<group>"; };
@@ -273,11 +302,17 @@
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
+				D20261214000000200000001 /* prepared-round-frames.json */,
 				C02120000000000200000002 /* ConnectionPathMonitorTests.swift */,
 				4BC0906FA9EF978A8CB50AB8 /* AppThemePreferencesTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				B26121200000000200000001 /* QrBoundaryVectorTests.swift */,
+				B26121200000000200000002 /* qr-transport-boundaries.tsv */,
 				F20261206000000200000001 /* credential_operation_v1.json */,
 				F20261210000000200000004 /* privacy-cover-transitions.json */,
+				F20261212000000200000001 /* pq-public-vault-testnet.json */,
+				F20261212000000200000002 /* response-schedules.json */,
+				498E0850C9A2731CAE603C54 /* response-limits.json */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
@@ -288,8 +323,14 @@
 				F27000000000000200000002 /* CaptureAuthorityTests.swift */,
 				F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */,
 				7D5345414C00000200000093 /* round-review-schema2.json */,
+				19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */,
+				19BE12D04B7E0ABF35DBE402 /* batch-review.json */,
+				19BE12D04B7E0ABF35DBE502 /* voting-review.json */,
+				19BE12D04B7E0ABF35DBE602 /* pq-review.json */,
+				19BE12D04B7E0ABF35DBE702 /* response-metadata.json */,
 				7D4F5449564B000200000001 /* one-time-mixed-round-review.json */,
 				7D5341504C00000200000001 /* sapling-self-only-native-review.json */,
+				7D5051523600000200000001 /* pq-transparent-reviews.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				F202612030000000200000002 /* SetupFlowTests.swift */,
@@ -305,6 +346,7 @@
 				7D5345414C00000200000005 /* account-export.cbor */,
 				7D5345414C00000200000006 /* request.cbor */,
 				7D5345414C0000020000000D /* request-frames.json */,
+				439A26150000000200000001 /* independent-native-reviews */,
 				7D54524E5350000200000045 /* transparent-operation-native-vault */,
 				7D5345414C00000200000021 /* receive-addresses.json */,
 				7D5345414C00000200000050 /* mainnet-account-export.cbor */,
@@ -410,12 +452,13 @@
 				7D5345434C00000200000001 /* WalletSecurityLog.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
+				EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
 				7D5345414C00000200000026 /* VaultStorageGate.swift */,
 				7D5345414C00000200000028 /* NativeWork.swift */,
 				7D5345414C00000200000041 /* PresentationPreferences.swift */,
 				F20261201000000200000001 /* HomePresentationEffects.swift */,
-				7D5345414C00000200000091 /* QrLifetime.swift */,
+				7D5345414C00000200000091 /* ProtectedActionDeadline.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
 				7D5345414C00000200000024 /* WordDisplay.swift */,
 				7D5041535300000200000060 /* VaultPassphrase.swift */,
@@ -566,11 +609,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				F20261206000000100000001 /* credential_operation_v1.json in Resources */,
+				B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */,
 				F20261210000000100000004 /* privacy-cover-transitions.json in Resources */,
+				F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */,
+				F20261212000000100000002 /* response-schedules.json in Resources */,
+				97E4A56C19F3E17CCAEFA0FF /* response-limits.json in Resources */,
 				7D5345414C00000100000005 /* account-export.cbor in Resources */,
 				7D5345414C00000100000006 /* request.cbor in Resources */,
 				7D5345414C0000010000000D /* request-frames.json in Resources */,
-				7D5345414C00000100000030 /* multiple-recipient-request-frames.json in Resources */,
+				439A26150000000100000001 /* independent-native-reviews in Resources */,
 				7D54524E5350000100000045 /* transparent-operation-native-vault in Resources */,
 				7D5345414C00000100000021 /* receive-addresses.json in Resources */,
 				7D5345414C00000100000050 /* mainnet-account-export.cbor in Resources */,
@@ -580,8 +627,15 @@
 				7D5345414C00000100000054 /* mainnet-manifest.json in Resources */,
 				7D5345414C00000100000055 /* testnet-manifest.json in Resources */,
 				7D5345414C00000100000093 /* round-review-schema2.json in Resources */,
+				19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */,
+				D20261214000000100000001 /* prepared-round-frames.json in Resources */,
+				19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */,
+				19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */,
+				19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */,
+				19BE12D04B7E0ABF35DBE701 /* response-metadata.json in Resources */,
 				7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */,
 				7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */,
+				7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -688,6 +742,7 @@
 				C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */,
 				688C06E1262B4C9CD580A00A /* AppThemePreferencesTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				B26121200000000100000001 /* QrBoundaryVectorTests.swift in Sources */,
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
 				F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */,
@@ -745,12 +800,13 @@
 				7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
+				79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
 				7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */,
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
 				7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */,
 				F20261201000000100000001 /* HomePresentationEffects.swift in Sources */,
-				7D5345414C00000100000091 /* QrLifetime.swift in Sources */,
+				7D5345414C00000100000091 /* ProtectedActionDeadline.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,
 				7D5345414C00000100000024 /* WordDisplay.swift in Sources */,
 				7D5041535300000100000060 /* VaultPassphrase.swift in Sources */,
@@ -773,6 +829,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */,
+				1D786E826EDCA11AE4DA2370 /* ResponseLimits.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

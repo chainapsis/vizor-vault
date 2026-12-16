@@ -21,15 +21,13 @@ use vault_core::{
 };
 use vault_protocol::{
     NetworkId, RequestId, SigningRequest,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
 use vault_test_host::fixture::{
     SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_nu6_3_target_height,
-    synthetic_nu7_target_height,
+    synthetic_nu7_target_height, synthetic_nu8_target_height,
 };
 use zcash_keys::{
     address::{Address, UnifiedAddress},
@@ -41,11 +39,12 @@ use zcash_primitives::transaction::{
     fees::fixed::FeeRule,
 };
 use zcash_protocol::{
-    consensus::{Network, NetworkConstants, Parameters},
+    consensus::{NetworkConstants, Parameters},
     memo::MemoBytes,
     value::Zatoshis,
 };
 
+const NU8_MAINNET_ACTIVATION_HEIGHT: u32 = 3_685_000;
 const INPUT: u64 = 1_000_000;
 const FEE: u64 = 30_000;
 
@@ -155,15 +154,37 @@ fn produce_version(
     destination: Destination,
     version: Option<TxVersion>,
 ) -> Pczt {
-    let params = match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    };
+    produce_with_expiry(network, branch, funding, destination, version, None)
+}
+
+/// `expiry` replaces the Builder's expiry before IO finalization, so the dummy
+/// signatures and sighash commit to it and expiry is the only changed fact.
+fn produce_with_expiry(
+    network: NetworkId,
+    branch: SupportedConsensusBranch,
+    funding: Funding,
+    destination: Destination,
+    version: Option<TxVersion>,
+    expiry: Option<u32>,
+) -> Pczt {
+    let params = vault_test_host::fixture::synthetic_schedule(network);
     let target = match branch {
         SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
         SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network),
+        SupportedConsensusBranch::Nu8 => synthetic_nu8_target_height(network),
     }
     .unwrap();
+    produce_at_height(params, target, funding, destination, version, expiry)
+}
+
+fn produce_at_height(
+    params: impl Parameters + Copy,
+    target: u32,
+    funding: Funding,
+    destination: Destination,
+    version: Option<TxVersion>,
+    expiry: Option<u32>,
+) -> Pczt {
     let coin = params.network_type().coin_type();
     let fvk = FullViewingKey::from(
         &SpendingKey::from_zip32_seed(&SYNTHETIC_VAULT_SEED, coin, zip32::AccountId::ZERO).unwrap(),
@@ -258,7 +279,7 @@ fn produce_version(
             .unwrap()
             .to_unified_full_viewing_key();
     let public = full
-        .transparent()
+        .p2pkh()
         .unwrap()
         .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)
         .unwrap();
@@ -363,18 +384,24 @@ fn produce_version(
     if let Some(version) = version {
         builder.propose_version::<Infallible>(version).unwrap();
     }
-    let built = builder
+    let mut built = builder
         .build_for_pczt(
             StdRng::from_seed([0x76; 32]),
             &FeeRule::non_standard(Zatoshis::const_from_u64(FEE)),
         )
         .unwrap();
+    if let Some(version) = version {
+        assert_eq!(built.pczt_parts.version, version);
+    }
+    if let Some(expiry) = expiry {
+        built.pczt_parts.expiry_height = expiry.into();
+    }
     let created = Creator::build_from_parts(built.pczt_parts).unwrap();
     let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED)
         .unwrap()
         .to_bytes();
     let path = vec![44 | 0x8000_0000, coin | 0x8000_0000, 0x8000_0000, 0, 0];
-    let external_address = UnifiedAddress::from_receivers(Some(external), None, None)
+    let external_address = UnifiedAddress::from_receivers(Some(external), None, None, None, None)
         .unwrap()
         .encode(&params);
     let external_indices: Vec<_> = created
@@ -432,21 +459,14 @@ fn round(
         signer_view_bytes(&original.clone().serialize().unwrap()).unwrap(),
     )
     .unwrap();
-    let manifest = LogicalSigningManifest::new(
+
+    SigningRoundRequest::new(
         LogicalOperationId::new([0x78; 32]),
         network,
         commitment,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
+        vec![SigningRoundRequestChild::new(0, child)],
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-        .unwrap()
+    .unwrap()
 }
 
 fn check_inflow(funding: Funding) {
@@ -454,6 +474,7 @@ fn check_inflow(funding: Funding) {
         for branch in [
             SupportedConsensusBranch::Nu6_3,
             SupportedConsensusBranch::Nu7,
+            SupportedConsensusBranch::Nu8,
         ] {
             let original = produce(network, branch, funding, Destination::Orchard);
             assert!(original.sapling().spends().is_empty());
@@ -485,10 +506,10 @@ fn check_inflow(funding: Funding) {
                     "exact shared pool cause"
                 );
             }
-            let result = identity.prepare_signing_round_zero(
+            let result = identity.prepare_signing_request(
                 SpendPolicy::provisional_exact(network, branch),
                 request,
-                SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
             );
             assert!(
                 matches!(result, Err(SigningRoundPrepareError::OrchardInflow)),
@@ -520,6 +541,7 @@ fn orchard_change_and_outflow_still_prepare() {
         for branch in [
             SupportedConsensusBranch::Nu6_3,
             SupportedConsensusBranch::Nu7,
+            SupportedConsensusBranch::Nu8,
         ] {
             for destination in [
                 Destination::Orchard,
@@ -541,10 +563,10 @@ fn orchard_change_and_outflow_still_prepare() {
                     &original,
                 );
                 let identity = material.process_viewing_identity().unwrap();
-                let result = identity.prepare_signing_round_zero(
+                let result = identity.prepare_signing_request(
                     SpendPolicy::provisional_exact(network, branch),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
                 );
                 assert!(
                     result.is_ok(),
@@ -562,6 +584,7 @@ fn zero_orchard_balance_is_admitted_when_ironwood_pays_the_fee() {
         for branch in [
             SupportedConsensusBranch::Nu6_3,
             SupportedConsensusBranch::Nu7,
+            SupportedConsensusBranch::Nu8,
         ] {
             let original = produce(network, branch, Funding::Mixed, Destination::OrchardNeutral);
             assert_eq!(original.orchard().value_sum().0, 0);
@@ -579,10 +602,10 @@ fn zero_orchard_balance_is_admitted_when_ironwood_pays_the_fee() {
             let identity = material.process_viewing_identity().unwrap();
             assert!(
                 identity
-                    .prepare_signing_round_zero(
+                    .prepare_signing_request(
                         SpendPolicy::provisional_exact(network, branch),
                         request,
-                        SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap()
+                        SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap()
                     )
                     .is_ok()
             );
@@ -596,6 +619,7 @@ fn v5_orchard_inflow_is_refused_and_outflow_is_preserved() {
         for branch in [
             SupportedConsensusBranch::Nu6_3,
             SupportedConsensusBranch::Nu7,
+            SupportedConsensusBranch::Nu8,
         ] {
             let mut words = [0; 24];
             words[23] = 102;
@@ -613,10 +637,10 @@ fn v5_orchard_inflow_is_refused_and_outflow_is_preserved() {
                     produce_version(network, branch, funding, destination, Some(TxVersion::V5));
                 assert_eq!(*original.global().tx_version(), 5);
                 let request = round(network, export.account_commitment, &original);
-                let result = identity.prepare_signing_round_zero(
+                let result = identity.prepare_signing_request(
                     SpendPolicy::provisional_exact(network, branch),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
                 );
                 if admitted {
                     assert!(result.is_ok(), "V5 outflow: {:?}", result.err());
@@ -638,6 +662,7 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
         for branch in [
             SupportedConsensusBranch::Nu6_3,
             SupportedConsensusBranch::Nu7,
+            SupportedConsensusBranch::Nu8,
         ] {
             let original = produce(
                 network,
@@ -665,12 +690,368 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
                     );
             assert!(matches!(core, Err(SpendError::InvalidCommitment(_))));
             let identity = material.process_viewing_identity().unwrap();
-            let native = identity.prepare_signing_round_zero(
+            let native = identity.prepare_signing_request(
                 SpendPolicy::provisional_exact(network, branch),
                 request,
-                SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
             );
             assert!(matches!(native, Err(SigningRoundPrepareError::Binding)));
+        }
+    }
+}
+
+#[test]
+fn nu7_and_nu8_full_signing_proves_extracts_and_exports() {
+    let mut lines = Vec::new();
+    let mut mismatches = Vec::new();
+    let mut nu8_ok = 0;
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        for (name, funding, destination, version) in [
+            (
+                "transparent-to-ironwood-v6",
+                Funding::Transparent,
+                Destination::Ironwood,
+                Some(TxVersion::V6),
+            ),
+            (
+                "transparent-to-transparent-v5",
+                Funding::Transparent,
+                Destination::Transparent,
+                Some(TxVersion::V5),
+            ),
+            (
+                "transparent-to-transparent-v6",
+                Funding::Transparent,
+                Destination::Transparent,
+                Some(TxVersion::V6),
+            ),
+            (
+                "orchard-to-transparent-v5",
+                Funding::Orchard,
+                Destination::Transparent,
+                Some(TxVersion::V5),
+            ),
+            (
+                "orchard-to-transparent-v6",
+                Funding::Orchard,
+                Destination::Transparent,
+                Some(TxVersion::V6),
+            ),
+            (
+                "orchard-to-external-ironwood-v6",
+                Funding::Orchard,
+                Destination::ExternalIronwood,
+                Some(TxVersion::V6),
+            ),
+            (
+                "orchard-to-orchard-v6",
+                Funding::Orchard,
+                Destination::Orchard,
+                Some(TxVersion::V6),
+            ),
+            (
+                "mixed-orchard-ironwood-v6",
+                Funding::Mixed,
+                Destination::OrchardNeutral,
+                Some(TxVersion::V6),
+            ),
+        ] {
+            let mut outcomes = Vec::new();
+            for branch in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {
+                let original = produce_version(network, branch, funding, destination, version);
+                assert_eq!(*original.global().consensus_branch_id(), u32::from(branch));
+                let label = format!("{branch:?}/{network:?}/{name}");
+                assert_eq!(
+                    *original.global().tx_version(),
+                    if version == Some(TxVersion::V5) { 5 } else { 6 },
+                    "{label}"
+                );
+                let prefix = if branch == SupportedConsensusBranch::Nu8 {
+                    "nu8"
+                } else {
+                    "nu7"
+                };
+                match vault_test_host::nu8_export::sign_prove_extract(network, &original, None) {
+                    Ok(signed) => {
+                        let tx_version = *original.global().tx_version();
+                        lines.push(format!(
+                            "{label}: ok v{tx_version} pools={:?}",
+                            signed.signature_pools
+                        ));
+                        vault_test_host::nu8_export::export_case(
+                            &format!("{prefix}-{name}-{network:?}"),
+                            network,
+                            &original,
+                            &signed,
+                        )
+                        .unwrap();
+                        if branch == SupportedConsensusBranch::Nu8 {
+                            nu8_ok += 1;
+                        }
+                        outcomes.push(Ok(()));
+                    }
+                    Err(error) => {
+                        lines.push(format!("{label}: refused {error:#}"));
+                        outcomes.push(Err(format!("{error:#}")
+                            .replace("Nu8", "NuX")
+                            .replace("Nu7", "NuX")));
+                    }
+                }
+            }
+            if outcomes[0] != outcomes[1] {
+                mismatches.push(format!(
+                    "{network:?}/{name}: NU7={:?} NU8={:?}",
+                    outcomes[0], outcomes[1]
+                ));
+            }
+        }
+    }
+    for line in &lines {
+        eprintln!("NU8-SIGN {line}");
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+    assert!(nu8_ok > 0);
+}
+
+// Use the configured network schedule here, independently of the synthetic
+// NU7/NU8 comparison above. A matched pair of refusals is not a signing pass.
+fn sign_mainnet_nu8_v6(funding: Funding, destination: Destination, expiry: Option<u32>) {
+    use vault_core::consensus_parameters::network_parameters;
+    use vault_protocol::PoolId;
+    use zcash_primitives::transaction::{Transaction, builder::NU8_DEFAULT_TX_EXPIRY_DELTA};
+    use zcash_protocol::consensus::BranchId;
+
+    let network = NetworkId::Mainnet;
+    let floor = NU8_MAINNET_ACTIVATION_HEIGHT;
+    let original = produce_at_height(
+        network_parameters(network),
+        floor,
+        funding,
+        destination,
+        Some(TxVersion::V6),
+        expiry,
+    );
+    let expected_expiry = expiry.unwrap_or(floor + NU8_DEFAULT_TX_EXPIRY_DELTA);
+    assert_eq!(
+        *original.global().consensus_branch_id(),
+        u32::from(BranchId::Nu8)
+    );
+    assert_eq!(*original.global().tx_version(), 6);
+    assert_eq!(*original.global().expiry_height(), expected_expiry);
+
+    let signed = vault_test_host::nu8_export::sign_prove_extract(network, &original, None).unwrap();
+    let expected: &[PoolId] = match (funding, destination) {
+        (Funding::Transparent, Destination::Transparent) => &[PoolId::Transparent],
+        (Funding::Orchard, Destination::Transparent) => &[PoolId::Orchard],
+        // The two internal change outputs each require a wallet-controlled
+        // zero-valued spend in addition to the funded spend.
+        (Funding::Orchard, Destination::Orchard) => &[PoolId::Orchard; 3],
+        _ => unreachable!("unexpected Mainnet fixture"),
+    };
+    assert_eq!(signed.signature_pools, expected);
+    let tx = Transaction::read(&signed.tx_bytes[..], BranchId::Nu8).unwrap();
+    assert_eq!(tx.consensus_branch_id(), BranchId::Nu8);
+    assert_eq!(tx.version(), TxVersion::V6);
+    assert_eq!(u32::from(tx.expiry_height()), expected_expiry);
+}
+
+#[test]
+fn mainnet_nu8_v6_transparent_to_transparent_signs_and_extracts_at_activation() {
+    let floor = NU8_MAINNET_ACTIVATION_HEIGHT;
+    for expiry in [Some(floor), Some(floor + 1), None] {
+        sign_mainnet_nu8_v6(Funding::Transparent, Destination::Transparent, expiry);
+    }
+}
+
+#[test]
+fn mainnet_nu8_v6_orchard_to_transparent_signs_and_extracts_at_activation() {
+    sign_mainnet_nu8_v6(Funding::Orchard, Destination::Transparent, None);
+}
+
+#[test]
+fn mainnet_nu8_v6_orchard_to_orchard_signs_and_extracts_at_activation() {
+    sign_mainnet_nu8_v6(Funding::Orchard, Destination::Orchard, None);
+}
+
+#[test]
+fn ordinary_nu8_pczt_expiry_tracks_activation_while_nu7_can_cross_it() {
+    use zcash_protocol::consensus::{Network, NetworkUpgrade};
+
+    for (network, activation) in [
+        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
+        (
+            NetworkId::Testnet,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
+    ] {
+        let mut words = [0; 24];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, network)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let account = vault_core::signing_account::SigningAccountContext::from_account_export(
+            &material.account_export().unwrap(),
+        )
+        .unwrap();
+        for branch in [SupportedConsensusBranch::Nu7, SupportedConsensusBranch::Nu8] {
+            for expiry in [activation - 1, activation, activation + 1] {
+                let pczt = produce_with_expiry(
+                    network,
+                    branch,
+                    Funding::Transparent,
+                    Destination::Transparent,
+                    Some(TxVersion::V6),
+                    Some(expiry),
+                );
+                assert_eq!(*pczt.global().consensus_branch_id(), u32::from(branch));
+                assert_eq!(*pczt.global().expiry_height(), expiry);
+                let request = SigningRequest::new(
+                    RequestId::new([0x83; 32]),
+                    network,
+                    account.account_export().account_commitment,
+                    signer_view_bytes(&pczt.serialize().unwrap()).unwrap(),
+                )
+                .unwrap();
+                let result = account.validate_member(
+                    SpendPolicy::provisional_exact(network, branch),
+                    &request,
+                    SpendScope::Single,
+                );
+                eprintln!(
+                    "ORDINARY {network:?} {branch:?} expiry={expiry}: {:?}",
+                    result.as_ref().err()
+                );
+                if branch == SupportedConsensusBranch::Nu8 && expiry < activation {
+                    assert!(
+                        matches!(result, Err(SpendError::ConsensusBranchExpiry)),
+                        "{network:?} {branch:?} expiry={expiry}: {:?}",
+                        result.as_ref().err()
+                    );
+                } else {
+                    assert!(
+                        result.is_ok(),
+                        "{network:?} {branch:?} expiry={expiry}: {:?}",
+                        result.as_ref().err()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_approval() {
+    use zcash_protocol::consensus::{Network, NetworkUpgrade};
+
+    for (network, floor) in [
+        (NetworkId::Mainnet, NU8_MAINNET_ACTIVATION_HEIGHT),
+        (
+            NetworkId::Testnet,
+            u32::from(
+                Network::TestNetwork
+                    .activation_height(NetworkUpgrade::Nu8)
+                    .unwrap(),
+            ),
+        ),
+    ] {
+        let mut words = [0; 24];
+        words[23] = 102;
+        let material = VaultDraft::restore_for_network(&words, network)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let export = material.account_export().unwrap();
+        let account =
+            vault_core::signing_account::SigningAccountContext::from_account_export(&export)
+                .unwrap();
+        let identity = material.process_viewing_identity().unwrap();
+        let policy = SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu8);
+        for (name, funding, destination) in [
+            (
+                "transparent-to-transparent-v6",
+                Funding::Transparent,
+                Destination::Transparent,
+            ),
+            (
+                "orchard-to-external-ironwood-v6",
+                Funding::Orchard,
+                Destination::ExternalIronwood,
+            ),
+        ] {
+            for expiry in [0, floor - 1, 500_000_000] {
+                let label = format!("{network:?}/{name}/expiry={expiry}");
+                let original = produce_with_expiry(
+                    network,
+                    SupportedConsensusBranch::Nu8,
+                    funding,
+                    destination,
+                    Some(TxVersion::V6),
+                    Some(expiry),
+                );
+                assert_eq!(*original.global().expiry_height(), expiry);
+                assert_eq!(*original.global().consensus_branch_id(), 0x42e1_3092);
+                let request = round(network, export.account_commitment, &original);
+                // Parse: the request survives its wire encoding unchanged.
+                let request = SigningRoundRequest::decode(&request.encode().unwrap()).unwrap();
+                let core = account.validate_member(
+                    policy,
+                    request.children()[0].request(),
+                    SpendScope::Single,
+                );
+                // Zero and above the node maximum are out of range; below NU8 is too early.
+                let (core_expected, review_expected) = if expiry == floor - 1 {
+                    (
+                        SpendError::ConsensusBranchExpiry,
+                        SigningRoundPrepareError::ConsensusBranchExpiry,
+                    )
+                } else {
+                    (
+                        SpendError::ExpiryOutOfRange,
+                        SigningRoundPrepareError::ExpiryOutOfRange,
+                    )
+                };
+                assert!(
+                    core.as_ref().err() == Some(&core_expected),
+                    "{label}: core {:?}",
+                    core.err()
+                );
+                let review = identity.prepare_signing_request(
+                    policy,
+                    request,
+                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                );
+                assert!(
+                    review.as_ref().err() == Some(&review_expected),
+                    "{label}: review {:?}",
+                    review.err()
+                );
+                eprintln!("NU8-EXPIRY {label}: refused at review {review_expected:?}");
+            }
+            // floor + 170, then the Builder's own NU8-era expiry.
+            for expiry in [Some(floor + 170), None] {
+                let original = produce_with_expiry(
+                    network,
+                    SupportedConsensusBranch::Nu8,
+                    funding,
+                    destination,
+                    Some(TxVersion::V6),
+                    expiry,
+                );
+                let actual = *original.global().expiry_height();
+                assert!(actual >= floor && actual <= 499_999_999);
+                let signed =
+                    vault_test_host::nu8_export::sign_prove_extract(network, &original, None)
+                        .unwrap_or_else(|e| panic!("{network:?}/{name}/expiry={actual}: {e:#}"));
+                eprintln!(
+                    "NU8-EXPIRY {network:?}/{name}/expiry={actual}: signed and extracted pools={:?}",
+                    signed.signature_pools
+                );
+            }
         }
     }
 }

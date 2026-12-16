@@ -22,12 +22,6 @@ abstract final class ShellCopy {
       ? AppCopy.message(recovery)
       : null;
 
-  static const cancelRemainingRequests = 'Cancel remaining requests?';
-  static const theSignedResponseAlreadyShownCannotBeCancelledYourWallet =
-      'The signed response already shown cannot be cancelled. Start this operation again in Vizor Wallet.';
-  static const keepSigning = 'Keep signing';
-  static const cancelRemainingRequestsContinuation =
-      'Cancel remaining requests';
   static const settings = 'Settings';
   static const notice = 'Notice';
   static const screenshotBlockedTitle = 'Screenshots are blocked';

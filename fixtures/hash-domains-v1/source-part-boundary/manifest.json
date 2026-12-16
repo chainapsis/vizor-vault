@@ -1,0 +1,55 @@
+{
+  "accountCommitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+  "cases": [
+    {
+      "appAdmission": "review",
+      "case": "at-source-limit",
+      "firstFrameRejects": false,
+      "fragmentDataBytes": 368,
+      "frames": "at-source-limit/frames.json",
+      "framesSha256": "77f90b3478dbbafdf23a1ef77a63b91fc5f6e37609cdcc1b3f1e53223e590d50",
+      "primarySourceParts": 180
+    },
+    {
+      "appAdmission": "transport_limit",
+      "case": "over-source-limit",
+      "firstFrameRejects": true,
+      "fragmentDataBytes": 366,
+      "frames": "over-source-limit/frames.json",
+      "framesSha256": "b81a8d4d2927bf1fc8e00c99e54be21c5d8664d8a09bde1b12312892358c93ca",
+      "primarySourceParts": 181
+    },
+    {
+      "appAdmission": "review",
+      "case": "recovery-request",
+      "firstFrameRejects": false,
+      "fragmentDataBytes": 800,
+      "frames": "recovery-request/frames.json",
+      "framesSha256": "af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7",
+      "primarySourceParts": 83
+    }
+  ],
+  "memberCount": 39,
+  "notEstablished": [
+    "maximum-byte PCZT or envelope",
+    "phone camera throughput",
+    "physical device support"
+  ],
+  "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
+  "requestBytes": 66025,
+  "requestSha256": "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263",
+  "requiredSignatures": 94,
+  "reviewOracleSha256": "8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea",
+  "sameCanonicalRequestForEveryCarrier": true,
+  "schema": "seal.source-part-boundary-fixtures.v2",
+  "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
+  "sourceAccountExportSha256": "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf",
+  "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
+  "sourcePartLimit": 180,
+  "syntheticOnly": true,
+  "urTypes": {
+    "account": "vv-account",
+    "roundRequest": "vv-round-request",
+    "roundResponse": "vv-round-response"
+  }
+}

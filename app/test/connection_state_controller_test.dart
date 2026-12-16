@@ -385,8 +385,8 @@ void main() {
       );
       expect(dispatch, greaterThanOrEqualTo(0));
       for (final gate in [
-        'if (handleOneTimeVerificationCall',
-        'if (!oneTimeVerification.bootstrap()',
+        'if (handleExperimentalSettingCall',
+        'if (!experimentalSettingsAdmitStart(oneTimeVerification)',
       ]) {
         expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
       }

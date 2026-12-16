@@ -15,7 +15,26 @@ QR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(QR)
 
 
-class QrLifetimeContractTests(unittest.TestCase):
+class ResponseScheduleTests(unittest.TestCase):
+    def test_round_slots_allow_single_dense_cycle_and_bound_pairs(self):
+        def slots(count, cycles, repair=0):
+            return QR.mobile_abi.response_slots({
+                "frameCount": count, "coarserFrameCounts": cycles, "repairFrameCount": repair,
+            })
+
+        self.assertEqual(slots(1, []), [1])
+        self.assertEqual(slots(40, [120], 114), [40] * 40 + [120] * 120 + [40] * 114)
+        self.assertEqual(len(slots(22, [64, 128], 63)), 277)
+        self.assertEqual(slots(41, []), [41] * 41)
+        self.assertEqual(slots(219, []), [219] * 219)
+        self.assertEqual(len(slots(209, [], 300)), 509)
+        for args in [(220, []), (209, [], 304), (40, [65, 128]), (40, [120], 193), (40, [129]),
+                     (12, [40, 20]), (12, [20, 40, 80]), (12, [True])]:
+            with self.subTest(args=args), self.assertRaises(AssertionError):
+                slots(*args)
+
+
+class RoundFrameContractTests(unittest.TestCase):
     def test_round_frame_contract_keeps_duplicate_distinct_from_ready(self):
         for status, state in [(4, 1), (4, 2), (0, 3)]:
             QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
@@ -23,19 +42,7 @@ class QrLifetimeContractTests(unittest.TestCase):
             with self.subTest(status=status, state=state), self.assertRaises(AssertionError):
                 QR.check_round_frame(SimpleNamespace(status=status, frame_state=state))
 
-    def test_explicit_untimed_value_has_no_countdown(self):
-        QR.native_lifetime(SimpleNamespace(lifetime_kind=2, remaining_ms=0))
 
-    def test_timed_or_unknown_tags_cannot_enter_the_qr_presentation_contract(self):
-        for kind in (0, 1, 3):
-            for remaining in (0, 1, 120000):
-                with self.subTest(kind=kind, remaining=remaining), self.assertRaises(AssertionError):
-                    QR.native_lifetime(SimpleNamespace(lifetime_kind=kind, remaining_ms=remaining))
-
-    def test_untimed_tag_cannot_carry_a_countdown(self):
-        for remaining in (1, 119999, 120000):
-            with self.subTest(remaining=remaining), self.assertRaises(AssertionError):
-                QR.native_lifetime(SimpleNamespace(lifetime_kind=2, remaining_ms=remaining))
 
 
 class NetworkLayoutTests(unittest.TestCase):

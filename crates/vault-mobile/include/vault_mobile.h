@@ -29,12 +29,27 @@ typedef enum VaultUrMessageType {
   VAULT_UR_BATCH_REQUEST = 6, VAULT_UR_BATCH_RESPONSE = 7,
   VAULT_UR_UNSUPPORTED_PROTOCOL = 8
 } VaultUrMessageType;
-/* Fixed local refusal statuses; never serialized as response QR data. */
-enum { VAULT_STATUS_UNSUPPORTED_REQUEST = 22, VAULT_STATUS_UNSUPPORTED_VERSION = 23,
+/* Native result statuses. Rust's VaultNativeStatus owns the numbers; they are
+ * never serialized as response QR data. */
+enum { VAULT_STATUS_OK = 0, VAULT_STATUS_INVALID_INPUT = 1,
+       VAULT_STATUS_INVALID_HANDLE = 2, VAULT_STATUS_BINDING_MISMATCH = 3,
+       VAULT_STATUS_PENDING = 4, VAULT_STATUS_EXPIRED = 5,
+       VAULT_STATUS_INVALID_LEASE = 6, VAULT_STATUS_UNAVAILABLE = 7,
+       VAULT_STATUS_SIGNING_FAILED = 8, VAULT_STATUS_INTERNAL = 9,
+       VAULT_STATUS_RESPONSE_LIMIT = 10, VAULT_STATUS_NETWORK_MISMATCH = 11,
+       VAULT_STATUS_RESOURCE_LIMIT = 13, VAULT_STATUS_VIEWING_UNAVAILABLE = 14,
+       VAULT_STATUS_VIEWING_STALE = 15, VAULT_STATUS_PASSPHRASE_MISMATCH = 16,
+       VAULT_STATUS_UNSUPPORTED_SAPLING = 19,
+       VAULT_STATUS_CONSENSUS_BRANCH_EXPIRY = 20,
+       VAULT_STATUS_ONE_TIME_ADDRESS_VERIFICATION_DISABLED = 21,
+       VAULT_STATUS_UNSUPPORTED_REQUEST = 22,
+       VAULT_STATUS_UNSUPPORTED_VERSION = 23, VAULT_STATUS_BACKUP_MISMATCH = 24,
+       VAULT_STATUS_BACKUP_EXHAUSTED = 25,
        VAULT_STATUS_ROUND_CONTINUATION_UNAVAILABLE = 26,
        VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT = 27,
        VAULT_STATUS_ORCHARD_INFLOW = 28, VAULT_STATUS_SAPLING_NEW_FUNDS = 29,
-       VAULT_STATUS_MIXED_PURPOSE = 30 };
+       VAULT_STATUS_MIXED_PURPOSE = 30, VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
+       VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33 };
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
 /* Direct native custody only. These values never cross a Flutter channel. */
@@ -221,12 +236,6 @@ VaultPrivacyCoverResult vault_privacy_transition(uint32_t event, uint64_t owner,
     uint32_t facts, uint64_t cover_epoch, uint64_t selection_epoch, uint32_t state);
 
 
-typedef struct VaultQrLifetimeLeaseResult {
-  uint32_t status;
-  VaultNativeToken lease;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
-} VaultQrLifetimeLeaseResult;
 
 typedef struct VaultNativeFinishResult {
   uint32_t status;
@@ -265,6 +274,11 @@ typedef struct VaultNativeFinishResult {
  * Command 22 takes no fields and returns that 17-byte identity for the base selected
  * vault, including while a hidden passphrase context is active. Mutation fences apply.
  * These process-local epochs are not wallet IDs and do not survive Lock/reopen.
+ * Command 27 fields 6/7: selected session/generation, each little-endian u64.
+ * Its extra is short ID ASCII[9] + avatar byte (1..15) + display name UTF8[1..128].
+ * The name belongs to the exact live viewing context. Hidden/base-empty names
+ * are native device-private personas; no key, fingerprint or origin is returned.
+ * It is display only and must not be written into stored/retained presentation.
  * Command 12 fields: root,document,counter,empty,name UTF8,clock,session8,avatar byte.
  * Its clock is required only for conservative recovery of an absent auxiliary counter.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
@@ -277,19 +291,12 @@ typedef struct VaultNativeFinishResult {
  * preserves conservative Lock+storage for a possibly persisted change/removal. */
 VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
 
-typedef struct VaultNativeRollbackResult {
-  uint32_t status;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
-} VaultNativeRollbackResult;
 /* Exact originating request handle, never an authentication lease. */
 uint32_t vault_native_cancel_handle(VaultNativeToken handle);
 
 typedef struct VaultNativeDisplayResult {
   uint32_t status;
   VaultMobileBuffer display;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultNativeDisplayResult;
 
 /* Closed native signing-round intake. Admission creates the scan capability in
@@ -299,8 +306,6 @@ typedef struct VaultRoundScanResult {
   VaultNativeToken scan;
   uint32_t unique_fragments;
   uint32_t expected_fragments;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
   uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */
 } VaultRoundScanResult;
 
@@ -309,15 +314,11 @@ typedef struct VaultRoundScanStatusResult {
   uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */
   uint32_t unique_fragments;
   uint32_t expected_fragments;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundScanStatusResult;
 
 typedef struct VaultRoundHiddenResult {
   uint32_t status;
   VaultNativeToken hidden;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundHiddenResult;
 
 typedef struct VaultRoundResponseHandle {
@@ -332,8 +333,6 @@ typedef struct VaultRoundHiddenAcknowledgeResult {
   VaultNativeToken request_retire;
   VaultNativeToken terminal_cancel;
   VaultRoundResponseHandle response;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundHiddenAcknowledgeResult;
 
 typedef struct VaultRoundReviewResult {
@@ -341,29 +340,57 @@ typedef struct VaultRoundReviewResult {
   VaultNativeToken review;
   uint8_t review_binding[32];
   VaultMobileBuffer review_json;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundReviewResult;
+
+/* Intermediate handoff API: consumers switch together before release.
+ * Prepared tokens reserve aliases only. Keep the previous owner's terminal
+ * token until commit; use abort_prepared for candidate rollback. */
+typedef struct VaultRoundPreparedResult {
+  uint32_t status;
+  uint32_t outcome; /* 1 prepared, 2 replay, 3 prepared replacement */
+  VaultNativeToken candidate;
+  VaultNativeToken request_retire;
+  VaultNativeToken terminal_cancel;
+  uint8_t review_binding[32];
+  uint32_t review_bytes;
+  VaultRoundResponseHandle response;
+} VaultRoundPreparedResult;
+
+typedef struct VaultRoundCommitResult {
+  uint32_t status;
+  uint32_t state; /* 1 prepared, 2 committed, 3 aborted, 4 aborted with predecessor retained */
+  VaultNativeToken review; /* nonzero only for state 2 */
+  VaultNativeToken request_retire;
+  VaultNativeToken terminal_cancel;
+} VaultRoundCommitResult;
+
+typedef struct VaultRoundAbortResult {
+  uint32_t status;
+  uint32_t retained; /* authoritative only on success */
+} VaultRoundAbortResult;
+
+VaultRoundPreparedResult vault_round_prepare_hidden(VaultNativeToken hidden);
+/* review names the candidate in this read-only result; it is not approval authority. */
+VaultRoundReviewResult vault_round_prepared_review(VaultNativeToken candidate);
+VaultRoundCommitResult vault_round_commit_prepared(VaultNativeToken candidate,
+    const uint8_t *observed_binding, size_t observed_len);
+VaultRoundCommitResult vault_round_prepared_state(VaultNativeToken candidate);
+VaultRoundAbortResult vault_round_abort_prepared(VaultNativeToken candidate);
 
 typedef struct VaultRoundLeaseResult {
   uint32_t status;
   VaultNativeToken lease;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
+  uint32_t action_remaining_ms;
 } VaultRoundLeaseResult;
 
 typedef struct VaultRoundResponseResult {
   uint32_t status;
   VaultRoundResponseHandle response;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundResponseResult;
 
 typedef struct VaultRoundDisplayResult {
   uint32_t status;
   VaultMobileBuffer metadata_json;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundDisplayResult;
 
 typedef struct VaultRoundFrameResult {
@@ -372,8 +399,6 @@ typedef struct VaultRoundFrameResult {
   uint32_t index;
   uint32_t frame_count;
   uint32_t side;
-  uint32_t lifetime_kind;
-  uint32_t remaining_ms;
 } VaultRoundFrameResult;
 
 typedef struct VaultRoundDeliveryResult {
@@ -392,7 +417,7 @@ VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);
 VaultRoundLeaseResult vault_round_approve(VaultNativeToken review,
                                         const uint8_t *observed_binding,
                                         size_t observed_len);
-VaultNativeRollbackResult vault_round_rollback(VaultNativeToken lease);
+uint32_t vault_round_rollback(VaultNativeToken lease);
 VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease,
                                                 const uint8_t *protected_record,
                                                 size_t len);
@@ -404,13 +429,13 @@ uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
 uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);
 
 /* One neutral camera owner transferred exactly once into address verification
- * or round-zero request intake. Adoption preserves the original native QR
- * lifetime, returns a fresh selected token, and invalidates the neutral token.
+ * or round-zero request intake. Adoption returns a fresh selected token and
+ * invalidates the neutral token.
  * Invalid coarse input leaves neutral ownership live. Round adoption replays
  * the supplied first fragment once and returns post-replay frame_state 1, 2 or
  * 3; it does not acknowledge camera stop or hidden presentation. */
-VaultQrLifetimeLeaseResult vault_unified_scan_begin(void);
-VaultQrLifetimeLeaseResult vault_unified_scan_adopt_address(
+VaultNativeLeaseResult vault_unified_scan_begin(void);
+VaultNativeLeaseResult vault_unified_scan_adopt_address(
     VaultNativeToken neutral, const uint8_t *address, size_t len);
 VaultRoundScanResult vault_unified_scan_adopt_round(
     VaultNativeToken neutral, const uint8_t *fragment, size_t len);
@@ -438,14 +463,17 @@ VaultNativeFinishResult vault_custody_quiz_choose(VaultNativeToken token, uint64
 VaultNativeFinishResult vault_custody_quiz_resume(VaultNativeToken token, uint64_t generation);
 uint32_t vault_custody_quiz_return(VaultNativeToken token);
 uint32_t vault_custody_abort(VaultNativeToken token);
-/* Explicit selected-context account disclosure. Selector 1 is the only
- * operation selector and is not a wire kind. Begin binds the selector, exact
+/* Explicit selected-context disclosure. The kind is a local operation
+ * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
  * 120-second deadline, native network epoch and viewing identity. Finish
  * returns canonical account CBOR (kind 1) or a plain Orchard receive address
- * and matching local QR matrix (kind 2) from that claim. It accepts no seed,
- * protected record or passphrase. No unavailable-context fallback exists. */
-VaultQrLifetimeLeaseResult vault_custody_export_begin(uint32_t kind,
+ * and matching local QR matrix (kind 2), or the prepared PQ key-0 address and
+ * QR (kind 3). Kind 1 requires fresh account credential verification; kinds
+ * 2 and 3 use viewing data only. This API accepts no seed,
+ * protected record or passphrase. The 32-byte intent must be nonzero.
+ * No unavailable-context fallback exists. */
+VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
     const uint8_t *intent, size_t intent_len);
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
 uint32_t vault_custody_export_cancel(VaultNativeToken lease);
@@ -459,6 +487,15 @@ uint32_t vault_custody_validate(const uint8_t *input, size_t len);
 /* Validate canonical custody before native-selected network derivation:
  * 0 valid, 1 invalid. Grants no request or signing authority. */
 uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
+/* The selected account QR with Quantum storage keys 0 and 1 (key 23).
+ * Requires the 80-byte protected record from a fresh purpose-6 read. Its
+ * one-use grant binds the exact record digest, selected wallet action, session
+ * and deadline; cancellation, release, replacement and Lock withdraw it.
+ * The call takes the grant before pointer/length validation. Hidden contexts
+ * use their own native passphrase.
+ * Caller keeps the bytes stable for the call and clears them afterward.
+ * Receive-address display instead uses viewing-only export kind 3. */
+VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
@@ -549,7 +586,7 @@ VaultPassphraseContextStateResult vault_passphrase_context_status(void);
  * accepts at most 4096 bytes and is network-independent. Verification retains
  * at most 512 exact printable ASCII bytes and uses the installed paired viewing
  * signing-account context without authentication or seed access. */
-VaultQrLifetimeLeaseResult vault_address_scan_begin(void);
+VaultNativeLeaseResult vault_address_scan_begin(void);
 typedef struct VaultAddressClassificationResult {
   uint32_t status;
   uint32_t category;

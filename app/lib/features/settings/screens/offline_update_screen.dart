@@ -7,6 +7,7 @@ import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -28,7 +29,7 @@ class OfflineUpdateScreen extends StatelessWidget {
     final steps = ios
         ? ScreenCopy.iosOfflineUpdateSteps
         : ScreenCopy.androidOfflineUpdateSteps;
-    return VaultIdentifiedSemantics(
+    final page = VaultIdentifiedSemantics(
       identifier: VaultSemanticIds.screenOfflineUpdate,
       child: StepScaffold(
         onBack: onDone,
@@ -93,6 +94,12 @@ class OfflineUpdateScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Reserve the Back bar, Done dock and a scrollable part of the guide.
+      minimum: VaultTaskMinimum.withContent(context, 54),
+      child: page,
     );
   }
 }

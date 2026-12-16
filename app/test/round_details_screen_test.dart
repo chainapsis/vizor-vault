@@ -1,33 +1,206 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/review_format.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 
 import 'support/shared_spend_fixture_service.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
+typedef _SyntheticOrdinaryPair = ({
+  Map<String, dynamic> source,
+  String binding,
+});
+
+// Display-only repetition; this does not establish native batch admission.
+_SyntheticOrdinaryPair _syntheticOrdinaryPair() {
+  final capture = independentReviewCapture('ordinary-send-review.json');
+  final original = jsonEncode(capture);
+  final binding = capture['review_binding'] as String;
+  final parent = NativeSigningRoundReview.fromNative(
+    capture,
+    expectedBinding: binding,
+  );
+  expect(parent.operationId, capture['operation_id']);
+  expect(parent.requestDigest, capture['request_digest']);
+  expect(parent.reviewBinding, binding);
+  expect(parent.network.name, 'mainnet');
+  expect(parent.memberCount, 1);
+  expect(parent.members.single.ordinal, 0);
+  final displayCopy = jsonDecode(original) as Map<String, dynamic>;
+  final synthetic = repeatIndependentRoundMembers(displayCopy, count: 2);
+  expect(synthetic['member_count'], 2);
+  expect(
+    (synthetic['content']['members'] as List).map(
+      (member) => member['ordinal'],
+    ),
+    [0, 1],
+  );
+  expect(jsonEncode(capture) == original, isTrue);
+  addTearDown(() {
+    expect(jsonEncode(capture) == original, isTrue);
+    expect(
+      jsonEncode(independentReviewCapture('ordinary-send-review.json')) ==
+          original,
+      isTrue,
+    );
+  });
+  return (source: synthetic, binding: binding);
+}
+
 void main() {
+  test('historical round-details fixture keeps provenance and is refused', () {
+    final capture = independentReviewCapture('ordinary-send-review.json');
+    final original = jsonEncode(capture);
+    NativeSigningRoundReview.fromNative(
+      capture,
+      expectedBinding: capture['review_binding'] as String,
+    );
+    addTearDown(() => expect(jsonEncode(capture) == original, isTrue));
+    const filename = 'signing_round_schema2_review.json';
+    final file = File('../fixtures/app/$filename');
+    final source = file.readAsStringSync();
+    final provenance = jsonDecode(
+      File('../fixtures/app/signing_round_schema2_review.provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final publication = jsonDecode(
+      File('../fixtures/app/wire-compaction-provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final projection = (publication['files'] as List).cast<Map>().singleWhere(
+      (entry) => entry['path'] == 'app/test/fixtures/$filename',
+    );
+    final checksum = Process.runSync('python3', [
+      '-c',
+      'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+      file.path,
+    ]);
+    const expected =
+        '21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b';
+    expect(checksum.exitCode, 0);
+    expect((checksum.stdout as String).trim(), expected);
+    expect(provenance['sha256'], expected);
+    expect(provenance['source'], 'wire-compaction-provenance.json');
+    expect(provenance['publicFixturesOnly'], isTrue);
+    expect(publication['publicFixturesOnly'], isTrue);
+    expect(publication['factsEdited'], isFalse);
+    expect(projection['sha256'], expected);
+    expect(projection['bytes'], file.lengthSync());
+    final old = jsonDecode(source) as Map<String, dynamic>;
+    expect(old['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        old,
+        expectedBinding: old['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
+    expect(file.readAsStringSync(), source);
+  });
+
+  for (final voting in [false, true]) {
+    testWidgets(
+      '${voting ? 'Voting' : 'Batch'} details keep warnings, scroll and Back in one pane',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 800);
+        addTearDown(tester.view.reset);
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = voting
+            ? service.votingRoundReview('ab' * 32, memberCount: 2)
+            : _syntheticOrdinaryPair().source;
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+        var returned = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RoundDetailsScreen(
+              round: round,
+              walletName: 'Vault 1',
+              fromBatchSummary: !voting,
+              onBack: () => returned++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final back = find.byType(BackChevron);
+        final dock = find.text(voting ? 'Back to review' : 'Back to summary');
+        final note = find.text(
+          voting ? ScreenCopy.snapshotFromWallet : ScreenCopy.crossPoolPrivacy,
+        );
+        final address = find.byType(AddressBlock).last;
+        final scroll = find.byType(Scrollable);
+        final state = tester.state<ScrollableState>(scroll);
+        for (final (hinge, pane) in [
+          (
+            const Rect.fromLTWH(420, 0, 24, 800),
+            const Rect.fromLTWH(0, 0, 420, 800),
+          ),
+          (
+            const Rect.fromLTWH(360, 0, 24, 800),
+            const Rect.fromLTWH(384, 0, 480, 800),
+          ),
+          (
+            const Rect.fromLTWH(0, 388, 864, 24),
+            const Rect.fromLTWH(0, 0, 864, 388),
+          ),
+        ]) {
+          tester.view.displayFeatures = [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+          await tester.pumpAndSettle();
+          expect(tester.state<ScrollableState>(scroll), same(state));
+          for (final target in [scroll, back, dock]) {
+            final rect = tester.getRect(target);
+            expect(rect.intersect(pane), rect);
+          }
+          for (final target in [note, address]) {
+            await tester.ensureVisible(target);
+            await tester.pumpAndSettle();
+            final rect = tester.getRect(target);
+            expect(rect.intersect(tester.getRect(scroll)), rect);
+          }
+          expect(back.hitTestable(), findsOneWidget);
+          expect(dock.hitTestable(), findsOneWidget);
+          expect(returned, 0);
+          expect(tester.takeException(), isNull);
+        }
+        expect(state.position.pixels, greaterThan(0));
+        await tester.tap(voting ? back : dock);
+        expect(returned, 1);
+      },
+    );
+  }
+
   for (final fromBatch in [false, true]) {
     testWidgets(
       'round facts preserve values and return to ${fromBatch ? 'summary' : 'review'}',
       (tester) async {
-        final source = repeatIndependentRoundMembers(
-          jsonDecode(
-            File('../fixtures/app/signing_round_schema2_review.json')
-                .readAsStringSync(),
-          ) as Map<String, dynamic>,
-          count: 2,
-        );
+        final synthetic = _syntheticOrdinaryPair();
+        final source = synthetic.source;
         final round = NativeSigningRoundReview.fromNative(
           source,
-          expectedBinding: source['review_binding'] as String,
+          expectedBinding: synthetic.binding,
         );
         var returned = 0;
         await tester.pumpWidget(

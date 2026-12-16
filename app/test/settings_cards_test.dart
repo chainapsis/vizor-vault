@@ -1,6 +1,9 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
 
-import 'dart:ui' show Tristate;
+import 'dart:ui'
+    show DisplayFeature, DisplayFeatureState, DisplayFeatureType, Tristate;
 
 import 'dart:async';
 
@@ -10,7 +13,7 @@ import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/settings/native/security_log_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
@@ -43,30 +46,57 @@ import 'package:vizor_vault/core/design/theme/tokens.dart';
 
 class _Names implements AccountDisplayNameClient {
   @override
-  Future<AccountDisplayName?> load() async => null;
+  Future<AccountDisplayName?> load() async =>
+      AccountDisplayName.fromLocalInput('Main');
   @override
   Future<void> save(AccountDisplayName name) async {}
   @override
   Future<void> clear() async {}
 }
 
-class _Verification implements OneTimeAddressVerificationClient {
+MemoryVaultService? _displayVault;
+
+Object _settingsNativeReply(MethodCall call) {
+  if (call.method == 'walletSelectionSession') {
+    return {'version': 1, 'session': '0100000000000000'};
+  }
+  if (call.method == 'selectedWalletDisplayIdentity') {
+    final hidden =
+        _displayVault?.sessions.current?.context.kind ==
+        WalletContextKind.passphrase;
+    return DisplayProjectionFixture(
+      shortId: 'ABCD EF01',
+      avatar: 2,
+      name: hidden ? 'Valiant Pioneer' : 'Main',
+    ).wire;
+  }
+  if (call.method == 'appVersion') {
+    return {
+      'version': 1,
+      'name': '0.1.0',
+      'build': '2026102109',
+      'supportedNetworkUpgrade': 'NU6.3, NU7',
+    };
+  }
+  throw MissingPluginException(call.method);
+}
+
+class _Verification implements ExperimentalSettingClient {
   _Verification(this.fail);
   final bool fail;
   @override
-  Future<OneTimeAddressVerificationPreference> read() async {
+  Future<ExperimentalPreference> read() async {
     if (fail) {
       throw const NativeFailure(
         'one_time_address_verification_setting_unavailable',
       );
     }
-    return const OneTimeAddressVerificationPreference(enabled: false);
+    return const ExperimentalPreference(enabled: false);
   }
 
   @override
-  Future<OneTimeAddressVerificationPreference> set({
-    required bool enabled,
-  }) async => OneTimeAddressVerificationPreference(enabled: enabled);
+  Future<ExperimentalPreference> set({required bool enabled}) async =>
+      ExperimentalPreference(enabled: enabled);
 }
 
 class _HeldSecurityLog implements SecurityLogClient {
@@ -140,14 +170,16 @@ Future<GlobalKey> _mount(
 }) async {
   configureCaptureViewport(tester, viewport, safeArea: true);
   final signer = VaultController(CustodyObservationNative());
+  vault ??= MemoryVaultService(
+    state: VaultState.locked,
+    profile: 'android-strongbox',
+  );
+  _displayVault = vault;
   final app = AppController(
     signer,
     connections: connections,
     securityLogService: securityLog,
-    vaultService: vault ??= MemoryVaultService(
-      state: VaultState.locked,
-      profile: 'android-strongbox',
-    ),
+    vaultService: vault,
     accountDisplayNameStore: _Names(),
     accountAvatarStore: MemoryAvatarStore(),
     // Share native selection facts so the original hidden-vault UI assertions still apply.
@@ -196,24 +228,132 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
   const channel = MethodChannel('com.keplr.vizor.vault/native');
-  setUp(
-    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'appVersion') {
-            return {
-              'version': 1,
-              'name': '0.1.0',
-              'build': '2026102109',
-              'supportedNetworkUpgrade': 'NU6.3, NU7',
-            };
-          }
-          throw MissingPluginException();
-        }),
-  );
+  setUp(() {
+    _displayVault = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          channel,
+          (call) async => _settingsNativeReply(call),
+        );
+  });
   tearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  testWidgets(
+    'Settings stays on one pane and keeps its scroll position on return',
+    (tester) async {
+      const hinge = Rect.fromLTWH(420, 0, 24, 800);
+      tester.view.displayFeatures = const [
+        DisplayFeature(
+          bounds: hinge,
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      addTearDown(tester.view.resetDisplayFeatures);
+      await _mount(tester, (
+        name: 'fold',
+        size: const Size(864, 800),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      ), openSettings: false);
+      final entry = vaultControl(VaultSemanticIds.settingsEntry);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final autoLock = vaultControl(VaultSemanticIds.settingsAutoLock);
+      for (final target in [
+        back,
+        find.text('Settings'),
+        vaultControl(VaultSemanticIds.settingsName),
+        vaultControl(VaultSemanticIds.settingsConnectWallet),
+        autoLock,
+        vaultControl(VaultSemanticIds.retirementEntry),
+      ]) {
+        expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+      }
+      expect(autoLock.hitTestable(), findsNothing);
+      await Scrollable.ensureVisible(tester.element(autoLock), alignment: .5);
+      await tester.pumpAndSettle();
+      final position = tester.getRect(autoLock);
+      await tester.tap(autoLock);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Choose when this vault locks after you leave the app.'),
+        findsOneWidget,
+      );
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(autoLock), position);
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(entry.hitTestable(), findsOneWidget);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(autoLock), position);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(entry.hitTestable(), findsOneWidget);
+    },
+  );
+
+  testWidgets('passcode change recovers an optional Settings Vault ID', (
+    tester,
+  ) async {
+    var recovered = false;
+    var captures = 0;
+    var displayReads = 0;
+    var summaryReads = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'walletSelectionSession') captures++;
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            displayReads++;
+            if (!recovered) throw PlatformException(code: 'vault_inactive');
+          }
+          if (call.method == 'selectedWalletSummary') {
+            summaryReads++;
+            return {'version': 2, 'number': 1, 'count': 1};
+          }
+          return _settingsNativeReply(call);
+        });
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    )..onChangePasscode = (_) async => PasscodeChangeOutcome.changed;
+    await _mount(tester, captureViewports[1], vault: vault);
+    expect(displayReads, 2);
+    expect(find.text('Main'), findsOneWidget);
+    expect(find.text('ABCD EF01'), findsNothing);
+    expect(find.text('Name and picture'), findsOneWidget);
+    recovered = true;
+    captures = displayReads = summaryReads = 0;
+    final app = tester
+        .widget<ProductShell>(find.byType(ProductShell))
+        .controller;
+    await app.changeVaultCredential();
+    await tester.pumpAndSettle();
+    expect(
+      {
+        'selectionCaptures': captures,
+        'displayReads': displayReads,
+        'summaryReads': summaryReads,
+        'idWidgets': find.text('ABCD EF01').evaluate().length,
+        'fallbackWidgets': find.text('Name and picture').evaluate().length,
+      },
+      {
+        'selectionCaptures': 2,
+        'displayReads': 1,
+        'summaryReads': 1,
+        'idWidgets': 1,
+        'fallbackWidgets': 0,
+      },
+    );
+    expect(find.text('Main'), findsOneWidget);
+  });
 
   for (final (platform, scale) in [
     (TargetPlatform.iOS, 1.0),
@@ -374,7 +514,7 @@ void main() {
           if (call.method == 'selectedWalletSummary') {
             return {'version': 2, 'number': 1, 'count': 5};
           }
-          throw MissingPluginException();
+          return _settingsNativeReply(call);
         });
     await _mount(tester, (
       name: 'full',
@@ -523,6 +663,22 @@ void main() {
           final app = tester
               .widget<SettingsScreen>(find.byType(SettingsScreen))
               .controller;
+          expect(app.hasPassphraseWallet, hidden);
+          expect(
+            vault.sessions.current?.context.kind,
+            hidden ? WalletContextKind.passphrase : WalletContextKind.base,
+          );
+          expect(
+            app.walletDisplayIdentity?.name,
+            hidden ? 'Valiant Pioneer' : 'Main',
+          );
+          expect(
+            find.descendant(
+              of: vaultControl(VaultSemanticIds.settingsName),
+              matching: find.text(hidden ? 'Valiant Pioneer' : 'Main'),
+            ),
+            findsOneWidget,
+          );
           final reads = (
             vault.unlockSettingsReads,
             vault.signingSettingsReads,
@@ -537,6 +693,7 @@ void main() {
             ],
           };
           const allRows = [
+            VaultSemanticIds.settingsName,
             VaultSemanticIds.settingsConnectWallet,
             VaultSemanticIds.phraseEntry,
             VaultSemanticIds.passphraseEntry,
@@ -578,6 +735,7 @@ void main() {
               if (hidden &&
                   !blocked.contains(id) &&
                   [
+                    VaultSemanticIds.settingsName,
                     VaultSemanticIds.phraseEntry,
                     VaultSemanticIds.settingsUnlockMethod,
                     VaultSemanticIds.settingsSigning,
@@ -763,7 +921,7 @@ void main() {
                 if (call.method == 'selectedWalletSummary') {
                   return {'version': 2, 'number': 1, 'count': 1};
                 }
-                throw MissingPluginException();
+                return _settingsNativeReply(call);
               });
           await _mount(
             tester,
@@ -969,7 +1127,15 @@ void main() {
           connections: connections,
           platform: partial ? TargetPlatform.android : TargetPlatform.iOS,
         );
-        expect(find.text('Name and picture'), findsOneWidget);
+        final profile = vaultControl(VaultSemanticIds.settingsName);
+        expect(
+          find.descendant(of: profile, matching: find.text('ABCD EF01')),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<Semantics>(profile).properties.label,
+          contains('Name and picture'),
+        );
         expect(find.text('Add another vault'), findsOneWidget);
         expect(find.text('Lock Vizor Vault'), findsOneWidget);
         final app = tester

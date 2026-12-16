@@ -1,31 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
-import 'package:vizor_vault/features/settings/state/one_time_address_verification_controller.dart';
+import 'package:vizor_vault/features/settings/state/experimental_setting_controller.dart';
 
-const _off = OneTimeAddressVerificationPreference(enabled: false);
-const _on = OneTimeAddressVerificationPreference(enabled: true);
+const _off = ExperimentalPreference(enabled: false);
+const _on = ExperimentalPreference(enabled: true);
 
-final class _Service implements OneTimeAddressVerificationClient {
-  OneTimeAddressVerificationPreference value = _off;
-  Future<OneTimeAddressVerificationPreference> Function(bool enabled)? save;
+final class _Service implements ExperimentalSettingClient {
+  ExperimentalPreference value = _off;
+  Future<ExperimentalPreference> Function(bool enabled)? save;
   Object? readFailure;
   int reads = 0;
   final writes = <bool>[];
 
   @override
-  Future<OneTimeAddressVerificationPreference> read() async {
+  Future<ExperimentalPreference> read() async {
     reads++;
     if (readFailure case final failure?) throw failure;
     return value;
   }
 
   @override
-  Future<OneTimeAddressVerificationPreference> set({
-    required bool enabled,
-  }) async {
+  Future<ExperimentalPreference> set({required bool enabled}) async {
     writes.add(enabled);
     if (save case final handler?) return handler(enabled);
     return value = enabled ? _on : _off;
@@ -34,11 +32,11 @@ final class _Service implements OneTimeAddressVerificationClient {
 
 void main() {
   late _Service service;
-  late OneTimeAddressVerificationController controller;
+  late ExperimentalSettingController controller;
 
   setUp(() {
     service = _Service();
-    controller = OneTimeAddressVerificationController(service);
+    controller = ExperimentalSettingController(service);
   });
   tearDown(() => controller.dispose());
 
@@ -109,7 +107,7 @@ void main() {
     'duplicate and late results cannot publish an optimistic value',
     () async {
       await controller.load();
-      final result = Completer<OneTimeAddressVerificationPreference>();
+      final result = Completer<ExperimentalPreference>();
       service.save = (_) => result.future;
       final pending = controller.set(true);
       await controller.set(true);
@@ -124,9 +122,9 @@ void main() {
 
   test('a result arriving after disposal is ignored', () async {
     final lateService = _Service();
-    final lateController = OneTimeAddressVerificationController(lateService);
+    final lateController = ExperimentalSettingController(lateService);
     await lateController.load();
-    final result = Completer<OneTimeAddressVerificationPreference>();
+    final result = Completer<ExperimentalPreference>();
     lateService.save = (_) => result.future;
     final pending = lateController.set(true);
 

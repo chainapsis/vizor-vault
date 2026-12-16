@@ -54,10 +54,15 @@ CASES = {
                                       ("base-external-sapling-ironwood", 0, "sapling-payment-response"))),),
     },
     "ios-batch-completion": {
-        "flow": "batch", "completion": "final-round Done then locked Home",
-        "invocations": (("continuation", "testCanonicalSigningRoundTwoRoundContinuation",
+        "flow": "batch", "completion": "Done then locked Home after each request",
+        "invocations": (("independent", "testCanonicalSigningRoundIndependentRequests",
                          "two-round", (("base-owned-transparent-two-round", 0, "round-0-response"),
                                        ("base-owned-transparent-two-round", 1, "round-1-response"))),),
+    },
+    "ios-pq16-completion": {
+        "flow": "pq16", "completion": "Done then locked Home",
+        "invocations": (("pq16", "testCanonicalSigningRoundPq16Done", "pq16",
+                         (("pq16", 0, "signed-response"),)),),
     },
     "ios-voting-completion": {
         "flow": "voting", "completion": "Done then locked Home",
@@ -77,14 +82,7 @@ EXPECTED_FIXTURE_CASES = {
     "nfkd-hidden-owned-transparent-two-round": 2,
     "voting-single": 1,
     "voting-multi": 1,
-}
-PROFILE_REQUEST = {
-    "ordinary-sapling": ("base-owned-sapling-ironwood", 0),
-    "ordinary-sapling-payment": ("base-external-sapling-ironwood", 0),
-    "ordinary": ("base-ordinary-ironwood", 0),
-    "two-round": ("base-owned-transparent-two-round", 0),
-    "voting-single": ("voting-single", 0),
-    "voting-multi": ("voting-multi", 0),
+    "pq16": 1,
 }
 
 
@@ -550,7 +548,10 @@ def packaged_fixture_contract(app: Path) -> dict:
         if f"{case}/account-export.cbor" not in committed:
             raise AdapterError("semantic account export is absent from the shared manifest")
     counts = {}
-    for profile, (case, round_index) in PROFILE_REQUEST.items():
+    for case, round_index in sorted(
+        (case, index) for spec in CASES.values() for _, _, _, cycles in spec["invocations"]
+        for case, index, _ in cycles
+    ):
         relative = f"{case}/rounds/{round_index:03d}-request-frames.json"
         if relative not in committed:
             raise AdapterError("shared manifest omitted a signing UI request fixture")
@@ -558,16 +559,18 @@ def packaged_fixture_contract(app: Path) -> dict:
         if (not isinstance(frames, dict)
                 or set(frames) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
                 or frames["schema"] != "vault.signing-round-app-e2e-frames.v1"
-                or frames["message"] != "SigningRoundRequest"
-                or frames["urType"] != ur_types["roundRequest"]
+                or frames["message"] != ("PqTransparentRequest" if case == "pq16" else "SigningRoundRequest")
+                or frames["urType"] != ("vv-pq-request" if case == "pq16" else ur_types["roundRequest"])
                 or type(frames["fragmentDataBytes"]) is not int
                 or not 1 <= frames["fragmentDataBytes"] <= 1536
                 or not isinstance(frames["frames"], list) or not frames["frames"]
                 or any(not isinstance(frame, str)
-                       or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                       or not frame.startswith(f"ur:{'vv-pq-request' if case == 'pq16' else ur_types['roundRequest']}/")
                        or len(frame.encode()) > 4096 for frame in frames["frames"])):
             raise AdapterError("shared request-frame fixture is not typed vv round-request UR")
-        counts[profile] = len(frames["frames"])
+        if case == "pq16" and len(frames["frames"]) != 23:
+            raise AdapterError("expected 23 PQ16 request frames")
+        counts[case, round_index] = len(frames["frames"])
     return {"requestCounts": counts, "urTypes": ur_types}
 
 
@@ -639,6 +642,10 @@ def completion_source_evidence(leaf_id: str) -> dict:
         body += "\n" + method_body(source, "runCanonicalVotingReview")
     required = ['captureCanonicalSigningRoundResponse(', 'tap(identifier: "vault.response.done")', "waitForLockedHome()", "assertFinalSigningHomeHasNoResponseCard()",
                 'XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)']
+    if leaf_id == "testCanonicalSigningRoundIndependentRequests":
+        required = ['captureCanonicalSigningRoundResponse(', 'tap(identifier: "vault.response.done")',
+                    'assertCleanUsableHomeAfterDone()', 'waitForLockedHome()',
+                    'tap(identifier: "vault.action.scan_request")'] + required
     position = 0
     for marker in required:
         position = body.find(marker, position)
@@ -825,10 +832,13 @@ def validate_app_evidence(value: object, profile: str, request_frame_count: int 
                    for item in authorizations)):
         raise AdapterError("each signing action requires one fresh selected-wallet PIN and no OS prompt")
     handoffs = signing.get("unifiedHandoffs")
-    if not isinstance(handoffs, list) or len(handoffs) != len(counts):
+    if len(counts) != expected_count or not isinstance(handoffs, list) or len(handoffs) != expected_count:
         raise AdapterError("missing exact iOS unified logical-capture handoff")
     for handoff, count in zip(handoffs, counts):
         validate_ios_request_handoff(handoff, count)
+    for key in ("sourceHandle", "selectedHandle"):
+        if len({record[key] for record in handoffs}) != expected_count:
+            raise AdapterError("independent scans reused a handle")
 
 
 def collect_attachments(result: Path, leaf_id: str, output: Path) -> tuple[Path, list[dict]]:
@@ -855,7 +865,7 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
         if match:
             selected.append((int(match.group(1)), row))
     selected.sort(key=lambda item: item[0])
-    if (not 1 <= len(selected) <= 12
+    if (not (len(selected) == 209 if profile == "pq16" else 1 <= len(selected) <= 12)
             or [index for index, _ in selected] != list(range(1, len(selected) + 1))
             or any(row.get("isAssociatedWithFailure") is not False
                    or row.get("deviceId") != simulator for _, row in selected)):
@@ -909,6 +919,8 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
             or type(receipt.get("childCount")) is not int or receipt["childCount"] < 1
             or type(receipt.get("signatureCount")) is not int or receipt["signatureCount"] < 1):
         raise AdapterError("original-PCZT verifier receipt changed or is incomplete")
+    if case == "pq16" and (receipt["childCount"], receipt["signatureCount"]) != (1, 16):
+        raise AdapterError("expected one payment with sixteen PQ signatures")
     if case in {"base-owned-sapling-ironwood", "base-external-sapling-ironwood"} and (receipt["childCount"] != 1 or receipt["signatureCount"] != 2):
         raise AdapterError("Sapling response requires exactly two original signatures")
     receipt_path = output / "original-pczt-verification.json"
@@ -1166,10 +1178,12 @@ def run_case(args: argparse.Namespace) -> dict:
             verification.append(verify_response_cycle(
                 response_rows(rows, f"signing-round-{profile}" if profile in {"ordinary", "two-round"} else profile,
                               suffix, simulator), exported, cycle, fixture_case, round_index, verifier,
-                fixture_contract["urTypes"]["roundResponse"]))
+                "vv-pq-response" if fixture_case == "pq16" else fixture_contract["urTypes"]["roundResponse"]))
         actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
         validate_app_evidence(
-            actual_evidence, profile, ([fixture_contract["requestCounts"]["ordinary"], fixture_contract["requestCounts"]["ordinary-sapling"], fixture_contract["requestCounts"]["ordinary-sapling-payment"]] if profile == "ordinary" else fixture_contract["requestCounts"][profile]))
+            actual_evidence, profile,
+            [fixture_contract["requestCounts"][case_name, index] for case_name, index, _ in cycles],
+        )
         completion_receipt = {"selector": selector, "xcresultSha256": tree_digest(result_bundle),
                               "appEvidenceSha256": actual_evidence_sha,
                               "nativeFinalHome": actual_evidence["signingRound"]["finalHome"],

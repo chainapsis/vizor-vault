@@ -13,6 +13,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/quiz_display_contract.dart';
@@ -81,7 +82,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       if (choices == null) {
         _wordsEntrance.stop();
         _wordsEntrance.value = 0;
-      } else if (VaultMotion.reduced(context)) {
+      } else if (controller.hasWrongPicks || VaultMotion.reduced(context)) {
         _wordsEntrance.value = 1;
       } else {
         _wordsEntrance.forward(from: 0);
@@ -92,7 +93,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       if (answer.feedback == QuizFeedback.wrong) {
         _shake++;
         unawaited(Haptics.error());
-        if (controller.choices?.disposed == false &&
+        if (controller.hasPublished &&
             AppPrivacyScope.maybeOf(context)?.covered != true &&
             (WidgetsBinding.instance.lifecycleState == null ||
                 WidgetsBinding.instance.lifecycleState ==
@@ -141,6 +142,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
             position: i,
             entrance: _wordsOpacity,
             feedback: controller.selected == i + 1 ? answer?.feedback : null,
+            unavailable: controller.isWrongPick(i + 1),
             onChoose: owner == null
                 ? null
                 : () => unawaited(controller.choose(i + 1)),
@@ -151,7 +153,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
     if (!VaultMotion.reduced(context)) {
       options = Shaker(trigger: _shake, child: options);
     }
-    return Semantics(
+    final page = Semantics(
       identifier: controller.canChoose
           ? 'vault.quizDisplay.ready'
           : answer == null
@@ -178,6 +180,16 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
           ),
         ],
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Keep the progress bar and one scrollable option in a clear pane.
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        58,
+        fixedHeight: VaultTaskMinimum.bar + 2 * VaultSpacing.md,
+      ),
+      child: page,
     );
   }
 }
@@ -276,12 +288,14 @@ class _QuizOption extends StatefulWidget {
     required this.position,
     required this.entrance,
     required this.feedback,
+    required this.unavailable,
     required this.onChoose,
   });
   final OwnedQuizChoices? owner;
   final int position;
   final Animation<double> entrance;
   final QuizFeedback? feedback;
+  final bool unavailable;
   final VoidCallback? onChoose;
   @override
   State<_QuizOption> createState() => _QuizOptionState();
@@ -300,32 +314,33 @@ class _QuizOptionState extends State<_QuizOption> {
     final feedback = widget.feedback;
     final current = owner;
     final words = current?.disposed == false ? current : null;
-    final choose = words == null ? null : widget.onChoose;
+    final unavailable = widget.unavailable;
+    final choose = words == null || unavailable ? null : widget.onChoose;
     final colors = context.colors;
     final correct = feedback == QuizFeedback.correct;
-    final ink = feedback == null
-        ? colors.ink
+    final ink = unavailable
+        ? colors.inkSecondary
         : correct
         ? colors.ok
-        : colors.danger;
-    // Keep action semantics unchanged while the controller fences duplicate taps.
-    // Native feedback changes only the drawable, not the option's AX result state.
+        : colors.ink;
+    final label = words == null
+        ? null
+        : Theme.of(context).platform == TargetPlatform.iOS
+        ? words.word(position)
+        : 'Option ${position + 1}';
     return Semantics(
       identifier: words == null
           ? null
           : 'vault.quizDisplay.option.${position + 1}',
       container: true,
-      button: words != null,
+      button: words != null && !unavailable,
+      enabled: unavailable ? false : null,
       sortKey: OrdinalSortKey(position.toDouble()),
-      label: words == null
-          ? null
-          : Theme.of(context).platform == TargetPlatform.iOS
-          ? words.word(position)
-          : 'Option ${position + 1}',
+      label: unavailable ? '$label, unavailable' : label,
       onTap: choose,
       excludeSemantics: true,
       child: FocusableActionDetector(
-        enabled: words != null,
+        enabled: words != null && !unavailable,
         includeFocusSemantics: false,
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -356,17 +371,15 @@ class _QuizOptionState extends State<_QuizOption> {
               constraints: const BoxConstraints(minHeight: 58),
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               decoration: BoxDecoration(
-                color: feedback == null
-                    ? _pressed
-                          ? colors.surfaceSunken
-                          : colors.surface
+                color: unavailable
+                    ? colors.surfaceSunken
                     : correct
                     ? colors.okSoft
-                    : colors.dangerSoft,
+                    : _pressed
+                    ? colors.surfaceSunken
+                    : colors.surface,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: feedback == null ? colors.hairline : ink,
-                ),
+                border: Border.all(color: correct ? ink : colors.hairline),
               ),
               child: Row(
                 children: [
@@ -404,12 +417,8 @@ class _QuizOptionState extends State<_QuizOption> {
                       scale: .8,
                       child: Icon(
                         key: ValueKey(feedback),
-                        feedback == null
-                            ? VaultIcons.chevronRight
-                            : correct
-                            ? VaultIcons.check
-                            : VaultIcons.close,
-                        color: feedback == null ? colors.inkSecondary : ink,
+                        correct ? VaultIcons.check : VaultIcons.chevronRight,
+                        color: correct ? ink : colors.inkSecondary,
                         size: 22,
                       ),
                     ),

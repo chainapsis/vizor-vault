@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/app_theme.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultSizing;
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/widgets/vault_logo.dart';
@@ -16,6 +17,7 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -41,7 +43,7 @@ class WelcomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (notice case final message?) {
-      return Semantics(
+      final result = Semantics(
         identifier: VaultSemanticIds.screenWelcome,
         container: true,
         liveRegion: true,
@@ -75,8 +77,34 @@ class WelcomeScreen extends StatelessWidget {
           ],
         ),
       );
+      if (MediaQuery.displayFeaturesOf(context).isEmpty) return result;
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        minimum: VaultTaskMinimum.withContent(
+          context,
+          54,
+          fixedHeight: VaultTaskMinimum.barAndTwoActions,
+        ),
+        child: result,
+      );
     }
-    return _brandedWelcome(context);
+    final page = _brandedWelcome(context);
+    if (onBack != null && MediaQuery.displayFeaturesOf(context).isEmpty) {
+      return page;
+    }
+    return VaultTaskFrame(
+      backgroundColor: VaultColors.dark.canvas,
+      // Prefer room for both actions and a line of the scrollable heading.
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        54,
+        fixedHeight:
+            2 * VaultSizing.primaryAction +
+            Dock.gap +
+            (onBack == null ? 0 : VaultTaskMinimum.bar),
+      ),
+      child: page,
+    );
   }
 
   Widget _brandedWelcome(BuildContext context) => Theme(

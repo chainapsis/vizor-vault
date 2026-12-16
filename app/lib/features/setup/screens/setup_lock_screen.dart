@@ -14,6 +14,7 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../model/setup_lock_options.dart';
 
 class SetupLockScreen extends StatelessWidget {
@@ -41,7 +42,14 @@ class SetupLockScreen extends StatelessWidget {
   static const _contentWidth = 520.0;
 
   @override
-  Widget build(BuildContext context) => VaultIdentifiedSemantics(
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the progress bar, Continue dock and one scrollable choice.
+    minimum: VaultTaskMinimum.withContent(context, 100),
+    child: _page(),
+  );
+
+  Widget _page() => VaultIdentifiedSemantics(
     identifier: VaultSemanticIds.screenSetupLock,
     child: StepScaffold(
       progress: SetupStage.lock.at(SetupLockProgress.unlockMethod),

@@ -18,12 +18,16 @@ import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
+import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/design/widgets/note.dart';
+import '../../../core/design/widgets/pool_badge.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailRow;
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
@@ -63,7 +67,7 @@ class _AccountScreenState extends State<AccountScreen> {
     }
     if (display == null) {
       if (controller.accountBiometricPolicyChanged) {
-        return StepScaffold(
+        final notice = StepScaffold(
           title: ShellCopy.notice,
           onBack: controller.closeAccountReveal,
           content: [
@@ -82,8 +86,19 @@ class _AccountScreenState extends State<AccountScreen> {
             ),
           ],
         );
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Leave room for the bar, Close dock and scrollable notice.
+          minimum: VaultTaskMinimum.withContent(context, 54),
+          child: notice,
+        );
       }
-      return ConnectWalletPage(controller: controller);
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Reserve the bar, action dock and one visible row of the guide.
+        minimum: VaultTaskMinimum.withContent(context, 54),
+        child: ConnectWalletPage(controller: controller),
+      );
     }
     final offersCoarserDensity = display.coarserFrames.isNotEmpty;
     final frames = _density == 0
@@ -93,9 +108,8 @@ class _AccountScreenState extends State<AccountScreen> {
         ? () => setState(() => _density = 1)
         : null;
     final walletName = controller.homeWalletName;
-    final timed = controller.hasTimedAccountDisplay;
     // The shortest viewport where these details leave the QR its full size.
-    final roomyHeight = 591 + (timed ? 40 : 0);
+    const roomyHeight = 591;
     final qr = displayId == null
         ? null
         : QrPresentationSurface(
@@ -146,7 +160,7 @@ class _AccountScreenState extends State<AccountScreen> {
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
             ),
           );
-    return ScrollConfiguration(
+    final page = ScrollConfiguration(
       behavior: ScrollConfiguration.of(context)
           .copyWith(physics: const ClampingScrollPhysics()),
       child: Semantics(
@@ -174,12 +188,11 @@ class _AccountScreenState extends State<AccountScreen> {
                   details: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (timed && roomy) const SizedBox(height: 8),
-                      if (timed)
-                        Center(
-                          child: _AccountQrTimeLeft(controller: controller),
-                        ),
-                      SizedBox(height: timed && !roomy ? 4 : 8),
+                      const SizedBox(height: 8),
+                      if (display.carriesQuantumStorage) ...[
+                        const _CarriesPools(),
+                        SizedBox(height: roomy ? 12 : 8),
+                      ],
                       GroupCard(
                         key: const ValueKey('account-share-metadata'),
                         dividerIndent: 18,
@@ -228,6 +241,14 @@ class _AccountScreenState extends State<AccountScreen> {
           ],
         ),
       ),
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      minimum: const Size(
+        VaultQrPlate.responseSide,
+        VaultQrPlate.responseSide + kToolbarHeight + VaultSizing.action,
+      ),
+      child: page,
     );
   }
 }
@@ -326,53 +347,58 @@ class _AccountQrContentBox extends RenderBox
       defaultHitTestChildren(result, position: position);
 }
 
-class _AccountQrTimeLeft extends StatefulWidget {
-  const _AccountQrTimeLeft({required this.controller});
-
-  final AppController controller;
-
-  @override
-  State<_AccountQrTimeLeft> createState() => _AccountQrTimeLeftState();
-}
-
-class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
-    with WidgetsBindingObserver {
-  Timer? _timer;
+/// What this account QR hands to Vizor Wallet, as the pools it carries. Shown
+/// only when the QR carries Quantum storage keys.
+class _CarriesPools extends StatelessWidget {
+  const _CarriesPools();
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-      _start();
-    }
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget pill(Widget icon, String label) => Container(
+      constraints: const BoxConstraints(minHeight: 32),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          icon,
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              style: context.type.footnote.copyWith(
+                color: c.ink,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        pill(
+          const PoolIcon(shielded: true, size: 16),
+          ScreenCopy.carriesShielded,
+        ),
+        pill(
+          ExcludeSemantics(
+            child: VaultIcon(
+              VaultGlyph.poolQuantumSafe,
+              size: 16,
+              color: c.ink,
+            ),
+          ),
+          ScreenCopy.carriesQuantumStorage,
+        ),
+      ],
+    );
   }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _start();
-      if (mounted) setState(() {});
-    } else {
-      _timer?.cancel();
-      _timer = null;
-    }
-  }
-
-  void _start() {
-    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
 }

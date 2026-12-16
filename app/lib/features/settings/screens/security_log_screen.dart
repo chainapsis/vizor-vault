@@ -10,6 +10,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../native/security_log_client.dart';
 
 /// Only the exact, still-open vault can render these private local events. The
@@ -116,7 +117,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
           onRetry: _read,
         );
       }
-      return Semantics(
+      final page = Semantics(
         identifier: VaultSemanticIds.screenSecurityLog,
         container: true,
         child: StepScaffold(
@@ -153,6 +154,12 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
           ],
         ),
       );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Keep the navigation bar and one event with its date visible.
+        minimum: VaultTaskMinimum.withoutDock(context, 54),
+        child: page,
+      );
     },
   );
 }
@@ -167,25 +174,34 @@ class SecurityLogFailure extends StatelessWidget {
   final VoidCallback onClose, onRetry;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: VaultSemanticIds.screenSecurityLog,
-    container: true,
-    child: VaultResult(
-      variant: VaultResultVariant.retry,
-      title: ScreenCopy.securityLogCouldNotBeLoaded,
-      detail: 'Local events only. No amounts or addresses stored.',
-      onClose: onClose,
-      primaryAction: VaultResultAction(
-        label: ScreenCopy.tryAgain,
-        onPressed: onRetry,
-      ),
-      secondaryActions: [
-        VaultResultAction(
-          label: ScreenCopy.close,
-          onPressed: onClose,
-          identifier: VaultSemanticIds.actionPageClose,
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the bar, both actions and one line of guidance.
+    minimum: VaultTaskMinimum.withContent(
+      context,
+      22,
+      fixedHeight: VaultTaskMinimum.barAndTwoActions,
+    ),
+    child: Semantics(
+      identifier: VaultSemanticIds.screenSecurityLog,
+      container: true,
+      child: VaultResult(
+        variant: VaultResultVariant.retry,
+        title: ScreenCopy.securityLogCouldNotBeLoaded,
+        detail: 'Local events only. No amounts or addresses stored.',
+        onClose: onClose,
+        primaryAction: VaultResultAction(
+          label: ScreenCopy.tryAgain,
+          onPressed: onRetry,
         ),
-      ],
+        secondaryActions: [
+          VaultResultAction(
+            label: ScreenCopy.close,
+            onPressed: onClose,
+            identifier: VaultSemanticIds.actionPageClose,
+          ),
+        ],
+      ),
     ),
   );
 }

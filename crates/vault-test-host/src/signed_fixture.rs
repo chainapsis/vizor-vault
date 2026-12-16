@@ -56,7 +56,7 @@ pub fn sign_vault_fixture_for_network(
         .process_viewing_identity()
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let prepared = identity
-        .prepare_signing_round_zero(SpendPolicy::provisional(network), round.clone(), limits())
+        .prepare_signing_request(SpendPolicy::provisional(network), round.clone(), limits())
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let (_, review, review_hash) = prepared
         .member_reviews_with_hashes()

@@ -5,6 +5,8 @@ import 'package:flutter/semantics.dart';
 
 import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/word_display_contract.dart';
@@ -51,7 +53,7 @@ class WordDisplayScreen extends StatelessWidget {
       if (words == null && !hasPublished && preparing != null) {
         return preparing!;
       }
-      return WordDisplaySurface(
+      final surface = WordDisplaySurface(
         key: surfaceKey,
         words: words,
         onClose: onClose,
@@ -62,6 +64,12 @@ class WordDisplayScreen extends StatelessWidget {
             : onContinue,
         setup: onContinue != null,
         vaultLabel: vaultLabel,
+      );
+      // Preparation owns its frame. Keep the card in one pane across concealment.
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        minimum: VaultTaskMinimum.withContent(context, 54),
+        child: surface,
       );
     },
   );

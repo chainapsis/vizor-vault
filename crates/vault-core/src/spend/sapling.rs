@@ -304,8 +304,8 @@ pub(super) fn analyze(
                         return Err(invalid());
                     }
                 }
-                let display_address =
-                    ZcashAddress::Sapling(recipient).encode(&network_params(policy.network));
+                let display_address = ZcashAddress::Sapling(Box::new(recipient))
+                    .encode(&network_params(policy.network));
                 if let Some(encoded) = output.user_address() {
                     crate::validate_review_address_input(encoded).map_err(|error| match error {
                         crate::ReviewAddressInputError::ResourceLimit => {
@@ -319,7 +319,7 @@ pub(super) fn analyze(
                         .ok_or_else(invalid)?;
                     let agrees = decoded.encode(&network_params(policy.network)) == *encoded
                         && match decoded {
-                            ZcashAddress::Sapling(address) => address == recipient,
+                            ZcashAddress::Sapling(address) => *address == recipient,
                             ZcashAddress::Unified(address) => address.sapling() == Some(&recipient),
                             _ => false,
                         };

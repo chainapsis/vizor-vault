@@ -109,19 +109,19 @@ final class IOSUnifiedScanCoordinator {
 
   typealias AddressNative = (
     VaultNativeToken, IOSUnifiedFrozenFrame,
-    @escaping (VaultQrLifetimeLeaseResult?) -> Void
+    @escaping (VaultNativeLeaseResult?) -> Void
   ) -> Void
   typealias RoundNative = (
     VaultNativeToken, IOSUnifiedFrozenFrame,
     @escaping (VaultRoundScanResult?) -> Void
   ) -> Void
   typealias AdoptAddress = (
-    String, VaultQrLifetimeLeaseResult, IOSQrLifetime,
+    String, VaultNativeLeaseResult,
     IOSVaultStorageGate.Owner, IOSUnifiedFrozenFrame, IOSUnifiedCaptureStop, IOSVaultNetwork,
     (String) -> Bool
   ) -> Result<[String: Any], IOSVaultFailure>
   typealias AdoptRound = (
-    String, VaultRoundScanResult, IOSQrLifetime,
+    String, VaultRoundScanResult,
     IOSVaultStorageGate.Owner, String, IOSUnifiedCaptureStop?
   ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
   /// The Bool marks a deliberate cancelUnifiedScan; the selected owner still
@@ -140,7 +140,6 @@ final class IOSUnifiedScanCoordinator {
     let handle: VaultNativeToken
     let alias: String
     let generation: Int64
-    let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
     let network: IOSVaultNetwork
     let purpose: IOSUnifiedScanCommand.Purpose
@@ -162,10 +161,10 @@ final class IOSUnifiedScanCoordinator {
     var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
 
     init(id: String, handle: VaultNativeToken, alias: String, generation: Int64,
-         lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner, network: IOSVaultNetwork,
+         storageOwner: IOSVaultStorageGate.Owner, network: IOSVaultNetwork,
          purpose: IOSUnifiedScanCommand.Purpose) {
       self.id = id; self.handle = handle; self.alias = alias
-      self.generation = generation; self.lifetime = lifetime
+      self.generation = generation
       self.storageOwner = storageOwner; self.network = network
       self.purpose = purpose
     }
@@ -203,9 +202,9 @@ final class IOSUnifiedScanCoordinator {
     }
   }
 
-  private let now: () -> TimeInterval
   private let storageGate: IOSVaultStorageGate
-  private let beginNative: () -> VaultQrLifetimeLeaseResult
+  private let beginNative: () -> VaultNativeLeaseResult
+  private let makeAlias: () -> String?
   private let adoptAddressNative: AddressNative
   private let adoptRoundNative: RoundNative
   private let prepareRoundHandle: () -> String?
@@ -243,9 +242,8 @@ final class IOSUnifiedScanCoordinator {
   init(
     workEffects: IOSPrivateWorkEffects,
     retireRoot: @escaping (IOSVaultStorageGate.Owner) -> Void,
-    now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     storageGate: IOSVaultStorageGate,
-    beginNative: @escaping () -> VaultQrLifetimeLeaseResult,
+    beginNative: @escaping () -> VaultNativeLeaseResult,
     adoptAddressNative: @escaping AddressNative,
     adoptRoundNative: @escaping RoundNative,
     prepareRoundHandle: @escaping () -> String? = { nil },
@@ -266,9 +264,10 @@ final class IOSUnifiedScanCoordinator {
     cancelSelected: @escaping CancelSelected,
     selectedStateChanged: @escaping ([String: Any]) -> Void,
     event: @escaping ([String: Any]) -> Void,
-    keepAwake: @escaping (String, Bool) -> Void = { _, _ in }
+    keepAwake: @escaping (String, Bool) -> Void = { _, _ in },
+    makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias
   ) {
-    self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
+    self.storageGate = storageGate; self.beginNative = beginNative
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
     self.prepareRoundHandle = prepareRoundHandle
     self.cancelNeutral = cancelNeutral; self.classifyAddress = classifyAddress
@@ -281,6 +280,7 @@ final class IOSUnifiedScanCoordinator {
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
     self.selectedStateChanged = selectedStateChanged
     self.keepAwake = keepAwake
+    self.makeAlias = makeAlias
     self.workEffects = workEffects; self.retireRoot = retireRoot
   }
 
@@ -300,8 +300,7 @@ final class IOSUnifiedScanCoordinator {
   func allowsCamera(_ alias: String) -> Bool {
     guard let current = operation, current.alias == alias, current.phase == .scanning,
           current.storageOwner.isCurrent,
-          current.storageOwner.privateWork?.live == true,
-          current.lifetime.failure(now: now()) == nil else { return false }
+          current.storageOwner.privateWork?.live == true else { return false }
     return true
   }
 
@@ -459,8 +458,7 @@ final class IOSUnifiedScanCoordinator {
   func canPauseCamera(_ alias: String) -> Bool {
     guard let current = operation, current.alias == alias, current.phase == .scanning,
           current.storageOwner.isCurrent,
-          current.storageOwner.privateWork?.live == true,
-          current.lifetime.failure(now: now()) == nil else { return false }
+          current.storageOwner.privateWork?.live == true else { return false }
     return true
   }
 
@@ -498,35 +496,29 @@ final class IOSUnifiedScanCoordinator {
     var begin = beginNative()
     defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let nonzero = Self.nonzero(begin.lease)
-    guard begin.status == 0, nonzero,
-          let lifetime = IOSQrLifetime.capture(
-            kind: begin.lifetime_kind, remainingMs: begin.remaining_ms, now: now()) else {
+    guard begin.status == 0, nonzero else {
       if nonzero, !Self.released(cancelNeutral(begin.lease)) { hasCleanupFault = true; root.block() }
       root.close()
       return .failure(hasCleanupFault ? .storage : Self.failure(begin.status))
     }
-    guard let alias = Self.hex(begin.lease) else {
+    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
       if !Self.released(cancelNeutral(begin.lease)) { hasCleanupFault = true; root.block() }
       root.close(); return .failure(hasCleanupFault ? .storage : .native)
     }
     nextGeneration = nextGeneration == Int64.max ? 1 : nextGeneration + 1
     let current = Operation(
       id: id, handle: begin.lease, alias: alias, generation: nextGeneration,
-      lifetime: lifetime, storageOwner: root, network: selectedNetwork(), purpose: purpose)
+      storageOwner: root, network: selectedNetwork(), purpose: purpose)
     operation = current
     guard registerCamera(alias) else {
       retireNeutral(current, failure: .native)
       discardUnpublished(current)
       return .failure(hasCleanupFault ? .storage : .native)
     }
-    guard let channelLifetime = lifetime.channelValue(now: now()) else {
-      retireNeutral(current, failure: .expired)
-      discardUnpublished(current)
-      return .failure(.expired)
-    }
+
     return .success([
       "version": 1, "id": id, "handle": alias, "generation": nextGeneration,
-      "phase": "scanning", "lifetime": channelLifetime,
+      "phase": "scanning",
     ])
   }
 
@@ -534,9 +526,7 @@ final class IOSUnifiedScanCoordinator {
     precondition(Thread.isMainThread)
     guard let current = operation, current.alias == handle, current.phase == .scanning,
           current.storageOwner.isCurrent else { return .inactive }
-    if current.lifetime.failure(now: now()) != nil {
-      retireNeutral(current, failure: .expired); return .inactive
-    }
+
     let bytes = Array(fragment.utf8)
     let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
       bytes.allSatisfy { $0 < 128 }
@@ -624,10 +614,8 @@ final class IOSUnifiedScanCoordinator {
           record.captureClosedAppDrained else { return false }
     current.stop = IOSUnifiedCaptureStop(handle: current.alias, admission: admission)
     current.phase = .awaitingHidden
-    guard let lifetime = current.lifetime.channelValue(now: now()) else {
-      retireNeutral(current, failure: .expired); return false
-    }
-    event(envelope(current, phase: "candidate", result: ["lifetime": lifetime]))
+
+    event(envelope(current, phase: "candidate", result: [:]))
     return true
   }
 
@@ -649,11 +637,8 @@ final class IOSUnifiedScanCoordinator {
           record.sourceQuiescent else { return false }
     current.sourceAdmission = admission
     current.phase = .awaitingHidden
-    guard let lifetime = current.lifetime.channelValue(now: now()) else {
-      retireNeutral(current, failure: .expired)
-      return false
-    }
-    event(envelope(current, phase: "candidate", result: ["lifetime": lifetime]))
+
+    event(envelope(current, phase: "candidate", result: [:]))
     return true
   }
 
@@ -668,9 +653,7 @@ final class IOSUnifiedScanCoordinator {
           let sourceConsumer = current.sourceConsumer,
           (selection == .request ? current.sourceAdmission != nil : current.stop != nil)
     else { completion(.failure(.cancelled)); return }
-    if let failure = current.lifetime.failure(now: now()) {
-      retireNeutral(current, failure: failure); completion(.failure(failure)); return
-    }
+
     guard record.consumedFirstFragment(sourceConsumer) else {
       retireNeutral(current, failure: .storage)
       completion(.failure(.storage))
@@ -681,6 +664,17 @@ final class IOSUnifiedScanCoordinator {
       guard self.operation === current, current.phase == .transferring else {
         self.cancelSelected(selected.selection, current.id, selected.selectedHandle, false) { _ in }
         return
+      }
+      let sessionKeys: Set<String> = selected.selection == .address
+        ? ["version", "id", "handle"]
+        : ["version", "id", "handle", "phase", "replacementCandidate", "signingRound"]
+      guard Set(selected.session.keys) == sessionKeys,
+        selected.session["version"] as? Int == 1,
+        selected.session["id"] as? String == current.id,
+        selected.session["handle"] as? String == selected.selectedHandle else {
+        self.cancelSelected(selected.selection, current.id, selected.selectedHandle, false) { _ in }
+        self.retireNeutral(current, failure: .storage)
+        completion(.failure(.storage)); return
       }
       current.frame?.close(); current.frame = nil
       current.selectedHandle = selected.selectedHandle
@@ -701,12 +695,11 @@ final class IOSUnifiedScanCoordinator {
               let progress = selected.progress,
               let unique = progress["uniqueFragments"],
               let expected = progress["expectedFragments"],
-              let lifetime = Self.wireLifetime(selected.session["lifetime"], now: self.now()),
               let mailbox = IOSSelectedScanMailbox(
                 id: current.id, handle: selected.selectedHandle,
-                generation: current.generation, lifetime: lifetime,
+                generation: current.generation,
                 signingRound: current.requestType == VAULT_UR_ROUND_REQUEST.rawValue,
-                progress: .init(unique: unique, expected: expected), now: self.now,
+                progress: .init(unique: unique, expected: expected),
                 changed: self.selectedStateChanged) else {
           self.cancelSelected(selection, current.id, selected.selectedHandle, false) { _ in }
           self.retireNeutral(current, failure: .storage)
@@ -737,7 +730,7 @@ final class IOSUnifiedScanCoordinator {
           fail(self.operation === current ? .storage : .cancelled); return
         }
         switch self.adoptAddress(
-          current.id, result, current.lifetime, current.storageOwner, frame, stop,
+          current.id, result, current.storageOwner, frame, stop,
           current.network, { self.bindAddressCapture($0, on: current) }) {
         case .failure(let failure): fail(failure)
         case .success(let session):
@@ -758,9 +751,8 @@ final class IOSUnifiedScanCoordinator {
               let result else {
           fail(self.operation === current ? .storage : .cancelled); return
         }
-        if [UInt32(1), 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30].contains(result.status), !Self.nonzero(result.scan),
+        if [UInt32(1), 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32].contains(result.status), !Self.nonzero(result.scan),
            result.unique_fragments == 0, result.expected_fragments == 0,
-           result.lifetime_kind == 0, result.remaining_ms == 0,
            result.frame_state == 0 {
           fail(Self.failure(result.status))
           return
@@ -777,7 +769,7 @@ final class IOSUnifiedScanCoordinator {
             return
           }
           switch self.adoptRound(
-            current.id, result, current.lifetime, current.storageOwner,
+            current.id, result, current.storageOwner,
             selectedHandle, stop) {
           case .failure(let failure): fail(failure)
           case .success(let selected):
@@ -945,12 +937,12 @@ final class IOSUnifiedScanCoordinator {
           let mailbox = selectedMailbox, mailbox.id == id else { return }
     switch phase {
     case "scanProgress":
-      guard let unique = Self.strictUInt32(result["uniqueFragments"]),
-            let expected = Self.strictUInt32(result["expectedFragments"]),
-            let lifetime = Self.wireLifetime(result["lifetime"], now: now()) else {
+      guard Set(result.keys) == ["uniqueFragments", "expectedFragments"],
+            let unique = Self.strictUInt32(result["uniqueFragments"]),
+            let expected = Self.strictUInt32(result["expectedFragments"]) else {
         _ = mailbox.publishFailure(code: "native"); return
       }
-      if !mailbox.publishProgress(.init(unique: unique, expected: expected), lifetime: lifetime) {
+      if !mailbox.publishProgress(.init(unique: unique, expected: expected)) {
         _ = mailbox.publishFailure(code: "native")
       }
     case "scanReady":
@@ -960,6 +952,11 @@ final class IOSUnifiedScanCoordinator {
         _ = mailbox.publishFailure(code: "native"); return
       }
     case "error":
+      if Set(result.keys) == ["nativeStatus"],
+         let status = Self.strictUInt32(result["nativeStatus"]), status != 0 {
+        _ = mailbox.publishFailure(code: "native", nativeStatus: status)
+        return
+      }
       let stable = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
                     "camera_permission", "network_mismatch", "resource_limit", "storage", "native",
                     "one_time_address_verification_disabled"]
@@ -1115,7 +1112,7 @@ final class IOSUnifiedScanCoordinator {
     finishCleanup(current)
   }
 
-  /// Transient inactive keeps the exact owner and original deadline.
+  /// Transient inactive keeps the exact owner.
   func didBecomeInactive() {
     precondition(Thread.isMainThread)
     if let current = operation { keepAwake(current.id, false) }
@@ -1124,7 +1121,7 @@ final class IOSUnifiedScanCoordinator {
   func didBecomeActive() {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault, let current = operation, current.phase == .scanning,
-          current.storageOwner.isCurrent, current.lifetime.failure(now: now()) == nil else { return }
+          current.storageOwner.isCurrent else { return }
     keepAwake(current.id, true)
   }
 
@@ -1160,13 +1157,13 @@ final class IOSUnifiedScanCoordinator {
       if case .failure = capture { self.hasCleanupFault = true; current.storageOwner.block() }
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : capture
       if failure != .cancelled {
-        let code: String
+        let result: [String: Any]
         if let terminalCode {
-          code = self.hasCleanupFault ? Self.errorCode(.storage) : terminalCode
+          result = ["code": self.hasCleanupFault ? Self.errorCode(.storage) : terminalCode]
         } else {
-          code = Self.errorCode(failure)
+          result = failure.signingErrorResult
         }
-        self.event(self.envelope(current, phase: "error", result: ["code": code]))
+        self.event(self.envelope(current, phase: "error", result: result))
       }
       self.finishCleanup(current)
     }
@@ -1186,7 +1183,7 @@ final class IOSUnifiedScanCoordinator {
       current.cleanup = self.hasCleanupFault ? .failure(.storage) : capture
       if failure != .cancelled {
         self.event(self.envelope(
-          current, phase: "error", result: ["code": Self.errorCode(failure)]))
+          current, phase: "error", result: failure.signingErrorResult))
       }
       self.finishCleanup(current)
     }
@@ -1295,13 +1292,7 @@ final class IOSUnifiedScanCoordinator {
     return UInt32(number.int64Value)
   }
 
-  private static func wireLifetime(_ value: Any?, now: TimeInterval) -> IOSQrLifetime? {
-    guard let map = value as? [String: Any], let kind = map["kind"] as? String else { return nil }
-    if kind == "untimed", Set(map.keys) == ["kind"] { return .untimed }
-    guard kind == "timed", Set(map.keys) == ["kind", "remainingMs"],
-          let remaining = strictUInt32(map["remainingMs"]) else { return nil }
-    return IOSQrLifetime.capture(kind: IOSQrLifetime.timedTag, remainingMs: remaining, now: now)
-  }
+
 
   private func sizeGuidance(
     detected: UInt32, selected: IOSVaultNetwork
@@ -1349,10 +1340,6 @@ final class IOSUnifiedScanCoordinator {
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
-  private static func hex(_ token: VaultNativeToken) -> String? {
-    guard nonzero(token) else { return nil }
-    return withUnsafeBytes(of: token) { $0.map { String(format: "%02x", $0) }.joined() }
-  }
   private static func released(_ status: UInt32) -> Bool { [UInt32(0), 2, 5].contains(status) }
   private static func failure(_ status: UInt32) -> IOSVaultFailure {
     switch status {
@@ -1360,16 +1347,6 @@ final class IOSUnifiedScanCoordinator {
     case 5: return .expired
     case 7, 14, 15: return .unavailable
     case 9: return .storage
-    case 11: return .networkMismatch
-    case 13: return .resourceLimit
-    case 19: return .unsupportedAddress
-    case 27: return .externalSaplingRecipient
-    case 28: return .orchardInflow
-    case 29: return .saplingNewFunds
-    case 20: return .consensusBranchExpiry
-    case 21: return .oneTimeAddressVerificationDisabled
-    case 22: return .unsupportedRequest
-    case 23: return .unsupportedVersion
     default: return IOSVaultFailure.requestRefusal(status) ?? .native
     }
   }

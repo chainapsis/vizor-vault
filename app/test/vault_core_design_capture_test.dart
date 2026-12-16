@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'dart:async';
 
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -64,7 +66,8 @@ void main() {
           if (call.method == 'selectedWalletSummary') {
             return {'version': 2, 'number': 1, 'count': 1};
           }
-          throw MissingPluginException();
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         }),
   );
   tearDown(
@@ -136,7 +139,7 @@ void main() {
           // The shared host fixture has already confirmed Testnet.
           expect(find.text('Testnet'), findsOneWidget);
         } else if (scene == 'settings') {
-          expect(find.text('Name and picture'), findsOneWidget);
+          expect(find.text('ABCD EF01'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);
           expect(find.text('Display'), findsOneWidget);
           expect(find.text('Theme'), findsOneWidget);
@@ -172,10 +175,12 @@ void main() {
         }
         expect(tester.takeException(), isNull);
         if (scene == 'removal') {
-          expect(app.homeWalletName, 'Vault 1');
-          expect(find.text('Vault 1'), findsOneWidget);
+          expect(app.homeWalletName, defaultAccountDisplayName);
+          expect(find.text(defaultAccountDisplayName), findsOneWidget);
           expect(
-            find.text(ScreenCopy.removeWalletDescription('Vault 1')),
+            find.text(
+              ScreenCopy.removeWalletDescription(defaultAccountDisplayName),
+            ),
             findsOneWidget,
           );
           expect(find.text(ScreenCopy.confirmRecoveryWordsFirst), findsNothing);
@@ -204,7 +209,10 @@ void main() {
               viewport: viewport,
               primaryControls: const ['Slide to remove'],
             );
-            await tester.scrollUntilVisible(find.text('Vault 1'), 200);
+            await tester.scrollUntilVisible(
+              find.text(defaultAccountDisplayName),
+              200,
+            );
             await tester.pumpAndSettle();
             expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
             expect(

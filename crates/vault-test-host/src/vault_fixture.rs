@@ -196,6 +196,10 @@ pub fn write_historical_testnet_manifest(destination: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "hash_domain_captures.rs"]
+mod hash_domain_captures;
+
+#[cfg(test)]
 mod tests {
     use vault_protocol::{Message, NetworkId, ReviewHash};
 
@@ -204,15 +208,15 @@ mod tests {
     #[test]
     fn checked_in_mainnet_fixture_is_canonical_and_finalizes() {
         let account_bytes = include_bytes!(concat!(
-            "../../../fixtures/native-vault-v2/mainnet/",
+            "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
             "mainnet-account-export.cbor"
         ));
         let request_bytes = include_bytes!(concat!(
-            "../../../fixtures/native-vault-v2/mainnet/",
+            "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
             "mainnet-request.cbor"
         ));
         let response_bytes = include_bytes!(concat!(
-            "../../../fixtures/native-vault-v2/mainnet/",
+            "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
             "mainnet-response.cbor"
         ));
         let Message::AccountExport(account) = Message::decode_for_ur_type(
@@ -237,23 +241,21 @@ mod tests {
             panic!("expected signing response");
         };
         let request = round.children()[0].request();
+        let review: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/mainnet-review.json"
+        ))
+        .unwrap();
+        let review_hash = ReviewHash::new(
+            hex::decode(review["review_hash"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
         let response = vault_protocol::SigningResponse::new(
             request.request_id,
             request.account_commitment,
             request.request_digest,
-            ReviewHash::new(
-                hex::decode(
-                    serde_json::from_slice::<serde_json::Value>(include_bytes!(
-                        "../../../fixtures/native-vault-v2/mainnet/mainnet-manifest.json"
-                    ))
-                    .unwrap()["review_hash"]
-                        .as_str()
-                        .unwrap(),
-                )
-                .unwrap()
-                .try_into()
-                .unwrap(),
-            ),
+            review_hash,
             round_response.children()[0].signatures().to_vec(),
         )
         .unwrap();
@@ -271,17 +273,6 @@ mod tests {
             request_bytes
         );
         assert_eq!(round_response.encode().unwrap(), response_bytes);
-        let manifest: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
-            "../../../fixtures/native-vault-v2/mainnet/",
-            "mainnet-manifest.json"
-        )))
-        .unwrap();
-        let review_hash = ReviewHash::new(
-            hex::decode(manifest["review_hash"].as_str().unwrap())
-                .unwrap()
-                .try_into()
-                .unwrap(),
-        );
         let finalized = crate::finalization::verify_and_finalize(
             include_bytes!(concat!(
                 "../../../fixtures/native-vault-v2/mainnet/",
@@ -298,18 +289,18 @@ mod tests {
     #[test]
     fn checked_in_mainnet_transport_and_receive_catalog_reproduce() {
         let request = include_bytes!(concat!(
-            "../../../fixtures/native-vault-v2/mainnet/",
+            "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
             "mainnet-request.cbor"
         ));
         assert_eq!(
             request_frames(request).unwrap(),
             include_bytes!(concat!(
-                "../../../fixtures/native-vault-v2/mainnet/",
+                "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
                 "mainnet-request-frames.json"
             ))
         );
         let receive: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
-            "../../../fixtures/native-vault-v2/mainnet/",
+            "../../../fixtures/hash-domains-v1/native-vault-v2/mainnet/",
             "mainnet-receive-addresses.json"
         )))
         .unwrap();

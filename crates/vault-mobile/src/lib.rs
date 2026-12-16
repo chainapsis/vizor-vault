@@ -6,14 +6,24 @@
 ))]
 compile_error!("native-test-isolation is restricted to the iOS Simulator test host");
 
+#[cfg(test)]
+mod adapter_contracts;
 mod address_api;
 mod branch_admission;
+#[cfg(test)]
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[cfg(test)]
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+
 mod display;
+mod experimental_policy;
 mod export_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
-mod qr_lifetime;
+mod pq_transparent_api;
 mod round_abi;
 pub mod round_api;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -36,24 +46,27 @@ pub use export_api::{
     vault_custody_export_begin, vault_custody_export_cancel, vault_custody_export_finish,
 };
 pub use native_api::{
-    VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult,
-    VaultNativeRollbackResult, VaultNativeStatus, VaultNativeToken, vault_native_cancel_handle,
+    VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult, VaultNativeStatus,
+    VaultNativeToken, vault_native_cancel_handle,
 };
 pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
-pub use qr_lifetime::VaultQrLifetimeLeaseResult;
+pub use pq_transparent_api::vault_custody_pq_account_qr;
 pub use round_abi::{
-    VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
-    VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
+    VaultRoundAbortResult, VaultRoundCommitResult, VaultRoundDeliveryResult,
+    VaultRoundDisplayResult, VaultRoundFrameResult, VaultRoundHiddenAcknowledgeResult,
+    VaultRoundHiddenResult, VaultRoundLeaseResult, VaultRoundPreparedResult,
     VaultRoundResponseHandle, VaultRoundResponseResult, VaultRoundReviewResult,
     VaultRoundScanResult, VaultRoundScanStatusResult, vault_custody_round_finish,
-    vault_custody_round_review, vault_custody_round_scan_begin, vault_round_acknowledge_hidden,
-    vault_round_approve, vault_round_camera_stopped, vault_round_cancel_intake,
-    vault_round_conceal_request, vault_round_mark_delivery_lost, vault_round_redisplay,
-    vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
-    vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
+    vault_custody_round_review, vault_custody_round_scan_begin, vault_round_abort_prepared,
+    vault_round_acknowledge_hidden, vault_round_approve, vault_round_camera_stopped,
+    vault_round_cancel_intake, vault_round_commit_prepared, vault_round_conceal_request,
+    vault_round_mark_delivery_lost, vault_round_prepare_hidden, vault_round_prepared_review,
+    vault_round_prepared_state, vault_round_redisplay, vault_round_response_frame,
+    vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
+    vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
 pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
 pub use vault_api::{
@@ -95,15 +108,30 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use vault_core::AccountContext;
-#[cfg(test)]
-use vault_protocol::UrMessageType;
-use vault_protocol::{Message, NetworkId};
+use vault_protocol::{Message, NetworkId, UrMessageType};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
-pub(crate) const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = vault_protocol::signing_limits::REVIEW_JSON_BYTES;
 const HANDLE_BYTES: usize = 32;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Each protected action owns a finite budget independently of presentation.
+fn protected_action_deadline() -> Result<Instant, VaultNativeStatus> {
+    #[cfg(test)]
+    let duration = Duration::from_millis(
+        PROTECTED_ACTION_TIMEOUT_MS.load(std::sync::atomic::Ordering::SeqCst),
+    );
+    #[cfg(not(test))]
+    let duration = SESSION_TIMEOUT;
+    Instant::now()
+        .checked_add(duration)
+        .ok_or(VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+static PROTECTED_ACTION_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(120_000);
 
 use network_api::selected_network;
 pub use network_api::{
@@ -134,7 +162,9 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
 }
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
-/// Unknown protocol-namespace types return 8 for local update guidance.
+/// A post-quantum message has the type of the round message in the same role:
+/// one native route carries both. Unknown protocol-namespace types return 8 for
+/// local update guidance.
 /// Other unknown or malformed headers return zero.
 ///
 /// # Safety
@@ -171,12 +201,11 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
         }
     }
     let kind = vault_protocol::ur_message_type_bytes(bytes);
-    if kind == vault_protocol::UrMessageType::Unknown
-        && vault_protocol::is_protocol_ur_type_bytes(bytes)
-    {
-        8
-    } else {
-        kind as u32
+    match kind {
+        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
+        UrMessageType::PqRequest => UrMessageType::RoundRequest as u32,
+        UrMessageType::PqResponse => UrMessageType::RoundResponse as u32,
+        kind => kind as u32,
     }
 }
 
@@ -213,8 +242,8 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
-    qr_lifetime::finite_captures_for_test(false);
-    one_time_policy::reset_for_test();
+    PROTECTED_ACTION_TIMEOUT_MS.store(120_000, std::sync::atomic::Ordering::SeqCst);
+    one_time_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()
@@ -237,7 +266,11 @@ pub(crate) fn install_viewing_for_test(payload: &[u8]) {
     // SAFETY: The test-owned protected record remains readable for this call.
     assert_eq!(
         unsafe {
-            vault_custody_viewing_install_prepare(begun.install, payload.as_ptr(), payload.len())
+            vault_custody_viewing_install_prepare(
+                begun.install.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
@@ -312,7 +345,7 @@ impl SessionOwner {
 
     fn cancel_handle(
         &mut self,
-        handle: [u8; HANDLE_BYTES],
+        handle: &[u8; HANDLE_BYTES],
         now: Instant,
     ) -> Result<(), StableError> {
         if self.active_handle() != Some(handle) {
@@ -333,9 +366,7 @@ impl SessionOwner {
                 phrase.stage != phrase_api::PhraseStage::Revealed
                     && now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
             }
-            SessionState::Address(address) => address.lifetime.is_expired_at(now),
-            SessionState::UnifiedScan(unified) => unified.lifetime.is_expired_at(now),
-            state if export_api::is_export_state(state) => export_api::is_expired(state, now),
+            SessionState::Address(_) | SessionState::UnifiedScan(_) => false,
             SessionState::Round(_) => false,
             _ => false,
         }
@@ -347,12 +378,12 @@ impl SessionOwner {
         }
     }
 
-    fn active_handle(&self) -> Option<[u8; HANDLE_BYTES]> {
+    fn active_handle(&self) -> Option<&[u8; HANDLE_BYTES]> {
         match &self.state {
             SessionState::Idle => None,
-            SessionState::Phrase(phrase) => Some(phrase.handle),
-            SessionState::Address(address) => Some(address.handle),
-            SessionState::UnifiedScan(unified) => Some(*unified.token),
+            SessionState::Phrase(phrase) => Some(&phrase.handle),
+            SessionState::Address(address) => Some(&address.handle),
+            SessionState::UnifiedScan(unified) => Some(&unified.token),
             SessionState::Round(_) => None,
             state if export_api::is_export_state(state) => export_api::active_handle(state),
             _ => None,
@@ -367,16 +398,22 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, StableError> {
     hex::decode(value).map_err(|_| StableError::InvalidHex)
 }
 
-fn random_handle() -> Result<[u8; HANDLE_BYTES], StableError> {
-    let mut handle = [0u8; HANDLE_BYTES];
-    getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
-    if handle == [0; HANDLE_BYTES] {
-        getrandom::fill(&mut handle).map_err(|_| StableError::InternalError)?;
+fn random_handle() -> Result<VaultNativeToken, StableError> {
+    let mut handle = VaultNativeToken::default();
+    fill_random_handle(&mut handle.bytes)?;
+    Ok(handle)
+}
+
+/// Fills a handle in place, so that a secret one is only ever in its owner.
+fn fill_random_handle(handle: &mut [u8; HANDLE_BYTES]) -> Result<(), StableError> {
+    getrandom::fill(handle).map_err(|_| StableError::InternalError)?;
+    if *handle == [0; HANDLE_BYTES] {
+        getrandom::fill(handle).map_err(|_| StableError::InternalError)?;
     }
-    if handle == [0; HANDLE_BYTES] {
+    if *handle == [0; HANDLE_BYTES] {
         return Err(StableError::InternalError);
     }
-    Ok(handle)
+    Ok(())
 }
 
 fn serialize_json(value: &impl Serialize) -> Result<Vec<u8>, StableError> {
@@ -626,6 +663,9 @@ pub(crate) fn public_orchard_address(
 }
 
 #[cfg(test)]
+mod test_governance;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -703,7 +743,7 @@ mod tests {
         assert_eq!(scan.status, VaultNativeStatus::Ok);
         assert_eq!(parsed(br#"{"op":"reset"}"#)["error"], "session_pending");
         assert_eq!(
-            vault_round_scan_status(scan.scan).status,
+            vault_round_scan_status(scan.scan.clone()).status,
             VaultNativeStatus::Ok
         );
         assert_eq!(vault_round_cancel_intake(scan.scan), VaultNativeStatus::Ok);
@@ -842,6 +882,13 @@ mod tests {
             unsupported_request_status("ur:vv-future/body"),
             VaultNativeStatus::UnsupportedVersion
         );
+        for (frame, expected) in [("ur:vv-pq-request/body", 4), ("ur:vv-pq-response/body", 5)] {
+            assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
+            assert_eq!(
+                unsupported_request_status(frame),
+                VaultNativeStatus::UnsupportedRequest
+            );
+        }
         for frame in [
             "ur:vv-sign-request",
             "ur:vv-SIGN-request/body",

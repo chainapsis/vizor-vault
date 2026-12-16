@@ -21,6 +21,7 @@ import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/native_client.dart';
 import '../model/recovery_dictionary.dart';
@@ -475,7 +476,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     listenable: _draft,
     builder: (context, _) {
       if (_invalidWords) {
-        return ResultScaffold(
+        final result = ResultScaffold(
           hero: const ResultBadge(tone: ResultTone.warn),
           title: "These words don't work",
           detail: 'A word may be wrong or out of order. Enter all 24 again.',
@@ -491,6 +492,12 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
               onPressed: _current && !_concealed ? _restart : null,
             ),
           ],
+        );
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Keep the bar, restart action and a line of guidance visible.
+          minimum: VaultTaskMinimum.withContent(context, 22),
+          child: result,
         );
       }
       final count = _submitted ? 24 : _draft.count;
@@ -515,7 +522,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         // Native's empty/invalid Continue remains disabled.
         onPressed: null,
       );
-      return StepScaffold(
+      final page = StepScaffold(
         progress: SetupStage.backup.at(.08 + .92 * count / 24),
         onBack: _submitted ? null : widget.onBack,
         showBack: !_submitted && widget.onBack != null,
@@ -836,6 +843,16 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                   ),
           ),
         ],
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // The word stack scrolls between the heading and the fixed action slot.
+        minimum: VaultTaskMinimum.withContent(
+          context,
+          54,
+          fixedHeight: VaultTaskMinimum.barAndDock + 68 + 22,
+        ),
+        child: page,
       );
     },
   );

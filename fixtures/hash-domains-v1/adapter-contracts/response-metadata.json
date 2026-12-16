@@ -1,0 +1,269 @@
+{
+  "cases": [
+    {
+      "accepted": true,
+      "family": "ordinary",
+      "id": "valid",
+      "metadata": {
+        "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
+        "canonicalBytes": 6810,
+        "coarserFrameCounts": [
+          35,
+          69
+        ],
+        "frameCount": 12,
+        "itemCount": 40,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
+        "protocolVersion": 1,
+        "repairFrameCount": 280,
+        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "ordinary",
+      "id": "zero_frames",
+      "metadata": {
+        "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
+        "canonicalBytes": 6810,
+        "coarserFrameCounts": [
+          35,
+          69
+        ],
+        "frameCount": 0,
+        "itemCount": 40,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
+        "protocolVersion": 1,
+        "repairFrameCount": 280,
+        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "ordinary",
+      "id": "too_many_frames",
+      "metadata": {
+        "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
+        "canonicalBytes": 6810,
+        "coarserFrameCounts": [
+          35,
+          69
+        ],
+        "frameCount": 220,
+        "itemCount": 40,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
+        "protocolVersion": 1,
+        "repairFrameCount": 280,
+        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "ordinary",
+      "id": "repeated_cycle",
+      "metadata": {
+        "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
+        "canonicalBytes": 6810,
+        "coarserFrameCounts": [
+          12
+        ],
+        "frameCount": 12,
+        "itemCount": 40,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
+        "protocolVersion": 1,
+        "repairFrameCount": 280,
+        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "ordinary",
+      "id": "negative_repair",
+      "metadata": {
+        "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
+        "canonicalBytes": 6810,
+        "coarserFrameCounts": [
+          35,
+          69
+        ],
+        "frameCount": 12,
+        "itemCount": 40,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
+        "protocolVersion": 1,
+        "repairFrameCount": -1,
+        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "ordinary",
+      "id": "too_many_slots",
+      "metadata": {
+        "aggregateReviewHash": "7171717171717171717171717171717171717171717171717171717171717171",
+        "canonicalBytes": 6810,
+        "coarserFrameCounts": [
+          35,
+          69
+        ],
+        "frameCount": 12,
+        "itemCount": 40,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "3131313131313131313131313131313131313131313131313131313131313131",
+        "protocolVersion": 1,
+        "repairFrameCount": 513,
+        "requestDigest": "c417898c74ef2ff5c13948fd8ce6173edd6ff4bf3400470e237182e9ba6d83f2"
+      }
+    },
+    {
+      "accepted": true,
+      "family": "pq",
+      "id": "valid",
+      "metadata": {
+        "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
+        "canonicalBytes": 7890,
+        "coarserFrameCounts": [
+          40,
+          79
+        ],
+        "frameCount": 14,
+        "itemCount": 1,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "protocolVersion": 1,
+        "repairFrameCount": 246,
+        "requestDigest": "b7c6fa6a8985c2ba70ab4c3b83d4fe1988eadd38ab5e4fccf96896ac30f9fd3c"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "pq",
+      "id": "zero_frames",
+      "metadata": {
+        "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
+        "canonicalBytes": 7890,
+        "coarserFrameCounts": [
+          40,
+          79
+        ],
+        "frameCount": 0,
+        "itemCount": 1,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "protocolVersion": 1,
+        "repairFrameCount": 246,
+        "requestDigest": "b7c6fa6a8985c2ba70ab4c3b83d4fe1988eadd38ab5e4fccf96896ac30f9fd3c"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "pq",
+      "id": "too_many_frames",
+      "metadata": {
+        "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
+        "canonicalBytes": 7890,
+        "coarserFrameCounts": [
+          40,
+          79
+        ],
+        "frameCount": 220,
+        "itemCount": 1,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "protocolVersion": 1,
+        "repairFrameCount": 246,
+        "requestDigest": "b7c6fa6a8985c2ba70ab4c3b83d4fe1988eadd38ab5e4fccf96896ac30f9fd3c"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "pq",
+      "id": "repeated_cycle",
+      "metadata": {
+        "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
+        "canonicalBytes": 7890,
+        "coarserFrameCounts": [
+          14
+        ],
+        "frameCount": 14,
+        "itemCount": 1,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "protocolVersion": 1,
+        "repairFrameCount": 246,
+        "requestDigest": "b7c6fa6a8985c2ba70ab4c3b83d4fe1988eadd38ab5e4fccf96896ac30f9fd3c"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "pq",
+      "id": "negative_repair",
+      "metadata": {
+        "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
+        "canonicalBytes": 7890,
+        "coarserFrameCounts": [
+          40,
+          79
+        ],
+        "frameCount": 14,
+        "itemCount": 1,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "protocolVersion": 1,
+        "repairFrameCount": -1,
+        "requestDigest": "b7c6fa6a8985c2ba70ab4c3b83d4fe1988eadd38ab5e4fccf96896ac30f9fd3c"
+      }
+    },
+    {
+      "accepted": false,
+      "family": "pq",
+      "id": "too_many_slots",
+      "metadata": {
+        "aggregateReviewHash": "4242424242424242424242424242424242424242424242424242424242424242",
+        "canonicalBytes": 7890,
+        "coarserFrameCounts": [
+          40,
+          79
+        ],
+        "frameCount": 14,
+        "itemCount": 1,
+        "kind": "signingRoundResponse",
+        "maxSide": 109,
+        "ok": true,
+        "operationId": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "protocolVersion": 1,
+        "repairFrameCount": 513,
+        "requestDigest": "b7c6fa6a8985c2ba70ab4c3b83d4fe1988eadd38ab5e4fccf96896ac30f9fd3c"
+      }
+    }
+  ],
+  "normalized_fields": [],
+  "public_fixture": true,
+  "schema": "vault.response-metadata-adapter-contract.v1"
+}

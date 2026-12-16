@@ -57,7 +57,7 @@ fn poisoned_viewing_cleanup_releases_hidden_and_base_owners_and_keeps_poison() {
         let status = match poisoned {
             "viewing" => vault_viewing_invalidate(),
             "session" => vault_passphrase_context_close_begin().status,
-            _ => vault_api::vault_custody_abort(draft),
+            _ => vault_api::vault_custody_abort(draft.clone()),
         };
         assert_eq!(status, VaultNativeStatus::Internal);
         assert_eq!(base.strong_count(), 0);
@@ -234,7 +234,7 @@ fn expired_passphrase_scope_retires_authorization_before_a_protected_read() {
     let begun = vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(
-        submit(begun.context, b"public fixture", b"public fixture"),
+        submit(begun.context.clone(), b"public fixture", b"public fixture"),
         VaultNativeStatus::Ok
     );
     {
@@ -255,28 +255,32 @@ fn expired_passphrase_scope_retires_authorization_before_a_protected_read() {
 fn open_hidden(payload: &[u8], first: &[u8], second: &[u8]) -> VaultNativeToken {
     let begun = vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
-    assert_eq!(submit(begun.context, first, second), VaultNativeStatus::Ok);
+    assert_eq!(
+        submit(begun.context.clone(), first, second),
+        VaultNativeStatus::Ok
+    );
     // SAFETY: Test payload remains readable for this call.
     assert_eq!(
         unsafe {
-            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+            vault_custody_passphrase_context_prepare(
+                begun.context.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
     assert_eq!(
-        vault_passphrase_context_commit(begun.context),
+        vault_passphrase_context_commit(begun.context.clone()),
         VaultNativeStatus::Ok
     );
     begun.context
 }
 
-#[test]
-fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
+fn install_public_selected_slot(payload: &[u8]) -> [u8; 16] {
     use vault_store::multi_wallet::*;
-    let _serial = crate::global_c_abi_test_guard();
     reset_for_test();
-    let payload = payload();
-    crate::install_viewing_for_test(&payload);
+    crate::install_viewing_for_test(payload);
     let root = RootRecord::generate().unwrap();
     let mut document = VaultDocument::empty(&root).unwrap();
     let now = Clock {
@@ -310,6 +314,14 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     budget.complete(attempt, now).unwrap();
     let id = selected.selection().wallet_id();
     healthy_lock().unwrap().wallet = Some(Arc::new(selected));
+    id
+}
+
+#[test]
+fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
+    let _serial = crate::global_c_abi_test_guard();
+    let payload = payload();
+    let id = install_public_selected_slot(&payload);
     let session = wallet_selection::session().unwrap();
     let base_generation = healthy_lock().unwrap().generation.to_le_bytes();
     let base_display =
@@ -338,10 +350,29 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     assert_eq!(binding, extra_generation);
     let extra_display =
         wallet_selection::selected_display_identity(&session, &extra_generation).unwrap();
-    assert_ne!(base_display, extra_display);
-    assert_eq!(extra_display.len(), base_display.len());
-    assert_eq!(extra_display[4], b' ');
-    assert!((1..=15).contains(&extra_display[9]));
+    assert_ne!(&base_display[..10], &extra_display[..10]);
+    for prefix in [&base_display[..10], &extra_display[..10]] {
+        assert_eq!(prefix[4], b' ');
+        assert!(
+            prefix[..4]
+                .iter()
+                .chain(&prefix[5..9])
+                .all(u8::is_ascii_hexdigit)
+        );
+        assert!((1..=15).contains(&prefix[9]));
+    }
+    assert_eq!(&base_display[10..], b"public fixture");
+    let expected_hidden_name = {
+        let viewing = healthy_lock().unwrap();
+        let identity = &viewing.active_hidden.as_ref().unwrap().identity;
+        account_name_for_origin(
+            identity,
+            SelectedOrigin::Passphrase,
+            viewing.wallet.as_deref(),
+        )
+        .unwrap()
+    };
+    assert_eq!(&extra_display[10..], expected_hidden_name.as_bytes());
     // While the extra-word vault is open, the standard log can be neither written nor read.
     assert!(wallet_selection::activity_is_current(&session, &id).is_err());
     assert!(wallet_selection::activity_append(&session, &id, &base, signed).is_err());
@@ -431,7 +462,11 @@ fn base_prepare_cancel_commit_and_invalidate_never_publish_stale_data() {
     }
     assert_eq!(
         unsafe {
-            vault_custody_viewing_install_prepare(first.install, payload.as_ptr(), payload.len())
+            vault_custody_viewing_install_prepare(
+                first.install.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
@@ -442,7 +477,7 @@ fn base_prepare_cancel_commit_and_invalidate_never_publish_stale_data() {
         assert!(owner.active_hidden.is_none());
     }
     assert_eq!(
-        vault_viewing_install_cancel(first.install),
+        vault_viewing_install_cancel(first.install.clone()),
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -473,7 +508,7 @@ fn late_base_prepare_cannot_clear_or_stage_a_replacement_install() {
             .unwrap(),
     );
     assert_eq!(
-        vault_viewing_install_cancel(first.install),
+        vault_viewing_install_cancel(first.install.clone()),
         VaultNativeStatus::Ok
     );
     let replacement = vault_viewing_install_begin();
@@ -492,7 +527,7 @@ fn late_base_prepare_cannot_clear_or_stage_a_replacement_install() {
     assert_eq!(
         unsafe {
             vault_custody_viewing_install_prepare(
-                replacement.install,
+                replacement.install.clone(),
                 payload.as_ptr(),
                 payload.len(),
             )
@@ -509,7 +544,7 @@ fn late_base_prepare_cannot_clear_or_stage_a_replacement_install() {
 fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
     let _guard = crate::global_c_abi_test_guard();
     let payload = payload();
-    crate::install_viewing_for_test(&payload);
+    install_public_selected_slot(&payload);
     open_hidden(&payload, b"hidden", b"hidden");
     let owners = || {
         let viewing = owner().lock().unwrap();
@@ -520,9 +555,33 @@ fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
     let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(owners(), 1);
-    crate::export_api::authorize_account_for_test(begun.lease);
+    crate::export_api::authorize_account_for_test(&begun.lease);
     let result = crate::vault_custody_export_finish(begun.lease);
     assert_eq!(result.status, VaultNativeStatus::Ok);
+    unsafe { crate::vault_mobile_free(result.response) };
+    assert_eq!(owners(), 1);
+}
+
+#[test]
+fn bare_hidden_identity_cannot_disclose_without_a_selected_slot() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload, b"hidden", b"hidden");
+    let owners = || {
+        let viewing = owner().lock().unwrap();
+        Arc::strong_count(&viewing.active_hidden.as_ref().unwrap().authorization)
+    };
+    assert_eq!(owners(), 1);
+    let intent = [0x79; 32];
+    // SAFETY: The public intent remains readable for this call.
+    let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    crate::export_api::authorize_account_for_test(&begun.lease);
+    let result = crate::vault_custody_export_finish(begun.lease);
+    assert_eq!(result.status, VaultNativeStatus::ViewingUnavailable);
+    assert_eq!(result.response.len, 0);
+    // SAFETY: The ABI owns this result buffer and it is released exactly once.
     unsafe { crate::vault_mobile_free(result.response) };
     assert_eq!(owners(), 1);
 }
@@ -553,13 +612,13 @@ fn accepted_hidden_close_joins_only_its_completed_wallet_lock() {
     assert_eq!(closing.status, VaultNativeStatus::Ok);
     assert_eq!(wallet_selection::lock(), VaultNativeStatus::Pending);
     assert_eq!(
-        vault_passphrase_context_close_commit(closing.close),
+        vault_passphrase_context_close_commit(closing.close.clone()),
         VaultNativeStatus::Pending
     );
     drop(hidden);
     assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
     assert_eq!(
-        vault_passphrase_context_close_commit(closing.close),
+        vault_passphrase_context_close_commit(closing.close.clone()),
         VaultNativeStatus::Ok
     );
     crate::install_viewing_for_test(&payload);
@@ -591,14 +650,14 @@ fn wallet_lock_confirms_a_later_close_only_for_its_retired_hidden_generation() {
         assert_eq!(closing.status, VaultNativeStatus::Ok);
         if hold_claim {
             assert_eq!(
-                vault_passphrase_context_close_commit(closing.close),
+                vault_passphrase_context_close_commit(closing.close.clone()),
                 VaultNativeStatus::Pending
             );
             drop(held);
             assert_eq!(wallet_selection::lock(), VaultNativeStatus::Ok);
         }
         assert_eq!(
-            vault_passphrase_context_close_commit(closing.close),
+            vault_passphrase_context_close_commit(closing.close.clone()),
             VaultNativeStatus::Ok
         );
         crate::install_viewing_for_test(&payload);
@@ -677,7 +736,7 @@ fn hidden_normalizes_retries_and_publishes_only_after_commit() {
     let original_context = begun.context.bytes;
     assert_eq!(assert_pending_base_selection(&base), base.generation);
     assert_eq!(
-        submit(begun.context, b"Cafe\xcc\x81", b"typo"),
+        submit(begun.context.clone(), b"Cafe\xcc\x81", b"typo"),
         VaultNativeStatus::PassphraseMismatch
     );
     assert_eq!(
@@ -691,7 +750,7 @@ fn hidden_normalizes_retries_and_publishes_only_after_commit() {
         original_context
     );
     assert_eq!(
-        submit(begun.context, "Café".as_bytes(), b"Cafe\xcc\x81"),
+        submit(begun.context.clone(), "Café".as_bytes(), b"Cafe\xcc\x81"),
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -706,7 +765,11 @@ fn hidden_normalizes_retries_and_publishes_only_after_commit() {
     );
     assert_eq!(
         unsafe {
-            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+            vault_custody_passphrase_context_prepare(
+                begun.context.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
@@ -730,16 +793,16 @@ fn hidden_input_failures_are_atomic_and_tokens_are_exact() {
     let begun = vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(
-        submit(begun.context, &[0xff], &[0xff]),
+        submit(begun.context.clone(), &[0xff], &[0xff]),
         VaultNativeStatus::InvalidInput
     );
     assert_eq!(
-        submit(begun.context, &vec![b'a'; 257], &vec![b'a'; 257]),
+        submit(begun.context.clone(), &vec![b'a'; 257], &vec![b'a'; 257]),
         VaultNativeStatus::ResourceLimit
     );
     let raw_exact = vec![b'a'; 256];
     assert_eq!(
-        submit(begun.context, &raw_exact, &raw_exact),
+        submit(begun.context.clone(), &raw_exact, &raw_exact),
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -750,12 +813,12 @@ fn hidden_input_failures_are_atomic_and_tokens_are_exact() {
     let begun = vault_passphrase_context_begin();
     let over = format!("{}ab", "\u{fdfa}".repeat(31));
     assert_eq!(
-        submit(begun.context, over.as_bytes(), over.as_bytes()),
+        submit(begun.context.clone(), over.as_bytes(), over.as_bytes()),
         VaultNativeStatus::ResourceLimit
     );
     let exact = format!("{}a", "\u{fdfa}".repeat(31));
     assert_eq!(
-        submit(begun.context, exact.as_bytes(), exact.as_bytes()),
+        submit(begun.context.clone(), exact.as_bytes(), exact.as_bytes()),
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -763,7 +826,7 @@ fn hidden_input_failures_are_atomic_and_tokens_are_exact() {
         VaultNativeStatus::InvalidHandle
     );
     assert_eq!(
-        vault_passphrase_context_cancel(begun.context),
+        vault_passphrase_context_cancel(begun.context.clone()),
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -780,19 +843,23 @@ fn hidden_prepare_rejects_a_different_valid_base_record() {
     let base = snapshot().unwrap();
     let begun = vault_passphrase_context_begin();
     assert_eq!(
-        submit(begun.context, b"hidden", b"hidden"),
+        submit(begun.context.clone(), b"hidden", b"hidden"),
         VaultNativeStatus::Ok
     );
     let other = random_payload();
     assert_eq!(
         unsafe {
-            vault_custody_passphrase_context_prepare(begun.context, other.as_ptr(), other.len())
+            vault_custody_passphrase_context_prepare(
+                begun.context.clone(),
+                other.as_ptr(),
+                other.len(),
+            )
         },
         VaultNativeStatus::BindingMismatch
     );
     assert_eq!(assert_pending_base_selection(&base), base.generation);
     assert_eq!(
-        vault_passphrase_context_commit(begun.context),
+        vault_passphrase_context_commit(begun.context.clone()),
         VaultNativeStatus::Pending
     );
     assert_eq!(
@@ -811,7 +878,7 @@ fn hidden_ready_waits_for_every_prepare_claim_to_retire() {
     let begun = vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(
-        submit(begun.context, b"hidden", b"hidden"),
+        submit(begun.context.clone(), b"hidden", b"hidden"),
         VaultNativeStatus::Ok
     );
     // Model a second accepted prepare holding its claim outside the lock.
@@ -830,12 +897,16 @@ fn hidden_ready_waits_for_every_prepare_claim_to_retire() {
     };
     assert_eq!(
         unsafe {
-            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+            vault_custody_passphrase_context_prepare(
+                begun.context.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
     assert_eq!(
-        vault_passphrase_context_commit(begun.context),
+        vault_passphrase_context_commit(begun.context.clone()),
         VaultNativeStatus::Pending
     );
     assert_eq!(assert_pending_base_selection(&base), base.generation);
@@ -877,7 +948,7 @@ fn ordinary_hidden_snapshot_must_drain_before_close_or_invalidation() {
     assert_pending_base_selection(&base);
     assert!(!with_publication_fence(held_snapshot.generation, |_owner, current| current).unwrap());
     assert_eq!(
-        vault_passphrase_context_close_commit(close.close),
+        vault_passphrase_context_close_commit(close.close.clone()),
         VaultNativeStatus::Pending
     );
     drop(held_snapshot);
@@ -940,19 +1011,23 @@ fn base_request_may_start_while_opening_but_hidden_commit_keeps_its_token() {
     crate::install_viewing_for_test(payload.as_slice());
     let begun = vault_passphrase_context_begin();
     assert_eq!(
-        submit(begun.context, b"hidden", b"hidden"),
+        submit(begun.context.clone(), b"hidden", b"hidden"),
         VaultNativeStatus::Ok
     );
     assert_eq!(
         unsafe {
-            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+            vault_custody_passphrase_context_prepare(
+                begun.context.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::Ok
     );
     let address = crate::vault_address_scan_begin();
     assert_eq!(address.status, VaultNativeStatus::Ok);
     assert_eq!(
-        vault_passphrase_context_commit(begun.context),
+        vault_passphrase_context_commit(begun.context.clone()),
         VaultNativeStatus::Pending
     );
     assert_eq!(
@@ -973,7 +1048,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
 
     let begun = vault_passphrase_context_begin();
     assert_eq!(
-        submit(begun.context, b"hidden", b"hidden"),
+        submit(begun.context.clone(), b"hidden", b"hidden"),
         VaultNativeStatus::Ok
     );
     let prepare_claim = {
@@ -989,12 +1064,16 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
         )
     };
     assert_eq!(
-        vault_passphrase_context_cancel(begun.context),
+        vault_passphrase_context_cancel(begun.context.clone()),
         VaultNativeStatus::Pending
     );
     assert_eq!(
         unsafe {
-            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+            vault_custody_passphrase_context_prepare(
+                begun.context.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
         },
         VaultNativeStatus::ViewingStale
     );
@@ -1006,7 +1085,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
 
     let closing = vault_passphrase_context_begin();
     assert_eq!(
-        submit(closing.context, b"hidden", b"hidden"),
+        submit(closing.context.clone(), b"hidden", b"hidden"),
         VaultNativeStatus::Ok
     );
     let prepare_claim = {
@@ -1015,7 +1094,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
         Arc::clone(pending.authorization.as_ref().unwrap())
     };
     assert_eq!(
-        vault_passphrase_context_cancel(closing.context),
+        vault_passphrase_context_cancel(closing.context.clone()),
         VaultNativeStatus::Pending
     );
     let close = vault_passphrase_context_close_begin();
@@ -1025,7 +1104,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
         VaultNativeStatus::InvalidHandle
     );
     assert_eq!(
-        vault_passphrase_context_close_commit(close.close),
+        vault_passphrase_context_close_commit(close.close.clone()),
         VaultNativeStatus::Pending
     );
     drop(prepare_claim);
@@ -1079,18 +1158,18 @@ fn close_restores_base_before_claim_drain_and_fences_stale_publication() {
     );
     assert_ne!(assert_pending_base_selection(&base), hidden.generation);
     assert_eq!(
-        vault_passphrase_context_close_commit(closing.close),
+        vault_passphrase_context_close_commit(closing.close.clone()),
         VaultNativeStatus::Pending
     );
     assert!(!with_publication_fence(hidden.generation, |_owner, current| current).unwrap());
     drop(claim);
     assert_eq!(
-        vault_passphrase_context_close_commit(closing.close),
+        vault_passphrase_context_close_commit(closing.close.clone()),
         VaultNativeStatus::Pending
     );
     drop(hidden);
     assert_eq!(
-        vault_passphrase_context_close_commit(closing.close),
+        vault_passphrase_context_close_commit(closing.close.clone()),
         VaultNativeStatus::Ok
     );
     let state = vault_passphrase_context_status();
@@ -1103,7 +1182,7 @@ fn close_restores_base_before_claim_drain_and_fences_stale_publication() {
         VaultNativeStatus::ViewingStale
     );
     assert_eq!(
-        vault_passphrase_context_cancel(context),
+        vault_passphrase_context_cancel(context.clone()),
         VaultNativeStatus::InvalidHandle
     );
     assert_eq!(

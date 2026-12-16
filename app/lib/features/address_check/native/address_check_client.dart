@@ -6,23 +6,19 @@ import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../../core/native/custody_fault.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
 
 class AddressScanSession {
-  const AddressScanSession._(this.id, this.handle, this.lifetime);
+  const AddressScanSession._(this.id, this.handle);
   final String id;
   final String handle;
-  final QrLifetime lifetime;
   factory AddressScanSession.fromReply(Map<String, dynamic>? value, String id) {
     if (!isPrivateOperationId(id) ||
         value == null ||
-        value.length != 4 ||
-        !value.keys.every(
-          const {'version', 'id', 'handle', 'lifetime'}.contains,
-        ) ||
+        value.length != 3 ||
+        !value.keys.every(const {'version', 'id', 'handle'}.contains) ||
         value['version'] is! int ||
         value['version'] != 1 ||
         value['id'] != id ||
@@ -30,11 +26,7 @@ class AddressScanSession {
         value['handle'] == '0' * 64) {
       throw const NativeFailure('invalid_address_session');
     }
-    return AddressScanSession._(
-      id,
-      value['handle'] as String,
-      QrLifetime.fromNative(value['lifetime']),
-    );
+    return AddressScanSession._(id, value['handle'] as String);
   }
 }
 
@@ -229,8 +221,7 @@ T? _enumValue<T extends Enum>(List<T> values, Object? raw) {
 }
 
 bool _legalKindMask(AddressKind kind, int mask) => switch (kind) {
-  AddressKind.ua =>
-    mask >= 1 && mask <= 0x1f && mask & 0x15 != 0 && mask & 0x0a != 0x0a,
+  AddressKind.ua => mask >= 1 && mask <= 0x1f && mask & 0x0a != 0x0a,
   AddressKind.p2pkh || AddressKind.tex => mask == 2,
   AddressKind.p2sh => mask == 8,
   AddressKind.sapling => mask == 4,

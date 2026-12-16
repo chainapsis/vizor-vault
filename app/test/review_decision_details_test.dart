@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
+import 'package:vizor_vault/features/signing/review/pq_transparent_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
@@ -20,6 +22,7 @@ import 'package:vizor_vault/features/signing/state/shared_request_controller.dar
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
@@ -33,6 +36,120 @@ class _AllowedCamera implements CameraPermissionClient {
 void main() {
   setUpAll(loadCaptureFonts);
 
+  for (final back in ['header', 'footer', 'system']) {
+    testWidgets(
+      'PQ details keep the facts and return through $back on a hinge',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 640)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: Rect.fromLTWH(420, 0, 24, 640),
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        addTearDown(tester.view.reset);
+        final source = independentReviewCapture(
+          'pq-review.json',
+          family: 'send',
+        );
+        source['content']['fee_above_standard'] = true;
+        source['content']['change_index_unusual'] = true;
+        final service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) => {
+            ...source,
+            'operation_id': id,
+            'review_binding': sharedSpendFixtureHandle,
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          expectedNetwork: SpendNetwork.testnet,
+          camera: _AllowedCamera(),
+          waitForHiddenFrame: () async {},
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        service.emitScanReady(controller.operationId!);
+        await tester.pump();
+        await tester.pump();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: () async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final frozen = controller.review;
+        final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+        await tester.ensureVisible(link);
+        await tester.pumpAndSettle();
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(find.byType(PqTransparentDetailsScreen), findsOneWidget);
+        final header = vaultControl(VaultSemanticIds.actionBack);
+        final footer = find.text('Back to review');
+        final limit = find.text(
+          "Vizor Vault can't see the current block height.",
+        );
+        for (final target in [
+          header,
+          find.text(ScreenCopy.transactionDetails),
+          find.text(ScreenCopy.signingWith),
+          find.text(ScreenCopy.zcashTestnet),
+          find.text('Inputs · ${ScreenCopy.quantumStorage}'),
+          find.text('0.015 TAZ'),
+          find.text(ScreenCopy.toRecipient),
+          find.text('0.005 TAZ'),
+          find.text(ScreenCopy.paymentToOwnAddress),
+          find.text('0.0095 TAZ'),
+          find.text('0.0005 TAZ'),
+          find.text('Fee'),
+          find.text('5,000,100'),
+          limit,
+          footer,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        await tester.ensureVisible(limit);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position
+              .pixels,
+          greaterThan(0),
+        );
+        expect(limit.hitTestable(), findsOneWidget);
+        expect(header.hitTestable(), findsOneWidget);
+        expect(footer.hitTestable(), findsOneWidget);
+        if (back == 'system') {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(back == 'header' ? header : footer);
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(PqTransparentDetailsScreen), findsNothing);
+        expect(controller.review, same(frozen));
+        expect(find.byType(NetworkFeeWarning), findsOneWidget);
+        expect(find.byType(ChangeIndexUnusualWarning), findsOneWidget);
+        expect(service.approvals, isEmpty);
+      },
+    );
+  }
+
   for (final viewport in captureViewports) {
     testWidgets(
       'native warnings stay on review only through Details ${viewport.name}',
@@ -42,7 +159,6 @@ void main() {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
           canonicalRound: true,
-          autoClose: false,
           roundReviewBuilder: (id) {
             final source = service.defaultRoundReview(id);
             source['content']['change_index_unusual'] = true;

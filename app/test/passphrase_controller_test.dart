@@ -1,6 +1,10 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 
 import 'dart:async';
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
@@ -37,6 +41,25 @@ void main() {
       state: VaultState.locked,
       profile: 'android-strongbox',
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.keplr.vizor.vault/native'),
+          (call) async => switch (call.method) {
+            'walletSelectionSession' => {
+              'version': 1,
+              'session': '0100000000000000',
+            },
+            'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+            'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 3,
+              name: passphrase.selected == WalletContextKind.passphrase
+                  ? 'Valiant Pioneer'
+                  : 'Moonlit Envoy',
+            ).wire,
+            _ => throw MissingPluginException(call.method),
+          },
+        );
     app = AppController(
       signer,
       vaultService: vault,
@@ -51,6 +74,11 @@ void main() {
   tearDown(() {
     if (!disposed) app.dispose();
     signer.dispose();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.keplr.vizor.vault/native'),
+          null,
+        );
   });
 
   test('opening and closing preserve account zero and require no Dart credential read', () async {
@@ -80,9 +108,9 @@ void main() {
     expect(app.homeAccountLabel, 'Daily spending');
     expect(app.homeShowsPassphraseBadge, isFalse);
     await app.openPassphraseWallet();
-    expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
+    expect(app.accountDisplayName.customLabel, 'Valiant Pioneer');
     expect(app.homeAccountLabel, 'Account 0');
-    expect(app.signingAccountLabel, 'Account 0');
+    expect(app.signingAccountLabel, 'Valiant Pioneer');
     expect(app.returnVaultName, 'Daily spending');
     expect(app.homeShowsPassphraseBadge, isTrue);
     await app.closePassphraseWallet();

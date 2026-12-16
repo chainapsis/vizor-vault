@@ -1,8 +1,11 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:ui' show Tristate;
 
 import 'package:material_ui/material_ui.dart';
@@ -34,14 +37,26 @@ class _ReadTrackingSecurityLog extends RecordingSecurityLog {
 }
 
 void main() {
+  MemoryVaultService? displayVault;
   setUpAll(loadCaptureFonts);
   setUp(() {
+    displayVault = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
           call,
         ) async {
           if (call.method == 'walletSelectionSession') {
             return {'version': 1, 'session': WalletSelectionController.latest};
+          }
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            final hidden =
+                displayVault!.sessions.current?.context.kind ==
+                WalletContextKind.passphrase;
+            return DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 2,
+              name: hidden ? 'Valiant Pioneer' : 'Moonlit Envoy',
+            ).wire;
           }
           throw MissingPluginException(call.method);
         });
@@ -57,12 +72,14 @@ void main() {
     MemoryVaultService? vault,
   }) async {
     final signer = VaultController(CustodyObservationNative());
+    vault ??= MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    displayVault = vault;
     final app = AppController(
       signer,
-      vaultService: vault ??= MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'android-strongbox',
-      ),
+      vaultService: vault,
       // Hidden selection uses the same native owner as the vault fixture.
       passphraseService: PassphraseFake(sessions: vault.sessions)
         ..selected = hidden
@@ -75,6 +92,7 @@ void main() {
       signer.dispose();
     });
     await app.refreshInventory();
+    expect(app.hasPassphraseWallet, hidden);
     app.selectSection(AppSection.settings);
     return app;
   }
@@ -93,6 +111,68 @@ void main() {
       await tester.pumpAndSettle();
     }
   }
+
+  testWidgets(
+    'split Security log scrolls in one pane and returns to Settings',
+    (tester) async {
+      configureCaptureViewport(tester, const (
+        name: 'duo',
+        size: Size(1114, 720),
+        textScale: 1.0,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      tester.view.displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(540, 0, 34, 720),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      addTearDown(tester.view.resetDisplayFeatures);
+      final log = _ReadTrackingSecurityLog()
+        ..events = List.generate(
+          20,
+          (index) =>
+              SecurityLogEvent(SecurityEventKind.signed, 20000 - index, 1),
+        );
+      final app = await opened(log: log);
+      await mount(tester, SettingsScreen(controller: app));
+      final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+
+      final entries = find.byType(SecurityLogEntry);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      final footer = find.text('Recent events for this vault.');
+      expect(entries, findsNWidgets(20));
+      expect(footer.hitTestable(), findsNothing);
+      for (final target in [
+        find.text('Security log'),
+        back,
+        entries.first,
+        entries.last,
+        footer,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(540));
+      }
+      final start = tester.getCenter(entries.at(4));
+      for (var swipe = 0; swipe < 3; swipe++) {
+        await tester.dragFrom(start, const Offset(0, -360));
+        await tester.pumpAndSettle();
+      }
+      expect(footer.hitTestable(), findsOneWidget);
+      expect(entries.first.hitTestable(), findsNothing);
+      expect(log.reads, [app.securityLogSession]);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogScreen), findsNothing);
+      expect(row.hitTestable(), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'empty timeline and selected-vault log use the native list without a Settings count',
@@ -188,6 +268,7 @@ void main() {
       );
       final passphrase = PassphraseFake(sessions: vault.sessions)
         ..selected = WalletContextKind.passphrase;
+      displayVault = vault;
       final app = AppController(
         signer,
         vaultService: vault,
@@ -240,6 +321,7 @@ void main() {
       );
       final passphrase = PassphraseFake(sessions: vault.sessions)
         ..selected = WalletContextKind.passphrase;
+      displayVault = vault;
       final app = AppController(
         signer,
         vaultService: vault,
@@ -252,6 +334,7 @@ void main() {
       });
       await app.refreshInventory();
       app.selectSection(AppSection.settings);
+      expect(app.hasPassphraseWallet, isTrue);
       await mount(tester, SettingsScreen(controller: app));
       await tester.ensureVisible(find.text('Security log'));
       await tester.tap(find.text('Security log'));
@@ -382,6 +465,8 @@ void main() {
       final log = _ReadTrackingSecurityLog()
         ..events = [SecurityLogEvent(SecurityEventKind.signed, 20000, 1)];
       final app = await opened(log: log, hidden: true);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       expect(app.securityLogSession, isNotNull);
       await mount(tester, SettingsScreen(controller: app));
       final semantics = tester.ensureSemantics();

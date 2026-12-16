@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,17 +12,25 @@ import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
+import 'support/wallet_display_lookup_fake.dart';
 import 'support/address_fakes.dart';
+import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -103,6 +112,7 @@ final class _Rig {
     request.installChannel();
     app = AppController(
       signer,
+      displayLookupClient: displayLookup,
       passphraseService: PassphraseFake(sessions: vault.sessions),
       vaultService: vault,
 
@@ -122,6 +132,9 @@ final class _Rig {
   }
 
   final signer = VaultController(CustodyObservationNative());
+  final displayLookup = WalletDisplayLookupFake.withNativeSelection(
+    reply: const DisplayProjectionFixture.defaultReply(),
+  );
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: 'android-strongbox',
@@ -172,6 +185,20 @@ final class _Rig {
   }
 }
 
+void _useFold(WidgetTester tester) {
+  tester.view
+    ..devicePixelRatio = 1
+    ..physicalSize = const Size(864, 800)
+    ..displayFeatures = const [
+      ui.DisplayFeature(
+        bounds: Rect.fromLTWH(420, 0, 24, 800),
+        type: ui.DisplayFeatureType.hinge,
+        state: ui.DisplayFeatureState.postureHalfOpened,
+      ),
+    ];
+  addTearDown(tester.view.reset);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_Rig>[];
@@ -181,6 +208,23 @@ void main() {
     }
     rigs.clear();
   });
+
+  test(
+    'camera intake is independent of the native display reply handler',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      rig.request.onDisplayLookup = () async =>
+          throw StateError('Camera fixture must not read display wire data');
+      await rig.ready();
+      await rig.app.openUnifiedScan();
+      expect(rig.app.stage, AppStage.unifiedScan);
+      expect(rig.unifiedCamera.permissions, 1);
+      expect(rig.unified.starts, hasLength(1));
+      expect(rig.request.displayLookupCalls, 0);
+      expect(rig.displayLookup.reads, isNotEmpty);
+    },
+  );
 
   test(
     'scan exit retires the native owner before its presentation ends',
@@ -572,6 +616,7 @@ void main() {
   testWidgets(
     'known purpose guidance omits support while retaining its occurrence',
     (tester) async {
+      _useFold(tester);
       final rig = (await tester.runAsync(() async {
         final rig = _Rig(selectionKind: 'request');
         rigs.add(rig);
@@ -597,6 +642,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Notice'), findsOneWidget);
+      expect(tester.getRect(find.text(message)).right, lessThanOrEqualTo(420));
       expect(find.text(message), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
       expect(rig.request.starts, isEmpty);
@@ -1146,6 +1192,123 @@ void main() {
       expect(rig.unified.cancellations, isEmpty);
     },
   );
+
+  for (final systemBack in [false, true]) {
+    testWidgets(
+      'expired address check stays in one pane and exits via ${systemBack ? 'Back' : 'Close'}',
+      (tester) async {
+        _useFold(tester);
+        final native = CredentialOperationActor();
+        final privacy = PrivacyCoverController(native, clearInput: () {});
+        addTearDown(() async {
+          privacy.dispose();
+          await native.dispose();
+        });
+        native.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
+        final rig = _Rig(selectionKind: 'address');
+        rigs.add(rig);
+        await rig.ready();
+        final verification = Completer<Never>();
+        rig.address.onVerify = (_, _) => verification.future;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (_, child) => AppPrivacyHost(
+              privacy: privacy,
+              lockFailure: false,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: rig.app,
+              cameraBuilder: (handle, _) => _StableCameraProbe(handle: handle),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.actionScanRequest));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(rig.app.stage, AppStage.unifiedScan);
+        Future<void> checkCover(String label) async {
+          privacy.setForeground(false);
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          expect(find.text(label), findsOneWidget);
+          expect(find.text(label).hitTestable(), findsNothing);
+          expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+          expect(find.byType(_StableCameraProbe), findsNothing);
+          privacy.setForeground(true);
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          await tester.pump();
+          await tester.pump();
+          await tester.pump();
+          expect(privacy.covered, isFalse);
+        }
+
+        if (systemBack) {
+          await checkCover(ScreenCopy.scanHidden);
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(find.byType(_StableCameraProbe), findsOneWidget);
+        }
+        rig.unified.emitCandidate();
+        await tester.pump();
+        await tester.pump();
+        expect(rig.app.stage, AppStage.addressCheck);
+        expect(find.byType(_StableCameraProbe), findsNothing);
+        expect(
+          find.ancestor(
+            of: find.text(ScreenCopy.checkingAddress),
+            matching: find.byType(VaultTaskFrame),
+          ),
+          findsOneWidget,
+        );
+        final cancel = vaultControl(VaultSemanticIds.actionCancel);
+        expect(cancel.hitTestable(), findsOneWidget);
+        for (final target in [find.text(ScreenCopy.checkingAddress), cancel]) {
+          expect(tester.getRect(target).right, lessThanOrEqualTo(420));
+        }
+        verification.completeError(const NativeFailure('vault_expired'));
+        await tester.pumpAndSettle();
+        expect(rig.app.addresses.verification, isNull);
+        expect(rig.app.addresses.hasOwner, isFalse);
+        expect(rig.app.stage, AppStage.addressCheck);
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        final close = vaultControl(VaultSemanticIds.actionPageClose);
+        final detail = find.text(
+          controllerMessageText(rig.app.addresses.message!),
+        );
+        if (systemBack) {
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpAndSettle();
+        }
+        await tester.ensureVisible(detail);
+        await tester.pumpAndSettle();
+        for (final target in [
+          find.text(ScreenCopy.addressCheckUnavailable),
+          detail,
+          close,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        expect(detail.hitTestable(), findsOneWidget);
+        expect(close.hitTestable(), findsOneWidget);
+        if (systemBack) {
+          await checkCover(ScreenCopy.addressHidden);
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(close);
+        }
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.section, AppSection.home);
+        expect(rig.address.acknowledgements, [rig.unified.session.id]);
+        expect(rig.unified.presentationAcknowledgements, hasLength(1));
+      },
+    );
+  }
 
   test('address selection enters result flow after receipt without permission or start', () async {
     final rig = _Rig(selectionKind: 'address');

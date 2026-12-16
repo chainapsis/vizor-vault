@@ -38,12 +38,11 @@ enum SpecialRequestKind {
   static SpecialRequestKind? fromRound(NativeSigningRoundReview? round) {
     if (round == null) return null;
     if (round.voting != null) return vote;
-    if (round.roundCount == 1 &&
-        round.members.length == 1 &&
-        round.allMembersShielding) {
+    if (!round.isPayment) return null;
+    if (round.members.length == 1 && round.allMembersShielding) {
       return shielding;
     }
-    if (round.roundCount != 1 || round.members.length != 1) return null;
+    if (round.members.length != 1) return null;
     final review = round.members.single.review.review;
     if (review.orchardToIronwoodOutput != null) return migration;
     if (!review.isShieldedSaplingMove ||

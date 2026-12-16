@@ -6,7 +6,7 @@ protocol IOSSecurityLogHost: AnyObject {
   func captureSecurityLogTicket(session: String?) -> IOSSecurityLogTicket?
   func securityLogTicketIsCurrent(_ ticket: IOSSecurityLogTicket) -> Bool
   func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool
-  func securityLogOneTimeAddressVerification() -> Bool?
+  func securityLogExperimentalSetting(_ method: String) -> Bool?
   func securityLogAutoLockDelay() -> Int?
 }
 
@@ -74,8 +74,7 @@ final class IOSWalletSecurityLogObserver {
   func wrap(_ call: FlutterMethodCall, original: @escaping FlutterResult) -> FlutterResult {
     guard IOSSecurityLogSource.methods.contains(call.method), let bridge else { return original }
     let initial = bridge.captureSecurityLogTicket()
-    let previous: Bool? = call.method == "oneTimeAddressVerificationSet"
-      ? bridge.securityLogOneTimeAddressVerification() : nil
+    let previous = bridge.securityLogExperimentalSetting(call.method)
     let previousDelay = initial != nil && call.method == "autoLockSet"
       ? bridge.securityLogAutoLockDelay() : nil
     let deliveredGate = NSLock()

@@ -172,12 +172,7 @@ Future<Widget> _remainingRequestsFrame(
   service = RecordingSharedSpendService(
     review: _mainnetMemberReview(),
     canonicalRound: true,
-    autoClose: false,
-    roundReviewBuilder: (id) => {
-      ...service.defaultRoundReview(id),
-      'roundCount': 2,
-      'final_round': false,
-    },
+    roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
   )..installChannel();
   final signer = VaultController(CustodyObservationNative());
   final app = AppController(
@@ -273,7 +268,7 @@ void main() {
   );
 
   testWidgets(
-    'a round with remaining requests retains its response until exit confirmation',
+    'Done returns Home after retiring the independent response without a remaining-request modal',
     (tester) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _selectCatalogNetwork(1);
@@ -288,10 +283,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final requests = tester
+      final app = tester
           .widget<ProductShell>(find.byType(ProductShell))
-          .controller
-          .requests;
+          .controller;
+      final requests = app.requests;
       expect(
         requests.phase,
         RequestPhase.responded,
@@ -299,10 +294,26 @@ void main() {
             '${requests.responseFailureBoundary?.name}/${requests.responseFailureCode}/${requests.message?.code.name}',
       );
       expect(find.text('Show to Vizor Wallet'), findsOneWidget);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      final reads = requests.protectedReadSerial;
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+      expect(
+        vaultControl(VaultSemanticIds.actionScanNextRequest),
+        findsNothing,
+      );
+      expect(vaultControl('vault.request.keep_signing'), findsNothing);
+      expect(vaultControl('vault.request.cancel_remaining'), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.responseDone));
       await tester.pumpAndSettle();
-      expect(find.text('Cancel remaining requests?'), findsOneWidget);
-      expect(vaultControl(VaultSemanticIds.requestKeepSigning), findsOneWidget);
+      expect(find.text('Cancel remaining requests?'), findsNothing);
+      expect(app.stage, AppStage.shell);
+      expect(requests.hasOwner, isFalse);
+      expect(requests.response, isNull);
+      expect(requests.canRedisplayResponse, isFalse);
+      expect(find.text('Show to Vizor Wallet'), findsNothing);
+      await app.completeRequestResponse();
+      expect(app.stage, AppStage.shell);
+      expect(requests.hasOwner, isFalse);
+      expect(requests.protectedReadSerial, reads);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(cleanup);
       expect(requests.hasOwner, isFalse);
@@ -318,7 +329,7 @@ void main() {
     tester,
   ) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    final service = RecordingSharedSpendService(autoClose: false)
+    final service = RecordingSharedSpendService()
       ..onStart = (_) async => throw const NativeFailure('cancelled');
     service.installChannel();
     final controller = SharedRequestController(

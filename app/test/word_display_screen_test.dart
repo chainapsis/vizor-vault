@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
@@ -112,20 +114,36 @@ void main() {
           ),
           beforeNotice,
         );
+
+        const hinge = Rect.fromLTWH(420, 0, 24, 800);
+        addTearDown(tester.view.reset);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 800)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        await tester.pumpAndSettle();
+        final foldedCard = tester.getRect(card);
+        final action = find.widgetWithText(VaultButton, 'I wrote them down');
+        expect(foldedCard.right, lessThanOrEqualTo(hinge.left));
+        expect(tester.getRect(action).right, lessThanOrEqualTo(hinge.left));
+        expect(action.hitTestable(), findsOneWidget);
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        expect(tester.element(find.byType(StepScaffold)), same(page));
         words.beginContinuation();
         expect(owner.disposed, isTrue);
         await tester.pumpAndSettle();
         expect(find.byType(SetupBackupIntroductionScreen), findsNothing);
         expect(find.bySemanticsLabel('Word 1'), findsNothing);
         expect(find.text('Your secret passphrase'), findsOneWidget);
-        expect(
-          tester
-              .widget<VaultButton>(
-                find.widgetWithText(VaultButton, 'I wrote them down'),
-              )
-              .onPressed,
-          isNull,
-        );
+        expect(find.text('******'), findsNWidgets(24));
+        expect(tester.getRect(card), foldedCard);
+        expect(tester.widget<VaultButton>(action).onPressed, isNull);
         expect(find.byType(EditableText), findsNothing);
         expect(native.reads, hasLength(1));
         native.end(WordDisplayEnd.continued);

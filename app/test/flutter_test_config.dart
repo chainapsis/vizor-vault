@@ -9,12 +9,14 @@ import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
 import 'support/material_symbols_test_font.dart';
+import 'support/account_display_native_fake.dart';
 
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 
 import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
 import 'package:vizor_vault/features/home/widgets/lock_skeleton.dart';
 import 'package:vizor_vault/features/home/widgets/key_lane.dart';
+import 'package:vizor_vault/features/account/widgets/quantum_safe_seal.dart';
 
 /// Existing presentation fixtures describe Testnet, after a native activation.
 /// This host-only precondition neither changes the app's Mainnet startup nor
@@ -33,6 +35,13 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   });
   await verifyNativeSignerNetwork();
   binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+  // Unrelated fixtures start with a successful named-base projection. A test's
+  // own handler replaces this outright, including explicit refusal/hidden cases.
+  setUp(installDefaultAccountDisplayNativeFake);
+  tearDown(
+    () =>
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
+  );
   // App startup now waits for this public installation preference as well as
   // native presentation readiness. Unrelated host fixtures use the OS default;
   // appearance-specific tests replace this channel or inject their own client.
@@ -67,6 +76,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   SlideToApprove.debugDisableShimmer = true;
   LockSkeleton.debugDisableMotion = true;
   KeyLane.debugDisableMotion = true;
+  QuantumSafeSeal.debugDisableMotion = true;
   // flutter_tester cannot render Flutter GPU. Runtime captures exercise the
   // real model; host widgets exercise the explicitly supported visual failure.
   PadlockPreload.debugLoad = () =>

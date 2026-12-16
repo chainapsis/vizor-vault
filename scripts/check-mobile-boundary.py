@@ -4,10 +4,47 @@
 import importlib.util
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+# The standalone Flutter app had its own Cargo workspace, so the mobile
+# dependency graph alone could not detect its return to source archives.
+BENCH_MARKER = re.compile(
+    r"qr[-_]signing[-_]bench|qr[-_]bench|vaultbench|main_bench|benchlibs|(^|/)bench/",
+    re.IGNORECASE,
+)
+
+
+def reject_bench_targets(metadata, paths):
+    for package in metadata["packages"]:
+        names = [package["name"], *package["features"]]
+        names.extend(target["name"] for target in package["targets"])
+        for name in names:
+            if BENCH_MARKER.search(name):
+                raise AssertionError(f"QR bench package, feature or target: {name}")
+    for path in paths:
+        if BENCH_MARKER.search(path):
+            raise AssertionError(f"QR bench path: {path}")
+
+
+def check_product_sources(metadata):
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT, text=True,
+    )
+    reject_bench_targets(metadata, paths.split("\0"))
+    # Scan only product inputs. Print matching paths, never payload contents.
+    result = subprocess.run(
+        ["git", "grep", "--untracked", "-IlEi", BENCH_MARKER.pattern, "--", "Cargo.toml",
+         "app", "crates", "scripts/build-mobile-native.sh"],
+        cwd=ROOT, text=True, stdout=subprocess.PIPE, check=False,
+    )
+    if result.returncode != 1:
+        raise AssertionError(f"QR bench source check exited {result.returncode}: {result.stdout}")
 
 
 def validate_mobile_privileges(metadata, reachable_packages):
@@ -38,6 +75,7 @@ def main():
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=ROOT, text=True))
+    check_product_sources(metadata)
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
         command = ["cargo", "tree", "--locked", "-p", "vault-mobile", "--target", target,

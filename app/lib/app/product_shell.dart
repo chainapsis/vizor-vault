@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/design/widgets/vault_text_link.dart';
+import '../core/design/widgets/vault_window_layout.dart';
 
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
@@ -35,9 +36,10 @@ import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/extra_word_screen.dart';
 import '../features/wallet/state/extra_word_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
+import '../features/address_check/state/address_controller.dart'
+    show AddressPhase;
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
-import '../core/design/theme/app_theme.dart';
 import '../features/home/widgets/home_presentation.dart';
 import '../features/home/screens/home_content.dart';
 import '../features/home/screens/home_status_content.dart';
@@ -50,7 +52,6 @@ import '../features/signing/state/request_phase.dart';
 import '../features/signing/screens/request_refusal_presentation.dart';
 import '../core/native/widgets/scan_presentation_commit.dart';
 import '../core/design/motion/scan_card_transition.dart';
-import '../features/signing/state/shared_request_controller.dart';
 import '../features/signing/screens/shared_request_screen.dart';
 import '../features/scanning/widgets/shared_scan_layout.dart';
 import '../features/scanning/screens/unified_scan_screen.dart';
@@ -60,7 +61,7 @@ import '../features/recovery/screens/quiz_display_screen.dart';
 import '../core/native/word_display_contract.dart';
 import '../features/recovery/screens/recovery_guide.dart';
 import '../features/wallet/screens/retirement_screen.dart';
-import '../features/wallet/screens/multi_wallet_screen.dart';
+import '../features/wallet/screens/wallet_outcome_screens.dart';
 import 'storage/vault_problem.dart';
 import 'storage/vault_problem_details.dart';
 import '../features/setup/screens/welcome_screen.dart';
@@ -208,8 +209,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
-  RemainingRoundExitFence? _remainingRoundExitFence;
-  BuildContext? _remainingRoundPromptContext;
   AppController get controller => widget.controller;
 
   @override
@@ -250,21 +249,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       if (prompt != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (prompt.mounted && ModalRoute.of(prompt)?.isCurrent == true) {
-            Navigator.of(prompt).pop(false);
-          }
-        });
-      }
-    }
-    final fence = _remainingRoundExitFence;
-    if (fence != null &&
-        (controller.stage != AppStage.requestReview ||
-            !controller.requests.acceptsRemainingRoundExitFence(fence))) {
-      final prompt = _remainingRoundPromptContext;
-      _remainingRoundExitFence = null;
-      _remainingRoundPromptContext = null;
-      if (prompt != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (prompt.mounted && Navigator.of(prompt).canPop()) {
             Navigator.of(prompt).pop(false);
           }
         });
@@ -459,10 +443,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Future<void> _completeResponse() async {
     if (_closingResponse) return;
-    if (controller.requests.responseHasNextRound) {
-      await controller.completeRequestResponse();
-      return;
-    }
     if (controller.requests.response == null) return;
     setState(() {
       _responseExitPlateBounds = _visibleResponsePlateBounds();
@@ -507,68 +487,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       _scanCardKey.currentState?.close() ?? Future<void>.value();
 
   Future<bool> _requestRequestExit(Future<void> Function() directExit) async {
-    final fence = controller.requests.remainingRoundExitFence;
-    if (fence == null) {
-      await directExit();
-      return true;
-    }
-    if (_remainingRoundExitFence != null) return false;
-    _remainingRoundExitFence = fence;
-    bool? confirmed;
-    try {
-      confirmed = await showVaultDetailsSheet<bool>(
-        context,
-        title: ShellCopy.cancelRemainingRequests,
-        closeLabel: ShellCopy.keepSigning,
-        child: Builder(
-          builder: (promptContext) {
-            _remainingRoundPromptContext = promptContext;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  ShellCopy
-                      .theSignedResponseAlreadyShownCannotBeCancelledYourWallet,
-                ),
-                const SizedBox(height: 24),
-                VaultButton(
-                  label: ShellCopy.keepSigning,
-                  semanticsIdentifier: VaultSemanticIds.requestKeepSigning,
-                  onPressed: () => Navigator.of(promptContext).pop(false),
-                ),
-                const SizedBox(height: VaultSpacing.xs),
-                VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.requestCancelRemaining,
-                  child: VaultTextLink(
-                    style: TextButton.styleFrom(
-                      foregroundColor: context.plumForeground,
-                    ),
-                    child: const Text(
-                      ShellCopy.cancelRemainingRequestsContinuation,
-                    ),
-                    onPressed: () => Navigator.of(promptContext).pop(true),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      );
-    } finally {
-      if (identical(_remainingRoundExitFence, fence)) {
-        _remainingRoundExitFence = null;
-        _remainingRoundPromptContext = null;
-      }
-    }
-    if (confirmed == true &&
-        mounted &&
-        controller.stage == AppStage.requestReview &&
-        controller.requests.acceptsRemainingRoundExitFence(fence)) {
-      await _closeRequestReview();
-      return true;
-    }
-    return false;
+    await directExit();
+    return true;
   }
 
   Future<void> _openRequestVaultSettings() async {
@@ -600,6 +520,12 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     }
   }
 
+  // Selection transfers ownership before the verdict. Keep the scanner mounted
+  // while the address controller verifies, without retaining its camera.
+  bool get _checkingAddress =>
+      !controller.addresses.covered &&
+      controller.addresses.phase == AddressPhase.verifying;
+
   Object get _pageIdentity {
     if (controller.extraWords.presented) return 'extra-word';
     if (controller.recoveryClosing) return (AppStage.welcome, false);
@@ -621,6 +547,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         controller.setupIntroductionPending,
       ),
       AppStage.unifiedScan => 'shared-scan',
+      AppStage.addressCheck when _checkingAddress => 'shared-scan',
       AppStage.requestReview when _closingResponse => 'response-exit',
       AppStage.requestReview
           when _closingScan ||
@@ -1071,10 +998,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 selectedController: controller.requests,
                 cameraBuilder: widget.cameraBuilder,
                 onExit: () => _requestRequestExit(_closeRequestReview),
-                cancelIdentifier:
-                    controller.requests.remainingRoundExitFence == null
-                    ? VaultSemanticIds.requestCancel
-                    : VaultSemanticIds.actionClose,
+                cancelIdentifier: VaultSemanticIds.requestCancel,
               ),
             AppStage.requestReview => SharedRequestScreen(
               connectionOnline:
@@ -1109,6 +1033,19 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               responsePlateKey: _responsePlateKey,
               onOpenVaultSettings: _openRequestVaultSettings,
               onOpenApplicationSettings: _openRequestApplicationSettings,
+            ),
+            AppStage.addressCheck when _checkingAddress => UnifiedScanScreen(
+              controller: controller.unified,
+              addressCheckScope:
+                  '${controller.homeWalletName} · ${signerNetworkState.signerNetworkLabel}',
+              connectionOnline:
+                  controller
+                      .connections
+                      ?.observation
+                      .homeBlockingCauses
+                      .isNotEmpty ??
+                  false,
+              onExit: controller.closeAddressCheck,
             ),
             AppStage.addressCheck => AddressScreen(
               controller: controller.addresses,
@@ -1153,7 +1090,7 @@ class StorageScreen extends StatelessWidget {
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
     final support = explained ? null : VaultProblemDetails.content(problem);
-    return VaultResult(
+    final result = VaultResult(
       variant: recoveryPrimary
           ? VaultResultVariant.recoveryBlocked
           : VaultResultVariant.retry,
@@ -1187,6 +1124,21 @@ class StorageScreen extends StatelessWidget {
                 : null,
           ),
       ],
+    );
+    // StorageScreen also supplies the inert background during phrase access.
+    if (controller.stage != AppStage.storageBlocked) return result;
+    return VaultTaskFrame(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      // Reserve room for the bar, support link, actions and a line of guidance.
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        22,
+        fixedHeight:
+            VaultTaskMinimum.barAndDock +
+            (support == null ? 0 : 56) +
+            (recoveryPrimary ? 0 : 56),
+      ),
+      child: result,
     );
   }
 }
@@ -1418,10 +1370,7 @@ class _HomeScreenState extends State<HomeScreen> {
         : controllerMessageText(attention.controllerMessage!);
     final requests = controller.requests;
     final beforeApproval =
-        requests.approvalAttempt == 0 &&
-        (requests.visibleRoundIndex ?? 0) == 0 &&
-        !requests.hasUnconfirmedResponse &&
-        !requests.signedResponseExpired;
+        requests.approvalAttempt == 0 && !requests.hasUnconfirmedResponse;
     final refusal =
         beforeApproval && attention.kind == HomeAttentionKind.scanFailure
         ? requestRefusalPresentation(
@@ -1710,10 +1659,15 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
     );
-    return Semantics(
-      identifier: VaultSemanticIds.screenHome,
-      container: true,
-      child: home,
+    return VaultTaskFrame(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      // Fit Scan below the shortest lock slot. Home scrolls the shortcuts.
+      minimum: const Size(243, 160 + 36 + VaultSizing.primaryAction),
+      child: Semantics(
+        identifier: VaultSemanticIds.screenHome,
+        container: true,
+        child: home,
+      ),
     );
   }
 }

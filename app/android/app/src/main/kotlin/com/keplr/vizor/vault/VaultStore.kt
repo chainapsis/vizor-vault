@@ -22,7 +22,6 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
-private const val MAX_SHARED_SPEND_RESPONSE_BYTES = 64 * 1024
 
 internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
     if (failure is android.security.keystore.KeyPermanentlyInvalidatedException) {
@@ -496,6 +495,7 @@ internal interface VaultNativeAccess {
     fun viewingStatus(): Int
     fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int =
         throw VaultFailure(VaultFailureCode.NATIVE)
+    fun pqAccountQr(payload: ByteBuffer): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelHandle(handle: ByteArray): Int
 }
 
@@ -524,6 +524,7 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun viewingStatus() = NativeBridge.viewingStatus()
     override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
         NativeBridge.passphrasePrepare(token, payload)
+    override fun pqAccountQr(payload: ByteBuffer) = NativeBridge.vaultPqAccountQr(payload)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
 }
 
@@ -882,7 +883,7 @@ internal class AndroidVaultStore(
                             // Publish before checking the post-call lifetime: cleanup must
                             // close the exact terminal if native signing already succeeded.
                             if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) roundPublished?.invoke()
-                            nativePayload(packet, maximumSize = 72, viewingStaleIsUnavailable = true)
+                            nativePayload(packet, maximumSize = 64, viewingStaleIsUnavailable = true)
                         }
                         ReadPurpose.NETWORK_ENTRY -> {
                             when (native.networkPrepare(lease!!, payload)) {

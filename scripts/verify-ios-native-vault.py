@@ -11,8 +11,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Current round-only native ownership/parser/store coverage. Original-PCZT
-# signatures are independently verified by the six signing-UI cases, which
-# run eight exact UI invocations.
+# signatures are independently verified by the eight signing-UI cases, which
+# run ten exact UI invocations.
 # Require all current MultiWalletTests and all non-catalog RecoveryTests.
 # Credential rendering is shared; native cover tests retain opacity/ordering
 # and exact opaque handoffs, while credential suites retain protocol and
@@ -26,7 +26,7 @@ MINIMUM_SUITE_PASSES = {
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
-    "MultiWalletTests": 116,
+    "MultiWalletTests": 118,
     "NativeWorkTests": 13,
     "OneTimeAddressVerificationPreferenceTests": 14,
     "PassphraseTests": 5,
@@ -39,14 +39,14 @@ MINIMUM_SUITE_PASSES = {
     "ScanPreviewPresentationTests": 14,
     "ScreenshotShieldTests": 13,
     "SecurityLogTests": 12,
-    "SelectedScanStateTests": 15,
+    "SelectedScanStateTests": 12,
     "SetupFlowTests": 13,
-    "SharedSpendTests": 40,
+    "SharedSpendTests": 53,
     "UnifiedScanTests": 39,
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 261,
+    "VaultTests": 279,
     "WordDisplayTests": 8,
 }
 
@@ -118,27 +118,42 @@ SELECTED_PIN_TESTS = [
 ]
 
 SIGNING_TESTS = [
+    "SharedSpendTests/testResponseMetadataMatchesRust()",
+    "SharedSpendTests/testLiveOrdinarySendAdapterMutations()",
+    "SharedSpendTests/testActualIndependentBatchAdapterMutations()",
+    "SharedSpendTests/testActualSingleAndMultiVotingAdapterMutations()",
+    "SharedSpendTests/testActualPqAdapterMutations()",
+    "SharedSpendTests/testIndependentNativeReviewBundleMatchesPinnedManifest()",
+    "SharedSpendTests/testIndependentNativePaymentsOnSelectedMainnet()",
+    "VaultTests/testIndependentNativePaymentsOnSelectedTestnet()",
+    "SharedSpendTests/testPaymentResponseFamilyByteAndFrameBoundaries()",
+    "SharedSpendTests/testVotingResponseFamilyByteAndFrameBoundaries()",
+    "SharedSpendTests/testSyntheticPqResponseFamilyByteAndFrameBoundaries()",
+    "SharedSpendTests/testIndependentCancellationJoinsAutonomousInflightDrain()",
+    "SharedSpendTests/testIndependentLatePreparedAbortReceiptControlsCancellation()",
+    "SharedSpendTests/testIndependentBridgeRevalidatesRevokedAndAbsentAfterCameraDrain()",
+    "SharedSpendTests/testIndependentBridgePreservesLiveRetentionAndNativeDrainFailure()",
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
-    "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
+    "SharedSpendTests/testPaymentRoundFeeWarningExtractsBooleansWithoutRecomputingRustPolicy()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
     "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
-    "SharedSpendTests/testQrLifetimeTagsAndChannelValuesAreStrict()",
     "SharedSpendTests/testRoundMembersRequireVerifiedShieldedAddressSource()",
+    "SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()",
     "SharedSpendTests/testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding()",
-    "SharedSpendTests/testSigningRoundActualSaplingReviewRequiresTheCompleteClosedPoolSet()",
+    "SharedSpendTests/testSigningRoundActualSaplingReviewKeepsBoundFieldsAndInputSourceChecks()",
     "SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()",
     "SharedSpendTests/testExplicitSigningCredentialRevokeWaitsForDrainAndRetriesTheSameReview()",
-    "SharedSpendTests/testExpiredSigningCredentialRevokeRetiresWithoutReviewRetry()",
+    "SharedSpendTests/testNativeExpiredSigningCredentialRevokeRetiresWithoutReviewRetry()",
     "SharedSpendTests/testCapturedSigningCredentialRevokeDrainsThenRetiresWithoutRetry()",
-    "SharedSpendTests/testSigningRoundCancelledFinalCandidateDoesNotRestoreExpiredPredecessor()",
+    "SharedSpendTests/testSigningRoundCancelledFinalCandidateRestoresRetainedPredecessor()",
     "SharedSpendTests/testSigningRoundCancellingInterruptRetainsScanThroughDrain()",
     "SharedSpendTests/testSigningRoundDeniedFinishRetainsOwnerWithoutOldResponse()",
-    "SharedSpendTests/testSigningRoundFinalReplacementAdoptsFreshPolicyInBothDirections()",
+    "SharedSpendTests/testSigningRoundFinalReplacementAdoptsFreshOwner()",
     "SharedSpendTests/testSigningRoundFramesAreSerializedTypedAndFencedAfterConceal()",
     "SharedSpendTests/testSigningRoundFramesParseAuthoritativeNativeCamelCaseOnly()",
     "SharedSpendTests/testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup()",
     "SharedSpendTests/testSigningRoundHiddenAcknowledgementRequiresCurrentStageAlias()",
-    "SharedSpendTests/testSigningRoundIndexedCFrameChecksASCIIShapeLifetimeAndDisposesOnce()",
+    "SharedSpendTests/testSigningRoundIndexedCFrameChecksASCIIShapeAndDisposesOnce()",
     "SharedSpendTests/testSigningRoundIntegerTokenPreflightSkipsStringsAndChecksBoundaries()",
     "SharedSpendTests/testSigningRoundInternalStatusBlocksCustodyAtBeginAndDuringScan()",
     "SharedSpendTests/testSigningRoundMetadataRejectsOldFramesAndEveryMalformedGeometryField()",
@@ -149,15 +164,15 @@ SIGNING_TESTS = [
     "SharedSpendTests/testSigningRoundRequestParsersRequireExactDisplayOwnershipShapes()",
     "SharedSpendTests/testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity()",
     "SharedSpendTests/testSigningRoundReviewEnforcesRustFortyMemberLimit()",
-    "SharedSpendTests/testSigningRoundReviewRequiresConsistentRoundCount()",
-    "SharedSpendTests/testSigningRoundRustSchemaTwoFixtureAndDerivedResponseBounds()",
+    "SharedSpendTests/testIndependentReviewRequiresExactCountLocalOrderAndContext()",
+    "SharedSpendTests/testIndependentProducerFixtureAndDerivedResponseBounds()",
     "SharedSpendTests/testSigningRoundScanningTerminationDrainsBeforeClosingOwner()",
     "SharedSpendTests/testSigningRoundScanningTerminationPreservesDrainFailure()",
     "SharedSpendTests/testSigningRoundUnifiedAdoptionUsesIndependentProgressBounds()",
     "SharedSpendTests/testSigningRoundVotingReviewBindsMemberIdentityAndNetwork()",
-    "SharedSpendTests/testSigningRoundVotingReviewRejectsArithmeticAndJSONTypeDrift()",
+    "SharedSpendTests/testSigningRoundVotingReviewLeavesArithmeticToRustAndRejectsJSONTypeDrift()",
     "SharedSpendTests/testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys()",
-    "SharedSpendTests/testUntimedQrStillBoundsProtectedAction()",
+    "SharedSpendTests/testProtectedActionBudgetRemainsFinitePositiveAndBounded()",
 ]
 
 SCAN_TESTS = [
@@ -194,21 +209,18 @@ SCAN_TESTS = [
     "ScanPreviewPresentationTests/testTerminalAbsenceJoinsTheExactCameraVideoDrain()",
     "ScanPreviewPresentationTests/testUnifiedMetadataPreviewRetainsDrainedSourceForExactSelectionAssociation()",
     "ScanPreviewPresentationTests/testUnifiedMetadataPreviewTransfersOneLiveCameraWorkIdentity()",
-    "SelectedScanStateTests/testAlreadyElapsedShortenedDeadlinePublishesOnlyExpiryRevision()",
     "SelectedScanStateTests/testCommandsAreExactLocalObservationMaps()",
-    "SelectedScanStateTests/testConsumedReadyReconcilesExpiredBeforeReadOrConsume()",
-    "SelectedScanStateTests/testConsumedReadyRejectsConflictingFailureAsContractFaultBeforeDeadline()",
-    "SelectedScanStateTests/testDeadlineShorteningAdvancesRevisionButElapsedTimeDoesNot()",
+    "SelectedScanStateTests/testConsumedReadyRemainsStableUntilItsOwnerRetires()",
+    "SelectedScanStateTests/testConsumedReadyRejectsConflictingFailureAsContractFault()",
     "SelectedScanStateTests/testDroppedHintsAndConsumeReplyRetainExactSnapshot()",
-    "SelectedScanStateTests/testEarlierFailurePrecedesLaterDeadlineExpiry()",
-    "SelectedScanStateTests/testElapsedScanningDeadlineWinsAtProgressPublicationBoundary()",
+    "SelectedScanStateTests/testFirstFailureRemainsStable()",
+    "SelectedScanStateTests/testProgressPublicationAdvancesOnlyForNewProgress()",
     "SelectedScanStateTests/testFirstFailureSupersedesUnconsumedReadyButCannotBeReplaced()",
     "SelectedScanStateTests/testNativeCapturedFamilyBoundsMailboxBeforePublication()",
     "SelectedScanStateTests/testProgressCountsUseIndependentPositiveCappedDomains()",
     "SelectedScanStateTests/testReadyRequiresActualClosedReceiptAndDuplicateIsIdempotent()",
-    "SelectedScanStateTests/testRetiredMailboxDoesNotCreateLateExpiryRevision()",
-    "SelectedScanStateTests/testSelectedObservationNeverExtendsCapturedLifetime()",
-    "SelectedScanStateTests/testUntimedMailboxIsUnchangedByTimeAndAcceptsOnlyUntimedTightening()",
+    "SelectedScanStateTests/testRetiredMailboxRejectsLateProgress()",
+    "SelectedScanStateTests/testSelectedObservationPreservesProgressAndExactBinding()",
     "UnifiedScanTests/testAddressPurposeCleanupFailureStaysBlockedInsteadOfReportingOrdinaryRefusal()",
     "UnifiedScanTests/testAddressPurposeRejectsEveryRequestFamilyBeforeAdoptionAndAllowsFreshScanAfterAck()",
     "UnifiedScanTests/testAddressPurposeStillVerifiesAnAddressThroughTheExistingAdoption()",
@@ -234,8 +246,8 @@ SCAN_TESTS = [
     "UnifiedScanTests/testSelectedCleanupIsIdempotentAfterSelectionAckReplyWasLost()",
     "UnifiedScanTests/testSelectedMailboxPreservesOnlyKnownOneTimeRefusal()",
     "UnifiedScanTests/testSelectedRootReleaseFailureLatchesFaultAndRetainsCleanupAuthority()",
-    "UnifiedScanTests/testTimedUnifiedAdoptionKeepsOriginalDeadlineWithoutRenewal()",
-    "UnifiedScanTests/testTimedUnifiedScanExpiresAtItsCapturedDeadline()",
+    "UnifiedScanTests/testUnifiedAdoptionRetainsExactOwnerUntilExplicitCleanup()",
+    "UnifiedScanTests/testUnifiedScannerRetainsIntakeUntilExplicitCancellation()",
     "UnifiedScanTests/testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview()",
     "UnifiedScanTests/testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture()",
     "UnifiedScanTests/testRetiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose()",
@@ -265,6 +277,28 @@ ADDRESS_TESTS = [
     "VaultTests/testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault()",
     "VaultTests/testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments()",
     "VaultTests/testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset()",
+]
+
+PQ_DISCLOSURE_TESTS = [
+    "MultiWalletTests/testRetiredPurposeFiveRejectsBeforeAuthorizationOrRootRead()",
+    "MultiWalletTests/testQuantumStorageAccountGrantFollowsSigningPolicyAndIsBoundToPurposeSix()",
+    "VaultTests/testQuantumSafeAddressUsesViewingExportWithoutAnotherCredentialOrRead()",
+    "VaultTests/testQuantumSafeAddressRefusalsKeepTheViewingExportContract()",
+    "VaultTests/testQuantumSafeBaseAndHiddenKeepBothAccountChoicesAndTheirPreparedAddress()",
+    "VaultTests/testQuantumSafeAddressCancelledDuringFinishCannotPublish()",
+    "VaultTests/testActualQuantumSafeAddressShowsPreparedKeyZeroOnBothNetworks()",
+    "VaultTests/testQuantumSafeRevealsHandOffOpaqueRustBuffersAndRejectMalformedResults()",
+    "VaultTests/testQuantumSafeAccountAsksPurposeSixBoundToEachRevealIdAndReadsOnlyAfterIt()",
+    "VaultTests/testQuantumSafeAccountCredentialCancelReadsNoSeed()",
+    "VaultTests/testQuantumSafeAccountRefusalsKeepTheirCodesAndOnlyCustodySignalsEndViewing()",
+    "VaultTests/testActualQuantumSafeAccountShowsKeysOnBothNetworks()",
+    "VaultTests/testShieldedAccountQrIsUnchangedAndReadsNoSeedAlongsideQuantumStorage()",
+    "VaultTests/testBridgeQuantumSafeAddressNeedsNoCredentialAndSharesThePreparedDisplay()",
+    "VaultTests/testBridgeQuantumSafeAddressMainnetNeedsNoPINOrProtectedRead()",
+    "VaultTests/testBridgeQuantumSafeAddressRefusalPublishesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountAsksTheAccountCredentialAndSharesTheAccountDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountPINBackReadsNoSeedAndLeavesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountRefusalPublishesNoDisplay()",
 ]
 
 PHRASE_TESTS = [
@@ -473,7 +507,7 @@ RECOVERY_TESTS = [
     "RecoveryTests/testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput()",
 ]
 
-REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
+REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
 
 
 def attachment(bundle, test, pattern, maximum):
@@ -642,7 +676,7 @@ def main():
         "allowed_capture_only_skips": allowed_capture_skips,
         "recovery_design_attachment_count": recovery_design_attachment_count,
         "devices": [item["device"] for item in devices],
-        "original_pczt_verification": "separate mandatory signing-UI gate, eight exact executions",
+        "original_pczt_verification": "separate mandatory signing-UI gate, ten exact executions",
         "test_substitutions": ["per-test synthetic Keychain and presentation adapters",
                                "Simulator file-protection observations where explicitly substituted"],
         "not_established": ["physical custody", "hardware camera acquisition", "device capture resistance"],

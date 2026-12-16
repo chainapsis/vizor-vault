@@ -1,8 +1,13 @@
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+#[path = "../../test-support/domain_vector.rs"]
+mod domain_vector;
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use pczt::Pczt;
@@ -13,8 +18,8 @@ use vault_core::{
     NetworkId,
     signing_account::SigningAccountContext,
     signing_round_verification::{
-        CustodyFreeVerifiedPrefix, SigningRoundLimits, SigningRoundPrepareError,
-        SigningRoundVerificationError, prepare_round_continuation, prepare_round_zero,
+        SigningRoundLimits, SigningRoundPrepareError, SigningRoundVerificationError,
+        prepare_request,
     },
     spend::SpendPolicy,
 };
@@ -22,12 +27,9 @@ use vault_core::{
 use vault_protocol::UrFragmentEncoder;
 use vault_protocol::{
     AccountExport, Message, RequestId, ReviewHash, SigningRequest, UrMessageType,
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
-    },
+    logical_manifest::LogicalOperationId,
     signing_round::{
-        AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
         SigningRoundResponseItem,
     },
 };
@@ -35,6 +37,23 @@ use vault_protocol::{
 use vault_store::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
 };
+
+#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
+mod retained_response_facts;
+#[path = "../../vault-protocol/tests/support/retained_round_facts.rs"]
+mod retained_round_facts;
+
+// Retained signatures authenticate unchanged transaction effects. The new
+// Hreq/Hreview headers are built from the current verifier, never old authority.
+fn captured_response(
+    body: &[u8],
+    request: &SigningRoundRequest,
+    review: ReviewHash,
+) -> SigningRoundResponse {
+    let facts = retained_response_facts::structural_response(body, request);
+    assert!(facts.sapling_proof_keys().is_empty());
+    SigningRoundResponse::new(request, review, facts.children().to_vec()).unwrap()
+}
 
 const CASES: [&str; 8] = [
     "testnet/base-ordinary-ironwood",
@@ -50,10 +69,12 @@ const CASES: [&str; 8] = [
 #[cfg(feature = "test-authorization")]
 #[test]
 fn canonical_capacity_responses_cover_current_action_index_widths() {
+    // Retiring map entries 5/9 (35 bytes each) and 6 (2 bytes for
+    // index zero) removes exactly 72 bytes from these public shapes.
     for (shape, canonical_bytes, fragments) in [
-        (SigningRoundCapacityShape::LowIndices, 6_882, 18),
-        (SigningRoundCapacityShape::HighIndices, 6_978, 18),
-        (SigningRoundCapacityShape::WiderIndices, 7_266, 19),
+        (SigningRoundCapacityShape::LowIndices, 6_810, 18),
+        (SigningRoundCapacityShape::HighIndices, 6_906, 18),
+        (SigningRoundCapacityShape::WiderIndices, 7_194, 18),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         assert_eq!(fixture.response.encode().unwrap().len(), canonical_bytes);
@@ -77,7 +98,7 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
 fn account_export(case: &Path) -> AccountExport {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read(case.join("account-export.cbor")),
+        &current_account::encoded(&read(case.join("account-export.cbor"))),
     )
     .expect("canonical account export") else {
         panic!("account export fixture kind");
@@ -92,7 +113,6 @@ fn limits(case: &Path) -> SigningRoundLimits {
         limits["members"].as_u64().unwrap() as usize,
         limits["facts"].as_u64().unwrap() as usize,
         limits["signatures"].as_u64().unwrap() as usize,
-        limits["prefixBytes"].as_u64().unwrap() as usize,
         limits["reviewBytes"].as_u64().unwrap() as usize,
         limits["responseItems"].as_u64().unwrap() as usize,
     )
@@ -100,7 +120,7 @@ fn limits(case: &Path) -> SigningRoundLimits {
 }
 
 struct CaseResult {
-    prefix_digests: Vec<[u8; 32]>,
+    request_digests: Vec<[u8; 32]>,
     round_requests: Vec<SigningRoundRequest>,
 }
 
@@ -116,74 +136,38 @@ fn load_case(case_name: &str) -> ProjectedCase {
     let context = SigningAccountContext::from_account_export(&account).unwrap();
     let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
     let count = metadata["roundCount"].as_u64().unwrap() as usize;
-    let requests = (0..count)
-        .map(|i| {
-            SigningRoundRequest::decode(&read(case.join(format!("rounds/{i:03}-request.cbor"))))
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    let responses = (0..count)
-        .map(|i| read(case.join(format!("rounds/{i:03}-response.cbor"))))
-        .collect::<Vec<_>>();
-    let mut prior = None;
-    for (i, request) in requests.iter().enumerate() {
-        let prepared = match prior.take() {
-            None => prepare_round_zero(
-                &context,
-                SpendPolicy::provisional(account.network),
-                request.clone(),
-                limits(&case),
-            )
-            .unwrap(),
-            Some(prefix) => prepare_round_continuation(
-                &context,
-                SpendPolicy::provisional(account.network),
-                request.clone(),
-                prefix,
-                limits(&case),
-            )
-            .unwrap(),
-        };
-        assert_case_bindings(case_name, i, request, &prepared);
-        let verified = prepared.verify_response(&responses[i]).unwrap();
-        prior = Some(Arc::new(verified.into_parts().1));
+    let mut requests = Vec::new();
+    let mut responses = Vec::new();
+    for index in 0..count {
+        let body = read(case.join(format!("rounds/{index:03}-request.cbor")));
+        assert!(SigningRoundRequest::decode(&body).is_err());
+        let id: [u8; 32] = Sha256::digest(&body).into();
+        let request = retained_round_facts::request(&body, id);
+        let prepared = prepare_request(
+            &context,
+            SpendPolicy::provisional(account.network),
+            request.clone(),
+            limits(&case),
+        )
+        .unwrap();
+        let frozen = read(case.join(format!("rounds/{index:03}-response.cbor")));
+        assert!(SigningRoundResponse::decode(&frozen).is_err());
+        let response = captured_response(
+            &frozen,
+            &request,
+            ReviewHash::new(*prepared.review().binding().as_bytes()),
+        )
+        .encode()
+        .unwrap();
+        prepared.verify_response(&response).unwrap();
+        requests.push(request);
+        responses.push(response);
     }
     ProjectedCase {
         context,
         requests,
         responses,
     }
-}
-
-fn assert_case_bindings(
-    case_name: &str,
-    round: usize,
-    request: &SigningRoundRequest,
-    prepared: &vault_core::signing_round_verification::PreparedCustodyFreeRound,
-) -> Value {
-    let actual = serde_json::json!({
-        "roundDigest": hex(request.round_digest().as_bytes()),
-        "aggregateReviewBinding": hex(prepared.review().binding().as_bytes()),
-        "projectedPrefixDigest": hex(&prepared.projected_prefix_digest()),
-        "memberReviewHashes": prepared.member_review_hashes().map(|(ordinal, hash)|
-            serde_json::json!({"ordinal": ordinal, "reviewHash": hex(hash.as_bytes())})
-        ).collect::<Vec<_>>(),
-    });
-    let expected: Value = serde_json::from_slice(&read(
-        fixture_root()
-            .join(case_name)
-            .join(format!("rounds/{round:03}-review.json")),
-    ))
-    .unwrap();
-    for key in [
-        "roundDigest",
-        "aggregateReviewBinding",
-        "projectedPrefixDigest",
-        "memberReviewHashes",
-    ] {
-        assert_eq!(actual[key], expected[key], "{case_name}/{round}: {key}");
-    }
-    expected
 }
 
 fn verify_case(case_name: &str) -> CaseResult {
@@ -194,9 +178,9 @@ fn verify_case(case_name: &str) -> CaseResult {
     let policy = SpendPolicy::provisional(context.account_export().network);
     let limits = limits(&case);
     let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
-    let mut prior: Option<Arc<CustodyFreeVerifiedPrefix>> = None;
-    let mut prefix_digests = Vec::with_capacity(round_count);
+    let mut request_digests = Vec::with_capacity(round_count);
     let mut round_requests = Vec::with_capacity(round_count);
+    let mut member_hashes = Vec::with_capacity(round_count);
 
     for round in 0..round_count {
         let request = projected.requests[round].clone();
@@ -204,17 +188,7 @@ fn verify_case(case_name: &str) -> CaseResult {
         let review_facts: Value =
             serde_json::from_slice(&read(case.join(format!("rounds/{round:03}-review.json"))))
                 .unwrap();
-        let projection: Value = serde_json::from_slice(&read(
-            case.join(format!("rounds/{round:03}-projection.json")),
-        ))
-        .unwrap();
-        let prepared = match prior.take() {
-            None => prepare_round_zero(&context, policy, request.clone(), limits).unwrap(),
-            Some(prior) => {
-                prepare_round_continuation(&context, policy, request.clone(), prior, limits)
-                    .unwrap()
-            }
-        };
+        let prepared = prepare_request(&context, policy, request.clone(), limits).unwrap();
         let projected = prepared.response_projection(400).unwrap();
         assert_eq!(
             prepared.review().fee_zat(),
@@ -222,15 +196,20 @@ fn verify_case(case_name: &str) -> CaseResult {
         );
         assert_eq!(
             prepared.review().total_leaving_zat(),
-            review_facts["totalLeavingZat"].as_u64().unwrap()
+            prepared
+                .member_reviews()
+                .map(|(_, r)| r.payment().unwrap().external_debit_zat)
+                .sum::<u64>()
         );
         let expected_members = review_facts["members"].as_array().unwrap();
-        for ((ordinal, member), expected) in prepared
+        assert_eq!(prepared.member_reviews().len(), expected_members.len());
+        for (local, ((ordinal, member), expected)) in prepared
             .member_reviews()
             .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
             .zip(expected_members)
+            .enumerate()
         {
-            assert_eq!(ordinal, expected["ordinal"].as_u64().unwrap() as u32);
+            assert_eq!(ordinal, local as u32);
             assert_eq!(
                 member.effect_hash,
                 decode_hex_32(expected["effectHash"].as_str().unwrap())
@@ -252,31 +231,36 @@ fn verify_case(case_name: &str) -> CaseResult {
                 );
             }
         }
-        assert_eq!(
-            projected.canonical_bytes(),
-            projection["projectedCanonicalBytes"].as_u64().unwrap() as usize
-        );
+        assert_eq!(projected.canonical_bytes(), response.len());
         assert_eq!(
             projected.fragment_count(),
-            projection["projectedPrimaryFragmentCount"]
-                .as_u64()
-                .unwrap() as usize
+            vault_protocol::UrFragmentEncoder::for_signing_round_response(
+                &SigningRoundResponse::decode(response).unwrap(),
+                400
+            )
+            .unwrap()
+            .fragment_count()
         );
         assert!(projected.fragment_count() <= 12);
-        let expected_bindings = assert_case_bindings(case_name, round, &request, &prepared);
-        let expected_prefix =
-            decode_hex_32(expected_bindings["projectedPrefixDigest"].as_str().unwrap());
-        assert_eq!(prepared.projected_prefix_digest(), expected_prefix);
-        assert_eq!(prepared.final_round(), round + 1 == round_count);
+        let hashes = prepared
+            .member_review_hashes()
+            .map(|(_, hash)| hex(hash.as_bytes()))
+            .collect::<Vec<_>>();
+        assert_eq!(hashes.len(), expected_members.len());
+        member_hashes.push(hashes);
         let verified = prepared.verify_response(response).unwrap();
-        assert_eq!(verified.prefix().digest(), expected_prefix);
-        assert_eq!(verified.response().round_index(), round as u32);
-        prefix_digests.push(expected_prefix);
+        assert_eq!(verified.response().round_digest(), request.round_digest());
+        request_digests.push(*request.round_digest().as_bytes());
         round_requests.push(request);
-        prior = Some(Arc::new(verified.into_parts().1));
     }
+    // The original review still pins effects and coordinates. Pin the new
+    // domain's hashes in request order, grouped by independent request.
+    domain_vector::assert_vector(
+        &format!("member-reviews-{}.json", case_name.replace('/', "-")),
+        &serde_json::to_vec_pretty(&member_hashes).unwrap(),
+    );
     CaseResult {
-        prefix_digests,
+        request_digests,
         round_requests,
     }
 }
@@ -300,28 +284,16 @@ fn captured_member_reviews_follow_request_order_and_verify_compact_responses() {
         let limits = limits(&case);
         let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
         let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
-        let mut prior: Option<Arc<CustodyFreeVerifiedPrefix>> = None;
-
         for round in 0..round_count {
             let request = projected.requests[round].clone();
             let response_bytes = &projected.responses[round];
             let response = SigningRoundResponse::decode(response_bytes).unwrap();
-            let prepared = match prior.as_ref() {
-                None => prepare_round_zero(&context, policy, request.clone(), limits).unwrap(),
-                Some(prior) => prepare_round_continuation(
-                    &context,
-                    policy,
-                    request.clone(),
-                    Arc::clone(prior),
-                    limits,
-                )
-                .unwrap(),
-            };
+            let prepared = prepare_request(&context, policy, request.clone(), limits).unwrap();
             let actual = prepared.member_review_hashes().collect::<Vec<_>>();
             let expected_ordinals = request
                 .children()
                 .iter()
-                .map(|child| child.global_ordinal())
+                .map(|child| child.ordinal())
                 .collect::<Vec<_>>();
             assert_eq!(
                 actual
@@ -335,25 +307,33 @@ fn captured_member_reviews_follow_request_order_and_verify_compact_responses() {
                 .verify_binding(
                     &request,
                     ReviewHash::new(*prepared.review().binding().as_bytes()),
-                    AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
                 )
                 .unwrap();
-            let verified = prepared.verify_response(response_bytes).unwrap();
-            prior = Some(Arc::new(verified.into_parts().1));
+            prepared.verify_response(response_bytes).unwrap();
         }
     }
 }
 
 #[test]
-fn captured_continuations_preserve_manifest_graph_and_prefix() {
+fn captured_requests_verify_independently_in_reverse_order_without_previous_response() {
     for case in CASES.into_iter().filter(|case| case.contains("two-round")) {
         let result = verify_case(case);
-        assert_eq!(result.prefix_digests.len(), 2);
-        assert_ne!(result.prefix_digests[0], result.prefix_digests[1]);
-        assert_eq!(
-            result.round_requests[1].expected_prefix_digest(),
-            Some(AcceptedPrefixDigest::new(result.prefix_digests[0]))
-        );
+        assert_eq!(result.request_digests.len(), 2);
+        assert_ne!(result.request_digests[0], result.request_digests[1]);
+        let projected = load_case(case);
+        for index in (0..2).rev() {
+            let request = result.round_requests[index].clone();
+            let prepared = prepare_request(
+                &projected.context,
+                SpendPolicy::provisional(request.network()),
+                request,
+                limits(&fixture_root().join(case)),
+            )
+            .unwrap();
+            prepared
+                .verify_response(&projected.responses[index])
+                .unwrap();
+        }
     }
 }
 
@@ -371,14 +351,21 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
             }
         );
         let request =
-            SigningRoundRequest::decode(&read(case.join("rounds/000-request.cbor"))).unwrap();
+            retained_round_facts::request(&read(case.join("rounds/000-request.cbor")), [0x91; 32]);
         assert_eq!(request.account_commitment(), pairing.account_commitment);
-        assert_eq!(request.round_index(), 0);
+        assert_eq!(
+            request
+                .children()
+                .iter()
+                .map(|c| c.ordinal())
+                .collect::<Vec<_>>(),
+            (0..request.children().len() as u32).collect::<Vec<_>>()
+        );
         assert!(!request.children().is_empty());
         assert!(SigningAccountContext::from_account_export(&pairing).is_ok());
         let projected = load_case(case_name);
         let request = projected.requests[0].clone();
-        let prepared = prepare_round_zero(
+        let prepared = prepare_request(
             &projected.context,
             SpendPolicy::provisional(pairing.network),
             request,
@@ -402,18 +389,10 @@ fn compact_response_binds_child_count_and_cryptographic_request_order() {
     let context = projected.context;
     let first = projected.requests[0].clone();
     let second = projected.requests[1].clone();
-    let original_manifest = first.manifest().unwrap();
-    let manifest = LogicalSigningManifest::new(
-        original_manifest.operation_id(),
-        original_manifest.network(),
-        original_manifest.account_commitment(),
-        original_manifest.children().to_vec(),
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        original_manifest.edges().to_vec(),
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0x92; 32]),
+        first.network(),
+        first.account_commitment(),
         vec![
             SigningRoundRequestChild::new(0, first.children()[0].request().clone()),
             SigningRoundRequestChild::new(1, second.children()[0].request().clone()),
@@ -421,7 +400,7 @@ fn compact_response_binds_child_count_and_cryptographic_request_order() {
     )
     .unwrap();
     let prepare = || {
-        prepare_round_zero(
+        prepare_request(
             &context,
             SpendPolicy::provisional(context.account_export().network),
             request.clone(),
@@ -431,30 +410,25 @@ fn compact_response_binds_child_count_and_cryptographic_request_order() {
     };
     let prepared = prepare();
     let aggregate = ReviewHash::new(*prepared.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let children = (0..2)
         .map(|round| {
-            let original_response = SigningRoundResponse::decode(&read(
-                case.join(format!("rounds/{round:03}-response.cbor")),
-            ))
-            .unwrap();
+            let original_response =
+                SigningRoundResponse::decode(&projected.responses[round]).unwrap();
             SigningRoundResponseItem::new(original_response.children()[0].signatures().to_vec())
         })
         .collect::<Vec<_>>();
-    let normal = SigningRoundResponse::new(&request, aggregate, prefix, children.clone())
+    let normal = SigningRoundResponse::new(&request, aggregate, children.clone())
         .unwrap()
         .encode()
         .unwrap();
     prepared.verify_response(&normal).unwrap();
-    assert!(
-        SigningRoundResponse::new(&request, aggregate, prefix, children[..1].to_vec()).is_err()
-    );
+    assert!(SigningRoundResponse::new(&request, aggregate, children[..1].to_vec()).is_err());
     let mut extra = children.clone();
     extra.push(children[0].clone());
-    assert!(SigningRoundResponse::new(&request, aggregate, prefix, extra).is_err());
+    assert!(SigningRoundResponse::new(&request, aggregate, extra).is_err());
     let mut reversed = children;
     reversed.swap(0, 1);
-    let reversed = SigningRoundResponse::new(&request, aggregate, prefix, reversed)
+    let reversed = SigningRoundResponse::new(&request, aggregate, reversed)
         .unwrap()
         .encode()
         .unwrap();
@@ -470,7 +444,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let projected = load_case("testnet/base-ordinary-ironwood");
     let context = projected.context;
     let request = projected.requests[0].clone();
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -478,44 +452,45 @@ fn response_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     let expected_review = ReviewHash::new(*prepared.review().binding().as_bytes());
-    let expected_prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
     let response = SigningRoundResponse::decode(&projected.responses[0]).unwrap();
     let mut wrong_pool_items = clone_response_items(&response);
     wrong_pool_items[0].signatures_mut()[0].pool = vault_protocol::PoolId::Orchard;
-    let wrong_pool = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(wrong_pool_items),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let wrong_pool =
+        SigningRoundResponse::new(&request, expected_review, into_items(wrong_pool_items))
+            .unwrap()
+            .encode()
+            .unwrap();
     assert!(matches!(
         prepared.verify_response(&wrong_pool),
         Err(SigningRoundVerificationError::Coordinates)
     ));
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
     .unwrap();
-    let wrong_prefix = SigningRoundResponse::new(
-        &request,
+    let other = SigningRoundRequest::new(
+        LogicalOperationId::new([0x93; 32]),
+        request.network(),
+        request.account_commitment(),
+        request.children().to_vec(),
+    )
+    .unwrap();
+    let wrong_request = SigningRoundResponse::new(
+        &other,
         expected_review,
-        AcceptedPrefixDigest::new([0xff; 32]),
         into_items(clone_response_items(&response)),
     )
     .unwrap()
     .encode()
     .unwrap();
     assert!(matches!(
-        prepared.verify_response(&wrong_prefix),
+        prepared.verify_response(&wrong_request),
         Err(SigningRoundVerificationError::Binding)
     ));
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -524,21 +499,16 @@ fn response_mutations_reach_the_intended_verification_layer() {
     .unwrap();
     let mut items = clone_response_items(&response);
     items[0].signatures_mut()[0].signature[0] ^= 1;
-    let mutated = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(items),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let mutated = SigningRoundResponse::new(&request, expected_review, into_items(items))
+        .unwrap()
+        .encode()
+        .unwrap();
     assert!(matches!(
         prepared.verify_response(&mutated),
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -547,21 +517,16 @@ fn response_mutations_reach_the_intended_verification_layer() {
     .unwrap();
     let mut items = clone_response_items(&response);
     items[0].signatures_mut()[0].action_index ^= 1;
-    let wrong_coordinate = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(items),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let wrong_coordinate = SigningRoundResponse::new(&request, expected_review, into_items(items))
+        .unwrap()
+        .encode()
+        .unwrap();
     assert!(matches!(
         prepared.verify_response(&wrong_coordinate),
         Err(SigningRoundVerificationError::Coordinates)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -575,15 +540,10 @@ fn response_mutations_reach_the_intended_verification_layer() {
     items[0]
         .signatures_mut()
         .sort_by_key(|signature| signature.action_index);
-    let extra_coordinate = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(items),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let extra_coordinate = SigningRoundResponse::new(&request, expected_review, into_items(items))
+        .unwrap()
+        .encode()
+        .unwrap();
     assert!(matches!(
         prepared.verify_response(&extra_coordinate),
         Err(SigningRoundVerificationError::Coordinates)
@@ -593,12 +553,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let duplicate = items[0].signatures[0].clone();
     items[0].signatures_mut().push(duplicate);
     assert!(matches!(
-        SigningRoundResponse::new(
-            &request,
-            expected_review,
-            expected_prefix,
-            into_items(items),
-        ),
+        SigningRoundResponse::new(&request, expected_review, into_items(items),),
         Err(vault_protocol::Error::DuplicateActionSignature { .. })
     ));
 
@@ -609,29 +564,19 @@ fn response_mutations_reach_the_intended_verification_layer() {
         .sort_by_key(|signature| signature.action_index);
     items[0].signatures_mut().reverse();
     assert!(matches!(
-        SigningRoundResponse::new(
-            &request,
-            expected_review,
-            expected_prefix,
-            into_items(items),
-        ),
+        SigningRoundResponse::new(&request, expected_review, into_items(items),),
         Err(vault_protocol::Error::NonCanonicalActionOrder)
     ));
 
     let mut items = clone_response_items(&response);
     items[0].signatures_mut().clear();
-    let missing = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(items),
-    );
+    let missing = SigningRoundResponse::new(&request, expected_review, into_items(items));
     assert!(matches!(
         missing,
         Err(vault_protocol::Error::ActionSignatureCount(0))
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
@@ -641,7 +586,6 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let wrong_binding = SigningRoundResponse::new(
         &request,
         ReviewHash::new([0x44; 32]),
-        expected_prefix,
         into_items(clone_response_items(&response)),
     )
     .unwrap()
@@ -652,63 +596,53 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Binding)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
     .unwrap();
-    let other = SigningRoundResponse::decode(&read(
-        fixture_root().join("testnet/base-independent-two-round/rounds/001-response.cbor"),
-    ))
-    .unwrap();
+    let other =
+        SigningRoundResponse::decode(&load_case("testnet/base-independent-two-round").responses[1])
+            .unwrap();
     let mut items = clone_response_items(&response);
     items[0].signatures_mut()[0].signature = other.children()[0].signatures()[0].signature;
-    let wrong_sighash_signature = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(items),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let wrong_sighash_signature =
+        SigningRoundResponse::new(&request, expected_review, into_items(items))
+            .unwrap()
+            .encode()
+            .unwrap();
     assert!(matches!(
         prepared.verify_response(&wrong_sighash_signature),
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
     .unwrap();
-    let foreign_key_and_sighash = SigningRoundResponse::decode(&read(
-        fixture_root()
-            .join("testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor"),
-    ))
+    let foreign_key_and_sighash = SigningRoundResponse::decode(
+        &load_case("testnet/nfkd-hidden-owned-transparent-two-round").responses[0],
+    )
     .unwrap();
     let mut items = clone_response_items(&response);
     items[0].signatures_mut()[0].signature =
         foreign_key_and_sighash.children()[0].signatures()[0].signature;
-    let foreign_key_and_sighash_signature = SigningRoundResponse::new(
-        &request,
-        expected_review,
-        expected_prefix,
-        into_items(items),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
+    let foreign_key_and_sighash_signature =
+        SigningRoundResponse::new(&request, expected_review, into_items(items))
+            .unwrap()
+            .encode()
+            .unwrap();
     assert!(matches!(
         prepared.verify_response(&foreign_key_and_sighash_signature),
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let prepared = prepare_round_zero(
+    let prepared = prepare_request(
         &context,
         SpendPolicy::provisional(NetworkId::Testnet),
         request,
@@ -726,28 +660,15 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let projected_transparent = load_case("testnet/base-owned-transparent-two-round");
     let transparent_context = projected_transparent.context;
     let policy = SpendPolicy::provisional(NetworkId::Testnet);
-    let first_request = projected_transparent.requests[0].clone();
-    let first = prepare_round_zero(
-        &transparent_context,
-        policy,
-        first_request,
-        limits(&transparent),
-    )
-    .unwrap()
-    .verify_response(&projected_transparent.responses[0])
-    .unwrap();
-    let prior = Arc::new(first.into_parts().1);
     let second_request = projected_transparent.requests[1].clone();
-    let second = prepare_round_continuation(
+    let second = prepare_request(
         &transparent_context,
         policy,
         second_request.clone(),
-        Arc::clone(&prior),
         limits(&transparent),
     )
     .unwrap();
     let review = ReviewHash::new(*second.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(second.projected_prefix_digest());
     let stored = SigningRoundResponse::decode(&projected_transparent.responses[1]).unwrap();
     let transparent_fact = second
         .member_reviews()
@@ -774,7 +695,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         transparent_fact.action_index
     );
     transparent_signature.signature = foreign_signature;
-    let wrong_key = SigningRoundResponse::new(&second_request, review, prefix, into_items(items))
+    let wrong_key = SigningRoundResponse::new(&second_request, review, into_items(items))
         .unwrap()
         .encode()
         .unwrap();
@@ -783,11 +704,10 @@ fn response_mutations_reach_the_intended_verification_layer() {
         Err(SigningRoundVerificationError::Signature)
     ));
 
-    let second = prepare_round_continuation(
+    let second = prepare_request(
         &transparent_context,
         policy,
         second_request.clone(),
-        prior,
         limits(&transparent),
     )
     .unwrap();
@@ -798,7 +718,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         .find(|signature| signature.pool == vault_protocol::PoolId::Transparent)
         .unwrap();
     transparent_signature.signature = to_high_s(transparent_signature.signature);
-    let high_s = SigningRoundResponse::new(&second_request, review, prefix, into_items(items))
+    let high_s = SigningRoundResponse::new(&second_request, review, into_items(items))
         .unwrap()
         .encode()
         .unwrap();
@@ -809,135 +729,9 @@ fn response_mutations_reach_the_intended_verification_layer() {
 }
 
 #[test]
-fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
-    let case = fixture_root().join("testnet/base-independent-two-round");
-    let projected = load_case("testnet/base-independent-two-round");
-    let context = projected.context;
-    let policy = SpendPolicy::provisional(NetworkId::Testnet);
-    let first = projected.requests[0].clone();
-    let prepared = prepare_round_zero(&context, policy, first, limits(&case)).unwrap();
-    let verified = prepared.verify_response(&projected.responses[0]).unwrap();
-    let prior = Arc::new(verified.into_parts().1);
-    let second = projected.requests[1].clone();
-    let wrong = SigningRoundRequest::later(
-        second.operation_id(),
-        second.network(),
-        second.account_commitment(),
-        second.manifest_digest(),
-        second.round_index(),
-        AcceptedPrefixDigest::new([0x5a; 32]),
-        second.children().to_vec(),
-    )
-    .unwrap();
-    let prior_identity = Arc::clone(&prior);
-    let prior_digest = prior.digest();
-    assert!(matches!(
-        prepare_round_continuation(&context, policy, wrong, Arc::clone(&prior), limits(&case),),
-        Err(SigningRoundPrepareError::Binding)
-    ));
-    assert!(Arc::ptr_eq(&prior, &prior_identity));
-    assert_eq!(prior.digest(), prior_digest);
-
-    let skipped = SigningRoundRequest::later(
-        second.operation_id(),
-        second.network(),
-        second.account_commitment(),
-        second.manifest_digest(),
-        2,
-        AcceptedPrefixDigest::new(prior.digest()),
-        second.children().to_vec(),
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_continuation(&context, policy, skipped, Arc::clone(&prior), limits(&case),),
-        Err(SigningRoundPrepareError::Binding)
-    ));
-    assert!(Arc::ptr_eq(&prior, &prior_identity));
-    assert_eq!(prior.digest(), prior_digest);
-
-    let foreign_case = fixture_root().join("testnet/nfkd-hidden-owned-transparent-two-round");
-    let foreign_projected = load_case("testnet/nfkd-hidden-owned-transparent-two-round");
-    let foreign_context = foreign_projected.context;
-    let foreign_first = foreign_projected.requests[0].clone();
-    let foreign_verified = prepare_round_zero(
-        &foreign_context,
-        policy,
-        foreign_first,
-        limits(&foreign_case),
-    )
-    .unwrap()
-    .verify_response(&foreign_projected.responses[0])
-    .unwrap();
-    let foreign_prior = Arc::new(foreign_verified.into_parts().1);
-    let foreign_digest = foreign_prior.digest();
-    let forked = SigningRoundRequest::later(
-        second.operation_id(),
-        second.network(),
-        second.account_commitment(),
-        second.manifest_digest(),
-        second.round_index(),
-        AcceptedPrefixDigest::new(foreign_prior.digest()),
-        second.children().to_vec(),
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_continuation(
-            &context,
-            policy,
-            forked,
-            Arc::clone(&foreign_prior),
-            limits(&case),
-        ),
-        Err(SigningRoundPrepareError::Binding)
-    ));
-    assert_eq!(foreign_prior.digest(), foreign_digest);
-
-    let valid_second = prepare_round_continuation(
-        &context,
-        policy,
-        second.clone(),
-        Arc::clone(&prior),
-        limits(&case),
-    )
-    .unwrap()
-    .verify_response(&projected.responses[1])
-    .unwrap();
-    let successor = Arc::new(valid_second.into_parts().1);
-    let successor_identity = Arc::clone(&successor);
-    let repeated = SigningRoundRequest::later(
-        second.operation_id(),
-        second.network(),
-        second.account_commitment(),
-        second.manifest_digest(),
-        second.round_index(),
-        AcceptedPrefixDigest::new(successor.digest()),
-        second.children().to_vec(),
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_continuation(
-            &context,
-            policy,
-            repeated,
-            Arc::clone(&successor),
-            limits(&case),
-        ),
-        Err(SigningRoundPrepareError::Binding)
-    ));
-    assert!(Arc::ptr_eq(&successor, &successor_identity));
-
-    let one_byte_prefix = SigningRoundLimits::new(64, 4096, 64, 1, 8 * 1024 * 1024, 64).unwrap();
-    let first = projected.requests[0].clone();
-    assert!(matches!(
-        prepare_round_zero(&context, policy, first, one_byte_prefix),
-        Err(SigningRoundPrepareError::ResourceLimit)
-    ));
-
-    let ordinary = fixture_root().join("testnet/base-ordinary-ironwood");
-    let ordinary_projected = load_case("testnet/base-ordinary-ironwood");
-    let ordinary_context = ordinary_projected.context;
-    let ordinary_round = ordinary_projected.requests[0].clone();
-    let original = ordinary_round.children()[0].request().clone();
+fn current_graph_and_limit_mutations_reach_the_intended_verification_layer() {
+    let ordinary = load_case("testnet/base-ordinary-ironwood");
+    let original = ordinary.requests[0].children()[0].request().clone();
     let duplicate = SigningRequest::new(
         RequestId::new([0x7a; 32]),
         original.network,
@@ -945,234 +739,157 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
         original.pczt().to_vec(),
     )
     .unwrap();
-    let children = vec![
-        LogicalManifestChild::new(0, original.request_id, original.request_digest),
-        LogicalManifestChild::new(1, duplicate.request_id, duplicate.request_digest),
-    ];
-    let duplicate_manifest = LogicalSigningManifest::new(
+    let request = SigningRoundRequest::new(
         LogicalOperationId::new([0x7b; 32]),
         original.network,
         original.account_commitment,
-        children,
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        Vec::new(),
-    )
-    .unwrap();
-    let duplicate_spend = SigningRoundRequest::round_zero(
-        duplicate_manifest,
         vec![
-            vault_protocol::signing_round::SigningRoundRequestChild::new(0, original),
-            vault_protocol::signing_round::SigningRoundRequestChild::new(1, duplicate),
+            SigningRoundRequestChild::new(0, original),
+            SigningRoundRequestChild::new(1, duplicate),
         ],
     )
     .unwrap();
+    let policy = SpendPolicy::provisional(NetworkId::Testnet);
     assert!(matches!(
-        prepare_round_zero(
-            &ordinary_context,
+        prepare_request(
+            &ordinary.context,
             policy,
-            duplicate_spend,
-            limits(&ordinary),
+            request,
+            limits(&fixture_root().join("testnet/base-ordinary-ironwood"))
         ),
         Err(SigningRoundPrepareError::Graph)
     ));
 
-    let dependent = fixture_root().join("testnet/base-owned-transparent-two-round");
-    let dependent_projected = load_case("testnet/base-owned-transparent-two-round");
-    let context = dependent_projected.context;
-    let original_first = dependent_projected.requests[0].clone();
-    let original_manifest = original_first.manifest().unwrap();
-    assert_eq!(original_manifest.edges().len(), 1);
-    let edge = &original_manifest.edges()[0];
-    let unproven_future_manifest = LogicalSigningManifest::new(
-        original_manifest.operation_id(),
-        original_manifest.network(),
-        original_manifest.account_commitment(),
-        original_manifest.children().to_vec(),
-        original_manifest.rounds().to_vec(),
-        vec![LogicalManifestEdge::new(
-            edge.parent_ordinal(),
-            edge.parent_pool(),
-            edge.parent_output_index() + 1,
-            edge.child_ordinal(),
-            edge.child_pool(),
-            edge.child_input_index(),
-        )],
+    let case = fixture_root().join("testnet/base-owned-transparent-two-round");
+    let dependent = load_case("testnet/base-owned-transparent-two-round");
+    let children = dependent
+        .requests
+        .iter()
+        .enumerate()
+        .map(|(i, r)| SigningRoundRequestChild::new(i as u32, r.children()[0].request().clone()))
+        .collect();
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0x7c; 32]),
+        dependent.requests[0].network(),
+        dependent.requests[0].account_commitment(),
+        children,
     )
     .unwrap();
-    let unproven_future = SigningRoundRequest::round_zero(
-        unproven_future_manifest,
-        original_first.children().to_vec(),
+    let valid =
+        prepare_request(&dependent.context, policy, request.clone(), limits(&case)).unwrap();
+    assert_eq!(valid.review().verified_intermediates().len(), 1);
+    let reversed = request
+        .children()
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(i, c)| SigningRoundRequestChild::new(i as u32, c.request().clone()))
+        .collect();
+    let reversed = SigningRoundRequest::new(
+        request.operation_id(),
+        request.network(),
+        request.account_commitment(),
+        reversed,
     )
     .unwrap();
     assert!(matches!(
-        prepare_round_zero(&context, policy, unproven_future, limits(&dependent),),
+        prepare_request(&dependent.context, policy, reversed, limits(&case)),
         Err(SigningRoundPrepareError::Graph)
     ));
-
-    let parent_request = original_first.children()[0].request();
-    let parent_pczt =
-        pczt::roles::redactor::Redactor::new(Pczt::parse(parent_request.pczt()).unwrap())
-            .redact_transparent_with(|mut bundle| {
-                bundle.redact_output(edge.parent_output_index() as usize, |mut output| {
-                    output.clear_bip32_derivation();
-                });
-            })
-            .finish();
-    let external_parent = SigningRequest::new(
-        parent_request.request_id,
-        parent_request.network,
-        parent_request.account_commitment,
-        parent_pczt.serialize().unwrap(),
+    let parent = request.children()[0].request();
+    let child = Pczt::parse(request.children()[1].request().pczt()).unwrap();
+    let output = *child.transparent().inputs()[0].prevout_index() as usize;
+    let redacted = pczt::roles::redactor::Redactor::new(Pczt::parse(parent.pczt()).unwrap())
+        .redact_transparent_with(|mut bundle| {
+            bundle.redact_output(output, |mut output| {
+                output.clear_bip32_derivation();
+            });
+        })
+        .finish()
+        .serialize()
+        .unwrap();
+    let changed = SigningRequest::new(
+        parent.request_id,
+        parent.network,
+        parent.account_commitment,
+        redacted,
     )
     .unwrap();
-    let mut external_children = original_manifest.children().to_vec();
-    external_children[0] = LogicalManifestChild::new(
-        0,
-        external_parent.request_id,
-        external_parent.request_digest,
+    let changed = SigningRoundRequest::new(
+        request.operation_id(),
+        request.network(),
+        request.account_commitment(),
+        vec![
+            SigningRoundRequestChild::new(0, changed),
+            request.children()[1].clone(),
+        ],
+    )
+    .unwrap();
+    // The child independently proves account ownership of the exact script.
+    // Removing the parent's host derivation does not invalidate that current
+    // edge; the former future-prefix ownership requirement has been retired.
+    let changed = prepare_request(&dependent.context, policy, changed, limits(&case)).unwrap();
+    assert_eq!(
+        changed.review().verified_intermediates(),
+        valid.review().verified_intermediates()
     );
-    let external_manifest = LogicalSigningManifest::new(
-        original_manifest.operation_id(),
-        original_manifest.network(),
-        original_manifest.account_commitment(),
-        external_children,
-        original_manifest.rounds().to_vec(),
-        original_manifest.edges().to_vec(),
-    )
-    .unwrap();
-    let external_future_parent = SigningRoundRequest::round_zero(
-        external_manifest,
-        vec![vault_protocol::signing_round::SigningRoundRequestChild::new(0, external_parent)],
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_zero(&context, policy, external_future_parent, limits(&dependent),),
-        Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
-    ));
-    let missing_edge_manifest = LogicalSigningManifest::new(
-        original_manifest.operation_id(),
-        original_manifest.network(),
-        original_manifest.account_commitment(),
-        original_manifest.children().to_vec(),
-        original_manifest.rounds().to_vec(),
-        Vec::new(),
-    )
-    .unwrap();
-    let bad_first = SigningRoundRequest::round_zero(
-        missing_edge_manifest.clone(),
-        original_first.children().to_vec(),
-    )
-    .unwrap();
-    let prepared =
-        prepare_round_zero(&context, policy, bad_first.clone(), limits(&dependent)).unwrap();
-    let review = ReviewHash::new(*prepared.review().binding().as_bytes());
-    let prefix = AcceptedPrefixDigest::new(prepared.projected_prefix_digest());
-    let stored =
-        SigningRoundResponse::decode(&read(dependent.join("rounds/000-response.cbor"))).unwrap();
-    let rebound = SigningRoundResponse::new(
-        &bad_first,
-        review,
-        prefix,
-        into_items(clone_response_items(&stored)),
-    )
-    .unwrap()
-    .encode()
-    .unwrap();
-    let verified = prepared.verify_response(&rebound).unwrap();
-    let prior = Arc::new(verified.into_parts().1);
-    let unchanged = prior.digest();
-    let original_second = &dependent_projected.requests[1];
-    let bad_second = SigningRoundRequest::later(
-        missing_edge_manifest.operation_id(),
-        missing_edge_manifest.network(),
-        missing_edge_manifest.account_commitment(),
-        missing_edge_manifest.digest(),
-        1,
-        AcceptedPrefixDigest::new(prior.digest()),
-        original_second.children().to_vec(),
-    )
-    .unwrap();
-    assert!(matches!(
-        prepare_round_continuation(
-            &context,
-            policy,
-            bad_second,
-            Arc::clone(&prior),
-            limits(&dependent),
-        ),
-        Err(SigningRoundPrepareError::Graph)
-    ));
-    assert_eq!(prior.digest(), unchanged);
+    assert_ne!(changed.review().binding(), valid.review().binding());
 
-    let projected_independent = load_case("testnet/base-independent-two-round");
-    let first = projected_independent.requests[0].clone();
-    let second = projected_independent.requests[1].clone();
-    let manifest = first.manifest().unwrap();
-    let one_round_manifest = LogicalSigningManifest::new(
-        manifest.operation_id(),
-        manifest.network(),
-        manifest.account_commitment(),
-        manifest.children().to_vec(),
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        Vec::new(),
+    let independent = load_case("testnet/base-independent-two-round");
+    let requests = &independent.requests;
+    let two = SigningRoundRequest::new(
+        LogicalOperationId::new([0x7d; 32]),
+        requests[0].network(),
+        requests[0].account_commitment(),
+        requests
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                SigningRoundRequestChild::new(i as u32, r.children()[0].request().clone())
+            })
+            .collect(),
     )
     .unwrap();
-    let two_member_request = SigningRoundRequest::round_zero(
-        one_round_manifest,
-        vec![first.children()[0].clone(), second.children()[0].clone()],
-    )
-    .unwrap();
-    let independent_context = projected_independent.context;
-    let generous = [64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64];
-    let mut exact = [0; 6];
+    let generous = [64, 4096, 96, 8 * 1024 * 1024, 64];
+    let mut exact = [0; 5];
     for (index, value) in exact.iter_mut().enumerate() {
-        *value = minimum_accepted_limit(
-            &independent_context,
-            policy,
-            &two_member_request,
-            generous,
-            index,
-        );
-        assert!(*value > 1, "fixture must exercise an exact-minus-one bound");
+        *value = minimum_accepted_limit(&independent.context, policy, &two, generous, index);
+        assert!(*value > 1);
     }
-    let exact_limits = round_limits_from(exact);
-    prepare_round_zero(
-        &independent_context,
+    prepare_request(
+        &independent.context,
         policy,
-        two_member_request.clone(),
-        exact_limits,
+        two.clone(),
+        round_limits_from(exact),
     )
     .unwrap();
     for (index, value) in exact.iter().copied().enumerate() {
-        let mut too_small = exact;
-        too_small[index] = value - 1;
+        let mut small = exact;
+        small[index] = value - 1;
         assert!(
             matches!(
-                prepare_round_zero(
-                    &independent_context,
+                prepare_request(
+                    &independent.context,
                     policy,
-                    two_member_request.clone(),
-                    round_limits_from(too_small),
+                    two.clone(),
+                    round_limits_from(small)
                 ),
                 Err(SigningRoundPrepareError::ResourceLimit)
             ),
-            "limit index {index} must reject exact-minus-one"
+            "limit index {index}"
         );
     }
 }
 
-fn round_limits_from(values: [usize; 6]) -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        values[0], values[1], values[2], values[3], values[4], values[5],
-    )
-    .unwrap()
+fn round_limits_from(values: [usize; 5]) -> SigningRoundLimits {
+    SigningRoundLimits::new(values[0], values[1], values[2], values[3], values[4]).unwrap()
 }
 
 fn minimum_accepted_limit(
     context: &SigningAccountContext,
     policy: SpendPolicy,
     request: &SigningRoundRequest,
-    generous: [usize; 6],
+    generous: [usize; 5],
     index: usize,
 ) -> usize {
     let mut low = 1usize;
@@ -1181,25 +898,22 @@ fn minimum_accepted_limit(
         let middle = low + (high - low) / 2;
         let mut candidate = generous;
         candidate[index] = middle;
-        if prepare_round_zero(
+        match prepare_request(
             context,
             policy,
             request.clone(),
             round_limits_from(candidate),
-        )
-        .is_ok()
-        {
-            high = middle;
-        } else {
-            low = middle + 1;
+        ) {
+            Ok(_) => high = middle,
+            Err(SigningRoundPrepareError::ResourceLimit) => low = middle + 1,
+            Err(error) => panic!("unexpected limit classification: {error:?}"),
         }
     }
     low
 }
 
 fn request_child_count(case: &Path) -> usize {
-    SigningRoundRequest::decode(&read(case.join("rounds/000-request.cbor")))
-        .unwrap()
+    retained_round_facts::request(&read(case.join("rounds/000-request.cbor")), [0x94; 32])
         .children()
         .len()
 }

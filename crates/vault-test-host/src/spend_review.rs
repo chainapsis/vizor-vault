@@ -1,4 +1,4 @@
-//! Exact online test adapter for the native schema-3 payment review JSON contract.
+//! Exact online test adapter for the native schema-1 payment review JSON contract.
 
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -87,7 +87,7 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
     let bytes = serde_json::to_vec(&value)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_REVIEW_JSON_BYTES,
-        "schema-3 payment review exceeds platform bound"
+        "schema-1 payment review exceeds platform bound"
     );
     Ok(bytes)
 }

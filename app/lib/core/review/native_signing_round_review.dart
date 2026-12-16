@@ -1,19 +1,18 @@
 import 'dart:convert';
 
+import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
 import 'spend_review.dart';
+import 'review_projection_failure.dart';
 
-const _maximumRoundReviewBytes = 256 * 1024;
-const _maximumResponseEnvelopeBytes = 70 * 1024;
-const _maximumMembers = 64;
-const _maximumMoney = 2100000000000000;
-const _maximumRoundNameBytes = 384;
-const _maximumAddressBytes = 128;
-const _votingUnitZat = 12500000;
-const _maximumBallots = _maximumMoney ~/ _votingUnitZat;
+const _maximumMoney = ResponseLimits.maximumMoney;
+const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
+const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
+const _maximumPqOutputs = ResponseLimits.maximumPqOutputs;
+const _maximumBallots = ResponseLimits.maximumBallots;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
-enum NativeSigningRoundPurpose { payment, votingDelegation }
+enum NativeSigningRoundPurpose { payment, votingDelegation, pqTransparent }
 
 final class NativeSigningRoundPool {
   const NativeSigningRoundPool._({
@@ -45,12 +44,12 @@ final class NativeSigningRoundIntermediate {
 
 final class NativeSigningRoundMember {
   const NativeSigningRoundMember._({
-    required this.globalOrdinal,
+    required this.ordinal,
     required this.reviewHashHex,
     required this.changeIndexUnusual,
     required this.review,
   });
-  final int globalOrdinal;
+  final int ordinal;
   final String reviewHashHex;
   final bool changeIndexUnusual;
   final NativeSpendReview review;
@@ -58,7 +57,7 @@ final class NativeSigningRoundMember {
 
 final class NativeVotingRoundMember {
   const NativeVotingRoundMember._({
-    required this.globalOrdinal,
+    required this.ordinal,
     required this.requestIdHex,
     required this.requestDigestHex,
     required this.reviewHashHex,
@@ -77,7 +76,7 @@ final class NativeVotingRoundMember {
     required this.shieldedSighashHex,
     required this.contextDigestHex,
   });
-  final int globalOrdinal;
+  final int ordinal;
   final String requestIdHex;
   final String requestDigestHex;
   final String reviewHashHex;
@@ -97,8 +96,20 @@ final class NativeVotingRoundMember {
   final String contextDigestHex;
 }
 
-final class NativeVotingRoundContent {
+sealed class NativeSigningRoundContent {
+  const NativeSigningRoundContent({
+    required this.network,
+    required this.accountCommitmentHex,
+  });
+
+  final SpendNetwork network;
+  final String accountCommitmentHex;
+}
+
+final class NativeVotingRoundContent extends NativeSigningRoundContent {
   const NativeVotingRoundContent._({
+    required super.network,
+    required super.accountCommitmentHex,
     required this.roundIdHex,
     required this.roundName,
     required this.snapshotHeight,
@@ -120,6 +131,73 @@ final class NativeVotingRoundContent {
   final List<NativeVotingRoundMember> members;
 }
 
+enum NativePqTransparentOutputKind {
+  transparent,
+  quantumSafe,
+
+  /// Returns to a transparent address that native code proved ours.
+  transparentChange,
+
+  /// Becomes a shielded note that native code proved ours.
+  shielded,
+}
+
+enum PqReviewAction { send, moveIn, moveOut, shielding }
+
+enum PqInputKind { transparent, quantumSafe }
+
+enum PqOutputRole { recipient, ownAddressPayment, verifiedReturn }
+
+final class NativePqTransparentOutput {
+  const NativePqTransparentOutput._({
+    required this.kind,
+    required this.address,
+    required this.amountZat,
+    required this.role,
+    required this.headline,
+  });
+  final NativePqTransparentOutputKind kind;
+  final String address;
+  final int amountZat;
+  final PqOutputRole role;
+  final bool headline;
+
+  bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
+  bool get isShielded => kind == NativePqTransparentOutputKind.shielded;
+}
+
+final class NativePqTransparentContent extends NativeSigningRoundContent {
+  const NativePqTransparentContent._({
+    required super.network,
+    required super.accountCommitmentHex,
+    required this.action,
+    required this.inputKind,
+    required this.inputZat,
+    required this.headlineZat,
+    required this.recipientCount,
+    required this.feeZat,
+    required this.feeAboveStandard,
+    required this.changeIndexUnusual,
+    required this.totalLeavingZat,
+    required this.keptZat,
+    required this.expiryHeight,
+    required this.outputs,
+  });
+
+  final PqReviewAction action;
+  final PqInputKind inputKind;
+  final int inputZat;
+  final int headlineZat;
+  final int recipientCount;
+  final int feeZat;
+  final bool feeAboveStandard;
+  final bool changeIndexUnusual;
+  final int totalLeavingZat;
+  final int keptZat;
+  final int expiryHeight;
+  final List<NativePqTransparentOutput> outputs;
+}
+
 final class NativeSigningRoundReview {
   factory NativeSigningRoundReview.fromNative(
     Object? value, {
@@ -132,54 +210,44 @@ final class NativeSigningRoundReview {
         'profile',
         'purpose',
         'operation_id',
-        'manifest_digest',
-        'round_index',
-        'roundCount',
-        'first_ordinal',
-        'end_ordinal',
-        'expected_prefix_digest',
-        'projected_prefix_digest',
-        'final_round',
+        'request_digest',
+        'network',
+        'account_commitment',
+        'member_count',
         'review_binding',
         'projected_response_geometry',
         'content',
       });
-      final encoded = utf8.encode(jsonEncode(map));
-      if (encoded.isEmpty ||
-          encoded.length > _maximumRoundReviewBytes ||
-          map['schema_version'] != 2 ||
-          map['profile'] != 'signing_round_v1') {
+      // A member cannot exceed the encoded envelope that contains it.
+      final byteCount = JsonUtf8Encoder().convert(map).length;
+      if (byteCount > ResponseLimits.maximumReviewBytes ||
+          _uint(map['schema_version'], 1) != 1 ||
+          map['profile'] != 'signing_request') {
         throw const FormatException();
       }
-      final purpose = switch (map['purpose']) {
-        'payment' => NativeSigningRoundPurpose.payment,
-        'voting_delegation' => NativeSigningRoundPurpose.votingDelegation,
-        _ => throw const FormatException(),
-      };
+      final content = _object(map['content']);
       final binding = _hex(map['review_binding'], 32);
       if (binding != expectedBinding) throw const FormatException();
       final operationId = _hex(map['operation_id'], 32);
-      final manifestDigest = _hex(map['manifest_digest'], 32);
-      final projectedPrefixDigest = _hex(map['projected_prefix_digest'], 32);
-      final roundIndex = _uint(map['round_index'], 0xffffffff);
-      final roundCount = _uint(map['roundCount'], 0xffffffff);
-      if (roundCount == 0 || roundIndex >= roundCount) {
-        throw const FormatException();
-      }
-      final expectedPrefixDigest = map['expected_prefix_digest'];
-      if (roundIndex == 0) {
-        if (expectedPrefixDigest != null) throw const FormatException();
-      } else {
-        _hex(expectedPrefixDigest, 32);
-      }
-      final firstOrdinal = _uint(map['first_ordinal'], 0xffffffff);
-      final endOrdinal = _uint(map['end_ordinal'], 0xffffffff);
-      if (endOrdinal < firstOrdinal || map['final_round'] is! bool) {
-        throw const FormatException();
-      }
-      if ((map['final_round'] as bool) != (roundIndex + 1 == roundCount)) {
-        throw const FormatException();
-      }
+      final requestDigest = _hex(map['request_digest'], 32);
+      final network = _network(map['network']);
+      final accountCommitment = _hex(map['account_commitment'], 32);
+      final memberCount = _uint(
+        map['member_count'],
+        ResponseLimits.maximumMembers,
+      );
+      if (memberCount == 0) throw const FormatException();
+      final (maximumBytes, maximumFrames) = switch (map['purpose']) {
+        'payment' || 'voting_delegation' => (
+          ResponseLimits.ordinaryResponseBytes,
+          ResponseLimits.ordinaryResponseFrames,
+        ),
+        'pq_transparent' => (
+          ResponseLimits.pqResponseBytes,
+          ResponseLimits.pqResponseFrames,
+        ),
+        _ => throw const FormatException(),
+      };
       final geometry = _object(map['projected_response_geometry']);
       _keys(geometry, const {
         'canonical_bytes',
@@ -187,97 +255,91 @@ final class NativeSigningRoundReview {
         'max_qr_side',
         'qr_payload_bytes',
       });
-      final projectedBytes = _uint(
-        geometry['canonical_bytes'],
-        _maximumResponseEnvelopeBytes,
+      final projectedBytes = _uint(geometry['canonical_bytes'], maximumBytes);
+      final projectedFragments = _uint(
+        geometry['fragment_count'],
+        maximumFrames,
       );
-      final projectedFragments = _uint(geometry['fragment_count'], 32);
       if (projectedBytes == 0 ||
           projectedFragments == 0 ||
           geometry['max_qr_side'] != null ||
           geometry['qr_payload_bytes'] != null) {
         throw const FormatException();
       }
-      final parsed = switch (purpose) {
-        NativeSigningRoundPurpose.payment => _payment(
-          _object(map['content']),
-          firstOrdinal: firstOrdinal,
-          endOrdinal: endOrdinal,
+      final parsed = switch (map['purpose']) {
+        'payment' => _payment(
+          content,
+          memberCount: memberCount,
+          envelopeBytes: byteCount,
         ),
-        NativeSigningRoundPurpose.votingDelegation => _voting(
-          _object(map['content']),
-          firstOrdinal: firstOrdinal,
-          endOrdinal: endOrdinal,
-        ),
+        'voting_delegation' => _voting(content, memberCount: memberCount),
+        'pq_transparent' when memberCount == 1 => _pqTransparent(content),
+        _ => throw const FormatException(),
       };
+      if (parsed.network != network ||
+          parsed.accountCommitmentHex != accountCommitment) {
+        throw const FormatException();
+      }
       return NativeSigningRoundReview._(
-        purpose: purpose,
+        content: parsed,
         operationId: operationId,
-        manifestDigest: manifestDigest,
-        roundIndex: roundIndex,
-        roundCount: roundCount,
-        firstOrdinal: firstOrdinal,
-        endOrdinal: endOrdinal,
-        projectedPrefixDigest: projectedPrefixDigest,
-        finalRound: map['final_round'] as bool,
+        requestDigest: requestDigest,
+        memberCount: memberCount,
         reviewBinding: binding,
         projectedResponseBytes: projectedBytes,
         projectedResponseFragments: projectedFragments,
-        payment: parsed.payment,
-        voting: parsed.voting,
-        network: parsed.network,
-        accountCommitmentHex: parsed.accountCommitmentHex,
       );
+    } on ReviewProjectionFailure {
+      rethrow;
     } catch (_) {
       throw const FormatException('Invalid native signing round review');
     }
   }
 
   const NativeSigningRoundReview._({
-    required this.purpose,
+    required this.content,
     required this.operationId,
-    required this.manifestDigest,
-    required this.roundIndex,
-    required this.roundCount,
-    required this.firstOrdinal,
-    required this.endOrdinal,
-    required this.projectedPrefixDigest,
-    required this.finalRound,
+    required this.requestDigest,
+    required this.memberCount,
     required this.reviewBinding,
     required this.projectedResponseBytes,
     required this.projectedResponseFragments,
-    required _PaymentContent? payment,
-    required this.voting,
-    required this.network,
-    required this.accountCommitmentHex,
-  }) : _paymentContent = payment;
-  final NativeSigningRoundPurpose purpose;
+  });
+
+  final NativeSigningRoundContent content;
   final String operationId;
-  final String manifestDigest;
-  final int roundIndex;
-  final int roundCount;
-  final int firstOrdinal;
-  final int endOrdinal;
-  final String projectedPrefixDigest;
-  final bool finalRound;
+  final String requestDigest;
+  final int memberCount;
   final String reviewBinding;
   final int projectedResponseBytes;
   final int projectedResponseFragments;
-  final _PaymentContent? _paymentContent;
-  final NativeVotingRoundContent? voting;
-  final SpendNetwork network;
-  final String accountCommitmentHex;
+  NativeSigningRoundPurpose get purpose => switch (content) {
+    _PaymentContent() => NativeSigningRoundPurpose.payment,
+    NativeVotingRoundContent() => NativeSigningRoundPurpose.votingDelegation,
+    NativePqTransparentContent() => NativeSigningRoundPurpose.pqTransparent,
+  };
+  SpendNetwork get network => content.network;
+  String get accountCommitmentHex => content.accountCommitmentHex;
+  _PaymentContent get _paymentContent => content as _PaymentContent;
+  NativeVotingRoundContent? get voting => content is NativeVotingRoundContent
+      ? content as NativeVotingRoundContent
+      : null;
+  NativePqTransparentContent? get pqTransparent =>
+      content is NativePqTransparentContent
+      ? content as NativePqTransparentContent
+      : null;
 
   bool get isPayment => purpose == NativeSigningRoundPurpose.payment;
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
-  int get feeZat => _paymentContent!.feeZat;
-  bool get feeAboveStandard => _paymentContent!.feeAboveStandard;
-  bool get changeIndexUnusual => _paymentContent!.changeIndexUnusual;
-  int get totalLeavingZat => _paymentContent!.totalLeavingZat;
-  List<NativeSigningRoundPool> get pools => _paymentContent!.pools;
-  List<NativeSigningRoundMember> get members => _paymentContent!.members;
+  int get feeZat => _paymentContent.feeZat;
+  bool get feeAboveStandard => _paymentContent.feeAboveStandard;
+  bool get changeIndexUnusual => _paymentContent.changeIndexUnusual;
+  int get totalLeavingZat =>
+      pqTransparent?.totalLeavingZat ?? _paymentContent.totalLeavingZat;
+  List<NativeSigningRoundPool> get pools => _paymentContent.pools;
+  List<NativeSigningRoundMember> get members => _paymentContent.members;
   List<NativeSigningRoundIntermediate> get intermediates =>
-      _paymentContent!.intermediates;
+      _paymentContent.intermediates;
   int get externalOutgoingZat =>
       pools.fold(0, (sum, pool) => sum + pool.externalOutputZat);
 
@@ -296,9 +358,7 @@ final class NativeSigningRoundReview {
     if (intermediates.isEmpty) return sum + review.externalPaymentZat;
     return sum +
         review.paymentDestinations
-            .where(
-              (output) => !isIntermediateOutput(member.globalOrdinal, output),
-            )
+            .where((output) => !isIntermediateOutput(member.ordinal, output))
             .fold<int>(0, (memberSum, output) => memberSum + output.amountZat);
   });
 
@@ -312,7 +372,7 @@ final class NativeSigningRoundReview {
         (member) => member.review.review.paymentDestinations.any(
           (output) =>
               output.role == SpendOutputRole.externalPayment &&
-              !isIntermediateOutput(member.globalOrdinal, output),
+              !isIntermediateOutput(member.ordinal, output),
         ),
       );
 
@@ -325,7 +385,7 @@ final class NativeSigningRoundReview {
                 member.review.review.paymentDestinations.any(
                   (output) =>
                       output.pool == SpendPool.transparent &&
-                      !isIntermediateOutput(member.globalOrdinal, output),
+                      !isIntermediateOutput(member.ordinal, output),
                 ),
           ));
 
@@ -387,15 +447,17 @@ final class NativeSigningRoundReview {
             .fold<int>(
               0,
               (memberSum, output) =>
-                  isIntermediateOutput(member.globalOrdinal, output)
+                  isIntermediateOutput(member.ordinal, output)
                   ? memberSum
                   : memberSum + output.amountZat,
             ),
   );
 }
 
-final class _PaymentContent {
+final class _PaymentContent extends NativeSigningRoundContent {
   const _PaymentContent({
+    required super.network,
+    required super.accountCommitmentHex,
     required this.feeZat,
     required this.feeAboveStandard,
     required this.changeIndexUnusual,
@@ -413,23 +475,10 @@ final class _PaymentContent {
   final List<NativeSigningRoundIntermediate> intermediates;
 }
 
-final class _ParsedContent {
-  const _ParsedContent({
-    required this.payment,
-    required this.voting,
-    required this.network,
-    required this.accountCommitmentHex,
-  });
-  final _PaymentContent? payment;
-  final NativeVotingRoundContent? voting;
-  final SpendNetwork network;
-  final String accountCommitmentHex;
-}
-
-_ParsedContent _payment(
+_PaymentContent _payment(
   Map<String, dynamic> content, {
-  required int firstOrdinal,
-  required int endOrdinal,
+  required int envelopeBytes,
+  required int memberCount,
 }) {
   _keys(content, const {
     'fee_zat',
@@ -459,49 +508,41 @@ _ParsedContent _payment(
         );
       })
       .toList(growable: false);
-  if (pools.map((pool) => pool.pool).toSet().length != pools.length ||
-      pools.any((pool) => pool.inputZat - pool.ownedOutputZat != pool.netZat)) {
+  if (pools.isEmpty ||
+      pools.map((pool) => pool.pool).toSet().length != pools.length) {
     throw const FormatException();
   }
-  final rawMembers = _list(content['members'], _maximumMembers);
-  if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
+  final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
+  if (rawMembers.isEmpty || memberCount != rawMembers.length) {
     throw const FormatException();
   }
   final members = <NativeSigningRoundMember>[];
   SpendNetwork? network;
   String? accountCommitment;
-  var memberFee = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
-    _keys(envelope, const {'global_ordinal', 'change_index_unusual', 'review'});
-    final ordinal = _uint(envelope['global_ordinal'], 0xffffffff);
-    if (ordinal != firstOrdinal + index) throw const FormatException();
+    _keys(envelope, const {'ordinal', 'change_index_unusual', 'review'});
+    final ordinal = _uint(envelope['ordinal'], 0xffffffff);
+    if (ordinal != index) throw const FormatException();
     final terminalChangeIndexUnusual = envelope['change_index_unusual'];
     if (terminalChangeIndexUnusual is! bool) throw const FormatException();
     final member = _object(envelope['review']);
-    final reviewHash = _hex(member['review_hash'], 32);
-    final decoded = NativeSpendReview.decodeRoundMemberJson(
-      jsonEncode(member),
-      identity: NativeSpendReviewIdentity(
-        requestId: _hexBytes(member['request_id'], 32),
-        requestDigest: _hexBytes(member['request_digest'], 32),
-        accountCommitment: _hexBytes(member['account_commitment'], 32),
-        reviewHash: _hexBytes(reviewHash, 32),
-        effectHash: _hexBytes(member['effect_hash'], 32),
-        shieldedSighash: _hexBytes(member['shielded_sighash'], 32),
-      ),
-    );
+    if (envelopeBytes > ResponseLimits.maximumMemberJsonBytes &&
+        JsonUtf8Encoder().convert(member).length >
+            ResponseLimits.maximumMemberJsonBytes) {
+      throw const FormatException();
+    }
+    final decoded = NativeSpendReview.fromRoundMember(member);
+    final reviewHash = member['review_hash'] as String;
     network ??= decoded.review.network;
     accountCommitment ??= member['account_commitment'] as String;
     if (decoded.review.network != network ||
         member['account_commitment'] != accountCommitment) {
       throw const FormatException();
     }
-    memberFee += decoded.review.feeZat;
-    if (memberFee > _maximumMoney) throw const FormatException();
     members.add(
       NativeSigningRoundMember._(
-        globalOrdinal: ordinal,
+        ordinal: ordinal,
         reviewHashHex: reviewHash,
         changeIndexUnusual: terminalChangeIndexUnusual,
         review: decoded,
@@ -509,26 +550,13 @@ _ParsedContent _payment(
     );
   }
   final fee = _uint(content['fee_zat'], _maximumMoney);
-  final expectedPools = <SpendPool>{
-    SpendPool.transparent,
-    SpendPool.orchard,
-    SpendPool.ironwood,
-    if (members.any(
-      (member) => member.review.review.actionCounts.any(
-        (count) => count.pool == SpendPool.sapling,
-      ),
-    ))
-      SpendPool.sapling,
-  };
-  if (pools.length != expectedPools.length ||
-      !pools.map((pool) => pool.pool).toSet().containsAll(expectedPools)) {
-    throw const FormatException();
-  }
   final feeAboveStandard = content['fee_above_standard'];
   if (feeAboveStandard is! bool ||
       members.any((member) => member.review.review.feeAboveStandard) !=
           feeAboveStandard) {
-    throw const FormatException();
+    throw const ReviewProjectionFailure(
+      ReviewProjectionFailureReason.aggregateFeeFlag,
+    );
   }
   final changeIndexUnusual = content['change_index_unusual'];
   if (changeIndexUnusual is! bool ||
@@ -537,17 +565,11 @@ _ParsedContent _payment(
     throw const FormatException();
   }
   final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
-  final external = pools.fold<int>(
-    0,
-    (sum, pool) => sum + pool.externalOutputZat,
-  );
-  if (memberFee != fee ||
-      external + fee != leaving ||
-      pools.fold<int>(0, (sum, pool) => sum + pool.netZat) != leaving) {
-    throw const FormatException();
-  }
   final intermediates = <NativeSigningRoundIntermediate>[];
-  for (final value in _list(content['verified_intermediates'], 64)) {
+  for (final value in _list(
+    content['verified_intermediates'],
+    ResponseLimits.maximumIntermediates,
+  )) {
     final item = _object(value);
     _keys(item, const {'parent_ordinal', 'pool', 'action_index', 'value_zat'});
     final parent = _uint(item['parent_ordinal'], 0xffffffff);
@@ -566,26 +588,22 @@ _ParsedContent _payment(
       ),
     );
   }
-  return _ParsedContent(
-    payment: _PaymentContent(
-      feeZat: fee,
-      feeAboveStandard: feeAboveStandard,
-      changeIndexUnusual: changeIndexUnusual,
-      totalLeavingZat: leaving,
-      pools: List.unmodifiable(pools),
-      members: List.unmodifiable(members),
-      intermediates: List.unmodifiable(intermediates),
-    ),
-    voting: null,
+  return _PaymentContent(
+    feeZat: fee,
+    feeAboveStandard: feeAboveStandard,
+    changeIndexUnusual: changeIndexUnusual,
+    totalLeavingZat: leaving,
+    pools: List.unmodifiable(pools),
+    members: List.unmodifiable(members),
+    intermediates: List.unmodifiable(intermediates),
     network: network!,
     accountCommitmentHex: accountCommitment!,
   );
 }
 
-_ParsedContent _voting(
+NativeVotingRoundContent _voting(
   Map<String, dynamic> content, {
-  required int firstOrdinal,
-  required int endOrdinal,
+  required int memberCount,
 }) {
   _keys(content, const {
     'round_id',
@@ -606,23 +624,19 @@ _ParsedContent _voting(
   final raw = _positiveMoney(content['raw_amount_zat']);
   final delegated = _positiveMoney(content['delegated_amount_zat']);
   final ballots = _positiveUint(content['ballot_count'], _maximumBallots);
-  if (delegated != ballots * _votingUnitZat || raw < delegated) {
-    throw const FormatException();
-  }
-  final rawMembers = _list(content['members'], _maximumMembers);
-  if (rawMembers.isEmpty || endOrdinal - firstOrdinal != rawMembers.length) {
+  final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
+  if (rawMembers.isEmpty || memberCount != rawMembers.length) {
     throw const FormatException();
   }
   final members = <NativeVotingRoundMember>[];
   SpendNetwork? network;
   String? account;
   int? consensusBranchId;
-  var rawSum = 0, delegatedSum = 0, ballotSum = 0;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
-    _keys(envelope, const {'global_ordinal', 'review'});
-    final ordinal = _uint(envelope['global_ordinal'], 0xffffffff);
-    if (ordinal != firstOrdinal + index) throw const FormatException();
+    _keys(envelope, const {'ordinal', 'review'});
+    final ordinal = _uint(envelope['ordinal'], 0xffffffff);
+    if (ordinal != index) throw const FormatException();
     final member = _object(envelope['review']);
     _keys(member, const {
       'schema_version',
@@ -661,14 +675,12 @@ _ParsedContent _voting(
       member['ballot_count'],
       _maximumBallots,
     );
-    _quantized(memberRaw, memberDelegated, memberBallots);
     final signatures = _list(member['required_signatures'], 1);
     if (signatures.length != 1) throw const FormatException();
     final signature = _object(signatures.single);
     _keys(signature, const {'pool', 'action_index'});
-    if (signature['pool'] != 'ironwood' || signature['action_index'] != 0) {
-      throw const FormatException();
-    }
+    _pool(signature['pool']);
+    _uint(signature['action_index'], 0xffffffff);
     final memberRound = _hex(member['round_id'], 32);
     final memberName = _roundName(member['round_name']);
     final memberSnapshot = _uint(member['snapshot_height'], 0xffffffff);
@@ -687,17 +699,9 @@ _ParsedContent _voting(
         memberReceiver != receiver) {
       throw const FormatException();
     }
-    rawSum += memberRaw;
-    delegatedSum += memberDelegated;
-    ballotSum += memberBallots;
-    if (rawSum > _maximumMoney ||
-        delegatedSum > _maximumMoney ||
-        ballotSum > _maximumMoney) {
-      throw const FormatException();
-    }
     members.add(
       NativeVotingRoundMember._(
-        globalOrdinal: ordinal,
+        ordinal: ordinal,
         requestIdHex: _hex(member['request_id'], 32),
         requestDigestHex: _hex(member['request_digest'], 32),
         reviewHashHex: _hex(member['review_hash'], 32),
@@ -718,24 +722,97 @@ _ParsedContent _voting(
       ),
     );
   }
-  if (rawSum != raw || delegatedSum != delegated || ballotSum != ballots) {
-    throw const FormatException();
-  }
-  return _ParsedContent(
-    payment: null,
-    voting: NativeVotingRoundContent._(
-      roundIdHex: roundId,
-      roundName: roundName,
-      snapshotHeight: snapshot,
-      hotkeyAddress: address,
-      hotkeyReceiverHex: receiver,
-      rawAmountZat: raw,
-      delegatedAmountZat: delegated,
-      ballotCount: ballots,
-      members: List.unmodifiable(members),
-    ),
+  return NativeVotingRoundContent._(
+    roundIdHex: roundId,
+    roundName: roundName,
+    snapshotHeight: snapshot,
+    hotkeyAddress: address,
+    hotkeyReceiverHex: receiver,
+    rawAmountZat: raw,
+    delegatedAmountZat: delegated,
+    ballotCount: ballots,
+    members: List.unmodifiable(members),
     network: network!,
     accountCommitmentHex: account!,
+  );
+}
+
+/// Rust admits requests and projects every amount, output role and warning.
+/// Decode the closed presentation here without reclassifying the transaction.
+NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
+  _keys(content, const {
+    'network',
+    'account_commitment',
+    'expiry_height',
+    'input_kind',
+    'input_zat',
+    'action',
+    'headline_zat',
+    'recipient_count',
+    'fee_zat',
+    'fee_above_standard',
+    'change_index_unusual',
+    'total_leaving_zat',
+    'kept_zat',
+    'outputs',
+  });
+  final network = _network(content['network']);
+  final outputs = _list(content['outputs'], _maximumPqOutputs);
+  if (outputs.isEmpty) {
+    throw const FormatException();
+  }
+  return NativePqTransparentContent._(
+    network: network,
+    accountCommitmentHex: _hex(content['account_commitment'], 32),
+    expiryHeight: _positiveUint(content['expiry_height'], 0xffffffff),
+    inputKind: switch (content['input_kind']) {
+      'transparent' => PqInputKind.transparent,
+      'pq_transparent' => PqInputKind.quantumSafe,
+      _ => throw const FormatException(),
+    },
+    inputZat: _positiveMoney(content['input_zat']),
+    action: switch (content['action']) {
+      'send' => PqReviewAction.send,
+      'move_in' => PqReviewAction.moveIn,
+      'move_out' => PqReviewAction.moveOut,
+      'shielding' => PqReviewAction.shielding,
+      _ => throw const FormatException(),
+    },
+    headlineZat: _positiveMoney(content['headline_zat']),
+    recipientCount: _uint(content['recipient_count'], _maximumPqOutputs),
+    feeZat: _uint(content['fee_zat'], _maximumMoney),
+    feeAboveStandard: content['fee_above_standard'] as bool,
+    changeIndexUnusual: content['change_index_unusual'] as bool,
+    totalLeavingZat: _uint(content['total_leaving_zat'], _maximumMoney),
+    keptZat: _uint(content['kept_zat'], _maximumMoney),
+    outputs: List.unmodifiable(outputs.map(_pqOutput)),
+  );
+}
+
+NativePqTransparentOutput _pqOutput(Object? value) {
+  final output = _object(value);
+  _keys(output, const {'kind', 'address', 'amount_zat', 'role', 'headline'});
+  final address = _boundedText(output['address'], _maximumAddressBytes);
+  if (address.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e)) {
+    throw const FormatException();
+  }
+  return NativePqTransparentOutput._(
+    kind: switch (output['kind']) {
+      'pq_transparent' => NativePqTransparentOutputKind.quantumSafe,
+      'transparent' => NativePqTransparentOutputKind.transparent,
+      'transparent_change' => NativePqTransparentOutputKind.transparentChange,
+      'shielded' => NativePqTransparentOutputKind.shielded,
+      _ => throw const FormatException(),
+    },
+    address: address,
+    amountZat: _positiveMoney(output['amount_zat']),
+    role: switch (output['role']) {
+      'recipient' => PqOutputRole.recipient,
+      'own_address_payment' => PqOutputRole.ownAddressPayment,
+      'verified_return' => PqOutputRole.verifiedReturn,
+      _ => throw const FormatException(),
+    },
+    headline: output['headline'] as bool,
   );
 }
 
@@ -780,14 +857,6 @@ String _hex(Object? value, int bytes) {
   return value;
 }
 
-List<int> _hexBytes(Object? value, int bytes) {
-  final source = _hex(value, bytes);
-  return List.unmodifiable([
-    for (var i = 0; i < source.length; i += 2)
-      int.parse(source.substring(i, i + 2), radix: 16),
-  ]);
-}
-
 String _boundedText(Object? value, int maximumBytes) {
   if (value is! String ||
       value.isEmpty ||
@@ -818,14 +887,6 @@ String _roundName(Object? value) {
     throw const FormatException();
   }
   return name;
-}
-
-void _quantized(int raw, int delegated, int ballots) {
-  if (delegated != ballots * _votingUnitZat ||
-      raw < delegated ||
-      raw - delegated >= _votingUnitZat) {
-    throw const FormatException();
-  }
 }
 
 SpendNetwork _network(Object? value) => switch (value) {

@@ -58,12 +58,7 @@ void main() {
       methods.add(call.method);
       expect(call.arguments, {'version': 1, 'id': id});
       return call.method == 'startVaultAddressScan'
-          ? {
-              'version': 1,
-              'id': id,
-              'handle': handle,
-              'lifetime': {'kind': 'untimed'},
-            }
+          ? {'version': 1, 'id': id, 'handle': handle}
           : reply();
     });
     final session = await service.start(id);
@@ -183,7 +178,6 @@ void main() {
           'version': 1,
           'id': id,
           'handle': '0' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, id),
         throwsA(isA<NativeFailure>()),
       );
@@ -197,6 +191,36 @@ void main() {
           ? 'testnet'
           : 'mainnet';
       final cases = <(AddressVerdict, Map<String, dynamic>)>[
+        (
+          AddressVerdict.ownedReceive,
+          {
+            'receiverMask': 2,
+            'orchardState': 'absent',
+            'transparentState': 'ownedReceive',
+            'searchLimit': 256,
+          },
+        ),
+        (
+          AddressVerdict.unsupported,
+          {
+            'verdict': 'unsupported',
+            'receiverMask': 8,
+            'orchardState': 'absent',
+            'unsupportedMask': 8,
+          },
+        ),
+        for (final mask in [2, 8])
+          (
+            AddressVerdict.wrongNetwork,
+            {
+              'verdict': 'wrongNetwork',
+              'detectedNetwork': foreignNetwork,
+              'receiverMask': mask,
+              'orchardState': 'absent',
+              'transparentState': mask == 2 ? 'notChecked' : 'absent',
+              'unsupportedMask': mask & 8,
+            },
+          ),
         (
           AddressVerdict.ownedMixed,
           {
@@ -298,6 +322,20 @@ void main() {
       }
 
       for (final overrides in [
+        {
+          'verdict': 'unsupported',
+          'receiverMask': 8,
+          'orchardState': 'absent',
+          'unsupportedMask': 0,
+        },
+        {
+          'verdict': 'partial',
+          'receiverMask': 10,
+          'orchardState': 'absent',
+          'transparentState': 'ownedReceive',
+          'unsupportedMask': 8,
+          'searchLimit': 256,
+        },
         {
           'verdict': 'ownedReceive',
           'receiverMask': 5,

@@ -881,9 +881,7 @@ private enum IOSUnifiedScanE2E {
 
   static func selectedTail(_ frames: [String]) -> [String] {
     guard let first = prefix else {
-      precondition(IOSSigningRoundE2E.isRetainedContinuationFixture)
-      precondition(NativeBridge.shared.appE2ERuntimeSnapshot().canonicalSigningOwner)
-      return frames
+      preconditionFailure("Every signing request requires a fresh unified scan")
     }
     precondition(frames.first == first && records.last?["selectedAckObserved"] as? Bool == true)
     let tail = Array(frames.dropFirst())
@@ -1342,6 +1340,7 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
 private enum IOSSigningRoundE2E {
   enum Profile: String {
     case ordinary, twoRound = "two-round", hiddenContext = "hidden-context"
+    case pq16
     case votingSingle = "voting-single", votingMulti = "voting-multi"
   }
   enum LifecycleCase: String {
@@ -1409,9 +1408,6 @@ private enum IOSSigningRoundE2E {
   private static var expectedSigningCycles: Int { includesSaplingCycle ? 3 : (usesSingleReview ? 1 : 2) }
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
-  static var isRetainedContinuationFixture: Bool {
-    Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
-  }
   // Setup reads Root64 once for the PIN check and once for slot staging.
   // Enabling Testnet reads once for selected-wallet credential verification
   // and once more to derive the target network.
@@ -1430,7 +1426,7 @@ private enum IOSSigningRoundE2E {
     return usesHiddenContext ? 5 : 4
   }
   private static var usesSingleReview: Bool {
-    profile == .ordinary || profile == .votingSingle || profile == .votingMulti
+    profile == .ordinary || profile == .pq16 || profile == .votingSingle || profile == .votingMulti
   }
   static let lifecycleCase: LifecycleCase? = {
     let arguments = ProcessInfo.processInfo.arguments
@@ -1455,13 +1451,13 @@ private enum IOSSigningRoundE2E {
     }
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "f56f557f35cb80d9b1a950a7c2186136b82f3087580c761e1bb60921e5beb231")
+        == "467764c6187019581b591f2fe2f998fd268b6de857c9edefc92b808cc2f4cb69")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c")
+      precondition(digest(ordinary) == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
     CFNotificationCenterAddObserver(
@@ -1593,6 +1589,8 @@ private enum IOSSigningRoundE2E {
       selected = ("base-external-sapling-ironwood", 0)
     case (.ordinary, 0), (.ordinary, 1):
       selected = ("base-ordinary-ironwood", 0)
+    case (.pq16, 0):
+      selected = ("pq16", 0)
     case (.votingSingle, 0), (.votingSingle, 1):
       selected = ("voting-single", 0)
     case (.votingMulti, 0), (.votingMulti, 1):
@@ -1616,17 +1614,21 @@ private enum IOSSigningRoundE2E {
     let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames", "urType"])
     precondition(source["schema"] as? String == "vault.signing-round-app-e2e-frames.v1")
-    precondition(source["message"] as? String == "SigningRoundRequest")
+    let pq16 = selected.caseName == "pq16"
+    // The mobile ABI maps both request families to 4. Pin the PQ wire type separately.
+    if pq16 { precondition(source["urType"] as? String == "vv-pq-request") }
+    precondition(source["message"] as? String == (pq16 ? "PqTransparentRequest" : "SigningRoundRequest"))
     precondition(source["fragmentDataBytes"] as? Int == 200)
     let frames = source["frames"] as! [String]
     let expected: Int
     switch selected.caseName {
-    case "voting-single": expected = 12
-    case "voting-multi": expected = 23
-    case "base-ordinary-ironwood": expected = 9
-    case "base-owned-sapling-ironwood": expected = 30
-    case "base-external-sapling-ironwood": expected = 31
-    default: expected = selected.round == 0 ? 10 : 3
+    case "pq16": expected = 23
+    case "voting-single": expected = 11
+    case "voting-multi": expected = 21
+    case "base-ordinary-ironwood": expected = 8
+    case "base-owned-sapling-ironwood": expected = 29
+    case "base-external-sapling-ironwood": expected = 30
+    default: expected = selected.round == 0 ? 8 : 3
     }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
     let urType = source["urType"] as! String
@@ -1673,7 +1675,7 @@ private enum IOSSigningRoundE2E {
       precondition(scans == 2 && approvals == 1 && finishes == 1 && redisplays == 1)
     }
     recordNativeResultLocked(
-      stage: "review", status: result.status, remainingMs: result.remaining_ms,
+      stage: "review", status: result.status,
       usable: nonzero(result.review))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1686,7 +1688,7 @@ private enum IOSSigningRoundE2E {
     approvals += 1
     precondition(approvals <= expectedSigningCycles)
     recordNativeResultLocked(
-      stage: "approve", status: result.status, remainingMs: result.remaining_ms,
+      stage: "approve", status: result.status, actionRemainingMs: result.action_remaining_ms,
       usable: nonzero(result.lease))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1726,7 +1728,7 @@ private enum IOSSigningRoundE2E {
     ])
     precondition(selectedAuthorizations.count == finishes)
     recordNativeResultLocked(
-      stage: "finish", status: result.status, remainingMs: result.remaining_ms,
+      stage: "finish", status: result.status,
       usable: nonzero(result.response.display) && nonzero(result.response.acknowledgement))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1750,26 +1752,26 @@ private enum IOSSigningRoundE2E {
       precondition(redisplays == 1)
     }
     recordNativeResultLocked(
-      stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
+      stage: "redisplay", status: result.status,
       usable: result.metadata_json.data != nil && result.metadata_json.len > 0)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
   static func recordHiddenAcknowledgement(
-    status: UInt32, outcome: UInt32, remainingMs: UInt32
+    status: UInt32, outcome: UInt32
   ) {
     guard enabled else { return }
     lock.lock()
     var entry: [String: Any] = [
-      "stage": "hiddenAck", "status": status, "remainingMs": remainingMs,
+      "stage": "hiddenAck", "status": status,
       "usable": outcome == 1 || outcome == 2,
     ]
     entry["outcome"] = outcome
     nativeResults.append(entry)
     NSLog(
-      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u remaining_ms=%u usable=%@ outcome=%u",
-      status, remainingMs, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
+      "VAULT_SIGNING_ROUND_E2E stage=hiddenAck status=%u usable=%@ outcome=%u",
+      status, (outcome == 1 || outcome == 2) ? "true" : "false", outcome)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
@@ -1785,14 +1787,18 @@ private enum IOSSigningRoundE2E {
   }
 
   private static func recordNativeResultLocked(
-    stage: String, status: UInt32, remainingMs: UInt32, usable: Bool
+    stage: String, status: UInt32, actionRemainingMs: UInt32? = nil, usable: Bool
   ) {
-    nativeResults.append([
-      "stage": stage, "status": status, "remainingMs": remainingMs, "usable": usable,
-    ])
-    NSLog(
-      "VAULT_SIGNING_ROUND_E2E stage=%@ status=%u remaining_ms=%u usable=%@",
-      stage, status, remainingMs, usable ? "true" : "false")
+    var entry: [String: Any] = ["stage": stage, "status": status, "usable": usable]
+    if let actionRemainingMs {
+      precondition(stage == "approve")
+      precondition(status == 0 ? (1...120_000).contains(actionRemainingMs) : actionRemainingMs == 0)
+      entry["actionRemainingMs"] = actionRemainingMs
+      NSLog("VAULT_SIGNING_ROUND_E2E stage=approve action_remaining_ms=%u", actionRemainingMs)
+    }
+    nativeResults.append(entry)
+    NSLog("VAULT_SIGNING_ROUND_E2E stage=%@ status=%u usable=%@",
+      stage, status, usable ? "true" : "false")
   }
 
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
@@ -1818,8 +1824,8 @@ private enum IOSSigningRoundE2E {
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
       "pairingSha256": usesHiddenContext
-        ? "f56f557f35cb80d9b1a950a7c2186136b82f3087580c761e1bb60921e5beb231"
-        : "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c",
+        ? "467764c6187019581b591f2fe2f998fd268b6de857c9edefc92b808cc2f4cb69"
+        : "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf",
     ]
   }
 
@@ -2237,12 +2243,12 @@ enum IOSAppE2E {
   }
 
   static func recordSigningRoundHiddenAcknowledgement(
-    status: UInt32, outcome: UInt32, remainingMs: UInt32
+    status: UInt32, outcome: UInt32
   ) {
     IOSCanonicalPairedE2E.recordHiddenAcknowledgement(
-      status: status, outcome: outcome, remainingMs: remainingMs)
+      status: status, outcome: outcome)
     IOSSigningRoundE2E.recordHiddenAcknowledgement(
-      status: status, outcome: outcome, remainingMs: remainingMs)
+      status: status, outcome: outcome)
   }
 
   static func recordSigningRoundCoordinatorReject(_ reason: String) {
@@ -2648,16 +2654,16 @@ enum IOSAppE2E {
     private static let argument = "--vault-ios-source-parts-e2e"
     private static let specs = [
       FixtureSpec(
-        name: "at-source-limit", count: 180, fragmentBytes: 385, framesBytes: 152_484,
-        framesSha256: "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd",
+        name: "at-source-limit", count: 180, fragmentBytes: 368, framesBytes: 146_543,
+        framesSha256: "77f90b3478dbbafdf23a1ef77a63b91fc5f6e37609cdcc1b3f1e53223e590d50",
         admission: "review", firstFrameRejects: false),
       FixtureSpec(
-        name: "over-source-limit", count: 181, fragmentBytes: 382, framesBytes: 152_607,
-        framesSha256: "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7",
+        name: "over-source-limit", count: 181, fragmentBytes: 366, framesBytes: 146_633,
+        framesSha256: "b81a8d4d2927bf1fc8e00c99e54be21c5d8664d8a09bde1b12312892358c93ca",
         admission: "transport_limit", firstFrameRejects: true),
       FixtureSpec(
-        name: "recovery-request", count: 87, fragmentBytes: 800, framesBytes: 144_977,
-        framesSha256: "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768",
+        name: "recovery-request", count: 83, fragmentBytes: 800, framesBytes: 138_731,
+        framesSha256: "af58624fc4011dbeab446e9b84a525034e2d2e24365a709a2ca3a2fd2727d5c7",
         admission: "review", firstFrameRejects: false),
     ]
 
@@ -2703,8 +2709,8 @@ enum IOSAppE2E {
 
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "vault-app-e2e/source-parts", maximum: 4 * 1024)
-      precondition(manifestData.count == 2_089
-        && Self.digest(manifestData) == "edffce8dab8bce123e3158d4e17f6efd0667d4f66aaaa59cd593db4328b002be")
+      precondition(manifestData.count == 2_086
+        && Self.digest(manifestData) == "9bcd727f7eb48edca5971a279bd08c741c1fb2b14ee50ca5104c93e507810e46")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
@@ -2715,16 +2721,16 @@ enum IOSAppE2E {
       precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v2"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourcePartLimit"] as? Int == 180
-        && manifest["requestBytes"] as? Int == 68_928
-        && manifest["requestSha256"] as? String == "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7"
+        && manifest["requestBytes"] as? Int == 66_025
+        && manifest["requestSha256"] as? String == "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
         && manifest["memberCount"] as? Int == 39
         && manifest["requiredSignatures"] as? Int == 94
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
         && manifest["sourceBuilder"] as? String == "public-testnet-account-export-orchard-transparent-signing-round-v1"
         && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
-        && manifest["sourceAccountExportSha256"] as? String == "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
-        && manifest["accountCommitment"] as? String == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
-        && manifest["reviewOracleSha256"] as? String == "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1")
+        && manifest["sourceAccountExportSha256"] as? String == "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
+        && manifest["accountCommitment"] as? String == "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
+        && manifest["reviewOracleSha256"] as? String == "8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea")
       let caseRecords = manifest["cases"] as! [[String: Any]]
       precondition(caseRecords.count == Self.specs.count)
 
@@ -2767,14 +2773,14 @@ enum IOSAppE2E {
 
       let reviewData = Self.readResource(
         name: "expected-review-oracle", subdirectory: "vault-app-e2e/source-parts", maximum: 64 * 1024)
-      precondition(reviewData.count == 33_792
+      precondition(reviewData.count == 33_455
         && Self.digest(reviewData) == manifest["reviewOracleSha256"] as? String)
       expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
       precondition(expectedReview["schema"] as? String == "seal.signing-round-review-oracle.v1"
-        && expectedReview["profile"] as? String == "signing_round_v1"
+        && expectedReview["profile"] as? String == "signing_request"
         && expectedReview["purpose"] as? String == "payment"
         && (expectedReview["members"] as? [[String: Any]])?.count == 39
-        && expectedReview["reviewBinding"] as? String == "7e80459e4666a354e12ee7c3163bc5414498ab3cbcbdcbb7872562272f5762f3")
+        && expectedReview["reviewBinding"] as? String == "c9bb4215d1a892b620a3dc8019df7cd2a067bc6eb3fcf8686bf25bb036c54c18")
     }
 
     func reset() {
@@ -2839,19 +2845,17 @@ enum IOSAppE2E {
         "status": Int(result.status), "frameState": Int(result.frame_state),
         "scanPresent": hasScan, "uniqueFragments": Int(result.unique_fragments),
         "expectedFragments": Int(result.expected_fragments),
-        "lifetimeKind": Int(result.lifetime_kind), "remainingMs": Int(result.remaining_ms),
         "protectedReads": IOSAppE2E.keychain.reads,
         "authenticationEvents": IOSAppE2E.authenticationEvents.count,
       ]
       precondition(IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
         && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
       if index == 1 {
-        precondition(result.status == 13 && !hasScan && result.lifetime_kind == 0 && result.remaining_ms == 0)
+        precondition(result.status == 13 && !hasScan)
       }
       else {
         precondition(result.status == 4 && result.frame_state == 1 && hasScan
-          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count
-          && result.lifetime_kind == 2 && result.remaining_ms == 0)
+          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count)
       }
       precondition((intakes[index]["neutralResponses"] as? [[String: Any]])?.count == 1
         && IOSUnifiedScanE2E.records.last?["sourceFenced"] as? Bool == true)
@@ -2873,7 +2877,7 @@ enum IOSAppE2E {
       case "candidate":
         precondition(intakes[index]["candidateEvent"] is NSNull)
         precondition((event["result"] as? [String: Any]).map {
-          Set($0.keys) == Set(["lifetime"]) && Self.isUntimedLifetime($0["lifetime"])
+          $0.isEmpty
         } == true)
         intakes[index]["candidateEvent"] = event
       case "error":
@@ -2899,7 +2903,6 @@ enum IOSAppE2E {
         && reply["selection"] as? String == "request" && reply["requestState"] as? String == "scanning"
         && reply["handle"] as? String == intakes[index]["neutralHandle"] as? String
         && session["id"] as? String == owners[index].id
-        && Self.isUntimedLifetime(session["lifetime"])
         && Self.isDigest(session["handle"] as? String ?? "")
         && progress["uniqueFragments"] as? UInt32 == 1
         && progress["expectedFragments"] as? UInt32 == UInt32(Self.specs[index].count))
@@ -2948,14 +2951,12 @@ enum IOSAppE2E {
       owners[index].phases[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "lifetime"])
-          && Self.isUntimedLifetime(result["lifetime"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
         precondition(owners[index].scanReady == nil
-          && Set(result.keys) == Set(["handle", "lifetime"])
-          && Self.isUntimedLifetime(result["lifetime"]))
+          && Set(result.keys) == Set(["handle"]))
         owners[index].scanReady = result
       case "error":
         precondition(owners[index].caseName == "over-source-limit"
@@ -2970,7 +2971,7 @@ enum IOSAppE2E {
     func recordReview(_ response: [String: Any]) {
       precondition(Thread.isMainThread && !owners.isEmpty)
       precondition(Set(response.keys) == Set([
-        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review", "lifetime",
+        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review",
       ]))
       let index = owners.count - 1
       let id = response["id"] as? String
@@ -2980,8 +2981,7 @@ enum IOSAppE2E {
         && response["version"] as? Int == 1 && response["outcome"] as? String == "reviewed"
         && response["phase"] as? String == "reviewing" && id == owners[index].id
         && response["ownerId"] as? String == id && Self.isDigest(response["reviewId"] as? String ?? "")
-        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding
-        && Self.isUntimedLifetime(response["lifetime"]))
+        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding)
       let projected = Self.projectReview(review!)
       precondition(Self.canonicalJSON(projected) == Self.canonicalJSON(expectedReview))
       let content = review!["content"] as! [String: Any]
@@ -2992,7 +2992,6 @@ enum IOSAppE2E {
         "operationId": review!["operation_id"]!,
         "reviewBinding": binding!,
         "memberCount": (content["members"] as! [[String: Any]]).count,
-        "lifetime": response["lifetime"]!,
       ]
     }
 
@@ -3091,10 +3090,7 @@ enum IOSAppE2E {
       ]
     }
 
-    private static func isUntimedLifetime(_ value: Any?) -> Bool {
-      guard let value = value as? [String: Any] else { return false }
-      return Set(value.keys) == Set(["kind"]) && value["kind"] as? String == "untimed"
-    }
+
 
     private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
       let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: subdirectory)!
@@ -3115,6 +3111,8 @@ enum IOSAppE2E {
     }
 
     private static func projectReview(_ review: [String: Any]) -> [String: Any] {
+      // This Testnet oracle uses the wire ID only at the root. Members keep their labels.
+      precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)
       let geometry = review["projected_response_geometry"] as! [String: Any]
       let content = review["content"] as! [String: Any]
       let pools = (content["pools"] as! [[String: Any]]).map { pool in [
@@ -3132,7 +3130,7 @@ enum IOSAppE2E {
           "pool": signature["pool"]!, "actionIndex": signature["action_index"]!,
         ] }
         return [
-          "globalOrdinal": member["global_ordinal"]!, "requestId": value["request_id"]!,
+          "ordinal": member["ordinal"]!, "requestId": value["request_id"]!,
           "requestDigest": value["request_digest"]!, "reviewHash": value["review_hash"]!,
           "network": value["network"]!, "accountCommitment": value["account_commitment"]!,
           "effectHash": value["effect_hash"]!, "shieldedSighash": value["shielded_sighash"]!,
@@ -3142,12 +3140,9 @@ enum IOSAppE2E {
       return [
         "schema": "seal.signing-round-review-oracle.v1", "profile": review["profile"]!,
         "purpose": review["purpose"]!, "operationId": review["operation_id"]!,
-        "manifestDigest": review["manifest_digest"]!, "roundIndex": review["round_index"]!,
-        "roundCount": review["roundCount"]!, "firstOrdinal": review["first_ordinal"]!,
-        "endOrdinal": review["end_ordinal"]!,
-        "expectedPrefixDigest": review["expected_prefix_digest"]!,
-        "projectedPrefixDigest": review["projected_prefix_digest"]!,
-        "finalRound": review["final_round"]!, "reviewBinding": review["review_binding"]!,
+        "requestDigest": review["request_digest"]!, "network": IOSVaultNetwork.testnet.rawValue,
+        "accountCommitment": review["account_commitment"]!, "memberCount": review["member_count"]!,
+        "reviewBinding": review["review_binding"]!,
         "projectedResponse": [
           "canonicalBytes": geometry["canonical_bytes"]!, "fragmentCount": geometry["fragment_count"]!,
         ],
@@ -3420,7 +3415,7 @@ enum IOSAppE2E {
       owners[index].phaseCounts[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
@@ -3762,7 +3757,7 @@ enum IOSAppE2E {
       owners[index].phaseCounts[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
@@ -5340,7 +5335,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
 
 
-  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult {
+  func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult {
     vault_custody_export_begin(kind.rawValue, intent.baseAddress, intent.count)
   }
   func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult {
@@ -5360,6 +5355,15 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
 
   func reviewRound(_ review: VaultNativeToken) -> VaultRoundReviewResult {
     let result = vault_custody_round_review(review)
+    IOSCanonicalPairedE2E.recordReview(result)
+    if IOSSigningRoundE2E.enabled {
+      IOSSigningRoundE2E.recordReview(
+        protectedReads: IOSAppE2E.signingProtectedReads, result: result)
+    }
+    return result
+  }
+  func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult {
+    let result = vault_round_prepared_review(candidate)
     IOSCanonicalPairedE2E.recordReview(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordReview(

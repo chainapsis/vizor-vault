@@ -166,6 +166,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                             quietZoneOutside: widget.quietZoneInPlate
                                 ? widget.platePadding
                                 : 0,
+                            background: context.qrPlate,
                           ),
                         ),
                       ),
@@ -222,7 +223,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   }
 }
 
-/// Shared help and playback chrome; callers retain frames, pacing and lifetime.
+/// Shared help and playback chrome; callers retain frames, pacing and ownership.
 class QrHelpPlayback extends StatelessWidget {
   const QrHelpPlayback({
     super.key,
@@ -467,7 +468,6 @@ class QrPlaybackControls extends StatelessWidget {
     required this.playing,
     required this.onTogglePlaying,
     required this.onNext,
-    this.timeLeft,
     this.compact = false,
     this.onCoarserDensity,
   });
@@ -476,7 +476,6 @@ class QrPlaybackControls extends StatelessWidget {
   final bool playing;
   final VoidCallback? onTogglePlaying;
   final VoidCallback? onNext;
-  final Duration? timeLeft;
   final bool compact;
   final VoidCallback? onCoarserDensity;
 
@@ -577,7 +576,7 @@ class QrPlaybackControls extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         runSpacing: VaultSpacing.xxs,
         children: [
-          if (part != null || timeLeft != null)
+          if (part != null)
             Wrap(
               spacing: VaultSpacing.xs,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -590,8 +589,6 @@ class QrPlaybackControls extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                if (timeLeft case final timeLeft?)
-                  QrTimeLeftPill(remaining: timeLeft),
               ],
             ),
           if (part != null)
@@ -629,59 +626,6 @@ class QrPlaybackControls extends StatelessWidget {
   }
 }
 
-class QrTimeLeftPill extends StatelessWidget {
-  const QrTimeLeftPill({super.key, required this.remaining});
-
-  final Duration remaining;
-
-  @override
-  Widget build(BuildContext context) {
-    final seconds = math.max(0, (remaining.inMilliseconds / 1000).ceil());
-    final text = ScreenCopy.closesIn(seconds ~/ 60, seconds % 60);
-    final colorScheme = Theme.of(context).colorScheme;
-    return Semantics(
-      key: const ValueKey('qr-time-left'),
-      container: true,
-      value: text,
-      child: ExcludeSemantics(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            borderRadius: BorderRadius.circular(VaultRadii.pill),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 32),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.sm),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  VaultIcon(
-                    VaultGlyph.clock,
-                    size: 16,
-                    color: colorScheme.onSurface,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      text,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: colorScheme.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Response-only chrome; source ownership and frame scheduling stay in the player.
 class ResponseQrPresentation extends StatelessWidget {
   const ResponseQrPresentation({
@@ -693,7 +637,6 @@ class ResponseQrPresentation extends StatelessWidget {
     required this.playing,
     required this.onTogglePlaying,
     required this.onNext,
-    this.timeLeft,
     this.playbackLayoutCount,
     this.minimumControlTarget = 44,
   });
@@ -702,7 +645,6 @@ class ResponseQrPresentation extends StatelessWidget {
   final int index, count;
   final bool playing;
   final VoidCallback? onTogglePlaying, onNext;
-  final Duration? timeLeft;
   final int? playbackLayoutCount;
   final double minimumControlTarget;
 
@@ -712,7 +654,7 @@ class ResponseQrPresentation extends StatelessWidget {
       final hasControls = count > 1;
       final reserveControls = playbackLayoutCount != null;
       final decoration = BoxDecoration(
-        color: VaultColors.light.surface,
+        color: context.qrPlate,
         borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
       );
       final card = Container(
@@ -767,10 +709,6 @@ class ResponseQrPresentation extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (bounds.hasBoundedHeight) Flexible(child: card) else card,
-          if (timeLeft case final remaining?) ...[
-            const SizedBox(height: 16),
-            ResponseQrTimeLeft(remaining: remaining),
-          ],
         ],
       );
     },
@@ -1001,53 +939,23 @@ class ResponseQrControls extends StatelessWidget {
   }
 }
 
-class ResponseQrTimeLeft extends StatelessWidget {
-  const ResponseQrTimeLeft({super.key, required this.remaining});
-  final Duration remaining;
-  @override
-  Widget build(BuildContext context) {
-    final seconds = math.max(0, (remaining.inMilliseconds / 1000).ceil());
-    final label = ScreenCopy.closesIn(seconds ~/ 60, seconds % 60);
-    final color = seconds <= 30 ? context.warningMark : context.secondaryText;
-    return Semantics(
-      key: const ValueKey('qr-time-left'),
-      container: true,
-      value: label,
-      child: ExcludeSemantics(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            VaultIcon(VaultGlyph.clock, size: 14, color: color),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: color,
-                  fontSize: 16,
-                  height: 22 / 16,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Square black modules, a four-module white quiet zone, and no interpolation.
+/// Square black modules, a four-module light quiet zone, and no interpolation.
 class QrMatrixPainter extends CustomPainter {
-  QrMatrixPainter(this.frame, {this.quietZoneOutside = 0});
+  QrMatrixPainter(
+    this.frame, {
+    this.quietZoneOutside = 0,
+    this.background = Colors.white,
+  });
   final QrFrame frame;
+
+  /// The plate colour under the modules and quiet zone.
+  final Color background;
 
   /// White space already provided outside this painter, in logical pixels.
   final double quietZoneOutside;
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    canvas.drawRect(Offset.zero & size, Paint()..color = background);
     final side = math.min(size.width, size.height);
     // Account plates include their quiet zone. Small matrices still reserve
     // four complete modules per side instead of stretching into that margin.
@@ -1094,7 +1002,8 @@ class QrMatrixPainter extends CustomPainter {
   @override
   bool shouldRepaint(QrMatrixPainter oldDelegate) =>
       oldDelegate.frame != frame ||
-      oldDelegate.quietZoneOutside != quietZoneOutside;
+      oldDelegate.quietZoneOutside != quietZoneOutside ||
+      oldDelegate.background != background;
 }
 
 /// Reserves actual playback-control height before fitting the square QR plate.

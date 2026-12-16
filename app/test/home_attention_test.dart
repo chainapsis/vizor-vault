@@ -1,6 +1,9 @@
+import 'dart:ui' as ui;
+
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/features/home/state/home_attention.dart';
@@ -411,6 +414,12 @@ void main() {
         ScreenCopy.upgradeExpiryRefusal,
         ResultTone.neutral,
       ),
+      (
+        'expiry-out-of-range',
+        'expiry_out_of_range',
+        ScreenCopy.expiryOutOfRangeRefusal,
+        ResultTone.neutral,
+      ),
     ]) {
       testWidgets(
         'Home preserves the typed scan refusal $code ${viewport.name}',
@@ -541,6 +550,28 @@ void main() {
           expect(support, findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
           expect(find.text(ScreenCopy.lockVault), findsNothing);
+          if (code == 'unsupported_version') {
+            tester.view
+              ..physicalSize = const Size(1114, 720)
+              ..displayFeatures = const [
+                ui.DisplayFeature(
+                  bounds: Rect.fromLTWH(540, 0, 34, 720),
+                  type: ui.DisplayFeatureType.hinge,
+                  state: ui.DisplayFeatureState.postureHalfOpened,
+                ),
+              ];
+            addTearDown(tester.view.resetDisplayFeatures);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text(ScreenCopy.howToUpdate));
+            await tester.pumpAndSettle();
+            final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
+            expect(tester.getRect(done).right, lessThanOrEqualTo(540));
+            expect(find.byType(VaultTaskFrame), findsOneWidget);
+            await tester.tap(done);
+            await tester.pumpAndSettle();
+            expect(heading, findsOneWidget);
+            expect(app.pendingHomeAttention?.supportCode, code);
+          }
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );

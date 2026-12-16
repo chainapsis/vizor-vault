@@ -9,7 +9,6 @@ import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/core/native/word_display_contract.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
@@ -53,11 +52,8 @@ void main() {
                 'address':
                     '${kSignerNetwork == "mainnet" ? "u1" : "utest1"}${"a" * 76}',
                 'frame': {'size': 21, 'modules': '1' * 441},
-              }, lifetime: const UntimedQrLifetime())
-            : AccountDisplay.fromNative(
-                fixture(),
-                lifetime: const UntimedQrLifetime(),
-              );
+              })
+            : AccountDisplay.fromNative(fixture());
         final operation = 'a' * 64;
         late AppController app;
         final credentials = CredentialRouteController(

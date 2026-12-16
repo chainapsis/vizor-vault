@@ -10,6 +10,7 @@ import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import 'review_presentation.dart';
 import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
@@ -65,7 +66,7 @@ class PaymentDetailsScreen extends StatelessWidget {
               output.pool == SpendPool.transparent && output.amountZat > 0,
         )
         .length;
-    return StepScaffold(
+    final page = StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
       content: [
@@ -190,6 +191,12 @@ class PaymentDetailsScreen extends StatelessWidget {
       actions: [
         VaultButton.secondary(label: 'Back to review', onPressed: onBack),
       ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Allow for the title bar, Back dock and one visible fact.
+      minimum: VaultTaskMinimum.withContent(context, 54),
+      child: page,
     );
   }
 }

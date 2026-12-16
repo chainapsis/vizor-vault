@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +10,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -177,9 +180,40 @@ void main() {
           expect(controller.stage, AppStage.shell);
           expect(controller.section, AppSection.settings);
 
+          final split = viewport.name == '320-200-light';
+          if (split) {
+            tester.view
+              ..physicalSize = const Size(864 * 3, 800 * 3)
+              ..displayFeatures = const [
+                ui.DisplayFeature(
+                  bounds: Rect.fromLTWH(420, 0, 24, 800),
+                  type: ui.DisplayFeatureType.hinge,
+                  state: ui.DisplayFeatureState.postureHalfOpened,
+                ),
+              ];
+            addTearDown(tester.view.resetDisplayFeatures);
+            await tester.pumpAndSettle();
+          }
           controller.openOfflineUpdate();
           await tester.pumpAndSettle();
           expect(screen.hitTestable(), findsOneWidget);
+          if (split) {
+            expect(find.byType(VaultTaskFrame), findsOneWidget);
+            final last = find.text(expected.last.detail);
+            for (final target in [
+              find.text(ScreenCopy.offlineUpdate),
+              last,
+              done,
+              vaultControl(VaultSemanticIds.actionBack),
+            ]) {
+              expect(tester.getRect(target).right, lessThanOrEqualTo(420));
+            }
+            expect(last.hitTestable(), findsNothing);
+            await tester.ensureVisible(last);
+            await tester.pumpAndSettle();
+            expect(last.hitTestable(), findsOneWidget);
+            expect(done.hitTestable(), findsOneWidget);
+          }
           controller.onLifecycle(AppLifecycleState.paused);
           await tester.pumpAndSettle();
           // Approved grace behaviour keeps this public guide and Settings route open.

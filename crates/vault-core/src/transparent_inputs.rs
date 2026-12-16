@@ -25,7 +25,8 @@ use zeroize::Zeroize;
 use crate::{AccountContext, network_params};
 
 const SIGHASH_ALL: u8 = 1;
-const ACCOUNT_INDEX: u32 = 0;
+#[cfg(test)]
+use crate::ACCOUNT_INDEX;
 const HARDENED: u32 = 1 << 31;
 
 fn fixed_account_pubkey_encoding(encoded: Vec<u8>) -> [u8; 65] {
@@ -40,6 +41,7 @@ fn fixed_account_pubkey_encoding(encoded: Vec<u8>) -> [u8; 65] {
 /// Public transparent account material authenticated with the ordinary account.
 #[derive(Clone)]
 pub struct TransparentAccountContext {
+    account_index: crate::VaultAccountIndex,
     network: NetworkId,
     account_commitment: AccountCommitment,
     seed_fingerprint: zip32::fingerprint::SeedFingerprint,
@@ -55,7 +57,7 @@ impl TransparentAccountContext {
         seed_fingerprint: [u8; 32],
         serialized_account_pubkey: [u8; 65],
     ) -> Result<Self, TransparentInputError> {
-        if account_index != ACCOUNT_INDEX {
+        if account_index != ordinary.account_index().value() {
             return Err(TransparentInputError::UnsupportedAccount(account_index));
         }
         let account_pubkey = AccountPubKey::deserialize(&serialized_account_pubkey)
@@ -64,11 +66,16 @@ impl TransparentAccountContext {
             return Err(TransparentInputError::InvalidAccountPubkey);
         }
         Ok(Self {
+            account_index: ordinary.account_index(),
             network: ordinary.network(),
             account_commitment: ordinary.account_commitment(),
             seed_fingerprint: zip32::fingerprint::SeedFingerprint::from_bytes(seed_fingerprint),
             account_pubkey,
         })
+    }
+
+    pub fn account_index(&self) -> crate::VaultAccountIndex {
+        self.account_index
     }
 
     pub fn network(&self) -> NetworkId {
@@ -383,7 +390,7 @@ fn validate_owned_path(
     };
     if purpose != (44 | HARDENED)
         || coin_type != (expected_coin_type | HARDENED)
-        || account != (ACCOUNT_INDEX | HARDENED)
+        || account != (context.account_index().value() | HARDENED)
         || scope & HARDENED != 0
         || child_index & HARDENED != 0
     {
@@ -638,6 +645,35 @@ mod tests {
         assert_eq!(reviewed[0].sighash_type, SIGHASH_ALL);
         assert!(reviewed[0].value_zat > 0);
         assert_ne!(reviewed[0].sighash, [0; 32]);
+    }
+
+    #[test]
+    fn binds_selected_account_to_signing_and_transparent_contexts() {
+        let mut export = crate::public_test_contexts::export(NetworkId::Testnet, "native-payment");
+        let signing =
+            crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+        let account = signing.account_context();
+        assert_eq!(account.account_index().value(), 0);
+        assert_eq!(
+            account.account_index(),
+            signing.transparent_context().account_index()
+        );
+        assert!(matches!(
+            TransparentAccountContext::new(
+                account,
+                1,
+                *export.seed_fingerprint.as_bytes(),
+                account.transparent_account_pubkey()
+            ),
+            Err(TransparentInputError::UnsupportedAccount(1))
+        ));
+        export.account_index = 1;
+        export.account_commitment =
+            vault_protocol::compute_account_commitment(export.network, 1, &export.canonical_ufvk)
+                .unwrap();
+        assert!(
+            crate::signing_account::SigningAccountContext::from_account_export(&export).is_err()
+        );
     }
 
     #[test]

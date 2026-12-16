@@ -32,6 +32,7 @@ flutter:
   uses-material-design: true
   shaders:
     - shaders/liquid_metal.frag
+    - shaders/quantum_safe_seal.frag
   assets:
     - assets/home3d/environments/
     - assets/home3d/look/

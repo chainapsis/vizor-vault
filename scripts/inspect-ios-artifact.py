@@ -124,8 +124,6 @@ EXPECTED_DEPENDENCIES = {
         "/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication",
         # PresentationPreferences hashes its local, vault-bound alias records.
         "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",
-        # Native recovery button tracking uses AttributeContainer.kern.
-        "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
         "/System/Library/Frameworks/Security.framework/Security",
         "/System/Library/Frameworks/UIKit.framework/UIKit",
         "/usr/lib/libc++.1.dylib",
@@ -762,6 +760,10 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
     require(not list(bundle.rglob("*vault_mobile*")), "Rust must link into one image")
     require(not (bundle / "vault-app-e2e").exists(), "Release must exclude app test fixtures")
 
+    for path in bundle.rglob("*"):
+        require(not any(marker in path.name.lower() for marker in
+                        ("vaultbench", "qr_bench", "main_bench", "benchlibs")),
+                "Release contains a QR bench file")
     expected_symbols = ("_vault_mobile_call", "_vault_mobile_free", "_vault_phrase_reveal_begin", "_vault_custody_reveal_phrase")
     images = macho_images(bundle)
     observed_linkage: dict[str, set[str]] = {}
@@ -770,7 +772,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         architectures = command(["lipo", "-archs", str(path)]).split()
         symbols = command(["nm", "-gU", str(path)])
         for test_symbol in (
-            "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeAddressDelivery",
+            "qr_bench", "testKeychain", "beforeCreateCommit", "beforeReviewDelivery", "beforeAddressDelivery",
             "beforeScanTransferDrain", "SyntheticVaultKeychain", "testMode", "testCapture",
             "setTestCapture", "testShieldVisible", "RecoveryTests", "testVault", "testPresentationSafe",
             "testCameraAuthorized", "NativeBridgeTestMessenger", "testInventory", "testCapabilities",
@@ -782,7 +784,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
             require(test_symbol not in symbols, f"Release contains test symbol marker: {test_symbol}")
         raw = path.read_bytes()
         for marker in (
-            b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection", b"IOSAppE2EFileProtection",
+            b"qr_bench", b"vaultbench", b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection", b"IOSAppE2EFileProtection",
             b"testProtection", b"testBeforeRemoval", b"Return corrupt fixture", b"corruptFixtureReads",
             b"scanPreviewFixtureRasterRendered", b"IOSBasicRecoveryGate",
             b"iosBasicRecoveryGateCallback", b"injectDocumentFault", b"recordPhraseDisclosure", b"vault-basic-recovery-gate",

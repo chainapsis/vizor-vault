@@ -227,7 +227,7 @@ pub(crate) fn setup_is_current(ticket: &SetupTicket) -> bool {
 pub(crate) fn commit_setup_switch(ticket: SetupTicket) -> Result<SwitchTicket, VaultNativeStatus> {
     start_switch(None, false, Some(ticket))
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ReadScope {
     Ordinary,
     Reauthorization(u64),
@@ -407,7 +407,7 @@ pub fn begin_action() -> Result<WalletAction, VaultNativeStatus> {
     begin_scoped_action(None)
 }
 
-fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
+fn action_scope_is_current(owner: &ViewingOwner, scope: &ReadScope) -> bool {
     match scope {
         ReadScope::Network(token) => {
             !selection_transition_pending(owner) && network::permits_selected_read(owner, token)
@@ -427,7 +427,7 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
         }
         ReadScope::Ordinary => !selection_mutation_pending(owner),
         ReadScope::Reauthorization(generation) => {
-            !selection_mutation_pending(owner) && owner.generation == generation
+            !selection_mutation_pending(owner) && owner.generation == *generation
         }
     }
 }
@@ -435,7 +435,7 @@ fn action_scope_is_current(owner: &ViewingOwner, scope: ReadScope) -> bool {
 fn begin_scoped_action(token: Option<VaultNativeToken>) -> Result<WalletAction, VaultNativeStatus> {
     let scope = token.map_or(ReadScope::Ordinary, ReadScope::Network);
     let owner = healthy_lock()?;
-    if !action_scope_is_current(&owner, scope) {
+    if !action_scope_is_current(&owner, &scope) {
         return Err(VaultNativeStatus::Pending);
     }
     let selected = owner
@@ -467,8 +467,12 @@ pub(crate) fn document_is_current(action: &WalletAction, document: &VaultDocumen
 pub fn action_is_current(action: &WalletAction) -> bool {
     healthy_lock().is_ok_and(|owner| matches_action(&owner, action))
 }
+/// Whether `action` is still current, under the viewing lock its caller holds.
+pub(crate) fn action_is_current_in(owner: &ViewingOwner, action: &WalletAction) -> bool {
+    matches_action(owner, action)
+}
 fn matches_action(owner: &ViewingOwner, action: &WalletAction) -> bool {
-    action_scope_is_current(owner, action.read_scope)
+    action_scope_is_current(owner, &action.read_scope)
         && owner.wallet_epoch == action.epoch
         && crate::selected_network() == action.network
         && network::activation_epoch() == action.activation
@@ -643,7 +647,7 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
     let permitted = match token {
         Some(token) => {
             !selection_transition_pending(&owner)
-                && network::permits_selected_binding(&owner, token)
+                && network::permits_selected_binding(&owner, &token)
         }
         None => !selection_mutation_pending(&owner),
     };
@@ -840,7 +844,7 @@ pub(crate) fn selected_wallet_summary(expected: &[u8]) -> Result<[u8; 2], MultiW
 pub(crate) fn selected_display_identity(
     expected: &[u8],
     generation: &[u8],
-) -> Result<[u8; 10], MultiWalletError> {
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if expected != owner.wallet_epoch.to_le_bytes()
         || generation != owner.generation.to_le_bytes()
@@ -850,13 +854,37 @@ pub(crate) fn selected_display_identity(
         return Err(MultiWalletError::StaleSelection);
     }
     let identity = selected_identity(&owner).ok_or(MultiWalletError::StaleSelection)?;
-    Ok(display_identity(
-        identity
-            .signing_account()
-            .account_context()
-            .account_commitment()
-            .as_bytes(),
-    ))
+    let mut projection = Zeroizing::new(
+        display_identity(
+            identity
+                .signing_account()
+                .account_context()
+                .account_commitment()
+                .as_bytes(),
+        )
+        .to_vec(),
+    );
+    let origin = super::selected_origin(&owner).ok_or(MultiWalletError::StaleSelection)?;
+    let wallet = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?;
+    // The only additional ABI value is a bounded display string. The purpose
+    // key, fingerprint and origin remain native; no presentation write occurs.
+    let name = if origin == super::SelectedOrigin::Base {
+        wallet
+            .account_display_name()
+            .map(|name| Zeroizing::new(name.to_owned()))
+    } else {
+        None
+    };
+    let name = match name {
+        Some(name) => name,
+        None => super::account_name_for_origin(&identity, origin, Some(wallet))
+            .map_err(|_| MultiWalletError::StaleSelection)?,
+    };
+    projection.extend_from_slice(name.as_bytes());
+    Ok(projection)
 }
 
 fn display_identity(commitment: &[u8; 32]) -> [u8; 10] {
@@ -970,7 +998,7 @@ pub(crate) fn read_selected_for_protected_intent(
         None => ReadScope::Ordinary,
         Some(token) => {
             let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-            if network::permits_selected_read(&owner, token) {
+            if network::permits_selected_read(&owner, &token) {
                 ReadScope::Network(token)
             } else {
                 ReadScope::Passphrase(token)
@@ -984,7 +1012,19 @@ pub(crate) fn read_selected_authorized(
     document: &VaultDocument,
     action: &WalletAction,
 ) -> Result<WalletRead, MultiWalletError> {
-    read_selected_scoped(document, action.read_scope, Some(action))
+    read_selected_scoped(document, action.read_scope.clone(), Some(action))
+}
+
+// The native selected-document boundary only. Synchronous tests compare
+// deltas on their own thread, including attempts that fail to reopen.
+#[cfg(test)]
+thread_local! {
+    static REOPEN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reopen_attempts_on_this_thread() -> usize {
+    REOPEN_ATTEMPTS.get()
 }
 
 fn read_selected_scoped(
@@ -993,7 +1033,7 @@ fn read_selected_scoped(
     expected: Option<&WalletAction>,
 ) -> Result<WalletRead, MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if !action_scope_is_current(&owner, scope)
+    if !action_scope_is_current(&owner, &scope)
         || expected.is_some_and(|action| !matches_action(&owner, action))
         || owner.wallet_worker.strong_count() != 0
     {
@@ -1011,6 +1051,8 @@ fn read_selected_scoped(
         activation: network::activation_epoch(),
         credential_method: selected.credential_method(),
     };
+    #[cfg(test)]
+    REOPEN_ATTEMPTS.set(REOPEN_ATTEMPTS.get() + 1);
     let plaintext = document.reopen(selected)?;
     let marker = Arc::new(());
     owner.wallet_worker = Arc::downgrade(&marker);
@@ -1057,6 +1099,64 @@ impl WalletRead {
         }
         Ok(payload)
     }
+}
+
+/// The action a PIN reauthorization of the selected wallet would grant now.
+#[cfg(test)]
+pub(crate) fn current_read_action_for_test() -> WalletAction {
+    let owner = healthy_lock().unwrap();
+    let selected = owner.wallet.as_ref().expect("a selected wallet");
+    WalletAction {
+        epoch: owner.wallet_epoch,
+        selection: selected.selection(),
+        read_scope: ReadScope::Reauthorization(owner.generation),
+        network: crate::selected_network(),
+        activation: network::activation_epoch(),
+        credential_method: selected.credential_method(),
+    }
+}
+
+/// Selects the public test wallet when a test installed viewing without selecting one.
+#[cfg(test)]
+pub(crate) fn select_public_wallet_for_test() {
+    use vault_store::multi_wallet::{
+        AttemptBudget, AttemptKind, Clock, Passcode, RootRecord, VaultDocument, WalletPlaintext,
+    };
+    if healthy_lock().unwrap().wallet.is_some() {
+        return;
+    }
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let now = Clock {
+        boot: [1; 16],
+        milliseconds: 0,
+    };
+    let mut budget = AttemptBudget::fresh(root.store_id(), now);
+    let reserve = budget.begin(AttemptKind::Duplicate, now, &root).unwrap();
+    let readback = reserve.checkpoint().to_vec();
+    let mut attempt = budget.acknowledge_reserved(reserve, &readback).unwrap();
+    let mut words = [0; 24];
+    words[23] = 102;
+    let plain = WalletPlaintext::from_material(
+        vault_store::native_vault::VaultDraft::restore(&words)
+            .unwrap()
+            .complete_restore()
+            .unwrap(),
+        "public fixture",
+        1,
+    )
+    .unwrap();
+    let selected = document
+        .add_opened(
+            &Passcode::from_digits(b"123456").unwrap(),
+            plain,
+            &mut attempt,
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    budget.complete(attempt, now).unwrap();
+    healthy_lock().unwrap().wallet = Some(Arc::new(selected));
 }
 
 #[cfg(test)]
@@ -1173,10 +1273,11 @@ mod tests {
         let other_generation = healthy_lock().unwrap().generation.to_le_bytes();
         assert_eq!(selected_wallet_summary(&other), Ok([2, 2]));
         // Both fixture slots restore the same public words: identity follows
-        // the key, not a slot, credential or selection generation.
+        // the key, not a slot, credential or selection generation. The name
+        // additionally depends on the device-local selected-slot key.
         assert_eq!(
-            selected_display_identity(&other, &other_generation).unwrap(),
-            first_display
+            &selected_display_identity(&other, &other_generation).unwrap()[..10],
+            &first_display[..10]
         );
         assert!(selected_display_identity(&first, &first_generation).is_err());
         assert!(selected_wallet_summary(&first).is_err());
@@ -1204,7 +1305,9 @@ mod tests {
             VaultNativeStatus::Ok
         );
         let stale = begin_action().unwrap();
+        let before = reopen_attempts_on_this_thread();
         let read = read_selected(&doc).unwrap();
+        assert_eq!(reopen_attempts_on_this_thread(), before + 1);
         assert_eq!(lock(), VaultNativeStatus::Pending);
         assert!(!read.is_current());
         assert!(read.with_material(|_| ()).is_err());

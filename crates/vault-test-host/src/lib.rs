@@ -48,6 +48,11 @@ mod tests {
     }
 }
 
+#[path = "../../test-support/current_account.rs"]
+mod current_account;
+#[path = "../../test-support/domain_capture.rs"]
+mod domain_capture;
+
 #[cfg(test)]
 mod anchor_completion;
 pub mod byte_boundary_fixture;
@@ -60,6 +65,8 @@ pub mod native_immediate_corpus;
 pub mod native_producer_corpus;
 pub mod native_producer_finalization;
 pub mod native_producer_spend_fixture;
+pub mod nu8_export;
+pub mod pq_wallet;
 pub mod sapling_rejection_fixture;
 pub mod sapling_signing_measurement;
 pub mod shared_spend_fixture;
@@ -76,3 +83,6 @@ pub mod spend_review;
 pub mod vault_fixture;
 
 pub mod round_fixture;
+
+#[path = "../../vault-protocol/tests/support/retained_response_facts.rs"]
+pub(crate) mod retained_response_facts;

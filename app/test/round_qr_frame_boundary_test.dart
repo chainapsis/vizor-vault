@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
 import 'package:vizor_vault/features/signing/response/shared_response_frame_source.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
@@ -284,22 +285,19 @@ void main() {
     },
   );
 
-  test(
-    'round descriptor accepts thirty-two frames and rejects thirty-three',
-    () async {
-      for (final count in [1, 12, 13, 32, 33]) {
-        service.transformReply = (method, reply) =>
-            method == 'finishSharedSpend'
-            ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
-            : reply;
-        if (count <= 32) {
-          expect((await response()).frameCount, count);
-        } else {
-          await expectLater(response(), throwsA(isA<NativeFailure>()));
-        }
+  test('round descriptor enforces the primary frame ceiling', () async {
+    const limit = ResponseLimits.maximumFrames;
+    for (final count in [1, 12, 13, 32, limit, limit + 1]) {
+      service.transformReply = (method, reply) => method == 'finishSharedSpend'
+          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+          : reply;
+      if (count <= limit) {
+        expect((await response()).frameCount, count);
+      } else {
+        await expectLater(response(), throwsA(isA<NativeFailure>()));
       }
-    },
-  );
+    }
+  });
 
   test('lazy round source keeps caller-owned frames and erases a closed late reply', () async {
     service.presentationFrame = {'size': 21, 'modules': '1' * 441};
@@ -344,6 +342,56 @@ void main() {
   });
 
   test(
+    'late retired frame erases only its own buffer and preserves the successor',
+    () async {
+      service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+      final original = await response();
+      final late = await service.responseFrame(id, original, 1);
+      final oldSource = SharedResponseFrameSource(
+        service: service,
+        response: original,
+      );
+      final started = Completer<void>();
+      final held = Completer<SharedSpendResponseFrame>();
+      service.frameRequests.clear();
+      service.onResponseFrame = (owner, descriptor, index) {
+        expect(owner, id);
+        expect(identical(descriptor, original), isTrue);
+        expect(index, 1);
+        started.complete();
+        return held.future;
+      };
+      final pending = oldSource.load(1);
+      final rejected = expectLater(pending, throwsA(isA<NativeFailure>()));
+      await started.future;
+      oldSource.close();
+      service.onResponseFrame = null;
+      final successor = await response(owner: other);
+      final currentSource = SharedResponseFrameSource(
+        service: service,
+        response: successor,
+      );
+      final current = await currentSource.load(0);
+      held.complete(late);
+      await rejected;
+
+      expect(service.frameRequests, [
+        (id: id, displayId: original.displayId, index: 1),
+        (id: other, displayId: successor.displayId, index: 0),
+      ]);
+      expect(late.frame.isClosed, isTrue);
+      expect(late.frame.isDark(0, 0), isFalse);
+      expect(oldSource.isClosed, isTrue);
+      expect(currentSource.isClosed, isFalse);
+      expect(current.isClosed, isFalse);
+      expect(current.isDark(0, 0), isTrue);
+      currentSource.close();
+      expect(current.isClosed, isTrue);
+      expect(service.cancellations, isEmpty);
+    },
+  );
+
+  test(
     'round event decoding uses one bounded codec independently of registration',
     () async {
       final platform = PlatformSigningRoundClient(
@@ -367,11 +415,7 @@ void main() {
                 'kind': 'sharedSpend',
                 'id': owner,
                 'phase': 'scanProgress',
-                'result': {
-                  'uniqueFragments': 512,
-                  'expectedFragments': 180,
-                  'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-                },
+                'result': {'uniqueFragments': 512, 'expectedFragments': 180},
               }),
             ),
             (_) {},
@@ -394,14 +438,10 @@ void main() {
       'kind': 'sharedSpend',
       'id': id,
       'phase': 'scanProgress',
-      'result': {
-        'uniqueFragments': unique,
-        'expectedFragments': expected,
-        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
-      },
+      'result': {'uniqueFragments': unique, 'expectedFragments': expected},
     };
-    const unique = 512;
-    const expected = 180;
+    const unique = ResponseLimits.requestUniqueFragments;
+    const expected = ResponseLimits.requestSourceParts;
     expect(
       SharedSpendEvent.fromNative(event(unique, expected)),
       isA<SharedSpendScanProgress>(),
@@ -421,7 +461,10 @@ void main() {
     () async {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
-        if (method == 'finishSharedSpend') value['frameCount'] = 32;
+        if (method == 'finishSharedSpend') {
+          value['frameCount'] = 32;
+          value['repairFrameCount'] = 280;
+        }
         if (method == 'sharedSpendResponseFrame') value['count'] = 32;
         return value;
       };
@@ -430,11 +473,20 @@ void main() {
         service: service,
         response: descriptor,
       );
-      for (final index in [0, 16, 31]) {
-        (await source.load(index)).close();
+      // The primary playback continues with the 280 repair frames that Rust
+      // gives these cycle-less 32 frames.
+      expect(source.repairFrameCount, 280);
+      for (final position in [0, 16, 31, 32, 311]) {
+        (await source.load(position)).close();
       }
-      await expectLater(source.load(32), throwsA(isA<NativeFailure>()));
-      expect(service.frameRequests.map((call) => call.index), [0, 16, 31]);
+      await expectLater(source.load(312), throwsA(isA<NativeFailure>()));
+      expect(service.frameRequests.map((call) => call.index), [
+        0,
+        16,
+        31,
+        32,
+        311,
+      ]);
       source.close();
     },
   );

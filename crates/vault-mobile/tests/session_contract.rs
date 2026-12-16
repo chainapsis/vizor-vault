@@ -309,7 +309,7 @@ impl Driver {
         // SAFETY: Fixture slices stay readable for this call.
         let submitted = unsafe {
             vault_passphrase_context_submit(
-                context,
+                context.clone(),
                 HIDDEN_PASSPHRASE.as_ptr(),
                 HIDDEN_PASSPHRASE.len(),
                 HIDDEN_PASSPHRASE.as_ptr(),
@@ -322,7 +322,7 @@ impl Driver {
         // SAFETY: The fixture payload stays readable for this call.
         let prepared = unsafe {
             vault_custody_passphrase_context_prepare(
-                context,
+                context.clone(),
                 self.payload.as_ptr(),
                 self.payload.len(),
             )
@@ -370,18 +370,18 @@ impl Driver {
             }
             "close_begin" => {
                 let result = vault_passphrase_context_close_begin();
-                self.last_close = Some(result.close);
+                self.last_close = Some(result.close.clone());
                 if result.status == VaultNativeStatus::Ok {
                     self.first_close.get_or_insert(result.close);
                 }
                 result.status
             }
-            "close_commit" => match self.last_close {
+            "close_commit" => match self.last_close.clone() {
                 Some(token) => vault_passphrase_context_close_commit(token),
                 None => return Err("close_commit before close_begin".into()),
             },
             // A reply to a close that began earlier than the current context.
-            "late_close_commit" => match self.first_close {
+            "late_close_commit" => match self.first_close.clone() {
                 Some(token) => vault_passphrase_context_close_commit(token),
                 None => return Err("late_close_commit without an earlier close".into()),
             },

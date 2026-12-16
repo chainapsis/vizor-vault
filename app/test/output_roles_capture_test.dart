@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,10 +14,14 @@ import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 
 SpendReview readReview(String fixture) {
-  final raw =
-      jsonDecode(File(fixture).readAsStringSync()) as Map<String, dynamic>;
+  final raw = fixture == 'synthetic-orchard-move'
+      ? syntheticHistoricalPaymentRound(
+          'output-roles/orchard-to-ironwood-mainnet.native-review.json',
+        )
+      : currentPaymentRound(fixture);
   return NativeSigningRoundReview.fromNative(
     raw,
     expectedBinding: raw['review_binding'] as String,
@@ -33,20 +34,11 @@ void main() {
   setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.iOS);
   tearDown(() => debugDefaultTargetPlatformOverride = null);
   for (final (scenario, fixture) in [
-    (
-      'ordinary-change',
-      '../fixtures/app/signing_round_one_time_mixed_review.json',
-    ),
-    ('tex', '../fixtures/app/signing_round_owned_transparent_review.json'),
-    (
-      'plain-transparent',
-      '../fixtures/app/output-roles/plain-t-mainnet.native-review.json',
-    ),
-    ('self', '../fixtures/app/output-roles/self-mainnet.native-review.json'),
-    (
-      'move',
-      '../fixtures/app/output-roles/orchard-to-ironwood-mainnet.native-review.json',
-    ),
+    ('ordinary-change', 'mixed.json'),
+    ('tex', 'owned-transparent.json'),
+    ('plain-transparent', 'plain-t-mainnet.json'),
+    ('self', 'owned-external.json'),
+    ('move', 'synthetic-orchard-move'),
   ]) {
     for (final viewport in [
       (

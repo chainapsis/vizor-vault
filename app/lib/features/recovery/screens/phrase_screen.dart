@@ -18,7 +18,9 @@ import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 
@@ -184,6 +186,25 @@ class _PhraseScreenState extends State<PhraseScreen>
     super.dispose();
   }
 
+  Widget _stoppedFrame(BuildContext context, VaultResult result) {
+    // Reserve the bar, actions, optional support link and a line of guidance.
+    final extra =
+        result.secondaryActions.isNotEmpty || result.supportDetails != null;
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        22,
+        fixedHeight: VaultTaskMinimum.barAndDock + (extra ? 56 : 0),
+      ),
+      child: Semantics(
+        identifier: VaultSemanticIds.screenPhrase,
+        container: true,
+        child: result,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_words case final words?) {
@@ -197,10 +218,9 @@ class _PhraseScreenState extends State<PhraseScreen>
     }
     final message = controller.phraseMessage;
     if (message == AppMessage.phraseInterrupted && !controller.phraseBusy) {
-      return Semantics(
-        identifier: VaultSemanticIds.screenPhrase,
-        container: true,
-        child: VaultResult(
+      return _stoppedFrame(
+        context,
+        VaultResult(
           variant: VaultResultVariant.closeOnly,
           title: ScreenCopy.viewingStopped,
           detail: AppCopy.message(AppMessage.phraseInterrupted),
@@ -240,10 +260,9 @@ class _PhraseScreenState extends State<PhraseScreen>
       final support = unclear
           ? VaultProblemDetails.content(controller.storageProblem)
           : null;
-      return Semantics(
-        identifier: VaultSemanticIds.screenPhrase,
-        container: true,
-        child: VaultResult(
+      return _stoppedFrame(
+        context,
+        VaultResult(
           variant: VaultResultVariant.closeOnly,
           title: ScreenCopy.viewingStopped,
           detail: message == null

@@ -184,14 +184,16 @@ internal class E2EAppFaultCounters {
     val cameraStops = AtomicInteger()
     val deliveredFrames = AtomicInteger()
     val reviewNativeCalls = AtomicInteger()
-    val reviewProtectedReads = AtomicInteger()
+    val legacyReviewCalls = AtomicInteger()
+    val intakeFailure = AtomicInteger()
+    val intakeFailures = AtomicInteger()
     val signProtectedReads = AtomicInteger()
     val finishCalls = AtomicInteger()
     val renderCalls = AtomicInteger()
 
     fun reset() {
         listOf(
-            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, reviewProtectedReads,
+            cameraStarts, cameraStops, deliveredFrames, reviewNativeCalls, legacyReviewCalls, intakeFailure, intakeFailures,
             signProtectedReads, finishCalls, renderCalls,
         ).forEach { it.set(0) }
     }
@@ -676,6 +678,35 @@ class E2EMainActivity : MainActivity() {
     }
     internal val signingFaultControl = E2ESigningFaultControl()
     internal val appFaultCounters = E2EAppFaultCounters()
+
+    internal override fun signingRoundNative(): SigningRoundNative {
+        if (appFaultScenario == null && sourcePartBoundaryScenario == null) return super.signingRoundNative()
+        return object : SigningRoundNative by DirectSigningRoundNative {
+            override fun frame(scan: ByteArray, fragment: ByteArray) =
+                DirectSigningRoundNative.frame(scan, fragment).also { packet ->
+                    val status = if (packet.size == 48) ByteBuffer.wrap(packet).int else -1
+                    if (status != 0 && status != 4) {
+                        appFaultCounters.intakeFailure.set(status)
+                        appFaultCounters.intakeFailures.incrementAndGet()
+                    }
+                }
+
+            override fun review(review: ByteArray): ByteArray {
+                appFaultCounters.legacyReviewCalls.incrementAndGet()
+                return DirectSigningRoundNative.review(review)
+            }
+
+            override fun preparedReview(candidate: ByteArray): ByteArray? {
+                appFaultCounters.reviewNativeCalls.incrementAndGet()
+                return DirectSigningRoundNative.preparedReview(candidate)
+            }
+
+            override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
+                appFaultCounters.renderCalls.incrementAndGet()
+                return DirectSigningRoundNative.responseFrame(display, acknowledgement, index)
+            }
+        }
+    }
     internal val requestCaptures = E2EReviewCaptures()
     internal val previewHandoffEvidence = E2EPreviewHandoffEvidence()
     internal val addressCaptures = E2EAddressCaptures()
@@ -1168,7 +1199,7 @@ class E2EMainActivity : MainActivity() {
         }
         val mailbox = record.selectedMailbox
         val mailboxStatus = if (binding == null) org.json.JSONObject.NULL else
-            mailbox?.read(binding, android.os.SystemClock.elapsedRealtime())?.get("status")
+            mailbox?.read(binding)?.get("status")
                 ?: org.json.JSONObject.NULL
         fun mailboxField(name: String): Any? = mailbox?.let { current -> synchronized(current) {
             current.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(current)
@@ -1218,50 +1249,14 @@ class E2EMainActivity : MainActivity() {
             .put("streamState", previewView.previewStreamState.value?.name ?: "ABSENT")
     }
 
-    // The production camera result is retained by MainActivity's native review
-    // owner. This excluded adapter takes one bounded read-only copy so the
-    // instrumentation can bind the sensor-decoded review to public fixtures.
-    internal fun cameraReviewBindingSnapshot(): ByteArray? {
-        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
-            isAccessible = true
-        }
-        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return null
-        val operationField = reviewScans.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-        val operation = operationField.get(reviewScans) ?: return null
-        val bindingField = operation.javaClass.getDeclaredField("binding").apply { isAccessible = true }
-        val binding = bindingField.get(operation) ?: return null
-        val bytesField = binding.javaClass.getDeclaredField("bytes").apply { isAccessible = true }
-        val bytes = bytesField.get(binding) as? ByteArray ?: return null
-        return bytes.takeIf { it.size == 128 }?.copyOf()
+    // Reuse the current round observer, including its native handle/binding checks.
+    internal fun cameraReviewBindingSnapshot(): E2ECameraRoundReview? {
+        if (!signingRoundRuntimeDiagnostic().getBoolean("reviewPresent")) return null
+        return E2ECameraRoundReview.from(signingRoundReviewSnapshot())
     }
 
-    internal fun hasCameraReviewOwner(): Boolean {
-        val delegateField = MainActivity::class.java.getDeclaredField("reviewScans\$delegate").apply {
-            isAccessible = true
-        }
-        val reviewScans = (delegateField.get(this) as Lazy<*>).value ?: return false
-        return reviewScans.javaClass.getDeclaredField("operation").let {
-            it.isAccessible = true
-            it.get(reviewScans) != null
-        }
-    }
-
-    internal fun sharedSpendFrameSnapshot(): org.json.JSONObject? {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value ?: return null
-        val operation = coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-            .get(coordinator) ?: return null
-        val frames = operation.javaClass.getDeclaredField("frames").apply { isAccessible = true }
-            .get(operation) as? List<*> ?: return null
-        return org.json.JSONObject().put("version", 1).put("frames", org.json.JSONArray(frames.map { frame ->
-            checkNotNull(frame)
-            fun value(name: String) = frame.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(frame)
-            org.json.JSONObject().put("index", value("index")).put("count", value("count"))
-                .put("size", value("size")).put("modules", value("modules"))
-        }))
-    }
+    internal fun hasCameraReviewOwner(): Boolean =
+        signingRoundRuntimeDiagnostic().getBoolean("ownerPresent")
 
     internal fun signingRoundFrameSnapshot(completion: (Result<org.json.JSONObject?>) -> Unit) {
         try {
@@ -1278,7 +1273,7 @@ class E2EMainActivity : MainActivity() {
             val id = field(operation, "id") as String
             val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
             val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
-            check(metadata.frameCount in 1..32)
+            check(metadata.frameCount in 1..ResponseLimits.maximumFrames)
             val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
             val scope = checkNotNull(scopeField.get(this))
             check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)
@@ -1327,22 +1322,18 @@ class E2EMainActivity : MainActivity() {
         try {
             val packet = NativeBridge.vaultRoundReview(handle)
             try {
-                check(packet.size in 77..(256 * 1024 + 76))
+                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
                 val header = ByteBuffer.wrap(packet)
                 check(header.int == 0)
                 check(ByteArray(32).also(header::get).contentEquals(handle))
                 check(ByteArray(32).also(header::get).contentEquals(binding))
-                val now = android.os.SystemClock.elapsedRealtime()
-                val lifetime = field(review, "lifetime") as AndroidQrLifetime
-                check(lifetime.failure(now) == null)
-                check(lifetime.tightened(header.int, header.int, now) != null)
                 fun decoded(value: Any?): Any? = when (value) {
                     org.json.JSONObject.NULL -> null
                     is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
                     is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
                     else -> value
                 }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(76, packet.size).toString(Charsets.UTF_8))
+                val objectValue = org.json.JSONObject(packet.copyOfRange(68, packet.size).toString(Charsets.UTF_8))
                 @Suppress("UNCHECKED_CAST")
                 return decoded(objectValue) as Map<String, Any?>
             } finally { packet.fill(0) }
@@ -1367,6 +1358,7 @@ class E2EMainActivity : MainActivity() {
             .put("ownerPhase", field(operation, "phase")?.toString() ?: "none")
             .put("stagePresent", stage != null)
             .put("stagePhase", field(stage, "phase")?.toString() ?: "none")
+            .put("frameRunning", field(operation, "frameRunning") == true)
             .put("reviewPresent", field(operation, "review") != null)
             .put("responsePresent", field(operation, "response") != null)
     }
@@ -1412,13 +1404,17 @@ class E2EMainActivity : MainActivity() {
 
     internal fun appFaultRuntimeDiagnostic(): org.json.JSONObject {
         val shared = sharedSpendRuntimeDiagnostic()
+        val round = signingRoundRuntimeDiagnostic()
         val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
             isAccessible = true
         }.get(this) as CameraAdmissionRegistry
         return org.json.JSONObject()
             .put("requestOwnersAfter", shared.getInt("ownerCount"))
             .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
-            .put("reviewProtectedReads", appFaultCounters.reviewProtectedReads.get())
+            .put("reviewProtectedReads", E2EVaultKeys.protectedReads.get())
+            .put("legacySpendReviewCalls", appFaultCounters.legacyReviewCalls.get())
+            .put("intakeFailure", appFaultCounters.intakeFailure.get())
+            .put("intakeFailures", appFaultCounters.intakeFailures.get())
             .put("signProtectedReads", appFaultCounters.signProtectedReads.get())
             .put("finishCalls", appFaultCounters.finishCalls.get())
             .put("renderCalls", appFaultCounters.renderCalls.get())
@@ -1426,8 +1422,8 @@ class E2EMainActivity : MainActivity() {
             .put("cameraStops", appFaultCounters.cameraStops.get())
             .put("deliveredFrames", appFaultCounters.deliveredFrames.get())
             .put("reviewNativeCalls", appFaultCounters.reviewNativeCalls.get())
-            .put("responseRetained", sharedSpendResponse != null)
-            .put("frameRetained", shared.getInt("ownerCount") != 0)
+            .put("responseRetained", sharedSpendResponse != null || round.getBoolean("responsePresent"))
+            .put("frameRetained", round.getBoolean("frameRunning"))
             .put("cleanupFault", shared.getBoolean("cleanupFault"))
     }
 
@@ -1494,6 +1490,7 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var sharedSpendAfterCameraStop: org.json.JSONObject? = null
     @Volatile internal var sharedSpendResponse: ByteArray? = null
     @Volatile internal var pairingContextExport: ByteArray? = null
+    @Volatile internal var pairingContextName: String? = null
     internal val unifiedCaptures = E2EUnifiedCaptures()
     internal var unifiedAddressFixture: String? = null
 
@@ -1637,11 +1634,23 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
+                val expectedName = if (multiWalletStoreMode) {
+                    val context = checkNotNull(nativeVault.walletContext())
+                    if (context.kind == AndroidPassphraseContextKind.BASE) {
+                        checkNotNull(WalletPresentation.read().name)
+                    } else {
+                        val session = WalletPresentation.selectionSessionBytes()
+                        try { WalletPresentation.selectedDisplayIdentity(session, context.generation).third }
+                        finally { session.fill(0) }
+                    }
+                } else null
                 NativeBridge.vaultExportFinish(token).also { packet ->
                     pairingBoundaryDiagnostic.exportPacket(packet)
                     if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
                         pairingContextExport?.fill(0)
                         pairingContextExport = packet.copyOfRange(4, packet.size)
+                        pairingContextName = expectedName
+                        check(AccountExportEvidence.parse(checkNotNull(pairingContextExport)).name == expectedName)
                     }
                 }
             } catch (error: Throwable) {

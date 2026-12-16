@@ -11,12 +11,17 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod hash_domains;
 pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
+pub mod pq_keys;
+pub mod pq_transparent;
 mod resource_policy;
 mod sapling_proof_key;
 mod sensitive;
+#[cfg(test)]
+mod signing_capacity_tests;
 pub mod signing_round;
 pub use sapling_proof_key::{SaplingProofKeyScope, ScopedSaplingProofKey};
 mod wire;
@@ -32,6 +37,11 @@ pub use resource_policy::{
 
 // Provisional software limits. Physical camera/device testing may lower them.
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
+/// Display-only recovery warning boundary for an own transparent address: an index
+/// strictly greater than this may lie beyond where an ordinary restore scans. It is no
+/// admission limit; every non-hardened index stays valid and signable. Each review
+/// decides which scopes it applies to.
+pub const TRANSPARENT_INDEX_WARNING_THRESHOLD: u32 = 1_000;
 pub const MAX_ENVELOPE_BYTES: usize = 70 * 1024;
 pub const MAX_UR_PAYLOAD_BYTES: usize = MAX_ENVELOPE_BYTES;
 pub const DEFAULT_FRAGMENT_DATA_BYTES: usize = 800;
@@ -42,14 +52,53 @@ pub const MAX_SEQUENCE_NUMBER: u32 = 1024;
 pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
-pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = 180;
-pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize = 512;
-pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = 2_048;
-pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = PRODUCT_SIGNING.request.source_parts;
+pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize =
+    PRODUCT_SIGNING.request.unique_fragments;
+pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize =
+    PRODUCT_SIGNING.request.ingest_attempts;
+pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
+    PRODUCT_SIGNING.request.cumulative_ur_bytes;
+pub const MAX_SIGNING_ENVELOPE_BYTES: usize = PRODUCT_SIGNING.request.envelope_bytes;
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = PRODUCT_SIGNING.total_pczt;
+/// Shared display ceilings. Typed round admission retains its smaller limits.
+pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
+pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
+/// Counts every displayed slot, including repeated originals.
+pub const MAX_SIGNING_RESPONSE_SLOTS: usize = UNIFIED_TRANSPORT.ingest_attempts / 2;
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Primary frames mixed into each repair frame that a response display schedules first.
+const REPAIR_DEGREES: std::ops::RangeInclusive<usize> = 3..=5;
+
+/// After the original cycle of a response with this many frames, a display shows the next
+/// primary frame once in every this many frames: the larger of 2 and `fragment_count / 7`,
+/// rounded.
+pub const fn repair_interval(fragment_count: usize) -> usize {
+    let interval = (2 * fragment_count + 7) / 14;
+    if interval < 2 { 2 } else { interval }
+}
+
+/// How many frames a response display shows after its original cycle before it starts
+/// again, so that at most `unique_budget` of them are repair frames, and no more than the
+/// sequence numbers after the cycle. None follow a single frame.
+pub const fn repair_tail_len(fragment_count: usize, unique_budget: usize) -> usize {
+    if fragment_count < 2 {
+        return 0;
+    }
+    let available = (MAX_SEQUENCE_NUMBER as usize).saturating_sub(fragment_count);
+    let budget = if unique_budget < available {
+        unique_budget
+    } else {
+        available
+    };
+    let interval = repair_interval(fragment_count);
+    budget / (interval - 1) * interval
+}
 
 #[derive(Clone, Copy)]
 struct UrAdmissionLimits {
+    envelope_bytes: usize,
     source_parts: u32,
     unique_fragments: usize,
     ingest_attempts: usize,
@@ -57,18 +106,207 @@ struct UrAdmissionLimits {
 }
 
 const STANDARD_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
+    envelope_bytes: MAX_ENVELOPE_BYTES,
     source_parts: MAX_FRAGMENT_COUNT,
     unique_fragments: MAX_UNIQUE_FRAGMENTS,
     ingest_attempts: MAX_INGEST_ATTEMPTS,
     cumulative_ur_bytes: MAX_CUMULATIVE_UR_BYTES,
 };
 
-const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
-    source_parts: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
-    unique_fragments: MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
-    ingest_attempts: MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
-    cumulative_ur_bytes: MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+#[cfg(test)]
+const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = PRODUCT_SIGNING.request;
+
+#[derive(Clone, Copy)]
+struct SigningLimits {
+    request: UrAdmissionLimits,
+    round_response: UrAdmissionLimits,
+    response_passes: usize,
+    members: usize,
+    signatures: usize,
+    total_pczt: usize,
+    pq_inputs: usize,
+    ordinary_response: ResponseLimit,
+    pq_response: ResponseLimit,
+}
+
+const UNIFIED_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
+    envelope_bytes: 131_072,
+    source_parts: 256,
+    unique_fragments: 512,
+    ingest_attempts: 1_024,
+    cumulative_ur_bytes: 1_572_864,
 };
+
+/// Display ceilings for the canonical response and its primary cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResponseLimit {
+    pub frames: usize,
+    pub bytes: usize,
+}
+
+const UNIFIED_RESPONSE: ResponseLimit = ResponseLimit {
+    bytes: UNIFIED_TRANSPORT.envelope_bytes,
+    frames: UNIFIED_TRANSPORT
+        .envelope_bytes
+        .div_ceil(signing_limits::RESPONSE_FRAGMENT_BYTES),
+};
+
+const UNIFIED_SIGNING: SigningLimits = SigningLimits {
+    request: UNIFIED_TRANSPORT,
+    round_response: UNIFIED_TRANSPORT,
+    response_passes: 2,
+    members: 1_683,
+    signatures: 1_896,
+    total_pczt: 130_843,
+    pq_inputs: 16,
+    ordinary_response: UNIFIED_RESPONSE,
+    pq_response: UNIFIED_RESPONSE,
+};
+
+/// Ordinary signing release gate. Requires device qualification of both directions
+/// and matching platform limits. No request, build flag or runtime setting can
+/// select the larger bounds.
+pub const UNIFIED_SIGNING_QUALIFIED: bool = false;
+const PRODUCT_SIGNING: SigningLimits = if UNIFIED_SIGNING_QUALIFIED {
+    UNIFIED_SIGNING
+} else {
+    SigningLimits {
+        request: UrAdmissionLimits {
+            envelope_bytes: MAX_ENVELOPE_BYTES,
+            source_parts: 180,
+            unique_fragments: 512,
+            ingest_attempts: 2_048,
+            cumulative_ur_bytes: 2 * 1024 * 1024,
+        },
+        round_response: STANDARD_UR_ADMISSION,
+        response_passes: 1,
+        members: 40,
+        signatures: 96,
+        total_pczt: MAX_PCZT_BYTES,
+        pq_inputs: UNIFIED_SIGNING.pq_inputs,
+        ordinary_response: ResponseLimit {
+            frames: 32,
+            bytes: 12_800,
+        },
+        pq_response: UNIFIED_RESPONSE,
+    }
+};
+
+/// Shared signing policy for SDK consumers and the generated mobile adapters.
+pub mod signing_limits {
+    use super::{PRODUCT_SIGNING, ResponseLimit};
+
+    pub use super::{
+        MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
+        pq_transparent::MAX_PQ_INPUTS,
+    };
+    /// All originals in a Wallet plan, possibly split across multiple requests.
+    pub const MAX_PLAN_ORIGINALS: usize = {
+        const PLAN_CAPACITY: usize = 64;
+        if MEMBERS > PLAN_CAPACITY {
+            MEMBERS
+        } else {
+            PLAN_CAPACITY
+        }
+    };
+
+    // Independent up-front reservation. Do not scale with structural member counts.
+    pub const FACTS: usize = 5_120;
+    pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
+    pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
+    pub const MEMBER_JSON_BYTES: usize = 128 * 1024;
+
+    // Wallet plans the request with the same limits as the typed PQ decoder.
+    pub const COMPACT_RESPONSE_FRAMES: usize = 24_000 / RESPONSE_FRAGMENT_BYTES;
+    pub const COMPACT_RESPONSE_UNIQUE: usize =
+        super::PRODUCT_SIGNING.round_response.unique_fragments;
+    pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
+    pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
+    pub const PQ_UNIQUE_FRAGMENTS: usize = super::UNIFIED_TRANSPORT.unique_fragments;
+    pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
+    pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
+    pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
+    pub const ORDINARY_RESPONSE: ResponseLimit = PRODUCT_SIGNING.ordinary_response;
+    pub const PQ_RESPONSE: ResponseLimit = PRODUCT_SIGNING.pq_response;
+    pub const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
+    pub const MAX_SIDE: usize = 117;
+    pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
+
+    pub const MAX_ACTIONS_PER_POOL: usize = 64;
+    pub const MAX_TOTAL_ACTIONS: usize = 128;
+    pub const MAX_REVIEW_ITEMS: usize = 128;
+    pub const MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+    pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
+    pub const MAX_INTERMEDIATES: usize = 64;
+    pub const MAX_PQ_OUTPUTS: usize = 16;
+    pub const MAX_ROUND_NAME_BYTES: usize = 384;
+    pub const MAX_ROUND_ADDRESS_BYTES: usize = 128;
+    pub const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
+    pub const BALLOT_DIVISOR: u64 = 12_500_000;
+    pub const MAX_VOTING_BALLOTS: u64 = MAX_MONEY / BALLOT_DIVISOR;
+}
+
+fn signing_limits() -> SigningLimits {
+    #[cfg(test)]
+    if let Some(limits) = signing_capacity_tests::MEASUREMENT.get() {
+        return limits;
+    }
+    PRODUCT_SIGNING
+}
+
+/// Unique repair allowance for one signing response. Charge all coarser
+/// originals, including any unselected cycle. Pass the returned budget to
+/// both [repair_tail_len] and [UrFragmentEncoder::repair_tail].
+///
+/// Every complete group adds a repeated primary to the attempt count.
+/// Only the other slots in the group consume new sequence numbers.
+pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Result<usize, Error> {
+    let policy = signing_limits();
+    // Preserve the compact playback schedule for all previously supported
+    // responses (up to 24,000 bytes). Only PQ can exceed it in product builds.
+    let (limits, passes) = if primary <= signing_limits::COMPACT_RESPONSE_FRAMES {
+        (policy.round_response, policy.response_passes)
+    } else {
+        (UNIFIED_TRANSPORT, 2)
+    };
+    if primary == 0 || primary > limits.source_parts as usize || coarser.len() > 2 {
+        return Err(Error::ResourceLimit);
+    }
+    let mut originals = primary;
+    let mut previous = primary;
+    for &count in coarser {
+        if count <= previous || count > MAX_FRAGMENT_COUNT as usize {
+            return Err(Error::ResourceLimit);
+        }
+        originals += count;
+        previous = count;
+    }
+    let unique = limits
+        .unique_fragments
+        .checked_sub(originals)
+        .ok_or(Error::UniqueFragmentLimit)?;
+    let slots = (limits.ingest_attempts / passes)
+        .checked_sub(originals)
+        .ok_or(Error::IngestAttemptLimit)?;
+    if primary == 1 {
+        return Ok(0);
+    }
+    let interval = repair_interval(primary);
+    Ok(unique
+        .min(MAX_SEQUENCE_NUMBER as usize - primary)
+        .min(slots / interval * (interval - 1)))
+}
+
+impl UrMessageType {
+    fn admission(self) -> UrAdmissionLimits {
+        match self {
+            Self::RoundRequest => signing_limits().request,
+            Self::RoundResponse => signing_limits().round_response,
+            Self::PqRequest | Self::PqResponse => UNIFIED_TRANSPORT,
+            Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
+        }
+    }
+}
 
 /// Whether one UR reassembly session has the canonical transport timeout.
 ///
@@ -88,15 +326,13 @@ pub enum ReassemblyLifetime {
 /// supported-device bound remains subject to physical performance measurement.
 pub const MAX_ACTION_SIGNATURES: usize = 64;
 /// Maximum number of child transactions in one logical signing round.
-pub const MAX_SIGNING_ROUND_MEMBERS: usize = 40;
+pub const MAX_SIGNING_ROUND_MEMBERS: usize = PRODUCT_SIGNING.members;
 /// Maximum number of action signatures across one logical signing-round response.
-pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 96;
+pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = PRODUCT_SIGNING.signatures;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
 
-const ACCOUNT_DOMAIN: &[u8] = b"zcash-offline-signer/account/v1";
-const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/request/v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NetworkId {
@@ -147,6 +383,32 @@ digest_type!(RequestDigest);
 digest_type!(ReviewHash);
 digest_type!(SeedFingerprint);
 
+/// The account supported by Vault. Receiver and child indices are independent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VaultAccountIndex {
+    Zero = 0,
+}
+
+impl VaultAccountIndex {
+    pub const SELECTED: Self = Self::Zero;
+
+    pub const fn value(self) -> u32 {
+        self as u32
+    }
+}
+
+impl TryFrom<u32> for VaultAccountIndex {
+    type Error = Error;
+
+    fn try_from(value: u32) -> Result<Self, Error> {
+        if value == Self::SELECTED.value() {
+            Ok(Self::SELECTED)
+        } else {
+            Err(Error::InvalidAccountIndex(value))
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AccountExport {
     pub network: NetworkId,
@@ -155,6 +417,8 @@ pub struct AccountExport {
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
+    /// Information key 23: public keys for the wallet's Quantum storage.
+    pub pq_keys: Option<pq_keys::AccountPqKeys>,
 }
 
 /// Zeroizes a rejected or replaced wallet display name before it is dropped.
@@ -194,9 +458,9 @@ impl std::fmt::Debug for AccountExport {
 }
 
 /// Equality is semantic account identity: network, account index, seed
-/// fingerprint, UFVK and account commitment. The display name is non-authority
-/// information and is deliberately ignored. Compare encoded bytes when wire
-/// equality matters.
+/// fingerprint, UFVK and account commitment. The display name and the
+/// post-quantum public keys are non-authority information and are deliberately
+/// ignored. Compare encoded bytes when wire equality matters.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
@@ -209,6 +473,11 @@ impl PartialEq for AccountExport {
 impl Eq for AccountExport {}
 
 impl AccountExport {
+    /// Recheck the public wire field on every admission.
+    pub fn checked_index(&self) -> Result<VaultAccountIndex, Error> {
+        self.account_index.try_into()
+    }
+
     pub fn new(
         network: NetworkId,
         account_index: u32,
@@ -217,9 +486,7 @@ impl AccountExport {
     ) -> Result<Self, Error> {
         let mut canonical_ufvk = Zeroizing::new(canonical_ufvk);
         let account_commitment = match (|| {
-            if account_index != 0 {
-                return Err(Error::InvalidAccountIndex(account_index));
-            }
+            VaultAccountIndex::try_from(account_index)?;
             validate_ufvk(&canonical_ufvk)?;
             compute_account_commitment(network, account_index, &canonical_ufvk)
         })() {
@@ -237,8 +504,8 @@ impl AccountExport {
             seed_fingerprint,
             canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
             account_commitment,
-
             display_name: None,
+            pq_keys: None,
         })
     }
     pub fn with_display_name(mut self, mut name: Option<String>) -> Result<Self, Error> {
@@ -249,6 +516,13 @@ impl AccountExport {
         clear_display_name(&mut self.display_name);
         self.display_name = name;
         Ok(self)
+    }
+
+    /// Adds the post-quantum public keys as information key 23. They are not part
+    /// of the account ID.
+    pub fn with_pq_keys(mut self, keys: Option<pq_keys::AccountPqKeys>) -> Self {
+        self.pq_keys = keys;
+        self
     }
 }
 
@@ -532,11 +806,13 @@ impl Message {
         let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
         map_codec::encode(self, &mut counter)?;
         let length = counter.into_writer().len();
-        if length > MAX_ENVELOPE_BYTES || (matches!(self, Self::AccountExport(_)) && length > 2048)
+        if length > self.message_type().admission().envelope_bytes
+            || (matches!(self, Self::AccountExport(_)) && length > 2048)
         {
             return Err(Error::EnvelopeTooLarge(length));
         }
-        let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(length));
+        let mut encoder =
+            minicbor::Encoder::new(sensitive::SensitiveWriter::try_with_capacity(length)?);
         map_codec::encode(self, &mut encoder)?;
         encoder
             .into_writer()
@@ -549,9 +825,7 @@ impl Message {
     fn validate_for_encode(&self) -> Result<(), Error> {
         match self {
             Self::AccountExport(a) => {
-                if a.account_index != 0 {
-                    return Err(Error::InvalidAccountIndex(a.account_index));
-                }
+                a.checked_index()?;
                 if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
                     return Err(Error::ResourceLimit);
                 }
@@ -562,7 +836,7 @@ impl Message {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRoundRequest(r) => r.validate_against_embedded_manifest()?,
+            Self::SigningRoundRequest(r) => r.validate_for_encode()?,
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
@@ -604,7 +878,10 @@ pub fn compute_account_commitment(
         .into_writer()
         .finish()
         .map_err(|_| Error::CborEncode)?;
-    Ok(AccountCommitment(domain_hash(ACCOUNT_DOMAIN, &preimage)))
+    Ok(AccountCommitment(domain_hash(
+        hash_domains::ACCOUNT,
+        &preimage,
+    )))
 }
 
 fn encode_account_commitment_preimage<W: minicbor::encode::Write>(
@@ -646,13 +923,12 @@ pub fn compute_request_digest(
         .map_err(|_| Error::CborEncode)?
         .bytes(exact_pczt)
         .map_err(|_| Error::CborEncode)?;
-    Ok(RequestDigest(domain_hash(REQUEST_DOMAIN, &preimage)))
+    Ok(RequestDigest(domain_hash(hash_domains::REQUEST, &preimage)))
 }
 
 fn domain_hash(domain: &[u8], canonical_cbor: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(domain);
-    hasher.update([0]);
     hasher.update(canonical_cbor);
     hasher.finalize().into()
 }
@@ -716,11 +992,7 @@ impl UrFragmentEncoder {
         Self::from_public_envelope(
             message.encode()?,
             fragment_data_bytes,
-            if kind == UrMessageType::RoundRequest {
-                SIGNING_ROUND_REQUEST_UR_ADMISSION
-            } else {
-                STANDARD_UR_ADMISSION
-            },
+            kind.admission(),
             kind.as_str(),
         )
     }
@@ -728,7 +1000,10 @@ impl UrFragmentEncoder {
     /// Validates the typed original map, then transports those exact bytes.
     /// Information fields are preserved without re-encoding known fields.
     /// This validates wire structure and embedded hashes, not transaction ownership
-    /// or signing authority. Account maps always use one UR.
+    /// or signing authority. Account maps use one UR and must fit its piece-data
+    /// limit. Larger accounts must use [`Self::for_account_multipart`], which
+    /// re-encodes the typed account and omits unknown information fields that
+    /// decoding skipped.
     pub fn from_encoded_message(
         ur_type: UrMessageType,
         body: &[u8],
@@ -741,25 +1016,22 @@ impl UrFragmentEncoder {
         match ur_type {
             UrMessageType::Account => Self::from_account_body(body),
             UrMessageType::RoundResponse => Self::from_sensitive_envelope(
-                Zeroizing::new(body.to_vec()),
+                Zeroizing::new(sensitive::copy_bytes(body)?),
                 fragment_data_bytes,
                 ur_type.as_str(),
             ),
             _ => Self::from_public_envelope(
-                body.to_vec(),
+                sensitive::copy_bytes(body)?,
                 fragment_data_bytes,
-                if ur_type == UrMessageType::RoundRequest {
-                    SIGNING_ROUND_REQUEST_UR_ADMISSION
-                } else {
-                    STANDARD_UR_ADMISSION
-                },
+                ur_type.admission(),
                 ur_type.as_str(),
             ),
         }
     }
 
-    /// Encodes an account in exactly one UR. The renderer separately checks
-    /// actual QR capacity at its error-correction level.
+    /// Encodes an account in exactly one UR, bounded by [`MAX_FRAGMENT_DATA_BYTES`].
+    /// Larger accounts must use [`Self::for_account_multipart`]. The renderer
+    /// separately checks actual QR capacity at its error-correction level.
     pub fn for_account(message: &Message) -> Result<Self, Error> {
         if !matches!(message, Message::AccountExport(_)) {
             return Err(Error::UnsupportedRequest);
@@ -791,6 +1063,9 @@ impl UrFragmentEncoder {
         if body.is_empty() || body.len() > 2048 {
             return Err(Error::ResourceLimit);
         }
+        if body.len() > MAX_FRAGMENT_DATA_BYTES {
+            return Err(Error::FragmentDataLimit(body.len()));
+        }
         Ok(Self {
             inner: None,
             single: Some(encode_single_primary_fragment(
@@ -811,7 +1086,7 @@ impl UrFragmentEncoder {
         Self::from_public_envelope(
             request.encode()?,
             fragment_data_bytes,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UrMessageType::RoundRequest.admission(),
             UrMessageType::RoundRequest.as_str(),
         )
     }
@@ -822,13 +1097,11 @@ impl UrFragmentEncoder {
         limits: UrAdmissionLimits,
         ur_type: &'static str,
     ) -> Result<Self, Error> {
-        if fragment_data_bytes == 0 || fragment_data_bytes > MAX_FRAGMENT_DATA_BYTES {
-            return Err(Error::FragmentDataLimit(fragment_data_bytes));
+        let bytes = Zeroizing::new(envelope);
+        validate_fragment_data_bytes(fragment_data_bytes)?;
+        if bytes.is_empty() || bytes.len() > limits.envelope_bytes {
+            return Err(Error::EnvelopeTooLarge(bytes.len()));
         }
-        if envelope.is_empty() || envelope.len() > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(envelope.len()));
-        }
-        let bytes = encode_ur_bytes_payload(&envelope)?;
         if bytes.len() <= fragment_data_bytes {
             return Ok(Self {
                 inner: None,
@@ -865,7 +1138,7 @@ impl UrFragmentEncoder {
         response: &signing_round::SigningRoundResponse,
         fragment_data_bytes: usize,
     ) -> Result<Self, Error> {
-        let envelope = signing_round::encode_response_sensitive(response)?;
+        let envelope = response.encode_sensitive()?;
         Self::from_sensitive_envelope(
             envelope,
             fragment_data_bytes,
@@ -879,11 +1152,7 @@ impl UrFragmentEncoder {
         ur_type: &'static str,
     ) -> Result<Self, Error> {
         validate_fragment_data_bytes(fragment_data_bytes)?;
-        if envelope.is_empty() || envelope.len() > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(envelope.len()));
-        }
-        let payload = encode_ur_bytes_payload_sensitive(&envelope)?;
-        let sensitive = SensitiveEncoder::new(payload, fragment_data_bytes, ur_type)?;
+        let sensitive = SensitiveEncoder::new(envelope, fragment_data_bytes, ur_type)?;
         let fragment_count = sensitive.fragment_count;
         Ok(Self {
             inner: None,
@@ -896,6 +1165,34 @@ impl UrFragmentEncoder {
 
     pub fn fragment_count(&self) -> usize {
         self.fragment_count
+    }
+
+    /// The fragment of a response with this sequence number, as an unbounded upstream cycle
+    /// would emit it. A response of one frame has only sequence 1; others have every sequence
+    /// up to [`MAX_SEQUENCE_NUMBER`]. Fails once [`Self::next_fragment`] has emitted its cycle
+    /// and erased the payload.
+    pub fn fragment_with_sequence(&self, sequence: u32) -> Result<String, Error> {
+        self.sensitive
+            .as_ref()
+            .ok_or(Error::UnsupportedRequest)?
+            .fragment_with_sequence(sequence)
+    }
+
+    /// The sequence numbers that a display of a response shows after its original cycle,
+    /// before it starts again: [`repair_tail_len`] frames, of which at most `unique_budget`
+    /// are repair frames. Every [`repair_interval`]th frame, starting with the first, is the
+    /// next primary frame in cycle order. Repair frames that mix 3 to 5 primary frames come
+    /// between them, each time the one whose primary frames the repair frames before it mixed
+    /// least, per primary frame, and the lowest sequence number on a tie. Other sequence
+    /// numbers follow in order, should those run out.
+    ///
+    /// Each repair frame's primary frames are upstream's choice from its sequence number and
+    /// the payload checksum, so a receiver decodes these frames unchanged.
+    pub fn repair_tail(&self, unique_budget: usize) -> Result<Vec<u32>, Error> {
+        self.sensitive
+            .as_ref()
+            .ok_or(Error::UnsupportedRequest)?
+            .repair_tail(unique_budget)
     }
 
     pub fn next_fragment(&mut self) -> Result<String, Error> {
@@ -948,11 +1245,12 @@ impl SensitiveEncoder {
         fragment_data_bytes: usize,
         ur_type: &'static str,
     ) -> Result<Self, Error> {
-        if payload.is_empty() || payload.len() > MAX_UR_PAYLOAD_BYTES {
+        let limits = UrMessageType::from_ur_type(ur_type).admission();
+        if payload.is_empty() || payload.len() > limits.envelope_bytes {
             return Err(Error::EnvelopeTooLarge(payload.len()));
         }
         let fragment_count = payload.len().div_ceil(fragment_data_bytes);
-        if fragment_count > MAX_FRAGMENT_COUNT as usize {
+        if fragment_count > limits.source_parts as usize {
             return Err(Error::FragmentCountLimit(fragment_count as u32));
         }
         let fragment_length = payload.len().div_ceil(fragment_count);
@@ -969,11 +1267,16 @@ impl SensitiveEncoder {
         })
     }
 
-    fn next_fragment(&mut self) -> Result<String, Error> {
-        let total = match self.fragment_count {
+    /// The cycle that `next_fragment` emits before it erases the payload.
+    fn total(&self) -> usize {
+        match self.fragment_count {
             1 => 1,
             count => 2 * count,
-        };
+        }
+    }
+
+    fn next_fragment(&mut self) -> Result<String, Error> {
+        let total = self.total();
         if self.emitted >= total {
             return Err(Error::EncoderExhausted);
         }
@@ -988,6 +1291,98 @@ impl SensitiveEncoder {
             self.payload.zeroize();
         }
         Ok(fragment)
+    }
+
+    fn fragment_with_sequence(&self, sequence: u32) -> Result<String, Error> {
+        // The payload is erased once the cycle has been emitted.
+        if self.emitted >= self.total() {
+            return Err(Error::EncoderExhausted);
+        }
+        let last = if self.fragment_count == 1 {
+            1
+        } else {
+            MAX_SEQUENCE_NUMBER
+        };
+        if sequence == 0 || sequence > last {
+            return Err(Error::SequenceNumberLimit(sequence));
+        }
+        if self.fragment_count == 1 {
+            encode_single_primary_fragment(&self.payload, self.ur_type)
+        } else {
+            self.encode_multipart_fragment(sequence as usize)
+        }
+    }
+
+    fn repair_tail(&self, unique_budget: usize) -> Result<Vec<u32>, Error> {
+        let length = repair_tail_len(self.fragment_count, unique_budget);
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let interval = repair_interval(self.fragment_count);
+        let order = self.repair_order(length - length / interval)?;
+        (0..length)
+            .map(|position| {
+                if position % interval == 0 {
+                    u32::try_from(position / interval % self.fragment_count + 1)
+                        .map_err(|_| Error::UrEncode)
+                } else {
+                    order
+                        .get(position - position / interval - 1)
+                        .copied()
+                        .ok_or(Error::UrEncode)
+                }
+            })
+            .collect()
+    }
+
+    /// The first `count` sequence numbers after the original cycle, in the order that a
+    /// display shows them: first the frames that mix 3 to 5 pieces, each time the one whose
+    /// pieces the frames before it mixed least, per piece (the lowest sequence number on a
+    /// tie); then the rest in sequence order.
+    fn repair_order(&self, count: usize) -> Result<Vec<u32>, Error> {
+        let sequence_count = u32::try_from(self.fragment_count).map_err(|_| Error::UrEncode)?;
+        let mut pool = Vec::new();
+        let mut rest = Vec::new();
+        for sequence in sequence_count + 1..=MAX_SEQUENCE_NUMBER {
+            let pieces = self.pieces(sequence, sequence_count)?;
+            if pieces.iter().any(|piece| *piece >= self.fragment_count) {
+                return Err(Error::UrEncode);
+            }
+            if REPAIR_DEGREES.contains(&pieces.len()) {
+                pool.push((sequence, pieces));
+            } else {
+                rest.push(sequence);
+            }
+        }
+        let mut mixed = vec![0_usize; self.fragment_count];
+        let mut order = Vec::with_capacity(count);
+        while order.len() < count && !pool.is_empty() {
+            let score = |pieces: &[usize]| {
+                let sum: usize = pieces.iter().map(|piece| mixed[*piece]).sum();
+                (sum, pieces.len())
+            };
+            let mut best = 0;
+            let mut best_score = score(&pool[0].1);
+            for (position, (_, pieces)) in pool.iter().enumerate().skip(1) {
+                let (sum, degree) = score(pieces);
+                // A smaller sum per piece, compared without division. The pool is in
+                // sequence order, so a tie keeps the lower sequence number.
+                if sum * best_score.1 < best_score.0 * degree {
+                    best = position;
+                    best_score = (sum, degree);
+                }
+            }
+            let (sequence, pieces) = pool.remove(best);
+            for piece in pieces {
+                mixed[piece] += 1;
+            }
+            order.push(sequence);
+        }
+        order.extend(rest.into_iter().take(count.saturating_sub(order.len())));
+        if order.len() != count {
+            return Err(Error::UrEncode);
+        }
+        Ok(order)
     }
 
     fn encode_multipart_fragment(&self, sequence: usize) -> Result<String, Error> {
@@ -1117,13 +1512,6 @@ fn encode_fountain_part_to<W: minicbor::encode::Write>(
         .bytes(data)
         .map_err(|_| Error::CborEncode)?;
     Ok(())
-}
-
-fn encode_ur_bytes_payload_sensitive(envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-    if envelope.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(envelope.len()));
-    }
-    Ok(Zeroizing::new(envelope.to_vec()))
 }
 
 fn decimal_len(value: u32) -> usize {
@@ -1292,7 +1680,10 @@ impl UrReassembler {
 
     pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
         let kind = ur_message_type(fragment);
-        if kind == UrMessageType::Unknown || (self.requests_only && !kind.is_request()) {
+        if kind == UrMessageType::Unknown
+            || kind.is_pq_transparent()
+            || (self.requests_only && !kind.is_request())
+        {
             self.reset();
             return Err(Error::UnsupportedRequest);
         }
@@ -1384,9 +1775,7 @@ impl BoundedUrReassembler {
             return Err(Error::MixedSession);
         }
         if self.family.is_none() {
-            if family == UrMessageType::RoundRequest {
-                self.limits = SIGNING_ROUND_REQUEST_UR_ADMISSION;
-            }
+            self.limits = family.admission();
             self.family = Some(family);
         }
         if self.last_observed_at.is_some_and(|last| now < last) {
@@ -1419,7 +1808,7 @@ impl BoundedUrReassembler {
         self.attempts += 1;
         self.cumulative_bytes = next_total;
 
-        let parsed = preflight(fragment, self.limits.source_parts)?;
+        let parsed = preflight(fragment, self.limits)?;
         // Only Vault-displayed families offer a density change. Request
         // progress remains bounded to one geometry.
         let density_switch = !family.is_request();
@@ -1438,7 +1827,7 @@ impl BoundedUrReassembler {
             } else if !self.seen.is_empty() {
                 return Err(Error::MixedSession);
             }
-            let message = decode_ur_bytes_payload(&bytes, decode)?;
+            let message = decode_ur_bytes_payload(&bytes, self.limits, decode)?;
             self.reset();
             return Ok(BoundedReceiveStatus::Complete(message));
         }
@@ -1498,7 +1887,7 @@ impl BoundedUrReassembler {
             if Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(&bytes) != metadata.checksum {
                 return Err(Error::MixedSession);
             }
-            let result = decode_ur_bytes_payload(&bytes, decode);
+            let result = decode_ur_bytes_payload(&bytes, self.limits, decode);
             self.reset();
             return result.map(BoundedReceiveStatus::Complete);
         }
@@ -1516,7 +1905,8 @@ struct Preflight {
     part_data: Zeroizing<Vec<u8>>,
 }
 
-fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> {
+fn preflight(fragment: &str, limits: UrAdmissionLimits) -> Result<Preflight, Error> {
+    let max_source_parts = limits.source_parts;
     if !fragment.is_ascii() {
         return Err(Error::InvalidUrFraming);
     }
@@ -1530,8 +1920,11 @@ fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> 
     if pieces.len() == 1 {
         let (kind, bytes) = ur::decode(fragment).map_err(|_| Error::InvalidUrFraming)?;
         let bytes = Zeroizing::new(bytes);
-        if kind != ur::ur::Kind::SinglePart || bytes.len() > MAX_UR_PAYLOAD_BYTES {
+        if kind != ur::ur::Kind::SinglePart || bytes.len() > limits.envelope_bytes {
             return Err(Error::InvalidUrFraming);
+        }
+        if bytes.len() > MAX_FRAGMENT_DATA_BYTES {
+            return Err(Error::FragmentDataLimit(bytes.len()));
         }
         return Ok(Preflight {
             single_message: Some(bytes),
@@ -1582,7 +1975,7 @@ fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> 
     if sequence_count == 0 || sequence_count > max_source_parts {
         return Err(Error::FragmentCountLimit(sequence_count));
     }
-    if message_length == 0 || message_length as usize > MAX_UR_PAYLOAD_BYTES {
+    if message_length == 0 || message_length as usize > limits.envelope_bytes {
         return Err(Error::ClaimedMessageLength(message_length));
     }
     if part_data.is_empty() || part_data.len() > MAX_FRAGMENT_DATA_BYTES {
@@ -1608,18 +2001,12 @@ fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> 
     })
 }
 
-fn encode_ur_bytes_payload(envelope: &[u8]) -> Result<Vec<u8>, Error> {
-    if envelope.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(envelope.len()));
-    }
-    Ok(envelope.to_vec())
-}
-
 fn decode_ur_bytes_payload<T>(
     bytes: &[u8],
+    limits: UrAdmissionLimits,
     decode: impl FnOnce(&[u8]) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    if bytes.len() > MAX_ENVELOPE_BYTES {
+    if bytes.len() > limits.envelope_bytes {
         return Err(Error::EnvelopeTooLarge(bytes.len()));
     }
     decode(bytes)
@@ -1635,7 +2022,6 @@ fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
-    InvalidLogicalManifest(&'static str),
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
     InvalidAccountIndex(u32),
@@ -1716,7 +2102,7 @@ mod boundary_tests {
             .unwrap();
             assert_eq!(encoder.fragment_count(), cap);
             let frame = Zeroizing::new(encoder.next_fragment().unwrap());
-            let parsed = preflight(&frame, MAX_FRAGMENT_COUNT).unwrap();
+            let parsed = preflight(&frame, STANDARD_UR_ADMISSION).unwrap();
             assert_eq!(parsed.metadata.unwrap().message_length, 12_800);
             let over = UrFragmentEncoder::from_sensitive_envelope(
                 Zeroizing::new(vec![0x5a; 12_801]),
@@ -1728,6 +2114,39 @@ mod boundary_tests {
             } else {
                 assert_eq!(over.unwrap().fragment_count(), cap + 1);
             }
+        }
+    }
+
+    #[test]
+    fn repair_schedule_degrees_are_the_pieces_that_upstream_decodes() {
+        let body: Vec<u8> = (0..7_890_u32)
+            .map(|value| (value * 31 % 251) as u8)
+            .collect();
+        let kind = UrMessageType::PqResponse.as_str();
+        let encoder =
+            UrFragmentEncoder::from_sensitive_envelope(Zeroizing::new(body.clone()), 600, kind)
+                .unwrap();
+        let count = encoder.fragment_count();
+        assert_eq!(count, 14);
+        let sensitive = encoder.sensitive.as_ref().unwrap();
+        let mut upstream = ur::Encoder::new(&body, 600, kind).unwrap();
+        let mut scheduled = 0;
+        for sequence in 1..=MAX_SEQUENCE_NUMBER {
+            let fragment = upstream.next_part().unwrap();
+            let (_, cbor) = ur::decode(&fragment).unwrap();
+            let part: ur::fountain::Part = minicbor::decode(&cbor).unwrap();
+            let pieces = sensitive.pieces(sequence, count as u32).unwrap();
+            assert_eq!(pieces, part.indexes(), "sequence {sequence}");
+            if sequence as usize > count && REPAIR_DEGREES.contains(&pieces.len()) {
+                scheduled += 1;
+            }
+        }
+        // A display of one signature shows 123 repair frames, all from that pool.
+        assert!(scheduled > 123, "{scheduled}");
+        let tail = encoder.repair_tail(123).unwrap();
+        for sequence in tail.iter().filter(|sequence| **sequence as usize > count) {
+            let degree = sensitive.pieces(*sequence, count as u32).unwrap().len();
+            assert!(REPAIR_DEGREES.contains(&degree), "sequence {sequence}");
         }
     }
 
@@ -1828,6 +2247,8 @@ mod boundary_tests {
             (STANDARD_UR_ADMISSION, third, 1, Error::ClockWentBackwards),
         ] {
             let mut receiver = BoundedUrReassembler::new(ReassemblyLifetime::Timed, limits);
+            // Pin the session before injecting independent, tighter test counters.
+            receiver.family = Some(UrMessageType::RoundResponse);
             for (millis, (frame, count)) in [(first, 2), (second, 4), (first, 2)]
                 .into_iter()
                 .enumerate()
@@ -2001,3 +2422,6 @@ mod boundary_tests {
         assert!(reassembler.inner.seen.is_empty());
     }
 }
+
+#[cfg(test)]
+mod qr_boundary_vectors;

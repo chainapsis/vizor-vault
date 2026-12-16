@@ -1,0 +1,107 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
+import '../../../core/review/native_signing_round_review.dart';
+import '../../../core/review/review_format.dart'
+    show formatZat, formatBlockHeight;
+import '../../../core/review/spend_review.dart' show SpendNetwork;
+import 'review_details_components.dart' show ReviewSigningAccountValue;
+
+/// Transaction details of a post-quantum payment, from the same immutable native
+/// facts as its review.
+class PqTransparentDetailsScreen extends StatelessWidget {
+  const PqTransparentDetailsScreen({
+    super.key,
+    required this.review,
+    required this.walletName,
+    required this.onBack,
+    this.isPassphraseWallet = false,
+  });
+
+  final NativePqTransparentContent review;
+  final String walletName;
+  final bool isPassphraseWallet;
+  final VoidCallback onBack;
+
+  String _label(NativePqTransparentOutput output) => switch (output.role) {
+    PqOutputRole.recipient => ScreenCopy.toRecipient,
+    PqOutputRole.ownAddressPayment => ScreenCopy.paymentToOwnAddress,
+    PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final page = StepScaffold(
+      title: ScreenCopy.transactionDetails,
+      onBack: onBack,
+      content: [
+        Section(
+          children: [
+            DetailRow(
+              label: ScreenCopy.signingWith,
+              valueContent: ReviewSigningAccountValue(
+                accountLabel: walletName,
+                isPassphraseWallet: isPassphraseWallet,
+              ),
+            ),
+            DetailRow(
+              label: ScreenCopy.networkLabel,
+              value: review.network == SpendNetwork.testnet
+                  ? ScreenCopy.zcashTestnet
+                  : ScreenCopy.zcashMainnet,
+            ),
+          ],
+        ),
+        sectionGap,
+        Section(
+          label: ScreenCopy.inputs,
+          children: [
+            DetailRow(
+              label: review.inputKind == PqInputKind.transparent
+                  ? 'Inputs · ${ScreenCopy.transparent}'
+                  : 'Inputs · ${ScreenCopy.quantumStorage}',
+              value: formatZat(review.inputZat),
+            ),
+          ],
+        ),
+        sectionGap,
+        Section(
+          label: ScreenCopy.outputs,
+          children: [
+            for (final output in review.outputs)
+              DetailRow(
+                label: _label(output),
+                value: formatZat(output.amountZat),
+              ),
+            DetailRow(label: 'Fee', value: formatZat(review.feeZat)),
+          ],
+        ),
+        sectionGap,
+        Section(
+          label: ScreenCopy.expiry,
+          footer: "Vizor Vault can't see the current block height.",
+          children: [
+            DetailRow(
+              label: 'Expires at block',
+              value: formatBlockHeight(review.expiryHeight),
+            ),
+          ],
+        ),
+      ],
+      actions: [
+        VaultButton.secondary(label: 'Back to review', onPressed: onBack),
+      ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Allow for the title bar, Back dock and one visible fact.
+      minimum: VaultTaskMinimum.withContent(context, 54),
+      child: page,
+    );
+  }
+}

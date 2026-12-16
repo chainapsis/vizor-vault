@@ -14,6 +14,7 @@ use vault_core::{
     },
 };
 use vault_protocol::NetworkId;
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TransparentChildId {
@@ -31,6 +32,7 @@ pub(crate) fn verify_selected_seed(
     seed: &[u8],
 ) -> Result<(), TransparentInputError> {
     if ordinary.network() != context.network()
+        || ordinary.account_index() != context.account_index()
         || ordinary.account_commitment() != context.account_commitment()
     {
         return Err(TransparentInputError::AccountMismatch);
@@ -45,7 +47,7 @@ pub(crate) fn verify_selected_seed(
     let account_privkey = AccountPrivKey::from_seed(
         &network_params(context.network()),
         seed,
-        zip32::AccountId::ZERO,
+        vault_core::zip32_account(context.account_index()),
     )
     .map(crate::inline_key_slot::InlineKeySlot::new)
     .map_err(|_| TransparentInputError::SeedMismatch)?;
@@ -72,6 +74,7 @@ pub(crate) fn sign_transparent_inputs(
     seed: &[u8],
 ) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
     if ordinary.network() != context.network()
+        || ordinary.account_index() != context.account_index()
         || ordinary.account_commitment() != context.account_commitment()
     {
         return Err(TransparentInputError::AccountMismatch);
@@ -84,10 +87,13 @@ pub(crate) fn sign_transparent_inputs(
     if reviewed.is_empty() {
         return Ok(Vec::new());
     }
-    let account_privkey =
-        AccountPrivKey::from_seed(&network_params(network), seed, zip32::AccountId::ZERO)
-            .map(crate::inline_key_slot::InlineKeySlot::new)
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
+    let account_privkey = AccountPrivKey::from_seed(
+        &network_params(network),
+        seed,
+        vault_core::zip32_account(context.account_index()),
+    )
+    .map(crate::inline_key_slot::InlineKeySlot::new)
+    .map_err(|_| TransparentInputError::SeedMismatch)?;
 
     let mut resolved = pczt.clone();
     resolved
@@ -142,6 +148,7 @@ pub(crate) fn sign_transparent_inputs_prepared(
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
     if ordinary.network() != context.network()
+        || ordinary.account_index() != context.account_index()
         || ordinary.account_commitment() != context.account_commitment()
     {
         return Err(TransparentInputError::AccountMismatch);
@@ -223,8 +230,12 @@ struct TransparentInputWire {
     _script_pubkey: Vec<u8>,
     #[serde(rename = "redeem_script")]
     _redeem_script: Option<Vec<u8>>,
-    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
-    partial_signatures: BTreeMap<[u8; 33], Vec<u8>>,
+    #[cfg_attr(not(test), serde(with = "As::<BTreeMap<[Same; 33], Same>>"))]
+    #[cfg_attr(
+        test,
+        serde(with = "As::<BTreeMap<[Same; 33], crate::zeroize_probe::SignatureOwner>>")
+    )]
+    partial_signatures: BTreeMap<[u8; 33], Zeroizing<Vec<u8>>>,
     #[serde(rename = "sighash_type")]
     _sighash_type: u8,
     #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
@@ -272,6 +283,13 @@ struct Zip32Wire {
 fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, TransparentInputError> {
     let bytes = postcard::to_allocvec(pczt.transparent())
         .map_err(|error| TransparentInputError::Pczt(format!("transparent encoding: {error}")))?;
+    decode_transparent_wire(bytes)
+}
+
+fn decode_transparent_wire(bytes: Vec<u8>) -> Result<TransparentBundleWire, TransparentInputError> {
+    let bytes = Zeroizing::new(bytes);
+    #[cfg(test)]
+    crate::zeroize_probe::watch(crate::zeroize_probe::Kind::Postcard, &bytes);
     postcard::from_bytes(&bytes)
         .map_err(|error| TransparentInputError::Pczt(format!("transparent decoding: {error}")))
 }

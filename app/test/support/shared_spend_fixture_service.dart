@@ -1,4 +1,6 @@
+import 'independent_adapter_fixtures.dart';
 import 'wallet_context_fixture.dart';
+import 'account_display_native_fake.dart';
 import 'credential_terminal_fixture.dart';
 
 import 'dart:async';
@@ -7,6 +9,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
 const sharedSpendFixtureHandle =
@@ -21,7 +24,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   RecordingSharedSpendService({
     Map<String, dynamic>? review,
     this.canonicalRound = false,
-    this.autoClose = true,
     this.roundOwnerId,
     this.roundReviewBuilder,
     this.replayAfterFirstReview = false,
@@ -48,17 +50,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
   final Map<String, dynamic> _review;
   final bool canonicalRound;
-  final bool autoClose;
-  Map<String, Object>? lifetimeOverride;
-  Map<String, Object> _lifetime(int milliseconds) =>
-      lifetimeOverride ??
-      (autoClose
-          ? {'kind': 'timed', 'remainingMs': milliseconds}
-          : {'kind': 'untimed'});
   Object? Function(String method, Object? reply)? transformReply;
   Map<String, dynamic>? roundReviewOverride;
   final _reviewSignals = <String, Completer<SharedRoundScanOutcome>>{};
-  final _reviewLifetimes = <String, int>{};
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
   final bool replayAfterFirstReview;
@@ -71,6 +65,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   final approvalBindings = <SharedRequestBinding>[];
   final frameRequests = <({String id, String displayId, int index})>[];
   final cancellations = <String>[];
+  final cancelCalls = <({String id, String? handle})>[];
   final concealedResponses = <({String id, String displayId})>[];
   final cancelledReviews = <({String id, SharedRoundBinding binding})>[];
   final redisplays = <String>[];
@@ -78,6 +73,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   final terminated = <String>[];
   final channelCalls = <MethodCall>[];
   final _signingRoundById = <String, bool>{};
+  final _responseFrameCounts = <String, int>{};
 
   /// An existing public raster for layout captures, not a wire-response claim.
   Map<String, dynamic>? presentationFrame;
@@ -97,6 +93,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   Future<SharedSpendResponse> Function(String id, bool signingRound)?
   onRedisplay;
   Future<void> Function(String id)? onTerminate;
+  int displayLookupCalls = 0;
+  Future<Object?> Function()? onDisplayLookup;
 
   @override
   Stream<SharedSpendEvent> get events => _events.stream;
@@ -157,14 +155,18 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   @override
-  Future<void> cancel(String id, {String? handle}) async {
-    cancellations.add(id);
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle}) async {
+    _recordCancel(id, handle: handle);
     if (onNativeCleanup != null) await onNativeCleanup!(id);
     if (onCancel != null) {
       await onCancel!(id);
-    } else {
-      await _platform.cancel(id, handle: handle);
     }
+    return _platform.cancel(id, handle: handle);
+  }
+
+  void _recordCancel(String id, {String? handle}) {
+    cancellations.add(id);
+    cancelCalls.add((id: id, handle: handle));
   }
 
   @override
@@ -214,17 +216,24 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
   Map<String, dynamic> roundReview(String id) => _roundReview(id);
 
-  Map<String, dynamic> adoptedReviewReply(String id) => {
-    'version': 1,
-    'outcome': 'reviewed',
-    'id': id,
-    'phase': 'reviewing',
-    'ownerId': roundOwnerId ?? id,
-    'reviewId': sharedSpendFixtureHandle,
-    'binding': sharedSpendFixtureHandle,
-    'review': _roundReview(id),
-    'lifetime': _lifetime(_reviewLifetimes[id] ?? 120000),
-  };
+  Map<String, dynamic> adoptedReviewReply(String id) {
+    final review = _roundReview(id);
+    final owner = roundOwnerId ?? id;
+    _responseFrameCounts[owner] =
+        (review['projected_response_geometry'] as Map)['fragment_count'] as int;
+    return {
+      'version': 1,
+      'outcome': 'reviewed',
+      'id': id,
+      'phase': 'reviewing',
+      'ownerId': owner,
+      'reviewId': sharedSpendFixtureHandle,
+      'binding': review['review_binding'],
+      'review': review,
+    };
+  }
+
+  int reviewedFrameCount(String ownerId) => _responseFrameCounts[ownerId]!;
 
   Future<SharedRoundBinding> binding(String id) async {
     await _platform.start(id);
@@ -244,24 +253,15 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     String id, {
     int uniqueFragments = 1,
     int expectedFragments = 2,
-    int remainingMs = 900,
   }) => _emit(id, 'scanProgress', {
     'uniqueFragments': uniqueFragments,
     'expectedFragments': expectedFragments,
-    'lifetime': _lifetime(remainingMs),
   });
 
-  void emitScanReady(
-    String id, {
-    int remainingMs = 2000,
-    String handle = sharedSpendFixtureHandle,
-  }) => _emit(id, 'scanReady', {
-    'handle': handle,
-    'lifetime': _lifetime(remainingMs),
-  });
+  void emitScanReady(String id, {String handle = sharedSpendFixtureHandle}) =>
+      _emit(id, 'scanReady', {'handle': handle});
 
-  Future<void> emitReview(String id, {int remainingMs = 1500}) async {
-    _reviewLifetimes[id] = remainingMs;
+  Future<void> emitReview(String id) async {
     final signal = _reviewSignals.putIfAbsent(
       id,
       Completer<SharedRoundScanOutcome>.new,
@@ -282,13 +282,10 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   void emitError(String id, String code) =>
       _emit(id, 'error', <String, dynamic>{'code': code});
 
+  void emitNativeError(String id, int status) =>
+      _emit(id, 'error', <String, dynamic>{'nativeStatus': status});
+
   void _emit(String id, String phase, Map<String, dynamic> result) {
-    if (!autoClose && result.containsKey('lifetime')) {
-      result = {
-        ...result,
-        'lifetime': {'kind': 'untimed'},
-      };
-    }
     _events.add(
       SharedSpendEvent.fromNative({
         'version': 1,
@@ -301,6 +298,12 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   Future<Object?> _handleChannelCall(MethodCall call) async {
+    if (call.method == 'selectedWalletDisplayIdentity') {
+      displayLookupCalls++;
+      if (onDisplayLookup != null) return await onDisplayLookup!();
+    }
+    final display = accountDisplayNativeReply(call);
+    if (display != null) return display;
     channelCalls.add(call);
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
     final id = arguments['id'] as String;
@@ -310,9 +313,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'handle': sharedSpendFixtureHandle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
-        'lifetime': _lifetime(120000),
       },
       'acknowledgeSigningScanHidden' =>
         replayAfterFirstReview && roundScanAcknowledgements.length > 1
@@ -323,8 +325,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
                 'phase': 'response',
                 'ownerId': roundOwnerId ?? id,
                 'displayId': sharedSpendFixtureDisplayId,
-                'frameCount': 2,
-                'lifetime': _lifetime(120000),
+                'frameCount': _responseFrameCounts[roundOwnerId ?? id] ?? 2,
+                'coarserFrameCounts': <int>[],
+                'repairFrameCount': 0,
               }
             : adoptedReviewReply(id),
       'finishSharedSpend' => {
@@ -332,22 +335,28 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': 2,
-        'lifetime': _lifetime(120000),
+        'frameCount': _responseFrameCounts[id] ?? 2,
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
       },
       'sharedSpendResponseFrame' => {
         'version': 1,
         'id': id,
         'displayId': arguments['displayId'],
         'index': arguments['index'],
-        'count': 2,
+        'count': _responseFrameCounts[id] ?? 2,
         'size': presentationFrame?['size'] ?? 21,
         'modules': Uint8List.fromList(
           (presentationFrame?['modules'] as String? ?? '0' * (21 * 21))
               .codeUnits,
         ),
       },
-      'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
+      'cancelSigningScan' => {
+        'version': 1,
+        'id': id,
+        'status': 'revoked',
+        'retained': false,
+      },
       'acknowledgeSharedSpendHidden' => throw PlatformException(
         code: 'unimplemented',
       ),
@@ -361,8 +370,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'id': id,
         'phase': 'response',
         'displayId': sharedSpendFixtureDisplayId,
-        'frameCount': 2,
-        'lifetime': _lifetime(120000),
+        'frameCount': _responseFrameCounts[id] ?? 2,
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
       },
       'cancelSharedSpendReview' => {
         'version': 1,
@@ -397,69 +407,56 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     String id, {
     required int memberCount,
   }) {
-    final roundId = '71' * 32;
-    final account = '23' * 32;
-    final receiver = '45' * 43;
-    final address = 'utest1${'q' * 80}';
-    final members = [
-      for (var index = 0; index < memberCount; index++)
-        {
-          'global_ordinal': index,
-          'review': {
-            'schema_version': 2,
-            'request_id': (index == 0 ? '81' : '82') * 32,
-            'request_digest': (index == 0 ? '83' : '84') * 32,
-            'review_hash': (index == 0 ? '85' : '86') * 32,
-            'network': 'testnet',
-            'account_commitment': account,
-            'consensus_branch_id': 0xc8e71055,
-            'round_id': roundId,
-            'round_name': 'Community grants round 9',
-            'snapshot_height': 3000000,
-            'raw_amount_zat': 13000000,
-            'delegated_amount_zat': 12500000,
-            'ballot_count': 1,
-            'hotkey_address': address,
-            'hotkey_receiver': receiver,
-            'effect_hash': (index == 0 ? '87' : '88') * 32,
-            'shielded_sighash': (index == 0 ? '89' : '8a') * 32,
-            'context_digest': (index == 0 ? '8b' : '8c') * 32,
-            'required_signatures': [
-              {'pool': 'ironwood', 'action_index': 0},
-            ],
-          },
-        },
-    ];
+    // Derive the Testnet presentation scenario from the producer's single vote.
+    final sample = independentReviewCapture(
+      'voting-review.json',
+      family: 'single',
+    );
+    final content = sample['content'] as Map<String, dynamic>;
+    final envelope =
+        (content['members'] as List).single as Map<String, dynamic>;
+    final member = envelope['review'] as Map<String, dynamic>;
+    final round = {
+      'round_name': 'Community grants round 9',
+      'snapshot_height': 3000000,
+      'hotkey_address': 'utest1${'q' * 80}',
+      'hotkey_receiver': '45' * 43,
+    };
     return {
-      'schema_version': 2,
-      'profile': 'signing_round_v1',
-      'purpose': 'voting_delegation',
+      ...sample,
       'operation_id': id,
-      'manifest_digest': '34' * 32,
-      'round_index': 0,
-      'roundCount': 1,
-      'first_ordinal': 0,
-      'end_ordinal': memberCount,
-      'expected_prefix_digest': null,
-      'projected_prefix_digest': '56' * 32,
-      'final_round': true,
+      'network': 'testnet',
+      'member_count': memberCount,
       'review_binding': sharedSpendFixtureHandle,
       'projected_response_geometry': {
-        'canonical_bytes': 512,
+        ...sample['projected_response_geometry'] as Map<String, dynamic>,
+        'canonical_bytes': ResponseLimits.responseFragmentBytes + 1,
         'fragment_count': 2,
-        'max_qr_side': null,
-        'qr_payload_bytes': null,
       },
       'content': {
-        'round_id': roundId,
-        'round_name': 'Community grants round 9',
-        'snapshot_height': 3000000,
-        'hotkey_address': address,
-        'hotkey_receiver': receiver,
-        'raw_amount_zat': 13000000 * memberCount,
-        'delegated_amount_zat': 12500000 * memberCount,
-        'ballot_count': memberCount,
-        'members': members,
+        ...content,
+        ...round,
+        for (final key in [
+          'raw_amount_zat',
+          'delegated_amount_zat',
+          'ballot_count',
+        ])
+          key: (member[key] as int) * memberCount,
+        'members': [
+          for (var index = 0; index < memberCount; index++)
+            {
+              ...envelope,
+              'ordinal': index,
+              'review': {
+                ...member,
+                ...round,
+                'network': 'testnet',
+                'request_id': (index == 0 ? '81' : '82') * 32,
+                'request_digest': (index == 0 ? '83' : '84') * 32,
+                'review_hash': (index == 0 ? '85' : '86') * 32,
+              },
+            },
+        ],
       },
     };
   }
@@ -467,11 +464,20 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
 Map<String, dynamic> signingRoundReviewFixture(
   String id,
-  Map<String, dynamic> source,
-) {
-  final member = Map<String, dynamic>.from(source)
-    ..['schema_version'] = 3
-    ..['transparent_inputs'] = <Object>[];
+  Map<String, dynamic> source, {
+  int responseFrames = 2,
+}) {
+  // Keep UI-specific payment facts while taking the envelope and member
+  // shape from the Rust corpus. This projection is never an admission sample.
+  final sample = independentReviewCapture('ordinary-send-review.json');
+  final content = sample['content'] as Map<String, dynamic>;
+  final envelope = (content['members'] as List).single as Map<String, dynamic>;
+  final template = envelope['review'] as Map<String, dynamic>;
+  final member = <String, dynamic>{
+    for (final key in template.keys) key: source[key],
+    'schema_version': template['schema_version'],
+    'transparent_inputs': source['transparent_inputs'] ?? <Object>[],
+  };
   final pools = <Map<String, dynamic>>[];
   for (final value in source['pool_balances'] as List) {
     final balance = Map<String, dynamic>.from(value as Map);
@@ -495,35 +501,28 @@ Map<String, dynamic> signingRoundReviewFixture(
     });
   }
   return {
-    'schema_version': 2,
-    'profile': 'signing_round_v1',
-    'purpose': 'payment',
+    ...sample,
     'operation_id': id,
-    'manifest_digest': '34' * 32,
-    'round_index': 0,
-    'roundCount': 1,
-    'first_ordinal': 0,
-    'end_ordinal': 1,
-    'expected_prefix_digest': null,
-    'projected_prefix_digest': '56' * 32,
-    'final_round': true,
+    'request_digest': '34' * 32,
+    'network': member['network'],
+    'account_commitment': member['account_commitment'],
     'review_binding': sharedSpendFixtureHandle,
     'projected_response_geometry': {
-      'canonical_bytes': 512,
-      'fragment_count': 2,
-      'max_qr_side': null,
-      'qr_payload_bytes': null,
+      ...sample['projected_response_geometry'] as Map<String, dynamic>,
+      'canonical_bytes':
+          (responseFrames - 1) * ResponseLimits.responseFragmentBytes + 1,
+      'fragment_count': responseFrames,
     },
     'content': {
+      ...content,
       'fee_zat': source['fee_zat'],
       'fee_above_standard': source['fee_above_standard'],
       'change_index_unusual': source['change_index_unusual'],
       'total_leaving_zat': source['external_debit_zat'],
       'pools': pools,
-      'verified_intermediates': <Object>[],
       'members': [
         {
-          'global_ordinal': 0,
+          ...envelope,
           'change_index_unusual': source['change_index_unusual'],
           'review': member,
         },

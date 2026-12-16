@@ -10,26 +10,23 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
-import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
 
-final class _Preference implements OneTimeAddressVerificationClient {
+final class _Preference implements ExperimentalSettingClient {
   bool enabled = false;
   final writes = <bool>[];
-  Completer<OneTimeAddressVerificationPreference>? pendingRead;
+  Completer<ExperimentalPreference>? pendingRead;
   @override
-  Future<OneTimeAddressVerificationPreference> read() async =>
-      pendingRead != null
+  Future<ExperimentalPreference> read() async => pendingRead != null
       ? await pendingRead!.future
-      : OneTimeAddressVerificationPreference(enabled: enabled);
+      : ExperimentalPreference(enabled: enabled);
   @override
-  Future<OneTimeAddressVerificationPreference> set({
-    required bool enabled,
-  }) async {
+  Future<ExperimentalPreference> set({required bool enabled}) async {
     writes.add(enabled);
     this.enabled = enabled;
     return read();
@@ -142,7 +139,8 @@ void main() {
             expect(tester.widget<Switch>(control).value, !before);
             expect(impacts, ['HapticFeedbackType.lightImpact']);
           }
-          expect(experimentalWrites, [true, false, true, false, true, false]);
+          const toggled = [true, false, true, false, true, false];
+          expect(experimentalWrites, toggled);
           expect(tester.takeException(), isNull);
         },
       );
@@ -156,14 +154,14 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final preference = _Preference()
-          ..pendingRead = Completer<OneTimeAddressVerificationPreference>();
+          ..pendingRead = Completer<ExperimentalPreference>();
         final rig = RetirementRig(
           oneTimeAddressVerificationService: preference,
         );
         addTearDown(() async {
           await tester.pumpWidget(const SizedBox.shrink());
           preference.pendingRead!.complete(
-            const OneTimeAddressVerificationPreference(enabled: false),
+            const ExperimentalPreference(enabled: false),
           );
           await tester.pump();
           await rig.dispose();

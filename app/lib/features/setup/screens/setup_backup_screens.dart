@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/static_result_screen.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../recovery/widgets/word_display_surface.dart';
 import '../widgets/setup_commit_action.dart';
 
@@ -21,11 +24,16 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
   final Key? surfaceKey;
 
   @override
-  Widget build(BuildContext context) => WordDisplaySurface(
-    key: surfaceKey,
-    onClose: onBack,
-    onPrimary: onShowWords,
-    reveal: true,
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the progress bar, action dock and one visible grid row.
+    minimum: VaultTaskMinimum.withContent(context, 54),
+    child: WordDisplaySurface(
+      key: surfaceKey,
+      onClose: onBack,
+      onPrimary: onShowWords,
+      reveal: true,
+    ),
   );
 }
 
@@ -35,22 +43,18 @@ class SetupBackupExhaustedScreen extends StatelessWidget {
   final VoidCallback? onShowWords;
 
   @override
-  Widget build(BuildContext context) => ResultScaffold(
+  Widget build(BuildContext context) => StaticResultScreen.badge(
     progress: SetupStage.backup.at(.08),
     title: 'Check your paper',
-    hero: const ResultBadge(tone: ResultTone.warn),
+    tone: ResultTone.warn,
     detail: 'Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.',
-    showBack: false,
-    handlesSystemBack: false,
-    actions: [
-      _PublicWidth(
-        child: VaultButton(
-          identifier: VaultSemanticIds.setupBackupShowWordsAgain,
-          label: 'Show my words',
-          onPressed: onShowWords,
-        ),
+    action: _PublicWidth(
+      child: VaultButton(
+        identifier: VaultSemanticIds.setupBackupShowWordsAgain,
+        label: 'Show my words',
+        onPressed: onShowWords,
       ),
-    ],
+    ),
   );
 }
 
@@ -67,19 +71,24 @@ class SetupBackupConfirmedScreen extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
-  Widget build(BuildContext context) => ResultScaffold(
-    progress: SetupStage.backup.at(1),
-    title: 'Backup confirmed',
-    hero: const ResultBadge(tone: ResultTone.ok),
-    detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
-    showBack: !saving && onBack != null,
-    onBack: saving ? null : onBack,
-    handlesSystemBack: false,
-    actions: [
-      _PublicWidth(
-        child: SetupCommitAction.save(busy: saving, onPressed: onSave),
-      ),
-    ],
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the progress bar, save action and one line of guidance.
+    minimum: VaultTaskMinimum.withContent(context, 22),
+    child: ResultScaffold(
+      progress: SetupStage.backup.at(1),
+      title: 'Backup confirmed',
+      hero: const ResultBadge(tone: ResultTone.ok),
+      detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
+      showBack: !saving && onBack != null,
+      onBack: saving ? null : onBack,
+      handlesSystemBack: false,
+      actions: [
+        _PublicWidth(
+          child: SetupCommitAction.save(busy: saving, onPressed: onSave),
+        ),
+      ],
+    ),
   );
 }
 

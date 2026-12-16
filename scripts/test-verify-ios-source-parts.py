@@ -37,10 +37,8 @@ def write_frozen_root(root, files):
         "schema": "vizor.vault-protocol-fixtures.v1",
         "protocolNamespace": "vv",
         "urTypes": {
-            "account": "vv-account", "signRequest": "vv-sign-request",
-            "signResponse": "vv-sign-response", "roundRequest": "vv-round-request",
-            "roundResponse": "vv-round-response", "batchRequest": "vv-batch-request",
-            "batchResponse": "vv-batch-response",
+            "account": "vv-account", "roundRequest": "vv-round-request",
+            "roundResponse": "vv-round-response",
         },
         "families": {"runtimeInputs": {
             "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",
@@ -72,23 +70,20 @@ def progress(handle, unique, expected):
     return {
         "ok": True, "handle": handle, "status": "incomplete",
         "uniqueFragments": unique, "expectedFragments": expected,
-        "lifetime": {"kind": "untimed"},
+
     }
 
 
 def owner(case, handle, identifier, expected, review):
-    first = {"uniqueFragments": 1, "expectedFragments": expected,
-             "lifetime": {"kind": "untimed"}}
-    last = {"uniqueFragments": expected - 1, "expectedFragments": expected,
-            "lifetime": {"kind": "untimed"}}
+    first = {"uniqueFragments": 1, "expectedFragments": expected}
+    last = {"uniqueFragments": expected - 1, "expectedFragments": expected}
     return {
         "case": case, "handle": handle, "id": identifier, "eventCount": expected + 2,
         "phaseCounts": {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "closedReply": 1},
         "firstProgress": first, "lastProgress": last,
-        "scanReady": {"handle": handle, "lifetime": {"kind": "untimed"}},
+        "scanReady": {"handle": handle},
         "review": {"matchedOracle": True, "operationId": review["operationId"],
-                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"]),
-                   "lifetime": {"kind": "untimed"}},
+                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"])},
         "error": None, "terminalReply": {"version": 1, "id": identifier, "status": "closed"}, "terminal": True,
     }
 
@@ -101,24 +96,22 @@ def evidence(manifest, review):
                 "renderEvents": 1, "runtimeEvents": 0, "approveCalls": 0,
                 "finishCalls": 0, "generatedResponses": 0}
     deltas = {"protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
-              "renderEvents": 0, "runtimeEvents": 271, "approveCalls": 0,
+              "renderEvents": 0, "runtimeEvents": 267, "approveCalls": 0,
               "finishCalls": 0, "generatedResponses": 0}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     captures, owners, intakes, handoffs, exits = [], [], [], [], []
     for index, (case, count) in enumerate((("at-source-limit", 180),
-                                         ("over-source-limit", 181), ("recovery-request", 87))):
+                                         ("over-source-limit", 181), ("recovery-request", 83))):
         accepted = index != 1
         handle, identifier = selected[index], identifiers[index]
         reads = baseline["protectedReads"]
         auth = baseline["authenticationEvents"]
-        lifetime = {"kind": "untimed"}
         candidate = {"version": 1, "id": identifier, "handle": neutral[index],
-                     "generation": index + 1, "phase": "candidate", "result": {"lifetime": lifetime}}
+                     "generation": index + 1, "phase": "candidate", "result": {}}
         raw = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
-               "expectedFragments": count if accepted else 0, "lifetimeKind": 2 if accepted else 0,
-               "remainingMs": 0,
+               "expectedFragments": count if accepted else 0,
                "protectedReads": reads, "authenticationEvents": auth}
         intake = {"case": case, "neutralHandle": neutral[index],
                   "neutralResponses": [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}],
@@ -152,7 +145,7 @@ def evidence(manifest, review):
             intake["adoptionReply"] = {"version": 1, "id": identifier, "handle": neutral[index],
                 "generation": index + 1, "selection": "request", "requestState": "scanning",
                 "session": {"version": 1, "id": identifier, "handle": handle, "phase": "scanning",
-                            "lifetime": lifetime, "stagedFinalCandidate": False},
+                            "stagedFinalCandidate": False, "signingRound": True},
                 "progress": {"uniqueFragments": 1, "expectedFragments": count}}
             record.update({"hiddenAdoptionObserved": True, "selection": "request",
                 "terminalCapture": False, "selectedHandle": handle, "selectedAckObserved": True,
@@ -296,6 +289,21 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 b"request")
             self.assertEqual(commands, [])
 
+    def test_retired_sign_and_batch_types_are_rejected_before_packaging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            staged = root / "staged"
+            staged.mkdir()
+            write_frozen_root(staged, {})
+            path = staged / "protocol-v1-manifest.json"
+            current = json.loads(path.read_text())
+            for key, name in [("signRequest", "vv-sign-request"), ("batchResponse", "vv-batch-response")]:
+                value = copy.deepcopy(current)
+                value["urTypes"][key] = name
+                path.write_text(json.dumps(value))
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "manifest identity"):
+                    self.run_packaging(root / "build", staged_root=staged)
+
     def test_frozen_request_input_digest_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory(prefix="source-part-frozen-bad-") as temporary:
             root = Path(temporary)
@@ -340,6 +348,9 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             ]
             self.assertEqual(len(signing_commands), 1)
             self.assertIn("--offline", signing_commands[0])
+            request_commands = [cmd for cmd in commands if "vault-request-qr-fixture" in cmd]
+            self.assertEqual(len(request_commands), 1)
+            self.assertIn("--offline", request_commands[0])
             self.assertEqual(signing_commands[0][-2], "--")
 
     def test_signing_round_mode_still_requires_generated_corpus(self):
@@ -411,7 +422,7 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                  "source-part-boundary-fixtures", fixture],
                 cwd=ROOT, check=True, capture_output=True, text=True, timeout=300,
             )
-            expected, _ = LANE["validate_fixture_root"](ROOT / "fixtures/source-part-boundary")
+            expected, _ = LANE["validate_fixture_root"](ROOT / "fixtures/hash-domains-v1/source-part-boundary")
             manifest, _ = LANE["validate_fixture_root"](fixture)
             self.assertEqual(manifest, expected)
             inventory = sorted(str(path.relative_to(fixture)) for path in fixture.rglob("*") if path.is_file())
@@ -419,12 +430,12 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                 "manifest.json", "request.cbor", "expected-review-oracle.json",
                 *(record["frames"] for record in expected["cases"]),
             ]))
-            current_account = (ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()
+            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor").read_bytes()
             self.assertEqual(hashlib.sha256(current_account).hexdigest(), expected["sourceAccountExportSha256"])
             request = (fixture / "request.cbor").read_bytes()
-            self.assertEqual(len(request), 68925)
+            self.assertEqual(len(request), 66025)
             self.assertEqual(hashlib.sha256(request).hexdigest(), expected["requestSha256"])
-            for record, count in zip(expected["cases"], (180, 181, 87)):
+            for record, count in zip(expected["cases"], (180, 181, 83)):
                 raw = (fixture / record["frames"]).read_bytes()
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), record["framesSha256"])
                 carrier = json.loads(raw)
@@ -448,16 +459,24 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-source-parts-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        # This verifier pins the historical O+T corpus. Current account
-        # generation is tested independently below; never redefine old evidence.
-        shutil.copytree(ROOT / "fixtures/source-part-boundary", cls.fixture)
+        shutil.copytree(ROOT / "fixtures/hash-domains-v1/source-part-boundary", cls.fixture)
         cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
 
     @classmethod
     def tearDownClass(cls):
         cls.generated.cleanup()
 
-    def test_frozen_fixture_and_complete_evidence_are_accepted(self):
+    def test_source_part_projection_uses_wire_id_only_at_root(self):
+        self.assertEqual(self.review["network"], 2)
+        self.assertEqual({item["network"] for item in self.review["members"]}, {"testnet"})
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        projection = source.split("private static func projectReview(", 1)[1].split(
+            "private static func canonicalJSON", 1)[0]
+        self.assertIn('precondition(review["network"] as? String == IOSVaultNetwork.testnet.label)', projection)
+        self.assertIn('"network": IOSVaultNetwork.testnet.rawValue', projection)
+        self.assertIn('"network": value["network"]!', projection)
+
+    def test_current_fixture_and_complete_evidence_are_accepted(self):
         LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
 
     def test_terminal_before_hidden_and_root_acknowledgement_is_rejected(self):
@@ -551,9 +570,9 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("uniqueFragments", True))
         self.assert_mutation_rejected(lambda value: value["owners"][2].__setitem__("id", value["owners"][0]["id"]))
 
-    def test_expiry_reordering_and_zero_action_mutations_are_rejected(self):
+    def test_obsolete_metadata_reordering_and_zero_action_mutations_are_rejected(self):
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("remainingMs", 1))
-        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"]["lifetime"].__setitem__("remainingMs", 0))
+        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"].__setitem__("lifetime", {"remainingMs": 0}))
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0]["logicalLifecycleOrder"].reverse())
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][1].__setitem__("selectedTailCount", 1))
         self.assert_mutation_rejected(lambda value: value["homeExits"][1].__setitem__("additionalProtectedReads", 1))
@@ -685,7 +704,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(replied, failed)
         self.assertIn("#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)", block[succeeded:observed])
 
-    def test_each_channel_lifetime_is_strictly_default_off_untimed(self):
+    def test_each_channel_rejects_obsolete_display_policy_fields(self):
         paths = [
             lambda v: (v["intakes"][0]["candidateEvent"]["result"], "lifetime"),
             lambda v: (v["intakes"][0]["adoptionReply"]["session"], "lifetime"),
@@ -703,7 +722,6 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             for lifetime in invalid:
                 with self.subTest(position=position, lifetime=lifetime):
                     self.assert_mutation_rejected(lambda value: locate(value)[0].__setitem__(locate(value)[1], copy.deepcopy(lifetime)))
-        self.assert_mutation_rejected(lambda value: value["owners"][0]["review"].pop("lifetime"))
         self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("lifetimeKind", 1))
         self.assert_mutation_rejected(lambda value: value["intakes"][2]["nativeAdoption"].__setitem__("remainingMs", 1))
         self.assert_mutation_rejected(lambda value: value["intakes"][1]["nativeAdoption"].__setitem__("lifetimeKind", 2))

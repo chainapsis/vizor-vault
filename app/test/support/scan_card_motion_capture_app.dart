@@ -60,7 +60,7 @@ class _Capture extends StatefulWidget {
 class _CaptureState extends State<_Capture> {
   final _privacy = PlatformCredentialOperationClient();
   late final _signer = VaultController(CustodyObservationNative());
-  late final _service = RecordingUnifiedScanService(timed: false);
+  late final _service = RecordingUnifiedScanService();
   late final _connections = ConnectionStateController(ConnectionFake());
   late final _app = AppController(
     _signer,

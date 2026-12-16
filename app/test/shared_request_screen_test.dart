@@ -2,6 +2,7 @@ import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
@@ -13,6 +14,7 @@ import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -27,7 +29,6 @@ import 'package:vizor_vault/core/review/review_format.dart' show formatZat;
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/review/review_memo.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
@@ -62,8 +63,10 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/sapling_payment_display_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
+import 'support/payment_round_test_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/independent_native_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 import 'package:vizor_vault/core/design/theme/tokens.dart';
@@ -133,6 +136,142 @@ final class _PresentationService implements QrPresentationClient {
   }
 }
 
+IndependentNativeReviewFixture _boundedSaplingCapture() {
+  final capture = independentNativeReview('payments/external-ironwood.json');
+  final review = NativeSigningRoundReview.fromNative(
+    capture.review,
+    expectedBinding: capture.binding,
+  );
+  expect(review.operationId, capture.ownerId);
+  expect(review.requestDigest, capture.review['request_digest']);
+  expect(review.reviewBinding, capture.binding);
+  expect(review.network.name, capture.network);
+  expect(review.network.name, 'testnet');
+  expect(review.memberCount, 1);
+  expect(review.members.single.ordinal, 0);
+  expect(review.projectedResponseBytes, 422);
+  expect(review.projectedResponseFragments, 1);
+  expect(review.pools.map((pool) => pool.pool.name), [
+    'transparent',
+    'sapling',
+    'orchard',
+    'ironwood',
+  ]);
+  expect(
+    review.members.single.review.review.poolBalances.map(
+      (pool) => pool.pool.name,
+    ),
+    ['orchard', 'ironwood', 'transparent', 'sapling'],
+  );
+  capture.verifyUnchanged();
+  addTearDown(() {
+    capture.verifyUnchanged();
+    independentNativeReview('payments/external-ironwood.json')
+        .verifyUnchanged();
+  });
+  return capture;
+}
+
+// Immutable captured-controller adoption, separate from controller.start().
+final class _BoundedSaplingCaptureRig {
+  _BoundedSaplingCaptureRig(this.capture) {
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) {
+        expectSync(id == capture.ownerId, isTrue);
+        capture.verifyUnchanged();
+        return capture.review;
+      },
+    );
+    service.onScanAcknowledge = (id) async {
+      expectSync(id == capture.ownerId, isTrue);
+      await verification.future;
+    };
+    service.transformReply = (method, value) {
+      return method == 'terminateSigningOperation'
+          ? termination.future.then((_) => value)
+          : value;
+    };
+    controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+  }
+
+  final IndependentNativeReviewFixture capture;
+  late final RecordingSharedSpendService service;
+  late final SharedRequestController controller;
+  final verification = Completer<void>();
+  final presentation = Completer<void>();
+  final termination = Completer<void>();
+  var presentationCalls = 0;
+  var disposed = false;
+
+  Future<void> adopt(WidgetTester tester) async {
+    service.installChannel();
+    final session = SharedSpendScanSession.fromUnifiedReply({
+      'version': 1,
+      'id': capture.ownerId,
+      'handle': sharedSpendFixtureHandle,
+      'phase': 'scanning',
+      'replacementCandidate': false,
+      'signingRound': true,
+    }, capture.ownerId);
+    final adoption = controller.prepareUnifiedSelection(
+      session,
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
+      confirmPresentation: () {
+        presentationCalls++;
+        return presentation.future;
+      },
+    );
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(adoption),
+    );
+    await _pumpFrames(tester, count: 12);
+    expect(controller.phase, RequestPhase.verifying);
+    expect(controller.review, isNull);
+    expect(controller.operationId, capture.ownerId);
+    expect(controller.stableScanHandle, sharedSpendFixtureHandle);
+    expect(service.roundScanAcknowledgements, [capture.ownerId]);
+    expect(service.starts, isEmpty);
+  }
+
+  Future<void> dispose(WidgetTester tester) async {
+    if (disposed) return;
+    if (!verification.isCompleted) verification.complete();
+    if (!presentation.isCompleted) presentation.complete();
+    if (!termination.isCompleted) termination.complete();
+    final releasedGates = Future.wait([
+      verification.future,
+      presentation.future,
+      termination.future,
+    ]);
+    await _pumpFrames(tester, count: 12);
+    await releasedGates;
+    if (controller.hasOwner) {
+      final closing = controller.close(terminal: true);
+      await _pumpFrames(tester, count: 12);
+      await closing;
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    await service.dispose();
+    expect(controller.hasOwner, isFalse);
+    expect(service.starts, isEmpty);
+    expect(verification.isCompleted, isTrue);
+    expect(presentation.isCompleted, isTrue);
+    expect(termination.isCompleted, isTrue);
+    capture.verifyUnchanged();
+    disposed = true;
+  }
+}
+
 Map<String, dynamic> _nativeMigrationReview([
   String scenario = 'migration-full-precision',
 ]) {
@@ -194,7 +333,7 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
     (input) => input['authorization'] == 'preauthorized_dummy',
   )['value_zat'] = 0;
   parent
-    ..['global_ordinal'] = 0
+    ..['ordinal'] = 0
     ..['review'] = parentReview;
   parentReview
     ..['transparent_inputs'] = <Object>[]
@@ -239,7 +378,7 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
 
   final childReview = child['review'] as Map<String, dynamic>;
   child
-    ..['global_ordinal'] = 1
+    ..['ordinal'] = 1
     ..['review'] = childReview;
   childReview
     ..['inputs'] = <Object>[]
@@ -296,7 +435,7 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
     ..['required_signatures'] = 1;
 
   final finalIsExternal = finalRole == 'external_payment';
-  result['end_ordinal'] = 2;
+  result['member_count'] = 2;
   content
     ..['fee_zat'] = feeZat * 2
     ..['total_leaving_zat'] = (finalIsExternal ? paymentZat : 0) + feeZat * 2
@@ -453,7 +592,6 @@ final class _ScreenRig {
         await hiddenFrameGate?.future;
       },
       camera: permissionCamera ?? _AllowedCamera(),
-      now: now,
     );
   }
 
@@ -484,9 +622,6 @@ final class _ScreenRig {
     final frames? => frames[index % frames.length],
     null => null,
   };
-  int? responseLifetimeMs;
-  bool untimedLifetime = true;
-  int reviewLifetimeMs = 300000;
   int finishCalls = 0;
 
   Future<Map<String, dynamic>> _finish(String operationId) async {
@@ -501,9 +636,8 @@ final class _ScreenRig {
           'phase': 'response',
           'displayId': _display,
           'frameCount': captureFrames?.length ?? 1,
-          'lifetime': untimedLifetime
-              ? {'kind': 'untimed'}
-              : {'kind': 'timed', 'remainingMs': responseLifetimeMs ?? 300000},
+          'coarserFrameCounts': <int>[],
+          'repairFrameCount': 0,
         };
   }
 
@@ -518,11 +652,8 @@ final class _ScreenRig {
         'id': operationId,
         'handle': _handle,
         'phase': 'scanning',
-        'stagedFinalCandidate': false,
+        'replacementCandidate': false,
         'signingRound': true,
-        'lifetime': untimedLifetime
-            ? {'kind': 'untimed'}
-            : {'kind': 'timed', 'remainingMs': 300000},
       },
       'acknowledgeSigningScanHidden' => _reviewReply.future,
       'finishSharedSpend' => _finish(operationId),
@@ -547,6 +678,7 @@ final class _ScreenRig {
         'version': 1,
         'id': operationId,
         'status': 'revoked',
+        'retained': false,
       },
       'cancelSharedSpendReview' => {
         'version': 1,
@@ -579,20 +711,11 @@ final class _ScreenRig {
     _event(id!, 'scanProgress', {
       'uniqueFragments': unique,
       'expectedFragments': expected,
-      'lifetime': untimedLifetime
-          ? {'kind': 'untimed'}
-          : {'kind': 'timed', 'remainingMs': 240000},
     }),
   );
 
-  Future<void> scanReady() => emit(
-    _event(id!, 'scanReady', {
-      'handle': _handle,
-      'lifetime': untimedLifetime
-          ? {'kind': 'untimed'}
-          : {'kind': 'timed', 'remainingMs': 300000},
-    }),
-  );
+  Future<void> scanReady() =>
+      emit(_event(id!, 'scanReady', {'handle': _handle}));
 
   Future<void> reviewReady() async {
     if (!_reviewReply.isCompleted) {
@@ -604,10 +727,11 @@ final class _ScreenRig {
         'ownerId': id!,
         'reviewId': _handle,
         'binding': _handle,
-        'review': signingRoundReviewFixture(id!, nativeReview),
-        'lifetime': untimedLifetime
-            ? {'kind': 'untimed'}
-            : {'kind': 'timed', 'remainingMs': reviewLifetimeMs},
+        'review': signingRoundReviewFixture(
+          id!,
+          nativeReview,
+          responseFrames: captureFrames?.length ?? 1,
+        ),
       });
     }
     await flush();
@@ -931,6 +1055,110 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
 
+  for (final (code, title, reason) in [
+    (
+      'invalid_input',
+      ScreenCopy.unreadableQrRefusal,
+      ScreenCopy.unreadableQrRefusalDetail,
+    ),
+    (
+      'resource_limit',
+      ScreenCopy.requestSizeRefusal,
+      ScreenCopy.requestSizeRefusalDetail,
+    ),
+    (
+      'unsupported_version',
+      ScreenCopy.updateRequestRefusal,
+      ScreenCopy.androidUpdateRequestRefusalDetail,
+    ),
+  ]) {
+    testWidgets('split refusal keeps $code and its actions together', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      var exits = 0;
+      final service = RecordingSharedSpendService();
+      service.onStart = (_) async => throw NativeFailure(code);
+      service.installChannel();
+      final controller = SharedRequestController(
+        service,
+        camera: _AllowedCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(service.dispose);
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: () async {
+              exits++;
+              await controller.close();
+            },
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      final starting = controller.start();
+      await _pumpFrames(tester, count: 12);
+      await starting;
+      await tester.pumpAndSettle();
+      final close = vaultControl(VaultSemanticIds.actionCloseRequest);
+      final rescan = vaultControl(VaultSemanticIds.actionRetry);
+      final guide = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
+      for (final target in [
+        find.text(title),
+        find.text(reason),
+        find.text(ScreenCopy.nothingWasSigned),
+        close,
+        if (code == 'invalid_input') rescan,
+        if (code == 'unsupported_version') guide,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      expect(close.hitTestable(), findsOneWidget);
+      if (code == 'invalid_input') {
+        await tester.tap(rescan);
+        await tester.pumpAndSettle();
+        expect(service.starts, hasLength(2));
+      } else {
+        expect(rescan, findsNothing);
+        expect(service.starts, hasLength(1));
+      }
+      if (code == 'unsupported_version') {
+        await tester.tap(guide);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(ScreenCopy.androidOfflineUpdateSource),
+          findsOneWidget,
+        );
+        final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
+        expect(tester.getRect(done).right, lessThanOrEqualTo(420));
+        expect(find.byType(VaultTaskFrame), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text(title), findsOneWidget);
+      }
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(exits, 1);
+      expect(service.approvals, isEmpty);
+    });
+  }
+
   for (final (code, title, body, retry) in [
     (
       'invalid_input',
@@ -975,6 +1203,12 @@ void main() {
       false,
     ),
     (
+      'expiry_out_of_range',
+      ScreenCopy.expiryOutOfRangeRefusal,
+      ScreenCopy.expiryOutOfRangeRefusalDetail,
+      false,
+    ),
+    (
       'binding_mismatch',
       ScreenCopy.otherWalletRefusal,
       ScreenCopy.otherWalletRefusalDetail,
@@ -1015,7 +1249,7 @@ void main() {
       'local refusal $code shows its cause and the appropriate next action',
       (tester) async {
         var exits = 0;
-        final service = RecordingSharedSpendService(autoClose: false);
+        final service = RecordingSharedSpendService();
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1047,6 +1281,7 @@ void main() {
           'invalid_input',
           'resource_limit',
           'consensus_branch_expiry',
+          'expiry_out_of_range',
           'unsupported_address',
           'external_sapling_recipient',
           'orchard_inflow',
@@ -1167,7 +1402,7 @@ void main() {
       ),
     ]) {
       testWidgets('refusal $scenario at ${viewport.name}', (tester) async {
-        final service = RecordingSharedSpendService(autoClose: false);
+        final service = RecordingSharedSpendService();
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1325,9 +1560,19 @@ void main() {
           ..physicalSize = const Size(375, 812)
           ..devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final service = RecordingSharedSpendService(
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
           canonicalRound: true,
-          autoClose: false,
+          roundReviewBuilder: (id) {
+            final review = service.defaultRoundReview(id);
+            review['projected_response_geometry'] = {
+              'canonical_bytes': primaryCount * 600,
+              'fragment_count': primaryCount,
+              'max_qr_side': null,
+              'qr_payload_bytes': null,
+            };
+            return review;
+          },
         );
         service.transformReply = (method, reply) {
           if (reply is! Map) return reply;
@@ -1379,7 +1624,7 @@ void main() {
         await _pumpFrames(tester, count: 12);
         expect(controller.phase, RequestPhase.responded);
         expect(find.text(ScreenCopy.signed), findsOneWidget);
-        expect(find.text(ScreenCopy.stepTwoOfTwo), findsNothing);
+        expect(find.text('Step 2 of 2'), findsNothing);
         expect(find.textContaining('Part '), findsNothing);
         final plate = tester.getRect(
           find.byKey(const ValueKey('qr-plate-square')),
@@ -1432,35 +1677,28 @@ void main() {
     const Size(375, 568),
     const Size(375, 812),
   ]) {
-    testWidgets('timed Sapling response keeps a compact QR at $size', (
-      tester,
-    ) async {
+    testWidgets('Sapling response keeps a bounded QR at $size', (tester) async {
       configureCaptureViewport(tester, (
         name: 'compact-response',
         size: size,
         textScale: 1.0,
         brightness: Brightness.light,
       ), safeArea: true);
-      final native = jsonDecode(
-        File(
-          '../fixtures/app/sapling-payment-external-ironwood-native-review.json',
-        ).readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final capture = _boundedSaplingCapture();
+      // Synthetic start-route DTO from copied public member facts, not native
+      // ownership or wire-response evidence. Keep the original capture intact.
+      final copy = jsonDecode(capture.source) as Map<String, dynamic>;
+      final member =
+          copy['content']['members'][0]['review'] as Map<String, dynamic>;
       final service = RecordingSharedSpendService(
-        autoClose: true,
         canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ...native,
-          'operation_id': id,
-          'review_binding': sharedSpendFixtureHandle,
-        },
+        roundReviewBuilder: (id) => signingRoundReviewFixture(id, member),
       );
       service.installChannel();
       final controller = SharedRequestController(
         service,
         waitForHiddenFrame: () async {},
         camera: _AllowedCamera(),
-        now: () => Duration.zero,
       );
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
@@ -1482,6 +1720,29 @@ void main() {
       );
       service.emitScanReady(controller.operationId!);
       await _finishScanCompletion(tester);
+      final ready = controller.review! as SharedRoundReviewReady;
+      expect(service.starts, [controller.operationId]);
+      expect(service.roundScanAcknowledgements, [controller.operationId]);
+      expect(ready.id, controller.operationId);
+      expect(ready.review.operationId, controller.operationId);
+      expect(ready.binding.reviewBinding, sharedSpendFixtureHandle);
+      expect(ready.review.reviewBinding, sharedSpendFixtureHandle);
+      expect(ready.review.projectedResponseBytes, 601);
+      expect(ready.review.projectedResponseFragments, 2);
+      expect(ready.review.pools.map((pool) => pool.pool.name), [
+        'orchard',
+        'ironwood',
+        'transparent',
+        'sapling',
+      ]);
+      expect(
+        ready.review.members.single.review.review.poolBalances.map(
+          (pool) => pool.pool.name,
+        ),
+        ['orchard', 'ironwood', 'transparent', 'sapling'],
+      );
+      expect(member, capture.review['content']['members'][0]['review']);
+      capture.verifyUnchanged();
       await controller.approve();
       await _pumpFrames(tester, count: 12);
       expect(controller.phase, RequestPhase.responded);
@@ -1490,7 +1751,7 @@ void main() {
         find.byType(Scrollable).first,
       );
       if (size.height < 812) {
-        expect(tester.getSize(plate).width, 272);
+        expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
         expect(scroll.position.maxScrollExtent, greaterThan(0));
         await tester.ensureVisible(find.byType(BadgeNote));
         await _pumpFrames(tester);
@@ -1507,7 +1768,122 @@ void main() {
       );
       expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
       expect(tester.takeException(), isNull);
+      expect(controller.response!.frameCount, 2);
+      capture.verifyUnchanged();
     });
+  }
+
+  for (final size in [
+    const Size(600, 400),
+    const Size(375, 568),
+    const Size(375, 812),
+  ]) {
+    testWidgets(
+      'adopted immutable Sapling response keeps a bounded QR at $size',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'compact-response',
+          size: size,
+          textScale: 1.0,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final capture = _boundedSaplingCapture();
+        final rig = _BoundedSaplingCaptureRig(capture);
+        final service = rig.service;
+        final controller = rig.controller;
+        addTearDown(() => rig.dispose(tester));
+        await rig.adopt(tester);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              cameraBuilder: _CameraPreview().build,
+              presentationService: _PresentationService(),
+            ),
+          ),
+        );
+        rig.verification.complete();
+        await _finishScanCompletion(tester);
+        final ready = controller.review! as SharedRoundReviewReady;
+        expect(controller.operationId, capture.ownerId);
+        expect(ready.id, capture.ownerId);
+        expect(ready.review.operationId, capture.ownerId);
+        expect(ready.review.requestDigest, capture.review['request_digest']);
+        expect(ready.binding.reviewBinding, capture.binding);
+        expect(ready.review.reviewBinding, capture.binding);
+        expect(ready.review.network.name, capture.network);
+        expect(ready.review.memberCount, 1);
+        expect(ready.review.members.single.ordinal, 0);
+        expect(ready.review.projectedResponseBytes, 422);
+        expect(ready.review.projectedResponseFragments, 1);
+        expect(controller.presentationPending, isTrue);
+        expect(controller.canApprove, isFalse);
+        await controller.approve();
+        expect(service.approvals, isEmpty);
+        expect(rig.presentationCalls, 1);
+        capture.verifyUnchanged();
+        rig.presentation.complete();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.presentationPending, isFalse);
+        expect(controller.canApprove, isTrue);
+        expect(controller.review, same(ready));
+        await controller.approve();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.responded);
+        final plate = find.byKey(const ValueKey('qr-plate-square'));
+        final scroll = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        if (size.height < 812) {
+          expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
+          expect(scroll.position.maxScrollExtent, greaterThan(0));
+          await tester.ensureVisible(find.byType(BadgeNote));
+          await _pumpFrames(tester);
+        } else {
+          expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
+          expect(scroll.position.maxScrollExtent, 0);
+        }
+        final warning = tester.getRect(find.byType(BadgeNote));
+        final viewport = tester.getRect(find.byType(Scrollable).first);
+        expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
+        expect(
+          find.text(ScreenCopy.saplingResponseViewingWarning),
+          findsOneWidget,
+        );
+        expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        expect(service.starts, isEmpty);
+        expect(service.roundScanAcknowledgements, [capture.ownerId]);
+        expect(service.approvals, [capture.ownerId]);
+        expect(
+          (service.approvalBindings.single as SharedRoundBinding).reviewBinding,
+          capture.binding,
+        );
+        expect(controller.operationId, capture.ownerId);
+        expect(controller.response!.id, capture.ownerId);
+        expect(controller.response!.frameCount, 1);
+        capture.verifyUnchanged();
+        final responseSource = controller.responseSource!;
+        final closing = controller.close(terminal: true);
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.closing);
+        expect(controller.hasOwner, isTrue);
+        expect(service.terminated, [capture.ownerId]);
+        rig.termination.complete();
+        await _pumpFrames(tester, count: 12);
+        await closing;
+        expect(controller.hasOwner, isFalse);
+        expect(controller.phase, RequestPhase.idle);
+        expect(responseSource.isClosed, isTrue);
+        expect(service.starts, isEmpty);
+        capture.verifyUnchanged();
+      },
+    );
   }
 
   for (final kind in ['migration', 'shielding', 'internal']) {
@@ -1517,7 +1893,6 @@ void main() {
       final isShielding = kind == 'shielding';
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
-        autoClose: false,
         canonicalRound: true,
         review: kind == 'migration'
             ? _nativeMigrationReview('migration-orchard')
@@ -1789,7 +2164,7 @@ void main() {
     ]) {
       testWidgets('Pool refusal $code ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
-        final service = RecordingSharedSpendService(autoClose: false)
+        final service = RecordingSharedSpendService()
           ..onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
         final controller = SharedRequestController(
@@ -1835,60 +2210,54 @@ void main() {
         );
       });
     }
-    for (final (scenario, fixture, title, amount, continued) in [
-      (
-        'ironwood',
-        'sapling-self-only-native-review',
-        'Move to Ironwood',
-        '0.0198',
-        false,
-      ),
+    for (final (scenario, fixture, title, amount, responseOnly) in [
+      ('ironwood', 'sapling-self.json', 'Move to Ironwood', '0.0198', false),
       (
         'consolidation',
-        'sapling-consolidation-native-review',
+        'sapling-consolidation.json',
         'Move Sapling funds',
         '0.0199',
         false,
       ),
       (
-        'continuation',
-        'sapling-self-only-native-review',
-        'Review transfer',
+        'independent-move-response',
+        'sapling-self.json',
+        'Move to Ironwood',
         '0.0198',
         true,
       ),
       (
         'payment-external-ironwood',
-        'sapling-payment-external-ironwood-native-review',
+        'payments/external-ironwood.json',
         'Review payment',
         '0.0198',
         false,
       ),
       (
         'payment-transparent',
-        'sapling-payment-transparent-native-review',
+        'payments/transparent.json',
         'Review payment',
         '0.01985',
         false,
       ),
       (
         'payment-owned-transparent',
-        'sapling-payment-owned-transparent-native-review',
+        'payments/owned-transparent.json',
         'Review payment',
         '0.01985',
         false,
       ),
       (
         'payment-transparent-script-hash',
-        'sapling-payment-transparent-script-hash-native-review',
+        'payments/transparent-script-hash.json',
         'Review payment',
         '0.01985',
         false,
       ),
       (
-        'payment-continuation',
-        'sapling-payment-external-ironwood-native-review',
-        'Review transfer',
+        'independent-payment-response',
+        'payments/external-ironwood.json',
+        'Review payment',
         '0.0198',
         true,
       ),
@@ -1909,9 +2278,7 @@ void main() {
           final transactions = scenario == 'collection-transactions';
           final native = collection
               ? saplingCollectionForDisplay(batch: transactions)
-              : jsonDecode(
-                  File('../fixtures/app/$fixture.json').readAsStringSync(),
-                ) as Map<String, dynamic>;
+              : currentPaymentRound(fixture);
           final raster = jsonDecode(
             File('../fixtures/native-vault/response-display.json')
                 .readAsStringSync(),
@@ -1922,12 +2289,10 @@ void main() {
           expect(frame['modules'], contains('1'));
           final service = RecordingSharedSpendService(
             canonicalRound: true,
-            autoClose: false,
             roundReviewBuilder: (id) => {
               ...native,
               'operation_id': id,
               'review_binding': sharedSpendFixtureHandle,
-              if (continued) ...{'roundCount': 2, 'final_round': false},
             },
           )..presentationFrame = frame;
           service.installChannel();
@@ -2113,7 +2478,7 @@ void main() {
             await _closeController(tester, controller);
             return;
           }
-          if (scenario.startsWith('payment-') && !continued) {
+          if (scenario.startsWith('payment-') && !responseOnly) {
             final spend = frozen.review.members.single.review.review;
             final output = spend.paymentDestinations.single;
             final outputType = output.pool == SpendPool.transparent
@@ -2231,7 +2596,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
-          } else if (!continued) {
+          } else if (!responseOnly) {
             expect(find.text(title), findsOneWidget);
             expect(find.byType(AmountHero), findsOneWidget);
             expect(find.text('Vault 1'), findsOneWidget);
@@ -2372,10 +2737,16 @@ void main() {
           await _pumpFrames(tester, count: 12);
           await tester.pump(const Duration(milliseconds: 180));
           expect(controller.phase, RequestPhase.responded);
-          expect(controller.responseHasNextRound, continued);
+          expect(controller.response?.id, controller.operationId);
+          expect(controller.hasOwner, isTrue);
+          expect(controller.canRedisplayResponse, isFalse);
+          expect(
+            vaultControl(VaultSemanticIds.actionScanNextRequest),
+            findsNothing,
+          );
+          expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
           expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
-          if (scenario == 'payment-continuation') {
-            expect(controller.hasTimedResponseDeadline, isFalse);
+          if (scenario == 'independent-payment-response') {
             expect(controller.review, same(frozen));
             expect(
               find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
@@ -2398,9 +2769,10 @@ void main() {
             );
             expect(
               vaultControl(VaultSemanticIds.actionScanNextRequest),
-              findsOneWidget,
+              findsNothing,
             );
-            expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+            expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+            expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
             expect(service.approvals, hasLength(1));
           }
 
@@ -2432,11 +2804,9 @@ void main() {
               boundaryKey: boundary,
               scenario: 'sapling-response-$scenario',
               viewport: viewport,
-              primaryControls: [
-                continued ? ScreenCopy.scanNextRequest : ScreenCopy.done,
-              ],
+              primaryControls: const [ScreenCopy.done],
               evidence: {
-                'nativeReviewFixture': fixture,
+                'currentReviewFixture': fixture,
                 'syntheticPresentationOnly': true,
               },
             );
@@ -2891,6 +3261,8 @@ void main() {
         'error': 'camera_start_failed',
       });
       await _pumpFrames(tester);
+      expect(value.controller.hasCleanupFault, isFalse);
+      expect(value.controller.hasOwner, isFalse);
       expect(value.controller.phase, RequestPhase.idle);
       expect(
         value.controller.message?.code,
@@ -2931,7 +3303,8 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'untimed'},
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
       });
       await signing;
       await _pumpFrames(tester, count: 8);
@@ -2964,7 +3337,6 @@ void main() {
           final boundary = GlobalKey();
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
-            autoClose: false,
             canonicalRound: true,
             roundReviewBuilder: (id) =>
                 service.votingRoundReview(id, memberCount: memberCount),
@@ -2995,7 +3367,7 @@ void main() {
               ),
             ),
           );
-          service.emitScanReady(controller.operationId!, remainingMs: 300000);
+          service.emitScanReady(controller.operationId!);
           await _pumpFrames(tester);
           await _finishScanCompletion(tester);
           expect(find.text('Sign vote'), findsOneWidget);
@@ -3042,7 +3414,7 @@ void main() {
 
   for (final scale in [1.0, 2.0]) {
     testWidgets(
-      'linked request context stays before sender through approval $scale',
+      'same-request dependencies stay in details without cross-request progress $scale',
       (tester) async {
         configureCaptureViewport(tester, (
           name: 'context',
@@ -3050,24 +3422,16 @@ void main() {
           textScale: scale,
           brightness: Brightness.light,
         ), safeArea: true);
-        final native = jsonDecode(
-          File('../fixtures/app/signing_round_owned_transparent_review.json')
-              .readAsStringSync(),
-        ) as Map<String, dynamic>;
-        final service = RecordingSharedSpendService(
-          autoClose: false,
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
           canonicalRound: true,
-          roundReviewBuilder: (id) => {
-            ...native,
-            'operation_id': id,
-            'review_binding': sharedSpendFixtureHandle,
-          },
+          roundReviewBuilder: (id) =>
+              _sameRoundLinkedTexReview(service.defaultRoundReview(id)),
         )..installChannel();
         final controller = SharedRequestController(
           service,
           waitForHiddenFrame: () async {},
           camera: _AllowedCamera(),
-          expectedNetwork: SpendNetwork.mainnet,
         );
         addTearDown(() async {
           if (controller.hasOwner) await controller.close(terminal: true);
@@ -3096,20 +3460,20 @@ void main() {
         await _finishScanCompletion(tester);
         expect(controller.phase, RequestPhase.reviewing);
         void expectContext() {
-          final subtitle = find.byKey(
-            const ValueKey('review-request-subtitle'),
+          expect(
+            find.byKey(const ValueKey('review-request-subtitle')),
+            findsNothing,
           );
-          final label = tester.widget<BalancedText>(subtitle);
-          expect(label.data, ScreenCopy.requestOf(2, 2));
-          expect(label.style?.fontWeight, FontWeight.w600);
-          expect(label.style?.color, tester.element(subtitle).colors.ink);
+          expect(find.text('Request 2 of 2'), findsNothing);
           expect(find.text(ScreenCopy.linkedSequence), findsNothing);
           expect(
-            tester
-                .getTopLeft(find.byKey(const ValueKey('verified-value-source')))
-                .dy,
-            greaterThanOrEqualTo(tester.getBottomLeft(subtitle).dy),
+            find.byKey(const ValueKey('verified-value-source')),
+            findsOneWidget,
           );
+          final review = (controller.review as SharedRoundReviewReady).review;
+          expect(review.memberCount, 2);
+          expect(review.members.map((member) => member.ordinal), [0, 1]);
+          expect(review.intermediates, isNotEmpty);
           expect(find.text(' · ${ScreenCopy.zcashTestnet}'), findsNothing);
         }
 
@@ -3146,7 +3510,13 @@ void main() {
         await signing;
         await _pumpFrames(tester);
         expect(controller.phase, RequestPhase.responded);
-        expect(find.text(ScreenCopy.signedOf(2, 2)), findsOneWidget);
+        expect(find.text(ScreenCopy.signed), findsOneWidget);
+        expect(find.text('Signed 2 of 2'), findsNothing);
+        expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanNextRequest),
+          findsNothing,
+        );
         await _closeController(tester, controller);
         expect(tester.takeException(), isNull);
       },
@@ -3168,7 +3538,6 @@ void main() {
       }
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
-        autoClose: false,
         canonicalRound: true,
         roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
           service.defaultRoundReview(id),
@@ -3201,7 +3570,7 @@ void main() {
           ),
         ),
       );
-      service.emitScanReady(controller.operationId!, remainingMs: 300000);
+      service.emitScanReady(controller.operationId!);
       await _pumpFrames(tester);
       await _finishScanCompletion(tester);
       final round = (controller.review! as SharedRoundReviewReady).review;
@@ -3251,7 +3620,6 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           late RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
-            autoClose: false,
             canonicalRound: true,
             roundReviewBuilder: (id) => shieldingRoundMembersForDisplay(
               service.defaultRoundReview(id),
@@ -3288,7 +3656,7 @@ void main() {
               ),
             ),
           );
-          service.emitScanReady(controller.operationId!, remainingMs: 300000);
+          service.emitScanReady(controller.operationId!);
           await _pumpFrames(tester);
           await _finishScanCompletion(tester);
           expect(controller.phase, RequestPhase.reviewing);
@@ -3325,7 +3693,6 @@ void main() {
       (tester) async {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
-          autoClose: false,
           canonicalRound: true,
           roundReviewBuilder: (id) => _sameRoundLinkedTexReview(
             service.defaultRoundReview(id),
@@ -3354,7 +3721,7 @@ void main() {
             ),
           ),
         );
-        service.emitScanReady(controller.operationId!, remainingMs: 300000);
+        service.emitScanReady(controller.operationId!);
         await _pumpFrames(tester);
         await _finishScanCompletion(tester);
 
@@ -3462,7 +3829,6 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
-      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => zeroExternalPaymentRoundMembersForDisplay(
         service.defaultRoundReview(id),
@@ -3491,7 +3857,7 @@ void main() {
         ),
       ),
     );
-    service.emitScanReady(controller.operationId!, remainingMs: 300000);
+    service.emitScanReady(controller.operationId!);
     await _pumpFrames(tester);
     await _finishScanCompletion(tester);
     final round = (controller.review! as SharedRoundReviewReady).review;
@@ -3519,15 +3885,19 @@ void main() {
       File('../fixtures/app/output-roles/self-mainnet.native-review.json')
           .readAsStringSync(),
     ) as Map<String, dynamic>;
+    // Public member facts for a synthetic current presentation DTO only.
+    // The historical envelope remains unchanged and is not parsed as a round.
+    final member =
+        source['content']['members'][0]['review'] as Map<String, dynamic>;
+    final originalSource = jsonEncode(source);
+    expect(source['schema_version'], 2);
+    expect(member['schema_version'], 3);
+    expect(member['opaque_zero_outputs'], isEmpty);
+    addTearDown(() => expect(jsonEncode(source), originalSource));
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
-      autoClose: false,
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...source,
-        'operation_id': id,
-        'review_binding': sharedSpendFixtureHandle,
-      },
+      roundReviewBuilder: (id) => signingRoundReviewFixture(id, member),
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -3552,7 +3922,7 @@ void main() {
         ),
       ),
     );
-    service.emitScanReady(controller.operationId!, remainingMs: 300000);
+    service.emitScanReady(controller.operationId!);
     await _pumpFrames(tester);
     await _finishScanCompletion(tester);
     expect(controller.phase, RequestPhase.reviewing);
@@ -3590,7 +3960,6 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
-      autoClose: false,
       canonicalRound: true,
       roundReviewBuilder: (id) => internalMoveRoundMembersForDisplay(
         service.defaultRoundReview(id),
@@ -3619,7 +3988,7 @@ void main() {
         ),
       ),
     );
-    service.emitScanReady(controller.operationId!, remainingMs: 300000);
+    service.emitScanReady(controller.operationId!);
     await _pumpFrames(tester);
     await _finishScanCompletion(tester);
     final round = (controller.review! as SharedRoundReviewReady).review;
@@ -3646,13 +4015,8 @@ void main() {
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
-      autoClose: false,
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-        'roundCount': 2,
-        'final_round': false,
-      },
+      roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -3701,13 +4065,8 @@ void main() {
     (tester) async {
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
-        autoClose: false,
         canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ...service.defaultRoundReview(id),
-          'roundCount': 2,
-          'final_round': false,
-        },
+        roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
       )..installChannel();
       final controller = SharedRequestController(
         service,
@@ -3729,15 +4088,19 @@ void main() {
         if (method == 'acknowledgeSigningScanHidden') {
           throw PlatformException(code: 'vault_mixed_purpose');
         }
+        if (method == 'cancelSigningScan') {
+          return {...reply as Map, 'retained': true};
+        }
         return reply;
       };
       await controller.start();
       service.emitScanReady(controller.operationId!);
       await _pumpFrames(tester);
       expect(controller.message, SharedRequestController.mixedPurposeMessage);
-      expect(controller.visibleRoundIndex, 1);
+
+      expect(controller.hasCleanupFault, isFalse);
       expect(controller.canRedisplayResponse, isTrue);
-      expect(controller.remainingRoundExitFence, isNotNull);
+      expect(controller.hasOwner, isTrue);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -3759,18 +4122,13 @@ void main() {
     },
   );
 
-  testWidgets('common request remaining round owns the sole cancel action', (
+  testWidgets('a new scan after concealment owns the sole cancel action', (
     tester,
   ) async {
     late RecordingSharedSpendService service;
     service = RecordingSharedSpendService(
-      autoClose: false,
       canonicalRound: true,
-      roundReviewBuilder: (id) => {
-        ...service.defaultRoundReview(id),
-        'roundCount': 2,
-        'final_round': false,
-      },
+      roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -3789,7 +4147,7 @@ void main() {
     await controller.hideResponse(completedNormally: true);
     await controller.start();
     expect(controller.phase, RequestPhase.scanning);
-    expect(controller.remainingRoundExitFence, isNotNull);
+    expect(controller.hasOwner, isTrue);
     var exits = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -3805,12 +4163,13 @@ void main() {
       ),
     );
     await _pumpFrames(tester);
-    final close = vaultControl(VaultSemanticIds.actionClose);
+    final close = vaultControl(VaultSemanticIds.requestCancel);
     expect(close.hitTestable(), findsOneWidget);
-    expect(vaultControl(VaultSemanticIds.requestCancel), findsNothing);
+    expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
     await tester.tap(close);
     await _pumpFrames(tester);
     expect(exits, 1);
+    expect(service.terminated, [service.starts.first]);
     expect(controller.hasOwner, isFalse);
   });
 
@@ -3853,8 +4212,8 @@ void main() {
           'id': value.id,
           'handle': _handle,
           'phase': 'scanning',
-          'lifetime': {'kind': 'untimed'},
-          'stagedFinalCandidate': false,
+
+          'replacementCandidate': false,
           'signingRound': true,
         }, value.id!);
         final adoption = value.controller.prepareUnifiedSelection(
@@ -3871,10 +4230,7 @@ void main() {
           },
         );
         value.controller.commitUnifiedSelection(
-          value.controller.prepareUnifiedSelectionCommit(
-            adoption,
-            const UntimedQrLifetime(),
-          ),
+          value.controller.prepareUnifiedSelectionCommit(adoption),
         );
         await _mountScreen(tester, value);
         if (!initialVerifying) {
@@ -4121,7 +4477,8 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'untimed'},
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
       });
       await value.flush();
       await _pumpFrames(tester);
@@ -4163,7 +4520,8 @@ void main() {
         'phase': 'response',
         'displayId': _display,
         'frameCount': 1,
-        'lifetime': {'kind': 'untimed'},
+        'coarserFrameCounts': <int>[],
+        'repairFrameCount': 0,
       });
       await signing;
       await _pumpFrames(tester);
@@ -4194,7 +4552,8 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'lifetime': {'kind': 'untimed'},
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
     });
     await signing;
     await _pumpFrames(tester);
@@ -4420,6 +4779,51 @@ void main() {
     });
   }
 
+  testWidgets('independent voting response offers only Done', (tester) async {
+    configureCaptureViewport(tester, captureViewports.first, safeArea: true);
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {...service.votingRoundReview(id)},
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await controller.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(captureViewports.first.brightness),
+        home: SharedRequestScreen(
+          controller: controller,
+          onExit: controller.close,
+          cameraBuilder: _CameraPreview().build,
+          presentationService: _PresentationService(),
+        ),
+      ),
+    );
+    service.emitScanReady(controller.operationId!);
+    await _pumpFrames(tester);
+    await _finishScanCompletion(tester);
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(find.text('Voting power'), findsOneWidget);
+    await controller.approve();
+    await _pumpFrames(tester, count: 12);
+    expect(controller.phase, RequestPhase.responded);
+    expect(find.text('Signed'), findsOneWidget);
+    expect(find.text('Done').hitTestable(), findsOneWidget);
+    expect(find.text('Sign next round'), findsNothing);
+    expect(find.text('Scan next request'), findsNothing);
+    expect(vaultControl('vault.action.scan_next_request'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+  });
+
   for (final (viewport, platform) in [
     for (final viewport in captureViewports) (viewport, null),
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android])
@@ -4436,142 +4840,126 @@ void main() {
         ),
   ]) {
     for (final more in [false, true]) {
-      for (final timed in [false, true]) {
-        testWidgets(
-          'signed voting response more=$more timed=$timed at ${viewport.name}',
-          (tester) async {
-            configureCaptureViewport(tester, viewport, safeArea: true);
-            late RecordingSharedSpendService service;
-            service = RecordingSharedSpendService(
-              canonicalRound: true,
-              autoClose: timed,
-              roundReviewBuilder: (id) => {
-                ...service.votingRoundReview(id),
-                'roundCount': more ? 2 : 1,
-                'final_round': !more,
-              },
-            )..installChannel();
-            final display = jsonDecode(
-              File('../fixtures/native-vault/response-display.json')
-                  .readAsStringSync(),
-            ) as Map<String, dynamic>;
-            service.presentationFrame =
-                (display['frames'] as List).single as Map<String, dynamic>;
-            final controller = SharedRequestController(
-              service,
-              waitForHiddenFrame: () async {},
-              camera: _AllowedCamera(),
-            );
-            addTearDown(() async {
-              if (controller.hasOwner) await controller.close(terminal: true);
-              controller.dispose();
-              await service.dispose();
-            });
-            final boundary = GlobalKey();
-            await controller.start();
-            await tester.pumpWidget(
-              RepaintBoundary(
-                key: boundary,
-                child: MaterialApp(
-                  debugShowCheckedModeBanner: false,
-                  theme: buildAppTheme(viewport.brightness, platform: platform),
-                  home: SharedRequestScreen(
-                    controller: controller,
-                    onExit: controller.close,
-                    cameraBuilder: _CameraPreview().build,
-                    presentationService: _PresentationService(),
-                  ),
-                ),
+      testWidgets('signed voting response more=$more at ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) => {
+            ...service.votingRoundReview(id, memberCount: more ? 2 : 1),
+          },
+        )..installChannel();
+        final display = jsonDecode(
+          File('../fixtures/native-vault/response-display.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>;
+        service.presentationFrame =
+            (display['frames'] as List).single as Map<String, dynamic>;
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        final boundary = GlobalKey();
+        await controller.start();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness, platform: platform),
+              home: SharedRequestScreen(
+                controller: controller,
+                onExit: controller.close,
+                cameraBuilder: _CameraPreview().build,
+                presentationService: _PresentationService(),
               ),
-            );
-            service.emitScanReady(controller.operationId!, remainingMs: 300000);
-            await _pumpFrames(tester);
-            await _finishScanCompletion(tester);
-            expect(controller.phase, RequestPhase.reviewing);
-            expect(
-              find.text('Voting power · Round 1 of ${more ? 2 : 1}'),
-              findsOneWidget,
-            );
-            expect(find.byType(CurrentDetailsLink), findsNothing);
-            expect(find.byType(DetailsLink), findsOneWidget);
-            final frozen = controller.review;
-            await controller.approve();
-            await _pumpFrames(tester, count: 12);
-            expect(controller.phase, RequestPhase.responded);
-            expect(service.approvals, hasLength(1));
-            expect(controller.review, same(frozen));
-            expect(controller.hasTimedResponseDeadline, timed);
-            expect(find.byType(VaultStatusTitle), findsNothing);
-            final responseScroll = tester.widget<SingleChildScrollView>(
-              find.byKey(const ValueKey('shared-request-scroll')),
-            );
-            expect(
-              responseScroll.padding,
-              const EdgeInsets.fromLTRB(24, 8, 24, 8),
-            );
-            const instruction = ScreenCopy.responseInstruction;
-            expect(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is BalancedText && widget.data == instruction,
-              ),
-              findsOneWidget,
-            );
-            expect(
-              find.byKey(const ValueKey('qr-time-left')),
-              timed ? findsOneWidget : findsNothing,
-            );
-            expect(find.text(ScreenCopy.scanResponse), findsOneWidget);
-            expect(
-              find.text(ScreenCopy.voteResponseStep(1, more ? 2 : 1)),
-              findsOneWidget,
-            );
-            expect(find.text(instruction), findsOneWidget);
-            final plateFinder = find.byKey(const ValueKey('qr-plate-square'));
-            var plate = tester.getRect(plateFinder);
-            final scroll = tester.getRect(find.byType(Scrollable).first);
-            if (plate.bottom > scroll.bottom || plate.top < scroll.top) {
-              await tester.ensureVisible(plateFinder);
-              await _pumpFrames(tester);
-              plate = tester.getRect(plateFinder);
-            }
-            expect(plate.width, greaterThanOrEqualTo(272));
-            if (plate.height <= scroll.height) {
-              expect(plate.bottom, lessThanOrEqualTo(scroll.bottom + 0.01));
-              expect(plate.top, greaterThanOrEqualTo(scroll.top - 0.01));
-            }
-            final exitLabel = more ? ScreenCopy.signNextRound : ScreenCopy.done;
-            expect(find.text(exitLabel).hitTestable(), findsOneWidget);
-            expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
-            expect(
-              vaultControl(VaultSemanticIds.actionClose),
-              more ? findsOneWidget : findsNothing,
-            );
-            expect(
-              find.text(ScreenCopy.signNextRound),
-              more ? findsOneWidget : findsNothing,
-            );
-            if (!timed) {
-              await captureDesignSurface(
-                tester,
-                boundaryKey: boundary,
-                scenario: more
-                    ? 'voting-response-next'
-                    : 'voting-response-final',
-                viewport: viewport,
-                primaryControls: [exitLabel],
-                evidence: {
-                  'fixture': 'frozen public QR raster for presentation only',
-                  'roundCount': more ? 2 : 1,
-                  'approvalCount': service.approvals.length,
-                  'plateSide': plate.width,
-                },
-              );
-            }
-            await _closeController(tester, controller);
+            ),
+          ),
+        );
+        service.emitScanReady(controller.operationId!);
+        await _pumpFrames(tester);
+        await _finishScanCompletion(tester);
+        expect(controller.phase, RequestPhase.reviewing);
+        expect(find.text(ScreenCopy.votingPower), findsOneWidget);
+        expect(
+          find.text('Voting power · Round 1 of ${more ? 2 : 1}'),
+          findsNothing,
+        );
+        expect(
+          (controller.review as SharedRoundReviewReady).review.memberCount,
+          more ? 2 : 1,
+        );
+        expect(find.byType(CurrentDetailsLink), findsNothing);
+        expect(find.byType(DetailsLink), findsOneWidget);
+        final frozen = controller.review;
+        await controller.approve();
+        await _pumpFrames(tester, count: 12);
+        expect(controller.phase, RequestPhase.responded);
+        expect(service.approvals, hasLength(1));
+        expect(controller.review, same(frozen));
+
+        expect(find.byType(VaultStatusTitle), findsNothing);
+        final responseScroll = tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('shared-request-scroll')),
+        );
+        expect(responseScroll.padding, const EdgeInsets.fromLTRB(24, 8, 24, 8));
+        const instruction = ScreenCopy.responseInstruction;
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is BalancedText && widget.data == instruction,
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
+        expect(find.text(ScreenCopy.scanResponse), findsOneWidget);
+        expect(find.text(ScreenCopy.signed), findsOneWidget);
+        expect(
+          find.text('Round 1 of ${more ? 2 : 1} · Step 2 of 2'),
+          findsNothing,
+        );
+        expect(find.text(instruction), findsOneWidget);
+        final plateFinder = find.byKey(const ValueKey('qr-plate-square'));
+        var plate = tester.getRect(plateFinder);
+        final scroll = tester.getRect(find.byType(Scrollable).first);
+        if (plate.bottom > scroll.bottom || plate.top < scroll.top) {
+          await tester.ensureVisible(plateFinder);
+          await _pumpFrames(tester);
+          plate = tester.getRect(plateFinder);
+        }
+        expect(plate.width, greaterThanOrEqualTo(272));
+        if (plate.height <= scroll.height) {
+          expect(plate.bottom, lessThanOrEqualTo(scroll.bottom + 0.01));
+          expect(plate.top, greaterThanOrEqualTo(scroll.top - 0.01));
+        }
+        const exitLabel = ScreenCopy.done;
+        expect(find.text(exitLabel).hitTestable(), findsOneWidget);
+        expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
+        expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+        expect(find.text('Sign next round'), findsNothing);
+
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: more ? 'voting-response-next' : 'voting-response-final',
+          viewport: viewport,
+          primaryControls: [exitLabel],
+          evidence: {
+            'fixture': 'frozen public QR raster for presentation only',
+            'approvalCount': service.approvals.length,
+            'plateSide': plate.width,
           },
         );
-      }
+
+        await _closeController(tester, controller);
+      });
     }
   }
 
@@ -4591,152 +4979,189 @@ void main() {
     expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
   });
 
-  testWidgets('a timed signed response preserves its known expiry cause', (
+  testWidgets('review and both decisions stay in one pane on resize', (
     tester,
   ) async {
-    var now = Duration.zero;
-    final value = (rig(now: () => now)..untimedLifetime = false)
-      ..responseLifetimeMs = 1000;
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final value = rig();
     await _reachReview(tester, value);
-    await value.controller.approve();
-    await value.flush();
-    await _pumpFrames(tester, count: 6);
-    expect(value.controller.phase, RequestPhase.responded);
+    final frozen = value.controller.review;
+    final approve = vaultControl(VaultSemanticIds.reviewApprove);
+    final cancel = vaultControl(VaultSemanticIds.requestCancel);
+    final scroll = find.byKey(const ValueKey('shared-request-scroll'));
+    final element = tester.element(scroll);
 
-    now = const Duration(seconds: 1);
-    await tester.pump(const Duration(seconds: 1));
-    await value.flush();
-    await _pumpFrames(tester, count: 8);
-
-    expect(find.text('Signed response expired'), findsOneWidget);
-    expect(
-      tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-      ResultTone.neutral,
-    );
+    tester.view
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    await _pumpFrames(tester);
+    expect(tester.element(scroll), same(element));
+    expect(value.controller.review, same(frozen));
+    expect(value.controller.canApprove, isTrue);
+    for (final target in [
+      scroll,
+      find.byKey(const ValueKey('review-action-amount')),
+      approve,
+      cancel,
+    ]) {
+      final rect = tester.getRect(target);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(420));
+    }
+    final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+    await tester.ensureVisible(details);
+    await _pumpFrames(tester);
+    expect(details.hitTestable(), findsOneWidget);
+    expect(approve.hitTestable(), findsOneWidget);
+    expect(cancel.hitTestable(), findsOneWidget);
+    await tester.tap(cancel);
+    await _pumpFrames(tester);
+    expect(value.exitCalls, 1);
+    expect(value.finishCalls, 0);
   });
 
-  testWidgets(
-    'timed response shows retained time below its card without live-announcing ticks',
-    (tester) async {
-      var now = Duration.zero;
-      final value = (rig(now: () => now)..untimedLifetime = false)
-        ..responseLifetimeMs = 125000
-        ..captureFrames = [
-          {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
-          {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
+  testWidgets('signed response stays in one window segment on resize', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: 'phone',
+      size: const Size(390, 844),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ), safeArea: true);
+    addTearDown(tester.view.resetDisplayFeatures);
+    final value = rig();
+    final fixture = jsonDecode(
+      File('../fixtures/native-vault/response-display.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final frame = Map<String, dynamic>.from(
+      (fixture['frames'] as List).single as Map,
+    );
+    // Reuse the public frame to exercise playback controls on resize.
+    value.captureFrames = [frame, frame];
+    await _reachReview(tester, value);
+    await value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester, count: 8);
+    const hinge = Rect.fromLTWH(420, 0, 24, 800);
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    final done = vaultControl(VaultSemanticIds.responseDone);
+    final player = tester.state(find.byType(LazyQrFramePlayer));
+    for (final width in [390.0, 864.0, 320.0]) {
+      if (width == 864) {
+        tester.view.physicalSize = const Size(864, 800);
+        tester.view.displayFeatures = [
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
         ];
-      final semantics = tester.ensureSemantics();
-      await _reachReview(tester, value);
-      await value.controller.approve();
-      await value.flush();
-      await _pumpFrames(tester, count: 8);
-
-      final controls = find.byKey(const ValueKey('account-qr-controls-slot'));
-      final pill = find.byKey(const ValueKey('qr-time-left'));
-      expect(value.controller.phase, RequestPhase.responded);
+      } else if (width == 320) {
+        tester.view.resetDisplayFeatures();
+        tester.view.physicalSize = const Size(320, 740);
+      }
+      await _pumpFrames(tester);
+      expect(tester.state(find.byType(LazyQrFramePlayer)), same(player));
       expect(
-        find.descendant(of: controls, matching: find.text('Part 1 of 2')),
-        findsNothing,
+        tester.getSize(plate),
+        Size.square(width == 320 ? VaultQrPlate.responseSide : 327),
       );
-      expect(find.text(ScreenCopy.scanNotWorking), findsOneWidget);
-      expect(find.descendant(of: controls, matching: pill), findsNothing);
-      expect(
-        tester.getRect(pill).top,
-        greaterThan(
-          tester.getRect(find.byKey(const ValueKey('response-qr-card'))).bottom,
-        ),
+      expect(done.hitTestable(), findsOneWidget);
+      final matrix = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is QrMatrixPainter,
       );
-      expect(find.text('Closes in 2:05'), findsOneWidget);
-      var data = tester.getSemantics(pill).getSemanticsData();
-      expect(data.value, 'Closes in 2:05');
-      expect(data.flagsCollection.isLiveRegion, isFalse);
-
-      now = const Duration(seconds: 61);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Closes in 1:04'), findsOneWidget);
-      expect(value.controller.responseRemaining, const Duration(seconds: 64));
-
-      now = const Duration(milliseconds: 124200);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Closes in 0:01'), findsOneWidget);
-
-      now = const Duration(seconds: 126);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Closes in 0:00'), findsOneWidget);
-      expect(value.controller.responseRemaining, Duration.zero);
-      await tester.pump(const Duration(seconds: 1));
-      data = tester.getSemantics(pill).getSemanticsData();
-      expect(data.value, 'Closes in 0:00');
-      expect(data.flagsCollection.isLiveRegion, isFalse);
-      await _closeController(tester, value.controller);
-      semantics.dispose();
-    },
-  );
+      expect(tester.getRect(matrix), tester.getRect(plate).deflate(16));
+      final painter =
+          tester.widget<CustomPaint>(matrix).painter! as QrMatrixPainter;
+      expect(painter.quietZoneOutside, 16);
+      for (final target in [
+        find.text(ScreenCopy.scanResponse),
+        find.text(ScreenCopy.signed),
+        plate,
+        find.text(ScreenCopy.scanNotWorking),
+        find.text(ScreenCopy.responseInstruction),
+        done,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(
+          rect.right,
+          lessThanOrEqualTo(width == 864 ? hinge.left : width),
+        );
+      }
+    }
+    expect(value.finishCalls, 1);
+    await _closeController(tester, value.controller);
+  });
 
   testWidgets('untimed response shows no time-left pill', (tester) async {
-    final value = rig()..untimedLifetime = true;
+    final value = rig();
     await _reachReview(tester, value);
     await value.controller.approve();
     await value.flush();
     await _pumpFrames(tester, count: 8);
 
     expect(value.controller.phase, RequestPhase.responded);
-    expect(value.controller.hasTimedResponseDeadline, isFalse);
+
     expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
     expect(find.textContaining('Closes in'), findsNothing);
     await _closeController(tester, value.controller);
   });
 
-  for (final timed in [false, true]) {
-    testWidgets(
-      'migration response keeps its player and timed boundary $timed',
-      (tester) async {
-        final value = rig(nativeReview: _nativeMigrationReview())
-          ..untimedLifetime = !timed
-          ..captureFrames = [
-            {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
-            {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
-          ];
-        await _reachReview(tester, value);
-        final frozen = value.controller.review;
-        await value.controller.approve();
-        await value.flush();
-        await _pumpFrames(tester, count: 8);
+  testWidgets('migration response keeps its player', (tester) async {
+    final value = rig(nativeReview: _nativeMigrationReview())
+      ..captureFrames = [
+        {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
+        {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
+      ];
+    await _reachReview(tester, value);
+    final frozen = value.controller.review;
+    await value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester, count: 8);
 
-        expect(value.controller.phase, RequestPhase.responded);
-        expect(value.controller.review, same(frozen));
-        expect(value.finishCalls, 1);
-        expect(value.controller.hasTimedResponseDeadline, timed);
-        final scroll = tester.widget<SingleChildScrollView>(
-          find.byKey(const ValueKey('shared-request-scroll')),
-        );
-        expect(scroll.padding, const EdgeInsets.fromLTRB(24, 8, 24, 8));
-        expect(
-          find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
-          findsNothing,
-        );
-        expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
-        expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
-        expect(find.textContaining('Part '), findsNothing);
-        await tester.tap(find.text(ScreenCopy.scanNotWorking));
-        await _pumpFrames(tester);
-        expect(find.textContaining('Part '), findsOneWidget);
-        final pause = vaultControl(VaultSemanticIds.qrPause);
-        expect(pause, findsOneWidget);
-        await tester.ensureVisible(pause);
-        await tester.pump();
-        await tester.tap(pause);
-        await tester.pump();
-        expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
-        expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
-        if (!timed) {
-          expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
-        }
-        expect(tester.takeException(), isNull);
-        await _closeController(tester, value.controller);
-      },
+    expect(value.controller.phase, RequestPhase.responded);
+    expect(value.controller.review, same(frozen));
+    expect(value.finishCalls, 1);
+
+    final scroll = tester.widget<SingleChildScrollView>(
+      find.byKey(const ValueKey('shared-request-scroll')),
     );
-  }
+    expect(scroll.padding, const EdgeInsets.fromLTRB(24, 8, 24, 8));
+    expect(
+      find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
+      findsNothing,
+    );
+    expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
+    expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
+    expect(find.textContaining('Part '), findsNothing);
+    await tester.tap(find.text(ScreenCopy.scanNotWorking));
+    await _pumpFrames(tester);
+    expect(find.textContaining('Part '), findsOneWidget);
+    final pause = vaultControl(VaultSemanticIds.qrPause);
+    expect(pause, findsOneWidget);
+    await tester.ensureVisible(pause);
+    await tester.pump();
+    await tester.tap(pause);
+    await tester.pump();
+    expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
+
+    expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
+
+    expect(tester.takeException(), isNull);
+    await _closeController(tester, value.controller);
+  });
 
   for (final (amount, expected) in const [
     (1, '0.00000001'),
@@ -4976,73 +5401,18 @@ void main() {
   }
 
   testWidgets(
-    'review countdown appears at 60 seconds and keeps the original expiry',
+    'review cancellation restores the same review for a fresh slide',
     (tester) async {
       var now = Duration.zero;
-      final value = (rig(now: () => now)..untimedLifetime = false);
-      await _reachReview(tester, value);
-      final boundReview = value.controller.review;
-      for (final (elapsed, label) in <(int, String?)>[
-        (239, null),
-        (240, 'Review closes in 1:00'),
-        (241, 'Review closes in 0:59'),
-      ]) {
-        now = Duration(seconds: elapsed);
-        await tester.pump(const Duration(seconds: 1));
-        if (label == null) {
-          expect(find.textContaining('Review closes in'), findsNothing);
-          expect(
-            find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-            findsNothing,
-          );
-        } else {
-          expect(find.text(label), findsOneWidget);
-          expect(
-            find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-            elapsed == 240 ? findsOneWidget : findsNothing,
-          );
-        }
-        expect(value.controller.remaining.inSeconds, 300 - elapsed);
-        expect(identical(value.controller.review, boundReview), isTrue);
-        expect(
-          value.calls.where((call) => call.method == 'finishSharedSpend'),
-          isEmpty,
-        );
-      }
-      now = const Duration(minutes: 5);
-      await tester.pump(const Duration(minutes: 5));
-      await _pumpFrames(tester, count: 8);
-      expect(value.controller.hasOwner, isFalse);
-      expect(value.controller.message, SharedRequestController.expiredMessage);
-      expect(find.textContaining('Review closes in'), findsNothing);
-      expect(
-        value.calls.where((call) => call.method == 'finishSharedSpend'),
-        isEmpty,
-      );
-    },
-  );
-
-  testWidgets(
-    'timed review cancellation restores the same review for a fresh slide',
-    (tester) async {
-      var now = Duration.zero;
-      final value = rig(cancelFirstPasscode: true, now: () => now)
-        ..untimedLifetime = false;
+      final value = rig(cancelFirstPasscode: true, now: () => now);
       await _reachReview(tester, value);
       final review = value.controller.review;
 
       now = const Duration(minutes: 4);
       await tester.pump(const Duration(seconds: 1));
-      expect(
-        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-        findsOneWidget,
-      );
+
       now += const Duration(seconds: 1);
       await tester.pump(const Duration(seconds: 1));
-      expect(
-        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-        findsNothing,
-      );
 
       await _completeApprovalSlide(tester, pointer: 41);
 
@@ -5051,10 +5421,6 @@ void main() {
       expect(value.controller.canApprove, isTrue);
       expect(value.finishCalls, 1);
       expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
-      expect(
-        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-        findsNothing,
-      );
 
       await _completeApprovalSlide(tester, pointer: 42);
 
@@ -5067,71 +5433,16 @@ void main() {
     },
   );
 
-  testWidgets(
-    'last-minute review announcement is not delayed until foreground',
-    (tester) async {
-      var now = Duration.zero;
-      final value = (rig(now: () => now)..untimedLifetime = false);
-      await _reachReview(tester, value);
-      final binding = tester.binding;
-      addTearDown(
-        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
-      );
-
-      now = const Duration(seconds: 239);
-      await tester.pump(const Duration(seconds: 1));
-      expect(
-        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-        findsNothing,
-      );
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pump();
-      now = const Duration(seconds: 241);
-      await tester.pump(const Duration(seconds: 2));
-      expect(
-        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-        findsNothing,
-      );
-
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      expect(value.controller.phase, RequestPhase.reviewing);
-      expect(
-        find.bySemanticsLabel(ScreenCopy.reviewOneMinuteAnnouncement),
-        findsNothing,
-      );
-      await _closeController(tester, value.controller);
-    },
-  );
-
-  testWidgets('only timed signed-response expiry sets the expiry disposition', (
+  testWidgets('signed response frame failure preserves its unavailable cause', (
     tester,
   ) async {
-    var now = Duration.zero;
-    final expired = (rig(now: () => now)..untimedLifetime = false)
-      ..responseLifetimeMs = 1000;
-    await _reachReview(tester, expired);
-    await expired.controller.approve();
-    await _pumpFrames(tester);
-
-    now = const Duration(seconds: 1);
-    await tester.pump(const Duration(seconds: 1));
-    await _pumpFrames(tester, count: 8);
-
-    expect(expired.controller.phase, RequestPhase.idle);
-    expect(expired.controller.signedResponseExpired, isTrue);
-    expect(find.text('Signed response expired'), findsOneWidget);
-    await expired.controller.start();
-    expect(expired.controller.signedResponseExpired, isFalse);
-    await expired.controller.close(terminal: true);
-
     final unavailable = rig(failResponseFrame: true);
     await _reachReview(tester, unavailable);
     await unavailable.controller.approve();
     await _pumpFrames(tester, count: 12);
 
     expect(unavailable.controller.phase, RequestPhase.idle);
-    expect(unavailable.controller.signedResponseExpired, isFalse);
+
     expect(find.text('Signed response unavailable'), findsOneWidget);
     expect(find.text('Signed response expired'), findsNothing);
   });
@@ -5250,7 +5561,8 @@ void main() {
       'phase': 'response',
       'displayId': _display,
       'frameCount': 1,
-      'lifetime': {'kind': 'untimed'},
+      'coarserFrameCounts': <int>[],
+      'repairFrameCount': 0,
     });
     await value.flush();
     await _pumpFrames(tester, count: 6);
@@ -5267,6 +5579,67 @@ void main() {
     await _closeController(tester, value.controller);
     semantics.dispose();
   });
+
+  testWidgets(
+    'Payment details keep the warning, facts and back controls in one pane',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final value = rig(
+        nativeReview: _nativeMigrationReview('transparent-output'),
+      );
+      await _reachReview(tester, value);
+      final frozen = value.controller.review;
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      final footer = find.text('Back to review');
+      final warning = find.text('1 output is transparent');
+      final expiry = find.text('Expires at block');
+      for (final target in [
+        back,
+        find.text(ScreenCopy.transactionDetails),
+        find.text(ScreenCopy.signingWith),
+        warning,
+        find.text('Fee'),
+        expiry,
+        footer,
+      ]) {
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(420));
+      }
+      expect(warning.hitTestable(), findsOneWidget);
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(expiry);
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(0));
+      expect(expiry.hitTestable(), findsOneWidget);
+      expect(back.hitTestable(), findsOneWidget);
+      expect(footer.hitTestable(), findsOneWidget);
+      await tester.tap(footer);
+      await tester.pumpAndSettle();
+      expect(find.byType(PaymentDetailsScreen), findsNothing);
+      expect(value.controller.review, same(frozen));
+      expect(value.finishCalls, 0);
+      await _closeController(tester, value.controller);
+    },
+  );
 
   for (final back in ['header', 'footer', 'system']) {
     testWidgets('Details page returns to its frozen review through $back', (
@@ -5799,6 +6172,8 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 6);
 
+      expect(value.controller.hasCleanupFault, isFalse);
+      expect(value.controller.hasOwner, isFalse);
       expect(
         find.text('Some of these funds are in the older Sapling pool.'),
         findsOneWidget,
@@ -5876,6 +6251,8 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 6);
 
+      expect(value.controller.hasCleanupFault, isFalse);
+      expect(value.controller.hasOwner, isFalse);
       expect(find.text(ScreenCopy.oneTimeOffRefusal), findsOneWidget);
       expect(find.text(ScreenCopy.oneTimeOffRefusalDetail), findsOneWidget);
       expect(find.byType(SlideToApprove), findsNothing);
@@ -5905,13 +6282,10 @@ void main() {
       'refusal',
       'response',
       'preparing',
-      'last-minute',
       'review',
-      'review-last-minute',
     ]) {
-      final kind = scene.endsWith('last-minute') ? 'timed boundary' : 'design';
+      const kind = 'design';
       testWidgets('request $kind $scene ${viewport.name}', (tester) async {
-        final finiteBoundary = scene.endsWith('last-minute');
         configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
@@ -5924,7 +6298,7 @@ void main() {
           });
         }
         final value = rig(hiddenFrameGate: hidden);
-        value.untimedLifetime = !finiteBoundary;
+
         final publicQr = jsonDecode(
           File('../fixtures/native-vault/response-display.json')
               .readAsStringSync(),
@@ -5935,8 +6309,7 @@ void main() {
         // Repeating one frozen public QR exercises two-part control geometry.
         // It is not a generated multipart response or a current pairing claim.
         value.captureFrames = [frame, frame];
-        if (scene == 'last-minute') value.responseLifetimeMs = 59000;
-        if (scene == 'review-last-minute') value.reviewLifetimeMs = 59000;
+
         if (scene == 'preparing') value.presentation.gate = Completer<void>();
         if (scene == 'scan' || scene == 'verifying' || scene == 'refusal') {
           await value.controller.start();
@@ -5956,8 +6329,7 @@ void main() {
         }
         await value.flush();
         await _pumpFrames(tester, count: 8);
-        ({ScrollPosition position, double offset})? timerScroll;
-        if (scene == 'response' || scene == 'last-minute') {
+        if (scene == 'response') {
           final matrix = find.byWidgetPredicate(
             (widget) =>
                 widget is CustomPaint && widget.painter is QrMatrixPainter,
@@ -5966,16 +6338,6 @@ void main() {
             await tester.pump(const Duration(milliseconds: 1));
           }
           expect(matrix, findsOneWidget);
-          if (viewport.textScale > 1 && finiteBoundary) {
-            final position = (tester.state<ScrollableState>(
-              find.byType(Scrollable).first,
-            )).position;
-            timerScroll = (position: position, offset: position.pixels);
-            await tester.ensureVisible(
-              find.byKey(const ValueKey('qr-time-left')),
-            );
-            await _pumpFrames(tester);
-          }
         }
         if (scene == 'verifying') {
           await tester.pump(const Duration(milliseconds: 300));
@@ -6027,20 +6389,11 @@ void main() {
             findsNothing,
           );
         }
-        if (scene == 'response' || scene == 'last-minute') {
-          expect(
-            find.textContaining('Closes in'),
-            finiteBoundary ? findsOneWidget : findsNothing,
-          );
-          if (timerScroll case final saved?) {
-            saved.position.jumpTo(saved.offset);
-            await _pumpFrames(tester);
-          }
+        if (scene == 'response') {
+          expect(find.textContaining('Closes in'), findsNothing);
         }
         if (scene == 'review') {
           expect(find.textContaining('Review closes in'), findsNothing);
-        } else if (scene == 'review-last-minute') {
-          expect(find.textContaining('Review closes in'), findsOneWidget);
         }
         if (viewport.textScale == 1 && scene.startsWith('review')) {
           final dock = tester.getRect(find.byType(SlideToApprove));
@@ -6068,9 +6421,7 @@ void main() {
             );
           }
         }
-        if (scene == 'response' ||
-            scene == 'preparing' ||
-            scene == 'last-minute') {
+        if (scene == 'response' || scene == 'preparing') {
           final plate = tester.getRect(
             find.byKey(const ValueKey('qr-plate-square')),
           );
@@ -6078,9 +6429,8 @@ void main() {
           expect(plate.top, greaterThanOrEqualTo(scroll.top));
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
         }
-        if (!finiteBoundary &&
-            ((scene != 'scan' && scene != 'verifying') ||
-                const bool.fromEnvironment('UIUX_ROUND2_CAPTURE'))) {
+        if (((scene != 'scan' && scene != 'verifying') ||
+            const bool.fromEnvironment('UIUX_ROUND2_CAPTURE'))) {
           await captureDesignSurface(
             tester,
             boundaryKey: value.boundaryKey,
@@ -6091,11 +6441,7 @@ void main() {
                 tester
                     .widget<SlideToApprove>(find.byType(SlideToApprove))
                     .label,
-              scene == 'response' ||
-                      scene == 'preparing' ||
-                      scene == 'last-minute'
-                  ? 'Done'
-                  : 'Cancel',
+              scene == 'response' || scene == 'preparing' ? 'Done' : 'Cancel',
             ],
             evidence: {
               'safeAreaTop': 47,

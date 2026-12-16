@@ -1,3 +1,8 @@
+import 'support/account_display_native_fake.dart';
+import 'support/account_name_fakes.dart' show EditorStore;
+
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+
 import 'support/credential_terminal_fixture.dart';
 import 'support/setup_test_steps.dart';
 
@@ -245,7 +250,9 @@ void main() {
   }
 
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  var optionalProfileUnavailable = false;
   setUp(() {
+    optionalProfileUnavailable = false;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     // These shell scenarios use unknown public lock advice. Resolve that OS
     // query explicitly instead of relying on a spinner to advance its timeout.
@@ -255,7 +262,12 @@ void main() {
         if (call.method == 'readScreenLockAdvice') {
           return {'version': 1, 'state': 'unknown'};
         }
-        throw MissingPluginException();
+        if (optionalProfileUnavailable &&
+            call.method == 'selectedWalletDisplayIdentity') {
+          throw PlatformException(code: 'vault_inactive');
+        }
+        return accountDisplayNativeReply(call) ??
+            (throw MissingPluginException(call.method));
       },
     );
     addTearDown(
@@ -911,6 +923,7 @@ void main() {
   testWidgets('existing and failed bootstrap inventories bypass empty setup', (
     tester,
   ) async {
+    optionalProfileUnavailable = true;
     final native = ProductNative();
     final signer = _controller(native);
     addTearDown(signer.dispose);
@@ -924,6 +937,8 @@ void main() {
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(sessions: vault.sessions),
         key: const ValueKey('locked'),
+        accountDisplayNameStore: EditorStore()
+          ..stored = AccountDisplayName.fromLocalInput('Main'),
         controller: signer,
         vaultService: vault,
       ),
@@ -1502,6 +1517,7 @@ void main() {
       double textScale = 1,
       Brightness brightness = Brightness.light,
       bool deferReceive = false,
+      AccountDisplayNameClient? nameStore,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -1523,6 +1539,7 @@ void main() {
           ..onReceiveAddressReveal = deferReceive
               ? () async => throw const NativeFailure('vault_busy')
               : null,
+        accountDisplayNameStore: nameStore,
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -2083,7 +2100,12 @@ void main() {
     testWidgets('keeps merged Settings facts and removal reachable', (
       tester,
     ) async {
-      await pumpLockedHome(tester);
+      optionalProfileUnavailable = true;
+      await pumpLockedHome(
+        tester,
+        nameStore: EditorStore()
+          ..stored = AccountDisplayName.fromLocalInput('Main'),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
@@ -2141,7 +2163,9 @@ void main() {
               'build': 'd9',
               'supportedNetworkUpgrade': 'public upgrade',
             },
-            _ => null,
+            _ =>
+              accountDisplayNativeReply(call) ??
+                  (throw MissingPluginException(call.method)),
           };
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -2171,6 +2195,77 @@ void main() {
       },
     );
 
+    for (final (method, fault, identifier, retryKey) in [
+      (
+        'oneTimeAddressVerification',
+        'one_time_address_verification_setting_unavailable',
+        VaultSemanticIds.settingsOneTimeAddressVerification,
+        'one-time-address-verification-recheck',
+      ),
+    ]) {
+      testWidgets('experimental $method recovers only on explicit recheck', (
+        tester,
+      ) async {
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        var pending = true;
+        var failEnable = true;
+        final writes = <(String, bool)>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == '${method}Read' && pending) {
+            throw PlatformException(code: fault);
+          }
+          switch (call.method) {
+            case 'oneTimeAddressVerificationRead':
+              return {'version': 1, 'enabled': false};
+            case 'oneTimeAddressVerificationSet':
+              final enabled = (call.arguments as Map)['enabled'] as bool;
+              writes.add((call.method, enabled));
+              pending = enabled && failEnable;
+              if (pending) {
+                failEnable = false;
+                throw PlatformException(code: fault);
+              }
+              return {'version': 1, 'enabled': enabled};
+          }
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await pumpLockedHome(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+
+        final toggle = vaultControl(identifier);
+        final retry = find.byKey(ValueKey(retryKey));
+        final expected = <(String, bool)>[];
+        // First repair a pending marker at launch, then a failed enable whose
+        // recovery read still reports the native fault.
+        for (final shouldEnable in [false, true]) {
+          await Scrollable.ensureVisible(tester.element(retry), alignment: .5);
+          await tester.pumpAndSettle();
+          expect(writes, expected);
+          expect(tester.widget<Semantics>(toggle).properties.onTap, isNull);
+          await tester.tap(retry);
+          await tester.pumpAndSettle();
+          expected.add(('${method}Set', false));
+          expect(writes, expected);
+          expect(retry, findsNothing);
+          expect(tester.widget<Semantics>(toggle).properties.toggled, isFalse);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expected.add(('${method}Set', true));
+          expect(writes, expected);
+          expect(
+            tester.widget<Semantics>(toggle).properties.toggled,
+            shouldEnable,
+          );
+        }
+        expect(retry, findsNothing);
+      });
+    }
+
     testWidgets(
       'experimental toggle stays closed after a failed read and offers a recheck',
       (tester) async {
@@ -2181,8 +2276,14 @@ void main() {
         messenger.setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
             case 'oneTimeAddressVerificationRead':
-              if (++reads == 1) throw PlatformException(code: 'vault_busy');
-              return {'version': 1, 'enabled': false};
+              // Busy, a malformed reply and a generic native failure are
+              // all inconclusive. Rechecking them must never write OFF.
+              return switch (++reads) {
+                1 => throw PlatformException(code: 'vault_busy'),
+                2 => {'version': 1, 'enabled': 0},
+                3 => throw PlatformException(code: 'vault_unavailable'),
+                _ => {'version': 1, 'enabled': true},
+              };
             case 'oneTimeAddressVerificationSet':
               writes++;
               return {'version': 1, 'enabled': true};
@@ -2194,7 +2295,8 @@ void main() {
                 'supportedNetworkUpgrade': 'public upgrade',
               };
           }
-          return null;
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);
@@ -2241,11 +2343,14 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(recheck);
-        await tester.pumpAndSettle();
-        expect(reads, 2);
-        expect(writes, 0);
+        for (final count in [2, 3, 4]) {
+          await tester.tap(recheck);
+          await tester.pumpAndSettle();
+          expect(reads, count);
+          expect(writes, 0);
+        }
         expect(recheck, findsNothing);
+        expect(tester.widget<Semantics>(key).properties.toggled, isTrue);
         expect(tester.widget<Semantics>(key).properties.onTap, isNotNull);
         expect(tester.takeException(), isNull);
       },
@@ -2694,7 +2799,7 @@ void _homeEntryRouteTests() {
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
       final signer = _controller(ProductNative());
-      final service = RecordingUnifiedScanService(timed: false);
+      final service = RecordingUnifiedScanService();
       final mounts = <String>[];
       await tester.pumpWidget(
         VaultApp(

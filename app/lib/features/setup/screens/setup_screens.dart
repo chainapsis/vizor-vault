@@ -27,6 +27,7 @@ import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class SetupPreparationScreen extends StatelessWidget {
@@ -44,12 +45,17 @@ class SetupPreparationScreen extends StatelessWidget {
   final ScreenLockAdviceClient screenLockAdvice;
 
   @override
-  Widget build(BuildContext context) => _Preparation(
-    key: ValueKey(checking),
-    controller: controller,
-    connections: connections,
-    checking: checking,
-    screenLockAdvice: screenLockAdvice,
+  Widget build(BuildContext context) => VaultTaskFrame(
+    // Allow for the progress bar, action dock and a visible scroll row.
+    backgroundColor: context.colors.canvas,
+    minimum: VaultTaskMinimum.withContent(context, 54),
+    child: _Preparation(
+      key: ValueKey(checking),
+      controller: controller,
+      connections: connections,
+      checking: checking,
+      screenLockAdvice: screenLockAdvice,
+    ),
   );
 }
 

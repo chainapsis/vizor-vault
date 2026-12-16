@@ -1,3 +1,4 @@
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/wallet/wallet_context.dart';
 import '../../../core/native/credential_operation_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
@@ -10,12 +11,16 @@ import '../../../core/native/biometric_policy_change.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/review/native_signing_round_review.dart';
+import '../../../core/review/review_projection_failure.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/qr/qr_frame.dart';
-import '../../../core/qr/qr_lifetime.dart';
+import '../../../core/qr/response_limits.dart';
 import '../../../core/review/spend_review.dart';
 
-const _stableErrorCodes = {
+final _stableErrorCodes = {
+  ...VaultNativeStatus.values
+      .map((status) => status.refusalName)
+      .whereType<String>(),
   ...biometricPolicyChangeCodes,
   'inactive',
   'busy',
@@ -30,22 +35,7 @@ const _stableErrorCodes = {
   'custody_corrupt',
   'storage',
   'native',
-  'invalid_input',
-  'binding_mismatch',
-  'mixed_purpose',
-  'signing_failed',
   'camera_permission',
-  'network_mismatch',
-  'resource_limit',
-  'unsupported_request',
-  'unsupported_version',
-  'round_continuation_unavailable',
-  'unsupported_address',
-  'external_sapling_recipient',
-  'orchard_inflow',
-  'sapling_new_funds',
-  'one_time_address_verification_disabled',
-  'consensus_branch_expiry',
 };
 
 sealed class SharedRequestBinding {
@@ -94,14 +84,12 @@ final class SharedSpendScanSession {
   const SharedSpendScanSession._({
     required this.id,
     required this.handle,
-    required this.lifetime,
-    required this.stagedFinalCandidate,
+    required this.replacementCandidate,
     required this.signingRound,
   });
   final String id;
   final String handle;
-  final QrLifetime lifetime;
-  final bool stagedFinalCandidate;
+  final bool replacementCandidate;
   final bool signingRound;
 
   factory SharedSpendScanSession.fromUnifiedReply(Object? value, String id) {
@@ -111,23 +99,23 @@ final class SharedSpendScanSession {
         'id',
         'handle',
         'phase',
-        'lifetime',
-        'stagedFinalCandidate',
+
+        'replacementCandidate',
         'signingRound',
       });
       if (reply['version'] is! int ||
           reply['version'] != 1 ||
           reply['id'] != id ||
           reply['phase'] != 'scanning' ||
-          reply['stagedFinalCandidate'] != false ||
+          reply['replacementCandidate'] != false ||
           reply['signingRound'] != true) {
         throw const FormatException();
       }
       return SharedSpendScanSession._(
         id: id,
         handle: _hex64(reply['handle']),
-        lifetime: _lifetime(reply['lifetime']),
-        stagedFinalCandidate: false,
+
+        replacementCandidate: false,
         signingRound: true,
       );
     } catch (_) {
@@ -142,17 +130,20 @@ final class SharedSpendResponse {
     required this.displayId,
     required this.frameCount,
     required this.coarserFrameCounts,
-    required this.lifetime,
+    required this.repairFrameCount,
     required this.isSigningRound,
   });
   final String id;
   final String displayId;
   final bool isSigningRound;
   final int frameCount;
-  final List<int> coarserFrameCounts;
-  final QrLifetime lifetime;
 
-  /// Repair frames for the first cycle come after every cycle.
+  /// Rust's schedule, which native code passes on: the coarser cycles after
+  /// the first one, then the slots where the first cycle's playback continues.
+  final List<int> coarserFrameCounts;
+  final int repairFrameCount;
+
+  /// The first cycle's playback continues after every cycle.
   int get repairSlot =>
       coarserFrameCounts.fold(frameCount, (slot, count) => slot + count);
 
@@ -164,7 +155,7 @@ final class SharedSpendResponse {
       if (position < count) return count;
       position -= count;
     }
-    return frameCount > 1 && position < frameCount ? frameCount : null;
+    return position < repairFrameCount ? frameCount : null;
   }
 }
 
@@ -242,21 +233,14 @@ final class SharedSpendScanProgress extends SharedSpendEvent {
     super.id, {
     required this.uniqueFragments,
     required this.expectedFragments,
-    required this.lifetime,
   });
   final int uniqueFragments;
   final int expectedFragments;
-  final QrLifetime lifetime;
 }
 
 final class SharedSpendScanReady extends SharedSpendEvent {
-  const SharedSpendScanReady._(
-    super.id, {
-    required this.handle,
-    required this.lifetime,
-  });
+  const SharedSpendScanReady._(super.id, {required this.handle});
   final String handle;
-  final QrLifetime lifetime;
 }
 
 sealed class SharedReviewReady {
@@ -264,7 +248,6 @@ sealed class SharedReviewReady {
   final String id;
 
   SharedRequestBinding get binding;
-  QrLifetime get lifetime;
   SpendNetwork get network;
   String get accountCommitmentHex;
 }
@@ -280,7 +263,6 @@ final class SharedRoundReviewReady extends SharedReviewReady {
       'reviewId',
       'binding',
       'review',
-      'lifetime',
     }, 'shared_spend_cleanup');
     if (fields['version'] is! int ||
         fields['version'] != 1 ||
@@ -296,11 +278,7 @@ final class SharedRoundReviewReady extends SharedReviewReady {
     return SharedRoundReviewReady._(
       _hex64(fields['ownerId']),
       binding: binding,
-      review: NativeSigningRoundReview.fromNative(
-        fields['review'],
-        expectedBinding: binding.reviewBinding,
-      ),
-      lifetime: _lifetime(fields['lifetime']),
+      review: _reviewProjection(fields['review'], binding.reviewBinding),
     );
   }
 
@@ -308,20 +286,27 @@ final class SharedRoundReviewReady extends SharedReviewReady {
     super.id, {
     required this.binding,
     required this.review,
-    required this.lifetime,
   });
 
   @override
   final SharedRoundBinding binding;
   final NativeSigningRoundReview review;
-  @override
-  final QrLifetime lifetime;
 
   @override
   SpendNetwork get network => review.network;
 
   @override
   String get accountCommitmentHex => review.accountCommitmentHex;
+}
+
+NativeSigningRoundReview _reviewProjection(Object? value, String binding) {
+  try {
+    return NativeSigningRoundReview.fromNative(value, expectedBinding: binding);
+  } on ReviewProjectionFailure {
+    // These typed decoding failures retain the bounded native refusal. Other
+    // malformed model facts keep their existing parser failure path.
+    throw const NativeFailure('native');
+  }
 }
 
 final class SharedSpendRevoked extends SharedSpendEvent {
@@ -332,6 +317,18 @@ final class SharedSpendError extends SharedSpendEvent {
   const SharedSpendError._(super.id, this.failure);
   final NativeFailure failure;
   String get code => failure.code;
+}
+
+enum SigningScanCancelStatus { revoked, absent }
+
+final class SigningScanCancelOutcome {
+  const SigningScanCancelOutcome({
+    required this.status,
+    required this.retained,
+  });
+
+  final SigningScanCancelStatus status;
+  final bool retained;
 }
 
 abstract interface class SigningRoundClient {
@@ -348,7 +345,7 @@ abstract interface class SigningRoundClient {
     SharedSpendResponse response,
     int index,
   );
-  Future<void> cancel(String id, {String? handle});
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle});
   Future<void> concealResponse(String id, String displayId);
   Future<SharedSpendResponse> redisplayResponse(
     String id, {
@@ -385,27 +382,23 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       'id',
       'handle',
       'phase',
-      'lifetime',
-      'stagedFinalCandidate',
+
+      'replacementCandidate',
       'signingRound',
     }, 'invalid_shared_spend_session');
     if (reply['version'] is! int ||
         reply['version'] != 1 ||
         reply['id'] != id ||
         reply['phase'] != 'scanning' ||
-        reply['stagedFinalCandidate'] is! bool ||
+        reply['replacementCandidate'] is! bool ||
         reply['signingRound'] != true) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     final session = SharedSpendScanSession._(
       id: id,
       handle: _requireHex(reply['handle'], 'invalid_shared_spend_session'),
-      stagedFinalCandidate: reply['stagedFinalCandidate'] as bool,
+      replacementCandidate: reply['replacementCandidate'] as bool,
       signingRound: true,
-      lifetime: _requireLifetime(
-        reply['lifetime'],
-        'invalid_shared_spend_session',
-      ),
     );
     _roundScanId = id;
     return session;
@@ -415,7 +408,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   void prepareAdoptedSession(SharedSpendScanSession session) {
     _requireId(session.id, 'invalid_shared_spend_session');
     _requireId(session.handle, 'invalid_shared_spend_session');
-    if (session.stagedFinalCandidate || !session.signingRound) {
+    if (session.replacementCandidate || !session.signingRound) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     _roundScanId = session.id;
@@ -448,21 +441,17 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           replaced: value['outcome'] == 'replaced',
         );
       case 'replay':
-        final fields = _reply(
-          value,
-          const {
-            'version',
-            'id',
-            'outcome',
-            'phase',
-            'ownerId',
-            'displayId',
-            'frameCount',
-            'lifetime',
-          },
-          'shared_spend_cleanup',
-          optional: const {'coarserFrameCounts'},
-        );
+        final fields = _reply(value, const {
+          'version',
+          'id',
+          'outcome',
+          'phase',
+          'ownerId',
+          'displayId',
+          'frameCount',
+          'coarserFrameCounts',
+          'repairFrameCount',
+        }, 'shared_spend_cleanup');
         if (fields['phase'] != 'response') {
           throw const NativeFailure('shared_spend_cleanup');
         }
@@ -567,7 +556,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
         final modules = reply['modules'];
         if (size is! int ||
             size < 21 ||
-            size > 117 ||
+            size > ResponseLimits.maximumSide ||
             size % 4 != 1 ||
             modules is! Uint8List ||
             modules.length != size * size) {
@@ -596,7 +585,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   }
 
   @override
-  Future<void> cancel(String id, {String? handle}) async {
+  Future<SigningScanCancelOutcome> cancel(String id, {String? handle}) async {
     _requireId(id, 'shared_spend_cleanup');
     if (handle != null && !isPrivateOperationId(handle)) {
       throw const NativeFailure('shared_spend_cleanup');
@@ -609,13 +598,22 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       'version',
       'id',
       'status',
+      'retained',
     }, 'shared_spend_cleanup');
-    if (reply['version'] != 1 ||
+    if (reply['version'] is! int ||
+        reply['version'] != 1 ||
         reply['id'] != id ||
-        !const {'revoked', 'absent'}.contains(reply['status'])) {
+        !const {'revoked', 'absent'}.contains(reply['status']) ||
+        reply['retained'] is! bool) {
       throw const NativeFailure('shared_spend_cleanup');
     }
     if (_roundScanId == id) _roundScanId = null;
+    return SigningScanCancelOutcome(
+      status: reply['status'] == 'revoked'
+          ? SigningScanCancelStatus.revoked
+          : SigningScanCancelStatus.absent,
+      retained: reply['retained'] as bool,
+    );
   }
 
   @override
@@ -706,6 +704,13 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   }
 
   NativeFailure _platformFailure(PlatformException failure) {
+    if (failure.code == 'vault_native_status') {
+      try {
+        return NativeFailure.fromNativeStatusReply(failure.details);
+      } on FormatException {
+        return const NativeFailure('invalid_shared_spend_event');
+      }
+    }
     final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
     return CustodyFault.fromCode(failure.code, diagnostic: diagnostic) ??
         NativeFailure(
@@ -746,37 +751,34 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
   final result = _exactMap(value, const {
     'uniqueFragments',
     'expectedFragments',
-    'lifetime',
   });
   final unique = result['uniqueFragments'];
   final expected = result['expectedFragments'];
   if (unique is! int ||
       unique < 1 ||
-      unique > 512 ||
+      unique > ResponseLimits.requestUniqueFragments ||
       expected is! int ||
       expected < 1 ||
-      expected > 180) {
+      expected > ResponseLimits.requestSourceParts) {
     throw const FormatException();
   }
   return SharedSpendScanProgress._(
     id,
     uniqueFragments: unique,
     expectedFragments: expected,
-    lifetime: _lifetime(result['lifetime']),
   );
 }
 
 SharedSpendScanReady _scanReady(String id, Object? value) {
-  final result = _exactMap(value, const {'handle', 'lifetime'});
-  return SharedSpendScanReady._(
-    id,
-    handle: _hex64(result['handle']),
-    lifetime: _lifetime(result['lifetime']),
-  );
+  final result = _exactMap(value, const {'handle'});
+  return SharedSpendScanReady._(id, handle: _hex64(result['handle']));
 }
 
 SharedSpendError _error(String id, Object? value) {
   if (value is! Map) throw const FormatException();
+  if (value.containsKey('nativeStatus')) {
+    return SharedSpendError._(id, NativeFailure.fromNativeStatusReply(value));
+  }
   final result = _exactMap(
     value,
     value.containsKey('diagnostic')
@@ -807,13 +809,20 @@ SharedSpendResponse _response(
   Object? value, {
   required bool signingRound,
 }) {
-  final reply = _exactMap(
-    value,
-    const {'version', 'id', 'phase', 'displayId', 'frameCount', 'lifetime'},
-    optional: const {'coarserFrameCounts'},
-  );
+  // This receipt has no purpose/byte projection. The controller must match it
+  // to the immutable family-bounded review before publishing any frame source.
+  final reply = _exactMap(value, const {
+    'version',
+    'id',
+    'phase',
+    'displayId',
+    'frameCount',
+    'coarserFrameCounts',
+    'repairFrameCount',
+  });
   final frameCount = reply['frameCount'];
   final rawCoarser = reply['coarserFrameCounts'];
+  final repair = reply['repairFrameCount'];
   if (reply['version'] is! int ||
       reply['version'] != 1 ||
       reply['id'] != id ||
@@ -821,25 +830,39 @@ SharedSpendResponse _response(
       frameCount is! int ||
       frameCount < 1 ||
       !signingRound ||
-      frameCount > 32) {
+      frameCount > ResponseLimits.maximumFrames) {
     throw const FormatException();
   }
+  // Rust derives the schedule; this only bounds it.
   final coarser = <int>[];
-  if (reply.containsKey('coarserFrameCounts')) {
-    if (rawCoarser is! List || rawCoarser.length > 2) {
+  if (rawCoarser is! List ||
+      rawCoarser.length > ResponseLimits.maximumCoarserCycles) {
+    throw const FormatException();
+  }
+  var previous = frameCount;
+  for (final count in rawCoarser) {
+    if (count is! int ||
+        count <= previous ||
+        count > ResponseLimits.maximumCycleFrames) {
       throw const FormatException();
     }
-    var previous = frameCount;
-    for (final count in rawCoarser) {
-      if (count is! int || count <= previous || count > 128) {
-        throw const FormatException();
-      }
-      coarser.add(count);
-      previous = count;
-    }
-    if (coarser.length == 2 && coarser.first > 64) {
-      throw const FormatException();
-    }
+    coarser.add(count);
+    previous = count;
+  }
+  if (coarser.length == 2 &&
+      coarser.first > ResponseLimits.maximumFirstOfPair) {
+    throw const FormatException();
+  }
+  final originals = coarser.fold(frameCount, (a, b) => a + b);
+  final unique = frameCount <= ResponseLimits.compactResponseFrames
+      ? ResponseLimits.compactResponseUniqueFragments
+      : ResponseLimits.responseUniqueFragments;
+  final budget = unique - originals;
+  if (repair is! int ||
+      repair < 0 ||
+      repair > ResponseLimits.repairSlotsPerFragment * budget ||
+      repair > ResponseLimits.maximumResponseSlots - originals) {
+    throw const FormatException();
   }
   return SharedSpendResponse._(
     id: id,
@@ -847,7 +870,7 @@ SharedSpendResponse _response(
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
     coarserFrameCounts: List.unmodifiable(coarser),
-    lifetime: _lifetime(reply['lifetime']),
+    repairFrameCount: repair,
   );
 }
 
@@ -901,20 +924,10 @@ String _requireHex(Object? value, String code) {
   }
 }
 
-QrLifetime _requireLifetime(Object? value, String code) {
-  try {
-    return _lifetime(value);
-  } catch (_) {
-    throw NativeFailure(code);
-  }
-}
-
 String _hex64(Object? value) {
   if (!isPrivateOperationId(value)) throw const FormatException();
   return value as String;
 }
-
-QrLifetime _lifetime(Object? value) => QrLifetime.fromNative(value);
 
 String? _platformErrorCode(String value) {
   if (value == 'unsupported_request' ||

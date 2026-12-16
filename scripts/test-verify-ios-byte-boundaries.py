@@ -19,11 +19,11 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-byte-boundaries.py"))
 
 def response_progress(handle, unique, expected):
     return {"ok": True, "handle": handle, "status": "incomplete",
-            "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+            "uniqueFragments": unique, "expectedFragments": expected}
 
 
 def event_progress(unique, expected):
-    return {"uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+    return {"uniqueFragments": unique, "expectedFragments": expected}
 
 
 def review_owner(case, phase, handle, identifier, spec, review):
@@ -35,8 +35,8 @@ def review_owner(case, phase, handle, identifier, spec, review):
         "eventCount": count + 2,
         "phaseCounts": {"scanProgress": count - 1, "scanReady": 1, "review": 1, "revoked": 1},
         "firstProgress": event_progress(1, count), "lastProgress": event_progress(count - 1, count),
-        "scanReady": {"handle": handle, "remainingMs": 80_000},
-        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
+        "scanReady": {"handle": handle},
+        "review": {"review": copy.deepcopy(review), "binding": binding},
         "error": None, "revoked": {}, "nativeCompletions": count, "cameraEmissions": count,
         "firstResponse": response_progress(handle, 1, count),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
@@ -116,8 +116,11 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_boundary_accounting(self):
         raw = (self.current / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "a7e47f7e9b5d02b0ed13e466086f898b2ee394af616e9f2a6404036e7fdcfc60")
+                         "8719f6dbb19877b12bdf8211b5cd475bb4f921d43596cbd142d2c2f973069616")
         manifest = json.loads(raw)
+        self.assertEqual(manifest["recovery"]["sourceParts"], 105)
+        self.assertEqual([case["expectedTerminal"] for case in manifest["cases"]],
+                         ["preflightComplete", "resource_limit", "invalid_input", "resource_limit"])
         self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 2097152,
             "envelopeBytes": 71680, "fragmentDataBytes": 1024,
             "fragmentTextBytes": 4096, "pcztBytes": 65536, "sourceParts": 180})

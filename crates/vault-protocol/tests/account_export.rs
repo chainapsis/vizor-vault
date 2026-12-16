@@ -1,7 +1,9 @@
+use minicbor::Encoder;
 use std::{fs, path::Path, time::Duration};
 use vault_protocol::{
     AccountExport, Error, Message, NetworkId, ReceiveStatus, SeedFingerprint, UrFragmentEncoder,
     UrMessageType, UrReassembler,
+    pq_keys::{ACCOUNT_QR_PQ_KEYS, AccountPqKeys, MAX_PQ_KEYS, PQ_PUBLIC_KEY_BYTES},
 };
 
 fn account_body(network: NetworkId, named: bool) -> Vec<u8> {
@@ -21,9 +23,90 @@ fn decode(bytes: &[u8]) -> Result<Message, Error> {
     Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes)
 }
 
+#[test]
+fn account_index_is_checked_on_import_and_reencoding() {
+    let mut bytes = account_body(NetworkId::Testnet, false);
+    let Message::AccountExport(mut export) = decode(&bytes).unwrap() else {
+        panic!()
+    };
+    assert_eq!(export.checked_index().unwrap().value(), 0);
+    assert_eq!(
+        Message::AccountExport(export.clone()).encode().unwrap(),
+        bytes
+    );
+    export.account_index = 1;
+    assert!(matches!(
+        Message::AccountExport(export).encode(),
+        Err(Error::InvalidAccountIndex(1))
+    ));
+    let offset = bytes.windows(3).position(|w| w == [3, 0, 4]).unwrap();
+    bytes[offset + 1] = 1;
+    assert!(matches!(decode(&bytes), Err(Error::InvalidAccountIndex(1))));
+}
+
+#[test]
+fn single_account_producers_match_the_receiver_data_limit() {
+    // The review's structural fixture: a 961-byte UFVK, 64-byte name and ten
+    // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
+    for ufvk_bytes in [960usize, 961] {
+        let message = Message::AccountExport(
+            AccountExport::new(
+                NetworkId::Testnet,
+                0,
+                SeedFingerprint([0x51; 32]),
+                format!("uview1{}", "a".repeat(ufvk_bytes - 6)),
+            )
+            .unwrap()
+            .with_display_name(Some("n".repeat(64)))
+            .unwrap()
+            .with_pq_keys(Some(keys(10))),
+        );
+        let body = message.encode().unwrap();
+        assert_eq!(body.len(), ufvk_bytes + 576);
+        assert_eq!(decode(&body).unwrap().encode().unwrap(), body);
+        for producer in [
+            UrFragmentEncoder::for_account(&message),
+            UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &body, 600),
+            UrFragmentEncoder::new(&message, 600),
+        ] {
+            if body.len() == 1537 {
+                assert_eq!(producer.map(|_| ()), Err(Error::FragmentDataLimit(1537)));
+            } else {
+                let mut encoder = producer.unwrap();
+                assert_eq!(encoder.fragment_count(), 1);
+                let frame = encoder.next_fragment().unwrap();
+                let (kind, data) = ur::decode(&frame).unwrap();
+                assert_eq!(kind, ur::ur::Kind::SinglePart);
+                assert_eq!(data.len(), 1536);
+                assert!(matches!(
+                    UrReassembler::new_untimed().receive(&frame, Duration::ZERO),
+                    Ok(ReceiveStatus::Complete(_))
+                ));
+            }
+        }
+        for count in [2usize, 4, 8] {
+            let mut encoder =
+                UrFragmentEncoder::for_account_multipart(&message, body.len().div_ceil(count))
+                    .unwrap();
+            assert_eq!(encoder.fragment_count(), count);
+            let mut receiver = UrReassembler::new_untimed();
+            let mut complete = None;
+            for _ in 0..count {
+                let frame = encoder.next_fragment().unwrap();
+                if let ReceiveStatus::Complete(decoded) =
+                    receiver.receive(&frame, Duration::ZERO).unwrap()
+                {
+                    complete = Some(decoded);
+                }
+            }
+            assert_eq!(complete.unwrap().encode().unwrap(), body);
+        }
+    }
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/account-export")
+        .join("../../fixtures/hash-domains-v1/account-export")
         .join(format!("{name}.hex"));
     let text = fs::read_to_string(path).unwrap();
     let text = text.trim();
@@ -76,9 +159,223 @@ fn an_account_qr_with_a_start_height_is_the_same_account() {
     assert_eq!(decode(&unusual), Err(Error::TrailingCbor));
 }
 
+fn account(message: Message) -> AccountExport {
+    let Message::AccountExport(account) = message else {
+        panic!("the body is an account")
+    };
+    account
+}
+
+fn keys(count: usize) -> AccountPqKeys {
+    AccountPqKeys::new(
+        (0..count)
+            .map(|index| [index as u8 + 1; PQ_PUBLIC_KEY_BYTES])
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// An account QR with public keys for Quantum storage.
+#[test]
+fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
+    let with_keys = fixture("testnet-quantum-storage");
+    let current = fixture("testnet");
+    let frame = ur::encode(&with_keys, UrMessageType::Account.as_str());
+    let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+    let ReceiveStatus::Complete(Message::AccountExport(received)) =
+        receiver.receive(&frame, Duration::ZERO).unwrap()
+    else {
+        panic!("the fixture is one account QR")
+    };
+    let expected = account(decode(&current).unwrap());
+    assert!(expected.pq_keys.is_none());
+    assert_eq!(received, expected);
+    assert_eq!(received.account_commitment, expected.account_commitment);
+    assert_eq!(received.display_name, expected.display_name);
+    let keys = received.pq_keys.as_ref().unwrap();
+    assert_eq!(keys.public_keys(), [[0x5a; 40], [0xa5; 40]]);
+    assert_eq!(
+        (keys.scheme(), keys.profile(), keys.start_index()),
+        (1, 0, 0)
+    );
+    // Its exact bytes come back, and without the keys it is today's account QR.
+    assert_eq!(
+        Message::AccountExport(received.clone()).encode().unwrap(),
+        with_keys
+    );
+    assert_eq!(
+        Message::AccountExport(received.with_pq_keys(None))
+            .encode()
+            .unwrap(),
+        current
+    );
+}
+
+#[test]
+fn quantum_storage_keys_round_trip_after_the_display_name() {
+    let base = AccountExport::new(
+        NetworkId::Testnet,
+        0,
+        SeedFingerprint([0x51; 32]),
+        "uview1public-wallet-start-fixture".to_owned(),
+    )
+    .unwrap();
+    for named in [false, true] {
+        let named = base
+            .clone()
+            .with_display_name(named.then(|| "Public fixture".to_owned()))
+            .unwrap();
+        let without = Message::AccountExport(named.clone()).encode().unwrap();
+        for count in [1, usize::from(ACCOUNT_QR_PQ_KEYS), MAX_PQ_KEYS] {
+            let with = named.clone().with_pq_keys(Some(keys(count)));
+            let bytes = Message::AccountExport(with.clone()).encode().unwrap();
+            // Key 23 and its map header, then a 2-byte header for each key.
+            assert_eq!(bytes.len(), without.len() + 10 + 42 * count);
+            assert_eq!(bytes[0], without[0] + 1);
+            assert_eq!(&bytes[1..without.len()], &without[1..]);
+            assert_eq!(bytes[without.len()], 23);
+            let decoded = account(decode(&bytes).unwrap());
+            // Equality ignores the keys, so the bytes and the keys are compared too.
+            assert_eq!(decoded, with);
+            assert_eq!(
+                decoded.pq_keys.as_ref().unwrap().public_keys(),
+                keys(count).public_keys()
+            );
+            assert_eq!(Message::AccountExport(decoded).encode().unwrap(), bytes);
+            let mut encoder =
+                UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &bytes, 100)
+                    .unwrap();
+            assert_eq!(
+                ur::decode(&encoder.next_fragment().unwrap()).unwrap().1,
+                bytes
+            );
+        }
+    }
+    assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    for count in [0, MAX_PQ_KEYS + 1] {
+        assert_eq!(
+            AccountPqKeys::new(vec![[1; PQ_PUBLIC_KEY_BYTES]; count]),
+            Err(Error::CborShape)
+        );
+    }
+    assert_eq!(format!("{:?}", keys(2)), "AccountPqKeys { count: 2, .. }");
+}
+
+/// The testnet account with `value` written as its key 23.
+fn with_key_23(value: &[u8]) -> Vec<u8> {
+    let mut body = fixture("testnet");
+    body[0] += 1;
+    body.push(23);
+    body.extend_from_slice(value);
+    body
+}
+
+/// A key 23 value written without this crate's encoder.
+fn value(fields: &[(u8, u64)], keys: &[&[u8]]) -> Vec<u8> {
+    let mut e = Encoder::new(Vec::new());
+    e.map(fields.len() as u64 + 1).unwrap();
+    for (key, value) in fields {
+        e.u8(*key).unwrap().u64(*value).unwrap();
+    }
+    e.u8(4).unwrap().array(keys.len() as u64).unwrap();
+    for key in keys {
+        e.bytes(key).unwrap();
+    }
+    e.into_writer()
+}
+
+#[test]
+fn quantum_storage_keys_are_validated_strictly() {
+    let key: &[u8] = &[7; PQ_PUBLIC_KEY_BYTES];
+    let good = [(1, 1), (2, 0), (3, 0)];
+    let decoded = account(decode(&with_key_23(&value(&good, &[key, key]))).unwrap());
+    assert_eq!(decoded.pq_keys.as_ref().unwrap().public_keys().len(), 2);
+    for (fields, error) in [
+        // Another scheme, profile or first index.
+        ([(1, 2), (2, 0), (3, 0)], Error::CborShape),
+        ([(1, 0), (2, 0), (3, 0)], Error::CborShape),
+        ([(1, 1), (2, 1), (3, 0)], Error::CborShape),
+        ([(1, 1), (2, 0), (3, 1)], Error::CborShape),
+        ([(1, 1), (2, 0), (3, 1 << 32)], Error::CborDecode),
+        // Another key in a field's place.
+        ([(0, 1), (2, 0), (3, 0)], Error::CborShape),
+    ] {
+        assert_eq!(decode(&with_key_23(&value(&fields, &[key]))), Err(error));
+    }
+    // A missing or an extra field.
+    assert_eq!(
+        decode(&with_key_23(&value(&good[..2], &[key]))),
+        Err(Error::CborShape)
+    );
+    let mut extra = value(&good, &[key]);
+    extra[0] += 1;
+    extra.extend([5, 0]);
+    assert_eq!(decode(&with_key_23(&extra)), Err(Error::CborShape));
+    // From none to more keys than a request may ask for.
+    assert_eq!(
+        decode(&with_key_23(&value(&good, &[]))),
+        Err(Error::CborShape)
+    );
+    decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS]))).unwrap();
+    assert_eq!(
+        decode(&with_key_23(&value(&good, &[key; MAX_PQ_KEYS + 1]))),
+        Err(Error::ResourceLimit)
+    );
+    for length in [0, 39, 41] {
+        assert_eq!(
+            decode(&with_key_23(&value(&good, &[&vec![7; length]]))),
+            Err(Error::InvalidFixedLength {
+                expected: PQ_PUBLIC_KEY_BYTES
+            })
+        );
+    }
+    // A key as text, and values that are not the map.
+    let mut text = Encoder::new(Vec::new());
+    text.map(4).unwrap();
+    for (key, value) in good {
+        text.u8(key).unwrap().u8(value as u8).unwrap();
+    }
+    text.u8(4)
+        .unwrap()
+        .array(1)
+        .unwrap()
+        .str(&"k".repeat(40))
+        .unwrap();
+    assert_eq!(
+        decode(&with_key_23(&text.into_writer())),
+        Err(Error::CborDecode)
+    );
+    for other in [&[0x01][..], &[0x61, b'x'], &[0x80], &[0xa0], &[0xf6]] {
+        assert!(decode(&with_key_23(other)).is_err(), "{other:?}");
+    }
+    // Canonical order still comes first.
+    let mut reordered = Encoder::new(Vec::new());
+    reordered.map(4).unwrap();
+    reordered.u8(2).unwrap().u8(0).unwrap();
+    reordered.u8(1).unwrap().u8(1).unwrap();
+    reordered.u8(3).unwrap().u8(0).unwrap();
+    reordered
+        .u8(4)
+        .unwrap()
+        .array(1)
+        .unwrap()
+        .bytes(key)
+        .unwrap();
+    assert_eq!(
+        decode(&with_key_23(&reordered.into_writer())),
+        Err(Error::NonCanonicalCbor)
+    );
+}
+
 #[test]
 fn all_account_densities_carry_the_same_canonical_body() {
-    let bytes = fixture("mainnet-named");
+    for name in ["mainnet-named", "testnet-quantum-storage"] {
+        densities_carry_the_same_canonical_body(name);
+    }
+}
+
+fn densities_carry_the_same_canonical_body(name: &str) {
+    let bytes = fixture(name);
     let message = decode(&bytes).unwrap();
     let mut default = UrFragmentEncoder::for_account(&message).unwrap();
     let single = default.next_fragment().unwrap();

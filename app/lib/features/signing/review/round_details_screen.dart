@@ -9,6 +9,7 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
@@ -47,20 +48,18 @@ class RoundDetailsScreen extends StatelessWidget {
         return spend.outputs.where(
           (output) =>
               output.amountZat > 0 &&
-              !round.isIntermediateOutput(member.globalOrdinal, output),
+              !round.isIntermediateOutput(member.ordinal, output),
         );
       }
       final payments = spend.paymentDestinations
           .where(
-            (output) =>
-                !round.isIntermediateOutput(member.globalOrdinal, output),
+            (output) => !round.isIntermediateOutput(member.ordinal, output),
           )
           .toList();
       return payments.isNotEmpty
           ? payments
           : spend.internalOutputs.where(
-              (output) =>
-                  !round.isIntermediateOutput(member.globalOrdinal, output),
+              (output) => !round.isIntermediateOutput(member.ordinal, output),
             );
     }
 
@@ -86,7 +85,7 @@ class RoundDetailsScreen extends StatelessWidget {
         (spend) => spend.movesSaplingToIronwood,
       ),
     );
-    return StepScaffold(
+    final page = StepScaffold(
       title: vote == null
           ? ScreenCopy.transactionDetails
           : ScreenCopy.delegationDetails,
@@ -212,7 +211,7 @@ class RoundDetailsScreen extends StatelessWidget {
                   member.review.review,
                   move: owned,
                   isIntermediate: (output) =>
-                      round.isIntermediateOutput(member.globalOrdinal, output),
+                      round.isIntermediateOutput(member.ordinal, output),
                 ),
                 DetailRow(
                   label: 'Tx fee',
@@ -255,6 +254,12 @@ class RoundDetailsScreen extends StatelessWidget {
           onPressed: onBack,
         ),
       ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: context.colors.canvas,
+      // Reserve the title bar, Back dock and a visible row of details.
+      minimum: VaultTaskMinimum.withContent(context, 54),
+      child: page,
     );
   }
 }

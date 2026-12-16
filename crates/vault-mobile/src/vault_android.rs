@@ -15,6 +15,8 @@ use std::{
 };
 use vault_store::native_vault::PAYLOAD_BYTES;
 
+mod prepared;
+
 static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
 
@@ -49,17 +51,13 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_walletCall<'local
     .unwrap_or(ptr::null_mut())
 }
 
-fn qr_lifetime_lease_packet(
+fn owned_lease_packet(
     env: &JNIEnv<'_>,
-    result: VaultQrLifetimeLeaseResult,
+    result: VaultNativeLeaseResult,
     cancel: impl FnOnce(VaultNativeToken) -> VaultNativeStatus,
 ) -> jbyteArray {
-    let mut payload = [0_u8; 40];
-    payload[..32].copy_from_slice(&result.lease.bytes);
-    payload[32..36].copy_from_slice(&result.lifetime_kind.to_be_bytes());
-    payload[36..].copy_from_slice(&result.remaining_ms.to_be_bytes());
     let delivered = catch_unwind(AssertUnwindSafe(|| {
-        native_packet(env, result.status, &payload)
+        native_packet(env, result.status, &result.lease.bytes)
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));
     if delivered.is_err() && result.status == VaultNativeStatus::Ok {
@@ -439,7 +437,7 @@ struct NativeDisplayBuffer(VaultNativeDisplayResult);
 impl Drop for NativeDisplayBuffer {
     fn drop(&mut self) {
         let buffer = std::mem::replace(&mut self.0.display, VaultMobileBuffer::empty());
-        // SAFETY: The schema-2 display entry point allocated this buffer once.
+        // SAFETY: The account display entry point allocated this buffer once.
         unsafe { vault_mobile_free(buffer) };
     }
 }
@@ -471,13 +469,6 @@ impl Drop for NativeRoundFrameBuffer {
     }
 }
 
-fn rollback_packet(env: &JNIEnv<'_>, result: VaultNativeRollbackResult) -> jbyteArray {
-    let mut output = [0u8; 8];
-    output[..4].copy_from_slice(&result.lifetime_kind.to_be_bytes());
-    output[4..].copy_from_slice(&result.remaining_ms.to_be_bytes());
-    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
-}
-
 fn direct_payload<'local>(
     env: &JNIEnv<'local>,
     buffer: &JByteBuffer<'local>,
@@ -505,14 +496,12 @@ fn append_round_response(output: &mut Vec<u8>, response: VaultRoundResponseHandl
 }
 
 fn round_scan_packet(env: &JNIEnv<'_>, result: VaultRoundScanResult) -> jbyteArray {
-    let mut output = [0u8; 52];
+    let mut output = Zeroizing::new([0u8; 44]);
     output[..32].copy_from_slice(&result.scan.bytes);
     output[32..36].copy_from_slice(&result.unique_fragments.to_be_bytes());
     output[36..40].copy_from_slice(&result.expected_fragments.to_be_bytes());
-    output[40..44].copy_from_slice(&result.lifetime_kind.to_be_bytes());
-    output[44..48].copy_from_slice(&result.remaining_ms.to_be_bytes());
-    output[48..52].copy_from_slice(&result.frame_state.to_be_bytes());
-    native_packet(env, result.status, &output).unwrap_or_else(|_| {
+    output[40..44].copy_from_slice(&result.frame_state.to_be_bytes());
+    native_packet(env, result.status, output.as_slice()).unwrap_or_else(|_| {
         if result.status == VaultNativeStatus::Ok || result.status == VaultNativeStatus::Pending {
             let _ = vault_round_cancel_intake(result.scan);
         }
@@ -521,21 +510,17 @@ fn round_scan_packet(env: &JNIEnv<'_>, result: VaultRoundScanResult) -> jbyteArr
 }
 
 fn round_status_packet(env: &JNIEnv<'_>, result: VaultRoundScanStatusResult) -> jbyteArray {
-    let mut output = [0u8; 20];
+    let mut output = [0u8; 12];
     output[..4].copy_from_slice(&result.phase.to_be_bytes());
     output[4..8].copy_from_slice(&result.unique_fragments.to_be_bytes());
     output[8..12].copy_from_slice(&result.expected_fragments.to_be_bytes());
-    output[12..16].copy_from_slice(&result.lifetime_kind.to_be_bytes());
-    output[16..20].copy_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
 fn round_hidden_packet(env: &JNIEnv<'_>, result: VaultRoundHiddenResult) -> jbyteArray {
-    let mut output = [0u8; 40];
+    let mut output = Zeroizing::new([0u8; 32]);
     output[..32].copy_from_slice(&result.hidden.bytes);
-    output[32..36].copy_from_slice(&result.lifetime_kind.to_be_bytes());
-    output[36..].copy_from_slice(&result.remaining_ms.to_be_bytes());
-    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+    native_packet(env, result.status, output.as_slice()).unwrap_or(ptr::null_mut())
 }
 
 fn round_hidden_outcome_packet(
@@ -554,14 +539,12 @@ fn round_hidden_outcome_packet_with(
     deliver: impl FnOnce(VaultNativeStatus, &[u8]) -> Result<jbyteArray, VaultNativeStatus>,
     cancel: impl FnOnce(VaultNativeToken) -> VaultNativeStatus,
 ) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(172));
+    let mut output = Zeroizing::new(Vec::with_capacity(164));
     output.extend_from_slice(&result.outcome.to_be_bytes());
     output.extend_from_slice(&result.review.bytes);
     output.extend_from_slice(&result.request_retire.bytes);
     output.extend_from_slice(&result.terminal_cancel.bytes);
     append_round_response(&mut output, result.response);
-    output.extend_from_slice(&result.lifetime_kind.to_be_bytes());
-    output.extend_from_slice(&result.remaining_ms.to_be_bytes());
     deliver(result.status, &output).unwrap_or_else(|_| {
         if result.status == VaultNativeStatus::Ok && matches!(result.outcome, 1 | 3) {
             let _ = cancel(result.terminal_cancel);
@@ -571,18 +554,15 @@ fn round_hidden_outcome_packet_with(
 }
 
 fn round_lease_packet(env: &JNIEnv<'_>, result: VaultRoundLeaseResult) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(40));
+    let mut output = Zeroizing::new(Vec::with_capacity(36));
     output.extend_from_slice(&result.lease.bytes);
-    output.extend_from_slice(&result.lifetime_kind.to_be_bytes());
-    output.extend_from_slice(&result.remaining_ms.to_be_bytes());
+    output.extend_from_slice(&result.action_remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
 fn round_response_packet(env: &JNIEnv<'_>, result: VaultRoundResponseResult) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(72));
+    let mut output = Zeroizing::new(Vec::with_capacity(64));
     append_round_response(&mut output, result.response);
-    output.extend_from_slice(&result.lifetime_kind.to_be_bytes());
-    output.extend_from_slice(&result.remaining_ms.to_be_bytes());
     native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
 }
 
@@ -625,10 +605,12 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseBegin<'
     let mut accepted = None;
     let packet = catch_unwind(AssertUnwindSafe(|| {
         let result = vault_passphrase_context_begin();
-        if result.status == VaultNativeStatus::Ok {
-            accepted = Some(result.context);
-        }
-        native_packet(&env, result.status, &result.context.bytes).unwrap_or(ptr::null_mut())
+        let context = if result.status == VaultNativeStatus::Ok {
+            accepted.insert(result.context)
+        } else {
+            &result.context
+        };
+        native_packet(&env, result.status, &context.bytes).unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut());
     if packet.is_null()
@@ -847,7 +829,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanBegin<
     _object: JObject<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        qr_lifetime_lease_packet(&env, vault_unified_scan_begin(), |neutral| {
+        owned_lease_packet(&env, vault_unified_scan_begin(), |neutral| {
             vault_native_cancel_handle(neutral)
         })
     }))
@@ -865,11 +847,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptA
         let neutral = match native_token(&env, &neutral) {
             Ok(value) => value,
             Err(status) => {
-                return qr_lifetime_lease_packet(
-                    &env,
-                    VaultQrLifetimeLeaseResult::failure(status),
-                    |_| VaultNativeStatus::InvalidHandle,
-                );
+                return owned_lease_packet(&env, VaultNativeLeaseResult::failure(status), |_| {
+                    VaultNativeStatus::InvalidHandle
+                });
             }
         };
         let result = match address_bytes(
@@ -881,9 +861,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptA
             Ok(address) => unsafe {
                 vault_unified_scan_adopt_address(neutral, address.as_ptr(), address.len())
             },
-            Err(status) => VaultQrLifetimeLeaseResult::failure(status),
+            Err(status) => VaultNativeLeaseResult::failure(status),
         };
-        qr_lifetime_lease_packet(&env, result, |selected| {
+        owned_lease_packet(&env, result, |selected| {
             vault_native_cancel_handle(selected)
         })
     }))
@@ -935,7 +915,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanFrame<'l
         let scan = match native_token(&env, &scan) {
             Ok(scan) => scan,
             Err(status) => {
-                return native_packet(&env, status, &[0; 52]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 44]).unwrap_or(ptr::null_mut());
             }
         };
         let Ok(length) = env.get_array_length(&fragment) else {
@@ -965,7 +945,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanStatus<'
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
         Ok(scan) => round_status_packet(&env, vault_round_scan_status(scan)),
-        Err(status) => native_packet(&env, status, &[0; 20]).unwrap_or(ptr::null_mut()),
+        Err(status) => native_packet(&env, status, &[0; 12]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -978,7 +958,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCameraStoppe
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
         Ok(scan) => {
-            let result = vault_round_camera_stopped(scan);
+            let result = vault_round_camera_stopped(scan.clone());
             let status = result.status;
             let packet = round_hidden_packet(&env, result);
             if packet.is_null() && status == VaultNativeStatus::Ok {
@@ -986,7 +966,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCameraStoppe
             }
             packet
         }
-        Err(status) => native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut()),
+        Err(status) => native_packet(&env, status, &[0; 32]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -999,7 +979,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundAcknowledgeH
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| match native_token(&env, &hidden) {
         Ok(hidden) => round_hidden_outcome_packet(&env, vault_round_acknowledge_hidden(hidden)),
-        Err(status) => native_packet(&env, status, &[0; 172]).unwrap_or(ptr::null_mut()),
+        Err(status) => native_packet(&env, status, &[0; 164]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -1014,15 +994,13 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRoundReview<
         let review = match native_token(&env, &review) {
             Ok(review) => review,
             Err(status) => {
-                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 64]).unwrap_or(ptr::null_mut());
             }
         };
         let result = NativeRoundReviewBuffer(vault_custody_round_review(review));
         let mut output = Zeroizing::new(Vec::new());
         output.extend_from_slice(&result.0.review.bytes);
         output.extend_from_slice(&result.0.review_binding);
-        output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
-        output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
         if result.0.status == VaultNativeStatus::Ok {
             if result.0.review_json.data.is_null()
                 || result.0.review_json.len == 0
@@ -1055,19 +1033,19 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundApproveObser
         let review = match native_token(&env, &review) {
             Ok(review) => review,
             Err(status) => {
-                return native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
             }
         };
         let observed_binding = match fixed_bytes::<32>(&env, &observed_binding) {
             Ok(binding) => binding,
             Err(status) => {
-                return native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
             }
         };
         let terminal_cancel = match native_token(&env, &terminal_cancel) {
             Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
             Err(status) => {
-                return native_packet(&env, status, &[0; 40]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
             }
         };
         // SAFETY: The exact-size owned binding remains readable through the call.
@@ -1095,8 +1073,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRollback<'lo
     catch_unwind(AssertUnwindSafe(|| {
         let result = native_token(&env, &lease)
             .map(|lease| vault_round_rollback(lease))
-            .unwrap_or_else(VaultNativeRollbackResult::failure);
-        rollback_packet(&env, result)
+            .unwrap_or_else(|status| status);
+        native_packet(&env, result, &[]).unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -1113,19 +1091,19 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRoundFinish<
         let lease = match native_token(&env, &lease) {
             Ok(lease) => lease,
             Err(status) => {
-                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 64]).unwrap_or(ptr::null_mut());
             }
         };
         let terminal_cancel = match native_token(&env, &terminal_cancel) {
             Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
             Err(status) => {
-                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 64]).unwrap_or(ptr::null_mut());
             }
         };
         let protected_record = match direct_payload(&env, &authenticated) {
             Ok(protected_record) => protected_record,
             Err(status) => {
-                return native_packet(&env, status, &[0; 72]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 64]).unwrap_or(ptr::null_mut());
             }
         };
         // SAFETY: The direct buffer remains readable through the call.
@@ -1154,23 +1132,21 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRedisplay<'l
     catch_unwind(AssertUnwindSafe(|| {
         let display = match native_token(&env, &display) {
             Ok(display) => display,
-            Err(status) => return native_packet(&env, status, &[0; 8]).unwrap_or(ptr::null_mut()),
+            Err(status) => return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
         };
         let acknowledgement = match native_token(&env, &acknowledgement) {
             Ok(acknowledgement) => acknowledgement,
-            Err(status) => return native_packet(&env, status, &[0; 8]).unwrap_or(ptr::null_mut()),
+            Err(status) => return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
         };
         let result = NativeRoundDisplayBuffer(vault_round_redisplay(VaultRoundResponseHandle {
             display,
             acknowledgement,
         }));
         let mut output = Zeroizing::new(Vec::new());
-        output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
-        output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
         if result.0.status == VaultNativeStatus::Ok {
             if result.0.metadata_json.data.is_null()
                 || result.0.metadata_json.len == 0
-                || result.0.metadata_json.len > MAX_OUTPUT_BYTES
+                || result.0.metadata_json.len > crate::display::MAX_RESPONSE_METADATA_BYTES
             {
                 return ptr::null_mut();
             }
@@ -1201,14 +1177,14 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundResponseFram
     catch_unwind(AssertUnwindSafe(|| {
         let display = match native_token(&env, &display) {
             Ok(display) => display,
-            Err(status) => return native_packet(&env, status, &[0; 20]).unwrap_or(ptr::null_mut()),
+            Err(status) => return native_packet(&env, status, &[0; 12]).unwrap_or(ptr::null_mut()),
         };
         let acknowledgement = match native_token(&env, &acknowledgement) {
             Ok(acknowledgement) => acknowledgement,
-            Err(status) => return native_packet(&env, status, &[0; 20]).unwrap_or(ptr::null_mut()),
+            Err(status) => return native_packet(&env, status, &[0; 12]).unwrap_or(ptr::null_mut()),
         };
         let Ok(index) = u32::try_from(index) else {
-            return native_packet(&env, VaultNativeStatus::InvalidInput, &[0; 20])
+            return native_packet(&env, VaultNativeStatus::InvalidInput, &[0; 12])
                 .unwrap_or(ptr::null_mut());
         };
         let result = NativeRoundFrameBuffer(vault_round_response_frame(
@@ -1222,8 +1198,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundResponseFram
         output.extend_from_slice(&result.0.index.to_be_bytes());
         output.extend_from_slice(&result.0.frame_count.to_be_bytes());
         output.extend_from_slice(&result.0.side.to_be_bytes());
-        output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
-        output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
         if result.0.status == VaultNativeStatus::Ok {
             if result.0.modules.data.is_null()
                 || result.0.modules.len == 0
@@ -1295,7 +1269,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginPhraseReveal
         let result = vault_phrase_reveal_begin();
         phrase_api::deliver_phrase_packet(
             result.status,
-            result.handle,
+            &result.handle,
             &result.handle.bytes,
             |status, packet| native_packet(&env, status, packet),
             |handle| vault_native_cancel_handle(handle),
@@ -1321,7 +1295,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_revealVaultPhrase
             // SAFETY: Separate exact owned input and output outlive this call.
             Ok(payload) => unsafe {
                 vault_custody_reveal_phrase(
-                    handle,
+                    handle.clone(),
                     payload.as_ptr(),
                     payload.len(),
                     words.as_mut_ptr(),
@@ -1334,7 +1308,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_revealVaultPhrase
         // into its native-only Java array. The Kotlin owner must erase that copy.
         phrase_api::deliver_phrase_packet(
             status,
-            handle,
+            &handle,
             words.as_slice(),
             |status, packet| native_packet(&env, status, packet),
             |handle| vault_native_cancel_handle(handle),
@@ -1350,7 +1324,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginAddressScan<
     _object: JObject<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        qr_lifetime_lease_packet(&env, vault_address_scan_begin(), |handle| {
+        owned_lease_packet(&env, vault_address_scan_begin(), |handle| {
             vault_native_cancel_handle(handle)
         })
     }))
@@ -1414,7 +1388,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_verifyVaultAddres
         ) {
             // SAFETY: The owned zeroizing input remains immutable through return.
             Ok(address) => unsafe {
-                vault_custody_verify_address(handle, address.as_ptr(), address.len())
+                vault_custody_verify_address(handle.clone(), address.as_ptr(), address.len())
             },
             Err(status) => address_api::VaultAddressVerificationResult::failure(status),
         };
@@ -1475,6 +1449,25 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultNetworkStatu
     .unwrap_or(VaultNativeStatus::Internal) as jint
 }
 
+/// Status, then on success the display of the account QR with post-quantum keys.
+/// The protected record stays in its direct buffer, as for signing.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultPqAccountQr<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    authenticated: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match direct_payload(&env, &authenticated) {
+            // SAFETY: The direct buffer remains readable through the call.
+            Ok(payload) => unsafe { vault_custody_pq_account_qr(payload.as_ptr(), payload.len()) },
+            Err(status) => VaultNativeFinishResult::failure(status),
+        };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 fn buffer_packet(env: &JNIEnv<'_>, result: VaultNativeFinishResult) -> jbyteArray {
     let result = NativeBuffer(result);
     let bytes = if result.0.status == VaultNativeStatus::Ok {
@@ -1492,8 +1485,6 @@ fn buffer_packet(env: &JNIEnv<'_>, result: VaultNativeFinishResult) -> jbyteArra
 fn display_packet(env: &JNIEnv<'_>, result: VaultNativeDisplayResult) -> jbyteArray {
     let result = NativeDisplayBuffer(result);
     let mut output = Zeroizing::new(Vec::new());
-    output.extend_from_slice(&result.0.lifetime_kind.to_be_bytes());
-    output.extend_from_slice(&result.0.remaining_ms.to_be_bytes());
     if result.0.status == VaultNativeStatus::Ok {
         if result.0.display.data.is_null()
             || result.0.display.len == 0
@@ -1573,7 +1564,7 @@ fn token_buffer(
     let mut accepted = None;
     let result = catch_unwind(AssertUnwindSafe(|| {
         let token = native_token(env, token)?;
-        accepted = Some(token);
+        accepted = Some(token.clone());
         Ok::<_, VaultNativeStatus>(buffer_packet(env, action(token)))
     }));
     match result {
@@ -1688,17 +1679,17 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultExportBegin<
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = if kind < 0 {
-            VaultQrLifetimeLeaseResult::failure(VaultNativeStatus::InvalidInput)
+            VaultNativeLeaseResult::failure(VaultNativeStatus::InvalidInput)
         } else {
             match fixed_bytes::<32>(&env, &intent) {
                 // SAFETY: The fixed native intent remains live for this call.
                 Ok(bytes) => unsafe {
                     vault_custody_export_begin(kind as u32, bytes.as_ptr(), bytes.len())
                 },
-                Err(status) => VaultQrLifetimeLeaseResult::failure(status),
+                Err(status) => VaultNativeLeaseResult::failure(status),
             }
         };
-        qr_lifetime_lease_packet(&env, result, |lease| vault_custody_export_cancel(lease))
+        owned_lease_packet(&env, result, |lease| vault_custody_export_cancel(lease))
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -1717,7 +1708,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultExportFinish
                 return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut());
             }
         };
-        accepted = Some(lease);
+        accepted = Some(lease.clone());
         let result = vault_custody_export_finish(lease);
         buffer_packet(&env, result)
     }))
@@ -1793,8 +1784,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRenderAccoun
                 VaultNativeDisplayResult {
                     status,
                     display: VaultMobileBuffer::empty(),
-                    lifetime_kind: 0,
-                    remaining_ms: 0,
                 },
             );
         }
@@ -2003,18 +1992,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkAuthorizat
             // SAFETY: The owned fixed-size binding remains readable for the call.
             unsafe { vault_network_authorization_begin(bytes.as_ptr(), bytes.len()) }
         });
-        let (status, mut token) = match result {
+        let (status, token) = match result {
             Ok(value) => (value.status, value.token),
             Err(status) => (status, VaultNativeToken { bytes: [0; 32] }),
         };
-        let reply = native_packet(&env, status, &token.bytes).unwrap_or_else(|_| {
+        native_packet(&env, status, &token.bytes).unwrap_or_else(|_| {
             if status == VaultNativeStatus::Ok {
                 let _ = vault_network_switch_cancel(token);
             }
             ptr::null_mut()
-        });
-        token.bytes.zeroize();
-        reply
+        })
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -2059,10 +2046,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchBegi
             Ok(value) => (value.status, value.token, value.requires_read),
             Err(status) => (status, VaultNativeToken { bytes: [0; 32] }, 0),
         };
-        let mut bytes = [0u8; 36];
+        let mut bytes = Zeroizing::new([0u8; 36]);
         bytes[..32].copy_from_slice(&token.bytes);
         bytes[32..].copy_from_slice(&requires_read.to_be_bytes());
-        native_packet(&env, status, &bytes).unwrap_or_else(|_| {
+        native_packet(&env, status, bytes.as_slice()).unwrap_or_else(|_| {
             if status == VaultNativeStatus::Ok {
                 let _ = vault_network_switch_cancel(token);
             }
@@ -2145,8 +2132,6 @@ mod tests {
                 display: VaultNativeToken { bytes: [0; 32] },
                 acknowledgement: VaultNativeToken { bytes: [0; 32] },
             },
-            lifetime_kind: qr_lifetime::QR_LIFETIME_UNTIMED,
-            remaining_ms: 0,
         }
     }
 

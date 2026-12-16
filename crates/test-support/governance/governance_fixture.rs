@@ -1,6 +1,7 @@
 use super::SigningAccountContext;
 use super::context_key;
 use super::support::context;
+use crate::current_account;
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
 use vault_protocol::{Message, UrMessageType};
@@ -33,14 +34,15 @@ pub const FIXTURES: [Fixture; 8] = [
 ];
 
 pub fn account(fixture: &Fixture) -> SigningAccountContext {
+    let current = current_account::encoded(fixture.pairing);
     let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), fixture.pairing).unwrap()
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &current).unwrap()
     else {
         panic!("pinned fixture must be a canonical account export");
     };
     assert_eq!(
         Message::AccountExport(export.clone()).encode().unwrap(),
-        fixture.pairing
+        current
     );
     SigningAccountContext::from_account_export(&export).unwrap()
 }

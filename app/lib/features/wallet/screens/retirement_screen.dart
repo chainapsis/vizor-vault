@@ -24,6 +24,7 @@ import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({
@@ -96,41 +97,67 @@ class _RetirementScreenState extends State<RetirementScreen> {
         child: AbsorbPointer(
           absorbing: busy,
           child: _presentation.outcome
-              ? VaultResult(
-                  variant: _presentation.canCheck
-                      ? VaultResultVariant.retry
-                      : VaultResultVariant.closeOnly,
-                  title: _presentation.canCheck
-                      ? ScreenCopy.checkWalletRemoval
-                      : ScreenCopy.removalNeedsAttention,
-                  detail: message == null
-                      ? ScreenCopy.removalUnconfirmed
-                      : AppCopy.message(message),
-                  handlesSystemBack: false,
-                  supportDetails: support,
-                  primaryAction: _presentation.canCheck
-                      ? VaultResultAction(
-                          label: ScreenCopy.checkRemovalAgain,
-                          identifier: VaultSemanticIds.retirementRecheck,
-                          onPressed: busy
-                              ? null
-                              : controller.checkRetirementAgain,
-                        )
-                      : VaultResultAction(
+              ? VaultTaskFrame(
+                  backgroundColor: context.colors.canvas,
+                  // Reserve the bar, available actions and one line of guidance.
+                  minimum: VaultTaskMinimum.withContent(
+                    context,
+                    22,
+                    fixedHeight:
+                        VaultTaskMinimum.barAndDock +
+                        (_presentation.canCheck
+                            ? VaultTaskMinimum.extraAction
+                            : 0) +
+                        (support == null ? 0 : 48 + 16),
+                  ),
+                  child: VaultResult(
+                    variant: _presentation.canCheck
+                        ? VaultResultVariant.retry
+                        : VaultResultVariant.closeOnly,
+                    title: _presentation.canCheck
+                        ? ScreenCopy.checkWalletRemoval
+                        : ScreenCopy.removalNeedsAttention,
+                    detail: message == null
+                        ? ScreenCopy.removalUnconfirmed
+                        : AppCopy.message(message),
+                    handlesSystemBack: false,
+                    supportDetails: support,
+                    primaryAction: _presentation.canCheck
+                        ? VaultResultAction(
+                            label: ScreenCopy.checkRemovalAgain,
+                            identifier: VaultSemanticIds.retirementRecheck,
+                            onPressed: busy
+                                ? null
+                                : controller.checkRetirementAgain,
+                          )
+                        : VaultResultAction(
+                            label: ScreenCopy.close,
+                            identifier: VaultSemanticIds.actionClose,
+                            onPressed: busy ? null : controller.closeRetirement,
+                          ),
+                    secondaryActions: [
+                      if (_presentation.canCheck)
+                        VaultResultAction(
                           label: ScreenCopy.close,
                           identifier: VaultSemanticIds.actionClose,
                           onPressed: busy ? null : controller.closeRetirement,
                         ),
-                  secondaryActions: [
-                    if (_presentation.canCheck)
-                      VaultResultAction(
-                        label: ScreenCopy.close,
-                        identifier: VaultSemanticIds.actionClose,
-                        onPressed: busy ? null : controller.closeRetirement,
-                      ),
-                  ],
+                    ],
+                  ),
                 )
-              : _confirmation(context, walletName, support),
+              : VaultTaskFrame(
+                  backgroundColor: context.colors.canvas,
+                  // Reserve the Back bar, approval dock and a line of guidance.
+                  minimum: VaultTaskMinimum.withContent(
+                    context,
+                    54,
+                    fixedHeight: VaultTaskMinimum.bar + 84,
+                  ),
+                  child: Builder(
+                    builder: (context) =>
+                        _confirmation(context, walletName, support),
+                  ),
+                ),
         ),
       ),
     );

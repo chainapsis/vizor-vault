@@ -1,9 +1,11 @@
 //! Typed public review projection. Real openings and raw context never enter it.
 use super::*;
 use vault_core::{
-    governance::GovernanceReview,
+    governance::{BALLOT_DIVISOR, GovernanceReview, MAX_MONEY},
     signing_round_verification::{SigningMemberReview, SigningRoundVotingReview},
 };
+
+use vault_protocol::signing_limits::{MAX_ROUND_ADDRESS_BYTES, MAX_VOTING_BALLOTS};
 
 #[derive(Serialize)]
 struct VotingMemberJson<'a> {
@@ -63,7 +65,7 @@ impl<'a> VotingMemberJson<'a> {
 }
 #[derive(Serialize)]
 struct VotingMemberEnvelope<'a> {
-    global_ordinal: u32,
+    ordinal: u32,
     review: VotingMemberJson<'a>,
 }
 #[derive(Serialize)]
@@ -86,7 +88,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
 ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let voting = facts.voting.ok_or(VaultNativeStatus::BindingMismatch)?;
     if members.len() == 0
-        || members.len() > 64
+        || members.len() > vault_protocol::MAX_SIGNING_ROUND_MEMBERS
         || facts.fee_zat != 0
         || facts.total_leaving_zat != 0
         || !facts.pools.is_empty()
@@ -103,23 +105,19 @@ pub(super) fn encode_voting_round_review_json<'a>(
             return Err(VaultNativeStatus::BindingMismatch);
         };
         projected.push(VotingMemberEnvelope {
-            global_ordinal: ordinal,
+            ordinal,
             review: VotingMemberJson::new(review, *hash.as_bytes()),
         });
     }
     let wrapper = RoundReviewJson {
-        schema_version: 2,
-        profile: "signing_round_v1",
+        schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
+        profile: "signing_request",
         purpose: "voting_delegation",
         operation_id: HexBytes(facts.operation_id),
-        manifest_digest: HexBytes(facts.manifest_digest),
-        round_index: facts.round_index,
-        round_count: facts.round_count,
-        first_ordinal: facts.first_ordinal,
-        end_ordinal: facts.end_ordinal,
-        expected_prefix_digest: facts.expected_prefix_digest.map(|value| HexBytes(value)),
-        projected_prefix_digest: HexBytes(facts.projected_prefix_digest),
-        final_round: facts.final_round,
+        request_digest: HexBytes(facts.request_digest),
+        network: network_name(facts.network),
+        account_commitment: HexBytes(facts.account_commitment),
+        member_count: facts.member_count,
         review_binding: HexBytes(facts.review_binding),
         projected_response_geometry: RoundResponseGeometryJson {
             canonical_bytes: facts.projected_response_canonical_bytes,
@@ -140,12 +138,13 @@ pub(super) fn encode_voting_round_review_json<'a>(
         },
     };
     let bytes = serialize_round_review_json(&wrapper, cap)?;
+    #[cfg(test)]
+    let bytes = mutate_round_projection_for_test(bytes);
     strict_voting_review(&bytes, &projected, &facts, voting)?;
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+closed_json_object! {
 struct StrictVotingMember {
     schema_version: u8,
     request_id: String,
@@ -167,14 +166,14 @@ struct StrictVotingMember {
     context_digest: String,
     required_signatures: Vec<JsonSignature>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+}
+closed_json_object! {
 struct StrictVotingEnvelope {
-    global_ordinal: u32,
+    ordinal: u32,
     review: StrictVotingMember,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+}
+closed_json_object! {
 struct StrictVotingContent {
     round_id: String,
     round_name: String,
@@ -186,16 +185,31 @@ struct StrictVotingContent {
     ballot_count: u64,
     members: Vec<StrictVotingEnvelope>,
 }
+}
+
+fn valid_voting_amounts(raw: u64, delegated: u64, ballots: u64) -> bool {
+    raw <= MAX_MONEY
+        && delegated <= MAX_MONEY
+        && (1..=MAX_VOTING_BALLOTS).contains(&ballots)
+        && ballots.checked_mul(BALLOT_DIVISOR) == Some(delegated)
+}
+
 fn strict_voting_review(
     bytes: &[u8],
     expected: &[VotingMemberEnvelope<'_>],
     facts: &RoundReviewProjectionFacts<'_>,
     voting: &SigningRoundVotingReview,
 ) -> Result<(), VaultNativeStatus> {
-    let envelope = decode_round_envelope(bytes, facts, "voting_delegation")?;
-    let content: StrictVotingContent =
-        serde_json::from_value(envelope.content).map_err(|_| VaultNativeStatus::BindingMismatch)?;
-    if content.round_id != hex::encode(voting.round_id)
+    let envelope = decode_round_envelope::<StrictVotingContent>(bytes, facts, "voting_delegation")?;
+    let content = envelope.content;
+    if content.hotkey_address.is_empty()
+        || content.hotkey_address.len() > MAX_ROUND_ADDRESS_BYTES
+        || !valid_voting_amounts(
+            content.raw_amount_zat,
+            content.delegated_amount_zat,
+            content.ballot_count,
+        )
+        || content.round_id != hex::encode(voting.round_id)
         || content.round_name != voting.round_name
         || content.snapshot_height != voting.snapshot_height
         || content.hotkey_address != voting.hotkey_address
@@ -205,20 +219,23 @@ fn strict_voting_review(
         || content.ballot_count != voting.ballot_count
         || content.members.len() != expected.len()
         || content.members.len()
-            != usize::try_from(facts.end_ordinal - facts.first_ordinal)
+            != usize::try_from(facts.member_count)
                 .map_err(|_| VaultNativeStatus::BindingMismatch)?
     {
         return Err(VaultNativeStatus::BindingMismatch);
     }
+    let mut raw_sum = 0u64;
+    let mut delegated_sum = 0u64;
+    let mut ballot_sum = 0u64;
     for (index, (actual, expected)) in content.members.iter().zip(expected).enumerate() {
         let r = &actual.review;
         let e = expected.review.source;
-        if actual.global_ordinal
-            != facts
-                .first_ordinal
-                .checked_add(index as u32)
-                .ok_or(VaultNativeStatus::BindingMismatch)?
-            || actual.global_ordinal != expected.global_ordinal
+        if r.hotkey_address.is_empty()
+            || r.hotkey_address.len() > MAX_ROUND_ADDRESS_BYTES
+            || !valid_voting_amounts(r.raw_amount_zat, r.delegated_amount_zat, r.ballot_count)
+            || r.raw_amount_zat / BALLOT_DIVISOR != r.ballot_count
+            || actual.ordinal != index as u32
+            || actual.ordinal != expected.ordinal
             || r.schema_version != 2
             || r.request_id != hex::encode(e.request_id)
             || r.request_digest != hex::encode(e.request_digest)
@@ -247,6 +264,24 @@ fn strict_voting_review(
         {
             return Err(VaultNativeStatus::BindingMismatch);
         }
+        raw_sum = raw_sum
+            .checked_add(r.raw_amount_zat)
+            .filter(|sum| *sum <= MAX_MONEY)
+            .ok_or(VaultNativeStatus::BindingMismatch)?;
+        delegated_sum = delegated_sum
+            .checked_add(r.delegated_amount_zat)
+            .filter(|sum| *sum <= MAX_MONEY)
+            .ok_or(VaultNativeStatus::BindingMismatch)?;
+        ballot_sum = ballot_sum
+            .checked_add(r.ballot_count)
+            .filter(|sum| *sum <= MAX_VOTING_BALLOTS)
+            .ok_or(VaultNativeStatus::BindingMismatch)?;
+    }
+    if raw_sum != content.raw_amount_zat
+        || delegated_sum != content.delegated_amount_zat
+        || ballot_sum != content.ballot_count
+    {
+        return Err(VaultNativeStatus::BindingMismatch);
     }
     Ok(())
 }

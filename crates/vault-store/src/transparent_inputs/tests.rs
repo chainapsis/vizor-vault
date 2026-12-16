@@ -13,6 +13,48 @@ fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
     )
 }
 
+fn signature_wire_bytes(two: bool) -> Vec<u8> {
+    let (_, pczt, _, _) = fixture();
+    let mut wire = transparent_wire(&pczt).unwrap();
+    wire.inputs[0].partial_signatures.clear();
+    wire.inputs[0]
+        .partial_signatures
+        .insert([2; 33], vec![0x5a; 127].into());
+    if two {
+        wire.inputs[0]
+            .partial_signatures
+            .insert([3; 33], vec![0x6c; 129].into());
+    }
+    postcard::to_allocvec(&wire).unwrap()
+}
+
+#[test]
+fn transparent_wire_owners_clear_on_success() {
+    let bytes = signature_wire_bytes(false);
+    let probe = crate::zeroize_probe::Probe::begin(false);
+    let wire = decode_transparent_wire(bytes).unwrap();
+    assert_eq!(wire.inputs[0].partial_signatures.len(), 1);
+    drop(wire);
+    let observed = probe.finish();
+    observed.assert_cleared(crate::zeroize_probe::Kind::Signature, 1);
+    observed.assert_cleared(crate::zeroize_probe::Kind::Postcard, 1);
+}
+
+#[test]
+fn transparent_wire_owners_clear_on_partial_map_decode_error() {
+    let mut bytes = signature_wire_bytes(true);
+    let second = bytes
+        .windows(129)
+        .position(|value| value == [0x6c; 129])
+        .unwrap();
+    bytes.truncate(second + 64);
+    let probe = crate::zeroize_probe::Probe::begin(false);
+    assert!(decode_transparent_wire(bytes).is_err());
+    let observed = probe.finish();
+    observed.assert_cleared(crate::zeroize_probe::Kind::Signature, 1);
+    observed.assert_cleared(crate::zeroize_probe::Kind::Postcard, 1);
+}
+
 #[test]
 fn high_internal_change_index_keeps_verified_change_and_signs_once() {
     let (network, payment, ordinary, context) = fixture();

@@ -7,9 +7,10 @@ internal enum class VaultFailureCode {
     BIOMETRICS_LOCKED_OUT,
     BIOMETRIC_POLICY_CHANGED_FINGERPRINT, BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
-    RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, EXTERNAL_SAPLING_RECIPIENT, ORCHARD_INFLOW, SAPLING_NEW_FUNDS, CONSENSUS_BRANCH_EXPIRY,
+    RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, EXTERNAL_SAPLING_RECIPIENT, ORCHARD_INFLOW, SAPLING_NEW_FUNDS, CONSENSUS_BRANCH_EXPIRY, EXPIRY_OUT_OF_RANGE,
     UNSUPPORTED_REQUEST, UNSUPPORTED_VERSION, ROUND_CONTINUATION_UNAVAILABLE, SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
     ONE_TIME_ADDRESS_VERIFICATION_DISABLED, ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
+    PQ_TRANSPARENT_NOT_OWNED,
     // Valid custody that is unbound or bound to another network; never corrupt.
     NETWORK_MISMATCH,
     INVALID_INPUT,
@@ -24,7 +25,19 @@ internal class VaultFailure(
     val diagnostic: VaultCryptoDiagnostic? = null,
     val waitMs: Long = 0,
     val cancelledByUser: Boolean = false,
+    /** The failure keeps its code, but ends viewing as a custody fault on a fresh read does. */
+    val invalidatesViewing: Boolean = false,
+    /** Rust u32 status, without a platform-owned display-name translation. */
+    val nativeStatus: Long? = null,
 ) : Exception(code.name)
+
+internal fun nativeStatusFailure(status: Int, invalidatesViewing: Boolean = false) =
+    VaultFailure(VaultFailureCode.NATIVE, invalidatesViewing = invalidatesViewing,
+        nativeStatus = status.toLong() and 0xffff_ffffL)
+
+internal fun VaultFailure.signingErrorResult(): Map<String, Any?> =
+    if (nativeStatus != null) mapOf("nativeStatus" to nativeStatus)
+    else mapOf("code" to code.name.lowercase(java.util.Locale.ROOT))
 
 internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {
     STRONGBOX("android-strongbox", 1, 2),

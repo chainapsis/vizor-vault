@@ -1,6 +1,9 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +25,7 @@ import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/wallet/native/extra_word_contract.dart';
 import 'package:vizor_vault/features/wallet/screens/extra_word_screen.dart';
@@ -100,7 +104,10 @@ void main() {
           if (call.method == 'selectedWalletSummary') {
             return {'version': 2, 'number': 1, 'count': 1};
           }
-          throw MissingPluginException();
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            throw StateError('Display lookup must use its injected fixture');
+          }
+          throw MissingPluginException(call.method);
         });
     await verifyNativeSignerNetwork();
     signer = VaultController(CustodyObservationNative());
@@ -123,8 +130,36 @@ void main() {
       requestCameraService: camera,
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
+      displayLookupClient:
+          WalletDisplayLookupFake.withNativeSelection(
+              reply: const DisplayProjectionFixture.defaultReply(),
+            )
+            ..onRead = (_) async {
+              final hidden =
+                  passphrase.selected == WalletContextKind.passphrase;
+              return DisplayProjectionFixture(
+                shortId: hidden ? 'ABCD EF01' : 'A3B6 9B12',
+                avatar: hidden ? 2 : 6,
+                name: hidden ? 'Valiant Pioneer' : 'Daily spending',
+              ).identity;
+            },
     );
-    await app.refreshInventory();
+    final projected = Completer<void>();
+    void onProjection() {
+      if (app.walletDisplayIdentity != null && !projected.isCompleted) {
+        projected.complete();
+      }
+    }
+
+    app.addListener(onProjection);
+    try {
+      await app.refreshInventory();
+      await projected.future;
+    } finally {
+      app.removeListener(onProjection);
+    }
+    expect(app.walletDisplayIdentity?.shortId, 'A3B6 9B12');
+    expect(app.walletDisplayIdentity?.name, 'Daily spending');
   });
   tearDown(() async {
     app.dispose();
@@ -156,11 +191,88 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'extra word stays in one pane while the keyboard resizes the form',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(864, 800)
+        ..displayFeatures = const [
+          ui.DisplayFeature(
+            bounds: Rect.fromLTWH(420, 0, 24, 800),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
+      addTearDown(tester.view.reset);
+      final input = _ExtraInput();
+      final opened = app.extraWords.run('public-shell-input', input);
+      app.extraWords.admit();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byType(VaultSecretTextField);
+      final open = find.byWidgetPredicate(
+        (widget) => widget is VaultButton && widget.label == 'Open',
+      );
+      void checkPane(double bottom) {
+        for (final target in [
+          find.text('Open with extra word'),
+          fields.first,
+          fields.last,
+          open,
+        ]) {
+          final rect = tester.getRect(target);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(420));
+        }
+        expect(tester.getRect(open).bottom, lessThanOrEqualTo(bottom));
+      }
+
+      checkPane(800);
+      expect(tester.widget<VaultButton>(open).onPressed, isNull);
+      await tester.tap(find.bySemanticsLabel('Extra word'));
+      tester.testTextInput.enterText('Public fixture');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 460);
+      await tester.pumpAndSettle();
+      checkPane(340);
+      await tester.ensureVisible(fields.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Confirm extra word'));
+      tester.testTextInput.enterText('Public fixture');
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(fields.last).bottom,
+        lessThanOrEqualTo(tester.getRect(open).top),
+      );
+      expect(open.hitTestable(), findsOneWidget);
+      expect(tester.widget<VaultButton>(open).onPressed, isNotNull);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      checkPane(800);
+      expect(tester.widget<VaultButton>(open).onPressed, isNotNull);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      input.terminal.complete(false);
+      expect(await opened, false);
+      expect(input.cancels, 1);
+      app.extraWords.release();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final checking in [false, true]) {
     testWidgets('shell system Back fences extra word checking=$checking', (
       tester,
     ) async {
       await tester.runAsync(app.openPassphraseWallet);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       app.selectSection(AppSection.settings);
       final input = _ExtraInput();
       final opened = app.extraWords.run('public-shell-input', input);
@@ -207,6 +319,9 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(app.openPassphraseWallet);
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
     final semantics = tester.ensureSemantics();
     try {
       await host(tester);
@@ -225,6 +340,9 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(app.openPassphraseWallet);
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
     await host(tester);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
@@ -266,7 +384,9 @@ void main() {
   test('credential context uses the selected vault display name without a mode flag', () async {
     await app.openPassphraseWallet();
     await Future<void>.delayed(Duration.zero);
-    expect(app.homeWalletName, 'Vault 1');
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
+    expect(app.homeWalletName, 'Valiant Pioneer');
     expect(
       app.credentialContext(CredentialFlow.account).vault?.name,
       isNot('Daily spending'),
@@ -281,6 +401,9 @@ void main() {
     addTearDown(tester.view.resetPadding);
     addTearDown(tester.view.resetViewPadding);
     await tester.runAsync(app.openPassphraseWallet);
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
     await host(tester, scale: 2);
     final badge = tester.getRect(vaultControl(VaultSemanticIds.homeWalletName));
     final dial = tester.getRect(
@@ -294,6 +417,9 @@ void main() {
       tester,
     ) async {
       await tester.runAsync(app.openPassphraseWallet);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       await host(tester);
       final status = Completer<AccountDisplayName?>();
       passphrase.onClose = () async {
@@ -327,6 +453,9 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(app.openPassphraseWallet);
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
     await host(tester);
     final status = Completer<AccountDisplayName?>();
     names.onLoad = () => status.future;
@@ -355,12 +484,19 @@ void main() {
         'Home and Settings use the selected vault own identity at $scale $brightness',
         (tester) async {
           await tester.runAsync(app.openPassphraseWallet);
+          expect(app.hasPassphraseWallet, isTrue);
+          expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+          expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
           await host(tester, scale: scale, brightness: brightness);
+          expect(find.text('Valiant Pioneer'), findsOneWidget);
           expect(find.text('Hidden vault'), findsNothing);
           expect(find.text('Daily spending'), findsNothing);
           final avatar = find.byType(AccountAvatarImage);
           expect(avatar, findsOneWidget);
-          expect(tester.widget<AccountAvatarImage>(avatar).avatar, isNull);
+          expect(
+            tester.widget<AccountAvatarImage>(avatar).avatar,
+            AccountAvatar.profile02,
+          );
           expect(find.text('Hidden vault'), findsNothing);
           expect(find.text('Close now'), findsNothing);
           final badge = tester.getRect(
@@ -386,6 +522,7 @@ void main() {
           expect(tester.takeException(), isNull);
           await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
           await tester.pumpAndSettle();
+          expect(find.text('Valiant Pioneer'), findsOneWidget);
           expect(find.text('Hidden vault'), findsNothing);
           expect(find.text('Daily spending'), findsNothing);
           final profile = find.ancestor(
@@ -418,6 +555,9 @@ void main() {
       final nameReads = names.loads;
       final avatarReads = avatars.loads;
       await tester.runAsync(app.openPassphraseWallet);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       await tester.runAsync(app.refreshInventory);
       await tester.pumpAndSettle();
       expect(names.loads, nameReads);
@@ -427,8 +567,11 @@ void main() {
       expect(find.text('Daily spending'), findsNothing);
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountAvatars.allowed, isFalse);
-      expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(app.signingAccountLabel, 'Account 0');
+      expect(
+        app.accountDisplayName,
+        AccountDisplayName.fromStoredName('Valiant Pioneer'),
+      );
+      expect(app.signingAccountLabel, 'Valiant Pioneer');
       app.onLifecycle(AppLifecycleState.paused);
       expect(app.returnVaultName, isNull);
       expect(app.canEditAccountAvatar, isFalse);
@@ -451,6 +594,9 @@ void main() {
         vaultControl(VaultSemanticIds.homeWalletName),
       );
       await tester.runAsync(app.openPassphraseWallet);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       await tester.pumpAndSettle();
       expect(tester.getRect(lock), before);
       final afterName = tester.getRect(
@@ -472,6 +618,9 @@ void main() {
     'the real request route forwards the locally selected hidden context',
     (tester) async {
       await tester.runAsync(app.openPassphraseWallet);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.walletDisplayIdentity?.shortId, 'ABCD EF01');
+      expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
       await host(tester);
       final permission = Completer<bool>();
       camera.onPermission = () => permission.future;

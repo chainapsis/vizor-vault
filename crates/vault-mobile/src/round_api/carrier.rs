@@ -1,0 +1,359 @@
+//! The kinds of request one round owner can carry.
+//!
+//! A request is an ordinary signing round or one experimental post-quantum
+//! request. They share scan, session, lease, lifetime, replay and cleanup.
+//! The post-quantum review has its own purpose in a single-round operation.
+
+use super::*;
+use crate::pq_transparent_api::{PqApproved, PqPrepared, PqSigned};
+use vault_protocol::{
+    ReassemblyLifetime, RequestDigest, RequestId, ReviewHash, UrMessageType,
+    pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus, PqTransparentRequest},
+};
+use vault_store::native_vault::{VaultMaterial, VaultSigningRoundFinishError};
+use zeroize::Zeroize as _;
+
+pub(super) enum RoundRequest {
+    Round(Box<SigningRoundRequest>),
+    Pq(PqTransparentRequest),
+}
+
+/// Independent identity for the separate post-quantum wire family.
+fn independent_pq_identity(
+    id: RequestId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    digest: RequestDigest,
+) -> RoundRequestIdentity {
+    RoundRequestIdentity {
+        family: UrMessageType::PqRequest,
+        operation_id: LogicalOperationId::new(*id.as_bytes()),
+        network,
+        account_commitment,
+        request_digest: SigningRoundDigest::new(*digest.as_bytes()),
+        member_count: 1,
+    }
+}
+
+impl RoundRequest {
+    pub(super) fn identity(&self) -> Result<RoundRequestIdentity, VaultNativeStatus> {
+        match self {
+            Self::Round(request) => RoundRequestIdentity::from_request(request),
+            Self::Pq(request) => Ok(independent_pq_identity(
+                request.request_id(),
+                request.network(),
+                request.account_commitment(),
+                request.request_digest(),
+            )),
+        }
+    }
+}
+
+pub(super) enum RoundReceived {
+    Pending {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Duplicate {
+        unique_fragments: usize,
+        expected_fragments: u32,
+    },
+    Complete(RoundRequest),
+}
+
+/// The first fragment's type selects one kind for the rest of the scan.
+pub(super) struct RoundReassembler {
+    selected: Option<SelectedReassembler>,
+}
+
+enum SelectedReassembler {
+    Round(Box<SigningRoundRequestReassembler>),
+    Pq(Box<PqTransparentReassembler<PqTransparentRequest>>),
+}
+
+fn pq_received<T>(
+    status: PqTransparentReceiveStatus<T>,
+    request: fn(T) -> RoundRequest,
+) -> RoundReceived {
+    match status {
+        PqTransparentReceiveStatus::Pending {
+            unique_fragments,
+            expected_fragments,
+        } => RoundReceived::Pending {
+            unique_fragments,
+            expected_fragments,
+        },
+        PqTransparentReceiveStatus::Duplicate {
+            unique_fragments,
+            expected_fragments,
+        } => RoundReceived::Duplicate {
+            unique_fragments,
+            expected_fragments,
+        },
+        PqTransparentReceiveStatus::Complete(value) => RoundReceived::Complete(request(value)),
+    }
+}
+
+impl RoundReassembler {
+    pub(super) fn new() -> Self {
+        Self { selected: None }
+    }
+
+    pub(super) fn receive(
+        &mut self,
+        fragment: &str,
+        now: Duration,
+    ) -> Result<RoundReceived, VaultNativeStatus> {
+        let kind = vault_protocol::ur_message_type(fragment);
+        // The header selects a decoder. The complete request binds the network and account.
+        let received = match self.selected.get_or_insert_with(|| match kind {
+            UrMessageType::PqRequest => SelectedReassembler::Pq(Box::new(
+                PqTransparentReassembler::requests(ReassemblyLifetime::Untimed),
+            )),
+            _ => {
+                SelectedReassembler::Round(Box::new(SigningRoundRequestReassembler::new_untimed()))
+            }
+        }) {
+            SelectedReassembler::Round(reassembler) => {
+                reassembler
+                    .receive(fragment, now)
+                    .map(|status| match status {
+                        SigningRoundRequestReceiveStatus::Pending {
+                            unique_fragments,
+                            expected_fragments,
+                        } => RoundReceived::Pending {
+                            unique_fragments,
+                            expected_fragments,
+                        },
+                        SigningRoundRequestReceiveStatus::Duplicate {
+                            unique_fragments,
+                            expected_fragments,
+                        } => RoundReceived::Duplicate {
+                            unique_fragments,
+                            expected_fragments,
+                        },
+                        SigningRoundRequestReceiveStatus::Complete(request) => {
+                            RoundReceived::Complete(RoundRequest::Round(request))
+                        }
+                    })
+            }
+            SelectedReassembler::Pq(reassembler) => reassembler
+                .receive(fragment, now)
+                .map(|status| pq_received(status, RoundRequest::Pq)),
+        };
+        received.map_err(|error| intake::map_receive(fragment, error))
+    }
+}
+
+/// The review hash that the user's approval must name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundReviewBinding {
+    Round(SigningRoundReviewBinding),
+    Pq(ReviewHash),
+}
+
+impl RoundReviewBinding {
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        match self {
+            Self::Round(binding) => binding.as_bytes(),
+            Self::Pq(hash) => hash.as_bytes(),
+        }
+    }
+}
+
+/// The one-use lease an approval grants. It is generated or copied straight into
+/// this owner and erased on every exit; on the heap, a move copies no lease bytes.
+pub(super) struct ApprovalLease(Box<[u8; HANDLE_BYTES]>);
+
+impl ApprovalLease {
+    fn copy_of(bytes: &[u8; HANDLE_BYTES]) -> Self {
+        let mut lease = Self(Box::new([0; HANDLE_BYTES]));
+        lease.0.copy_from_slice(bytes);
+        lease
+    }
+
+    /// Copies the lease into an erasing destination.
+    pub(super) fn copy_into(&self, destination: &mut [u8; HANDLE_BYTES]) {
+        destination.copy_from_slice(self.0.as_slice());
+    }
+}
+
+impl Drop for ApprovalLease {
+    fn drop(&mut self) {
+        self.0.zeroize();
+        #[cfg(test)]
+        APPROVAL_LEASES_ERASED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How many approval leases have been erased, for tests.
+#[cfg(test)]
+pub(super) static APPROVAL_LEASES_ERASED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+pub(super) enum RoundPrepared {
+    Round(Box<PreparedSigningRound>),
+    Pq(Box<PqPrepared>),
+}
+
+impl RoundPrepared {
+    /// Returns the approved operation and its fresh one-use lease, already owned.
+    pub(super) fn approve(
+        self,
+        observed: RoundReviewBinding,
+    ) -> Result<(RoundOperation, ApprovalLease), VaultNativeStatus> {
+        use vault_store::native_operation::SigningRoundApprovalError;
+        match (self, observed) {
+            (Self::Round(prepared), RoundReviewBinding::Round(observed)) => {
+                let operation = prepared.approve(observed).map_err(|error| match error {
+                    SigningRoundApprovalError::BindingMismatch => {
+                        VaultNativeStatus::BindingMismatch
+                    }
+                    SigningRoundApprovalError::EntropyUnavailable => VaultNativeStatus::Unavailable,
+                })?;
+                let lease = ApprovalLease::copy_of(operation.lease_bytes());
+                Ok((RoundOperation::Round(Box::new(operation)), lease))
+            }
+            (Self::Pq(prepared), RoundReviewBinding::Pq(observed)) => {
+                let operation = prepared.approve(observed)?;
+                let lease = ApprovalLease::copy_of(operation.lease_bytes());
+                Ok((RoundOperation::Pq(Box::new(operation)), lease))
+            }
+            _ => Err(VaultNativeStatus::BindingMismatch),
+        }
+    }
+}
+
+pub(super) enum RoundOperation {
+    Round(Box<NativeSigningRoundOperation>),
+    Pq(Box<PqApproved>),
+}
+
+/// A signed response, before it is published.
+pub(super) struct RoundCompleted {
+    pub(super) response: RoundResponse,
+}
+
+impl RoundOperation {
+    pub(super) fn into_prepared(self) -> RoundPrepared {
+        match self {
+            Self::Round(operation) => RoundPrepared::Round(Box::new(operation.into_prepared())),
+            Self::Pq(operation) => RoundPrepared::Pq(Box::new(operation.into_prepared())),
+        }
+    }
+
+    /// The caller has already matched `lease` and the current authorization.
+    pub(super) fn finish(
+        self,
+        material: VaultMaterial,
+        lease: &[u8; HANDLE_BYTES],
+        authorization: &viewing_api::SelectedAuthorizationClaim,
+    ) -> Result<RoundCompleted, VaultNativeStatus> {
+        let identity = authorization.identity_arc();
+        let operation = match self {
+            Self::Round(operation) => *operation,
+            Self::Pq(operation) => {
+                return Ok(RoundCompleted {
+                    response: RoundResponse::Pq(operation.sign(
+                        material,
+                        lease,
+                        authorization.passphrase(),
+                        &identity,
+                    )?),
+                });
+            }
+        };
+        let completed = match authorization.passphrase() {
+            Some(passphrase) => material.finish_signing_round_with_passphrase_authorized(
+                operation, lease, passphrase, &identity,
+            ),
+            None => material.finish_signing_round_authorized(operation, lease, &identity),
+        }
+        .map_err(|error| match error {
+            VaultSigningRoundFinishError::Material(_) => VaultNativeStatus::SigningFailed,
+            VaultSigningRoundFinishError::Round(error) => map_finish(error),
+        })?;
+        #[cfg(test)]
+        let completed = match COMPLETED_RESPONSE_OVERRIDE.with(|value| value.take()) {
+            Some(response) => completed
+                .replace_response_for_test(response)
+                .map_err(|_| VaultNativeStatus::ResponseLimit)?,
+            None => completed,
+        };
+        let canonical = completed
+            .response()
+            .encode_sensitive()
+            .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+        if canonical.as_slice() != completed.canonical_response() {
+            return Err(VaultNativeStatus::ResponseLimit);
+        }
+        drop(canonical);
+        let response = completed.into_response();
+        Ok(RoundCompleted {
+            response: RoundResponse::Round(response),
+        })
+    }
+}
+
+pub(super) enum RoundResponse {
+    Round(CompletedSigningRoundResponse),
+    Pq(PqSigned),
+}
+
+impl RoundResponse {
+    pub(super) fn canonical_response(&self) -> &[u8] {
+        match self {
+            Self::Round(response) => response.canonical_response(),
+            Self::Pq(signed) => signed.canonical(),
+        }
+    }
+
+    pub(super) fn geometry(
+        &self,
+    ) -> Result<display::SigningRoundResponseGeometry, crate::StableError> {
+        match self {
+            Self::Round(response) => display::signing_round_response_geometry(response.response()),
+            Self::Pq(signed) => display::pq_transparent_response_geometry(signed.response()),
+        }
+    }
+
+    pub(super) fn metadata(
+        &self,
+        geometry: display::SigningRoundResponseGeometry,
+    ) -> Result<Zeroizing<Vec<u8>>, crate::StableError> {
+        match self {
+            Self::Round(response) => {
+                display::signing_round_response_display(response.response(), geometry)
+            }
+            Self::Pq(signed) => display::pq_response_display(
+                signed.response().request_id(),
+                signed.response().request_digest(),
+                signed.review(),
+                geometry,
+            ),
+        }
+    }
+
+    pub(super) fn frame(
+        &self,
+        expected: display::SigningRoundResponseGeometry,
+        index: usize,
+    ) -> Result<display::SigningRoundQrFrame, crate::StableError> {
+        match self {
+            Self::Round(response) => {
+                display::signing_round_response_frame(response.response(), expected, index)
+            }
+            Self::Pq(signed) => {
+                display::pq_transparent_response_frame(signed.response(), expected, index)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn response(&self) -> &SigningRoundResponse {
+        match self {
+            Self::Round(response) => response.response(),
+            Self::Pq(_) => panic!("ordinary round response"),
+        }
+    }
+}

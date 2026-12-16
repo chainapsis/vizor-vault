@@ -39,10 +39,10 @@ internal data class CanonicalPairedVotingFacts(
             val binding = root["review_binding"] as? String
                 ?: throw IllegalArgumentException("missing_native_review_binding")
             require(validSigningRoundReview(root, binding) { network }) { "invalid_native_voting_review" }
-            require(root["purpose"] == "voting_delegation" && root["final_round"] == true &&
-                (root["round_index"] as Number).toLong() == 0L &&
-                (root["first_ordinal"] as Number).toLong() == 0L &&
-                (root["end_ordinal"] as Number).toLong() == count.toLong()) { "wrong_voting_profile" }
+            // The validator already requires one complete, ordered request
+            // whose member list exactly matches the declared count.
+            require(root["purpose"] == "voting_delegation" &&
+                (root["member_count"] as Number).toLong() == count.toLong()) { "wrong_voting_profile" }
             val content = root.getValue("content") as Map<*, *>
             val members = (content["members"] as List<*>).map {
                 (it as Map<*, *>)["review"] as Map<*, *>

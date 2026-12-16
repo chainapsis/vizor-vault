@@ -306,11 +306,12 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase account QR"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutterFromTop("Connect Vizor Wallet")
-        awaitFlutter("Show account QR")
+        awaitFlutter("Shielded only. You can add Quantum-Safe keys later.")
         mainNow {
             owned.pairingContextExport?.fill(0)
             owned.pairingContextExport = null
         }
+        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         await { CredentialUi(this).isVisible() }
         check(owned.pairingContextExport == null)
@@ -328,6 +329,9 @@ class CreationModeInstrumentation : Instrumentation() {
             check(account.size in 1..4096)
             sendStatus(1, Bundle().apply {
                 putString("creationAccountExport", Base64.encodeToString(account, Base64.NO_WRAP))
+                val name = checkNotNull(owned.pairingContextName)
+                check(AccountExportEvidence.parse(account).name == name)
+                putString("creationAccountName", Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             })
         } finally { account.fill(0) }
         sendStatus(1, Bundle().apply { putInt("creationAccountQrFrameCount", accountQrFrameCount) })

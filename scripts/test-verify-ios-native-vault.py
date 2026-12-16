@@ -122,6 +122,21 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertEqual(counts, MODULE.MINIMUM_SUITE_PASSES)
         self.assertEqual(counts["RecoveryTests"], len(MODULE.RECOVERY_TESTS))
 
+    def test_prepared_receive_and_account_choices_are_required_without_the_removed_preference(self):
+        self.assertNotIn("PqTransparentSigningPreferenceTests", MODULE.MINIMUM_SUITE_PASSES)
+        for omitted in MODULE.PQ_DISCLOSURE_TESTS:
+            summary, tree = self.inventory()
+            tree["testNodes"] = [row for row in tree["testNodes"]
+                                 if row["nodeIdentifier"] != omitted]
+            suite = omitted.split("/", 1)[0]
+            tree["testNodes"].append({
+                "nodeType": "Test Case", "result": "Passed",
+                "nodeIdentifier": suite + "/testUnrelatedDisclosurePass()",
+            })
+            with self.subTest(omitted=omitted), self.assertRaisesRegex(
+                    AssertionError, "missing or unpassed required native test"):
+                MODULE.verify_test_inventory(summary, tree)
+
     def test_every_required_recovery_case_resists_unrelated_pass_substitution(self):
         for omitted in MODULE.RECOVERY_TESTS + MODULE.SETUP_FLOW_TESTS:
             summary, tree = self.inventory()
@@ -144,6 +159,24 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         summary["passedTests"] = len(tree["testNodes"])
         with self.assertRaisesRegex(AssertionError, "partial native suite"):
             MODULE.verify_test_inventory(summary, tree)
+
+    def test_independent_request_anchors_require_the_exact_native_cases(self):
+        registry = (MODULE.ROOT / "scripts/required-checks.json").read_text()
+        lane = next(row for row in json.loads(registry)["checks"] if row["id"] == "ios.runner-tests")
+        anchors = set(lane["anchorSuffixes"])
+        self.assertTrue(anchors <= set(MODULE.SIGNING_TESTS))
+        self.assertTrue({
+            "SharedSpendTests/testActualIndependentBatchAdapterMutations()",
+            "SharedSpendTests/testIndependentNativeReviewBundleMatchesPinnedManifest()",
+            "SharedSpendTests/testIndependentNativePaymentsOnSelectedMainnet()",
+            "VaultTests/testIndependentNativePaymentsOnSelectedTestnet()",
+        } <= anchors)
+        for omitted in anchors:
+            summary, tree = self.inventory()
+            row = next(row for row in tree["testNodes"] if row["nodeIdentifier"] == omitted)
+            row["nodeIdentifier"] = omitted.split("/")[0] + "/testUnrelatedPassingRequest()"
+            with self.subTest(omitted=omitted), self.assertRaisesRegex(AssertionError, "required native test"):
+                MODULE.verify_test_inventory(summary, tree)
 
     def test_missing_required_round_and_recovery_cases_fail_closed(self):
         for name in [MODULE.SIGNING_TESTS[0], MODULE.RECOVERY_TESTS[0], MODULE.ADDRESS_TESTS[0],
@@ -194,6 +227,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             self.assertIsNotNone(re.search(rf"\bfunc\s+{re.escape(selector)}\s*\(", path.read_text()), identifier)
         self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
+        self.assertIn("SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)
 
     def _run_main(self, root, summary, tree, *, bad_run=False, changed=False):
@@ -239,7 +273,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
             reports = list(root.rglob("*.json")); self.assertEqual(len(reports), 3)
             for path in reports:
                 report = json.loads(path.read_text())
-                self.assertEqual(report["original_pczt_verification"], "separate mandatory signing-UI gate, eight exact executions")
+                self.assertEqual(report["original_pczt_verification"], "separate mandatory signing-UI gate, ten exact executions")
                 self.assertNotIn("response_sha256", report)
 
     def test_response_verification_checks_fixture_integrity_then_selected_network(self):

@@ -14,6 +14,28 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class MainActivityAddressCaptureClosureTest {
+    @Test fun unifiedCancellationJoinsAnAlreadyRetiringAddressAlias() {
+        val f = Fixture()
+        val coordinator = (MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
+            .apply { isAccessible = true }.get(f.activity) as Lazy<*>).value as AndroidUnifiedScanCoordinator
+        val target = AndroidUnifiedScanCoordinator::class.java.getDeclaredField("target")
+            .apply { isAccessible = true }.get(coordinator) as UnifiedScanTarget
+        assertNotEquals(f.source, f.selected)
+        assertNotEquals("34".repeat(32), f.selected)
+        f.addresses.verify(f.id) {}
+        f.addresses.interrupt()
+        assertTrue(f.addresses.ownsHandle(f.selected))
+        assertFalse(f.addresses.owns(f.id, f.selected))
+        var joined: Result<Unit>? = null
+        target.cancel(f.id, "address", f.selected, false) { joined = it }
+        assertNull("The retiring alias still owes native cleanup", joined)
+        f.scheduler.drain()
+        assertTrue(joined!!.isSuccess)
+        f.addresses.acknowledgeHidden(f.id) { assertTrue(it.isSuccess) }
+        f.scheduler.drain()
+        f.owner.close()
+    }
+
     @Test fun userAddressCancelRemainsDistinctFromInterruptAndCleanupFailure() {
         val user = Fixture()
         user.addresses.cancelAndDrain(user.id, userCancelled = true) {}
@@ -28,9 +50,9 @@ class MainActivityAddressCaptureClosureTest {
         assertTrue(fault.protections > 0)
         val interrupted = Fixture(); interrupted.addresses.interrupt()
         assertEquals(listOf(false), interrupted.revocations)
-        val expired = Fixture(timed = true); expired.scheduler.clock += 1_000
-        expired.addresses.cancelAndDrain(expired.id, userCancelled = true) {}
-        assertEquals(listOf(false), expired.revocations)
+        val retained = Fixture(); retained.scheduler.clock += 120_001
+        retained.addresses.cancelAndDrain(retained.id, userCancelled = true) {}
+        assertEquals(listOf(true), retained.revocations)
     }
 
     @Test fun transientPauseStillDiscardsAStandaloneAddressScan() {
@@ -48,7 +70,7 @@ class MainActivityAddressCaptureClosureTest {
             } as VaultNativeSessions, { root }, {})
         val revocations = mutableListOf<Boolean>()
         val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { false },
-            { java.nio.ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { 3 }).putInt(2).putInt(0).array() },
+            { java.nio.ByteBuffer.allocate(36).putInt(0).put(ByteArray(32) { 3 }).array() },
             { error("No candidate") }, { true }, {}, { 0 }, { _, cancelled -> revocations.add(cancelled) },
             {}, { 2 }, TestPrivateWork(), { root.privateWork })
         for ((name, value) in listOf("nativeVault\$delegate" to vault, "addressScans\$delegate" to addresses)) {
@@ -74,8 +96,8 @@ class MainActivityAddressCaptureClosureTest {
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
-    private class Fixture(val timed: Boolean = false) {
-        val id = "12".repeat(32); val source = "23".repeat(32); val selected = "34".repeat(32)
+    private class Fixture {
+        val id = "12".repeat(32); val source = "23".repeat(32); val selected: String
         val activity = testMainActivityController().get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val use = owner.acquireUse()
         val record: ScanCaptureRecord
@@ -99,7 +121,6 @@ class MainActivityAddressCaptureClosureTest {
             record.close {}
             record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
             record.observeUnbound(record.source); record.observeCameraClosed(record.source)
-            check(record.selectAddress(record.source, selected))
             val kindClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             val kind = kindClass.enumConstants!!.single { (it as Enum<*>).name == "ADDRESS" }
             val scopeClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
@@ -110,16 +131,20 @@ class MainActivityAddressCaptureClosureTest {
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                     arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session") } as VaultNativeSessions,
-                { owner }, {})
+                { owner }, {}, nativeAccess = object : VaultNativeAccess by DirectVaultNativeAccess {
+                    override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray =
+                        throw VaultFailure(VaultFailureCode.CANCELLED)
+                })
             addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
                 { nativeCancelStatus }, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { 2 }, TestPrivateWork(), { _ -> null })
-            val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, if (timed) AndroidQrLifetime.Timed(scheduler.now() + 100) else AndroidQrLifetime.Untimed)
+            val lease = NativeLease(ByteArray(32) { 0x34 })
             try {
-                addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
+                selected = addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
                     UnifiedCaptureStop(source, physical).transfer(physical), 2,
                     PrivateWorkEffects { TestPrivateWork() }.bind(RustPrivateWork.UNIFIED_SCAN, owner,
-                        { it() }, {}, {})!!).getOrThrow()
+                        { it() }, {}, {})!!).getOrThrow().handle
+                check(record.selectAddress(record.source, selected))
             } finally { lease.close() }
             MainActivity::class.java.getDeclaredField("addressScans\$delegate").apply { isAccessible = true }.set(activity, lazyOf(addresses))
         }

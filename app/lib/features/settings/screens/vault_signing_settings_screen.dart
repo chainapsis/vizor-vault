@@ -13,6 +13,7 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_text_action.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/native_client.dart';
 import '../../wallet/native/vault_client.dart';
 import '../../wallet/screens/wallet_entry_public_screen.dart';
@@ -242,7 +243,7 @@ class _VaultSigningSettingsScreenState
       final secondary = context.type.callout.copyWith(
         color: context.colors.inkSecondary,
       );
-      return StepScaffold(
+      final page = StepScaffold(
         onBack: () => Navigator.of(context).pop(),
         backFenced: _openingUnlockMethod,
         title: 'Ask before signing',
@@ -375,6 +376,12 @@ class _VaultSigningSettingsScreenState
                 : null,
           ),
         ],
+      );
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        // Reserve the title bar, Save dock and a visible part of the choices.
+        minimum: VaultTaskMinimum.withContent(context, 54),
+        child: page,
       );
     },
   );

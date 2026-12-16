@@ -16,6 +16,8 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT_EVIDENCE = runpy.run_path(str(ROOT / "scripts/account-export-evidence.py"))
+LIMITS = json.loads((ROOT / "fixtures/mobile/response-limits.json").read_text())["platform"]
 CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
@@ -52,10 +54,15 @@ CASES = {
         "invocations": ("ordinary",),
         "completion": "Done then locked Home",
     },
+    "android-pq16-completion": {
+        "flow": "pq16",
+        "invocations": ("pq16",),
+        "completion": "Done then locked Home",
+    },
     "android-batch-completion": {
         "flow": "batch",
-        "invocations": ("continuation",),
-        "completion": "final-round Done then locked Home",
+        "invocations": ("independent",),
+        "completion": "Done then locked Home after each request",
     },
     "android-voting-completion": {
         "flow": "voting",
@@ -65,11 +72,13 @@ CASES = {
 }
 PROFILES = {
     "ordinary": None,
-    "continuation": "continuation",
+    "pq16": "pq16",
+    "independent": "independent",
     "voting-single": "voting-single",
     "voting-multi": "voting-multi",
 }
 EXPECTED_ROUNDS = {
+    "pq16": (("pq16", 0),),
     "ordinary": (
         ("base-ordinary-ironwood", 0),
         ("base-owned-transparent-two-round", 0),
@@ -77,7 +86,7 @@ EXPECTED_ROUNDS = {
         ("base-owned-sapling-ironwood", 0),
         ("base-external-sapling-ironwood", 0),
     ),
-    "continuation": (
+    "independent": (
         ("base-owned-transparent-two-round", 0),
         ("base-owned-transparent-two-round", 1),
     ),
@@ -92,6 +101,7 @@ EXPECTED_FIXTURE_CASES = {
     "nfkd-hidden-owned-transparent-two-round": 2,
     "voting-single": 1,
     "voting-multi": 1,
+    "pq16": 1,
 }
 
 
@@ -280,6 +290,22 @@ def verify_apk_package(aapt: Path, apk: Path, expected: str) -> None:
         raise AdapterError(f"APK is outside isolated package {expected}")
 
 
+def pull_error_context(stderr: bytes) -> str:
+    # adb may quote device identifiers and local or remote paths. Emit fixed labels only.
+    if not stderr:
+        return "no stderr"
+    message = stderr.lower()
+    for pattern, label in (
+        (b"no such file or directory", "missing file"),
+        (b"permission denied", "permission denied"),
+        (b"device offline", "device offline"),
+        (b"no space left on device", "no space"),
+    ):
+        if pattern in message:
+            return label
+    return "unclassified"
+
+
 def installed_apk(target: list[object], package: str, destination: Path,
                   expected_sha: str) -> dict:
     paths = command(target + ["shell", "pm", "path", package]).splitlines()
@@ -292,7 +318,10 @@ def installed_apk(target: list[object], package: str, destination: Path,
         cwd=ROOT, capture_output=True, timeout=180,
     )
     if pull.returncode:
-        raise AdapterError(f"failed to capture installed artifact for {package}")
+        raise AdapterError(
+            f"failed to capture installed artifact for {package} "
+            f"(adb pull exit {pull.returncode}, {pull_error_context(pull.stderr)})"
+        )
     bounded_regular(destination, 512 * 1024 * 1024, "installed APK")
     if digest(destination) != expected_sha:
         raise AdapterError(f"installed APK differs from selected artifact for {package}")
@@ -431,7 +460,7 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
         raise AdapterError("Android displayed-response evidence shape changed")
     records = value["frames"]
     if (type(value["frameCount"]) is not int or value["frameCount"] != len(frames)
-            or value["framePolicy"] != "1..32"
+            or value["framePolicy"] != f"1..{LIMITS['maximumFrames']}"
             or value["pixelDecode"] != "ZXing QR detector from displayed response screenshot crop"
             or value["matchesNativeMatrixFragments"] is not True
             or not isinstance(value["captureAttempts"], list)
@@ -483,17 +512,19 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     if (not isinstance(frame_manifest, dict)
             or set(frame_manifest) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
             or frame_manifest["schema"] != "vault.signing-round-app-e2e-frames.v1"
-            or frame_manifest["message"] != "SigningRoundRequest"
-            or frame_manifest["urType"] != ur_types["roundRequest"]
+            or frame_manifest["message"] != ("PqTransparentRequest" if case == "pq16" else "SigningRoundRequest")
+            or frame_manifest["urType"] != ("vv-pq-request" if case == "pq16" else ur_types["roundRequest"])
             or type(frame_manifest["fragmentDataBytes"]) is not int
             or not 1 <= frame_manifest["fragmentDataBytes"] <= 1536
             or not isinstance(frame_manifest["frames"], list)
             or not frame_manifest["frames"]
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                   or not frame.startswith(f"ur:{'vv-pq-request' if case == 'pq16' else ur_types['roundRequest']}/")
                    or len(frame.encode()) > 4096 for frame in frame_manifest["frames"])):
         raise AdapterError("installed app APK request-frame fixture changed")
     request_count = len(frame_manifest["frames"])
+    if case == "pq16" and request_count != 23:
+        raise AdapterError("expected 23 PQ16 request frames")
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
             or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
@@ -513,9 +544,9 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or value["responseCryptographicVerification"] != "pending-independent-host-verifier"):
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
-    if (not isinstance(decoded, list) or not 1 <= len(decoded) <= 32
+    if (not isinstance(decoded, list) or not (len(decoded) == 209 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{ur_types['roundResponse']}/")
+                   or not frame.startswith(f"ur:{'vv-pq-response' if case == 'pq16' else ur_types['roundResponse']}/")
                    or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
         raise AdapterError("Android decoded response frames are invalid")
     matrices = value["responseMatrices"]
@@ -528,7 +559,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
         if (not isinstance(frame, dict) or set(frame) != {"index", "count", "size", "modules"}
                 or frame["index"] != index or type(frame["index"]) is not int
                 or frame["count"] != len(decoded) or type(frame["count"]) is not int
-                or type(frame["size"]) is not int or not 21 <= frame["size"] <= 117
+                or type(frame["size"]) is not int or not 21 <= frame["size"] <= LIMITS["maximumSide"]
                 or not isinstance(frame["modules"], str)
                 or len(frame["modules"]) != frame["size"] * frame["size"]
                 or set(frame["modules"]) - {"0", "1"}):
@@ -579,10 +610,7 @@ def _validate_synthetic_close(record: dict, *, hidden: bool) -> None:
         raise AdapterError("Android synthetic logical capture did not close, drain and release exactly")
 
 
-def validate_synthetic_request_handoff(
-    record: object, frame_count: int, *, direct_round: bool = False,
-    future_child_rejected: bool = False,
-) -> None:
+def validate_synthetic_request_handoff(record: object, frame_count: int) -> None:
     fields = SYNTHETIC_COMMON_FIELDS | SYNTHETIC_CLOSE_FIELDS | {
         "selection", "consumerEpoch", "samePhysicalAdmission", "immutableOrigin",
         "selectedHandle", "selectedPurpose", "selectedToken", "selectedViewId",
@@ -590,13 +618,9 @@ def validate_synthetic_request_handoff(
         "selectedPlatformResultCount", "firstFragmentReinjected", "selectedMailboxRead",
         "selectedMailboxRevision", "selectedMailboxPhase", "selectedMailboxConsumed",
     }
-    if direct_round:
-        fields |= {"directRoundOriginDistinct", "directRoundPhysicalTokenDistinct", "directRoundViewId"}
     value = _validate_synthetic_common(record, fields)
     _validate_synthetic_close(value, hidden=True)
-    mailbox_phase = "error" if future_child_rejected else "scanReady"
     if (not _exact_int(frame_count, minimum=2)
-            or (future_child_rejected and direct_round)
             or value["selection"] != "request"
             or not _exact_int(value["consumerEpoch"], minimum=1)
             or value["consumerEpoch"] != 2
@@ -621,14 +645,9 @@ def validate_synthetic_request_handoff(
             or value["selectedMailboxRead"] is not True
             or not _exact_int(value["selectedMailboxRevision"], minimum=1)
             or value["selectedMailboxRevision"] != frame_count
-            or value["selectedMailboxPhase"] != mailbox_phase
+            or value["selectedMailboxPhase"] != "scanReady"
             or value["selectedMailboxConsumed"] is not True):
         raise AdapterError("Android request handoff changed identity, epoch, mailbox or fragment order")
-    if direct_round and (value["directRoundOriginDistinct"] is not True
-            or value["directRoundPhysicalTokenDistinct"] is not True
-            or not _exact_int(value["directRoundViewId"])
-            or value["directRoundViewId"] == value["physicalViewId"]):
-        raise AdapterError("Android direct round did not use a distinct post-release origin")
 
 
 def validate_synthetic_address_handoff(record: object) -> None:
@@ -683,18 +702,15 @@ def validate_synthetic_capture_snapshot(value: object, records: list[dict]) -> N
 
 def validate_unified_handoffs(value: object, invocation: str,
                               request_counts: list[int]) -> list[dict]:
-    counts = ([request_counts[0], request_counts[2], request_counts[1], *request_counts[3:]]
-              if invocation == "ordinary" else [request_counts[0]])
+    # Ordinary also opens the second request first and cancels it before approval.
+    counts = [request_counts[0], request_counts[2], *request_counts[1:]] if invocation == "ordinary" else request_counts
     if not isinstance(value, list) or len(value) != len(counts):
         raise AdapterError("missing exact neutral handoffs")
-    direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
-    for index, (record, count) in enumerate(zip(value, counts)):
-        validate_synthetic_request_handoff(
-            record,
-            count,
-            direct_round=index == direct_index,
-            future_child_rejected=invocation == "ordinary" and index == 1,
-        )
+    for record, count in zip(value, counts):
+        validate_synthetic_request_handoff(record, count)
+    for key in ("sourceHandle", "selectedHandle"):
+        if len({record[key] for record in value}) != len(counts):
+            raise AdapterError("independent scans reused a handle")
     return value
 
 
@@ -707,9 +723,9 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     fixture_contract = apk_fixture_index(app_apk)
     fields = {
         "schema", "syntheticOnly", "network", "profile",
-        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "cases",
-        "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
-        "continuationUsesPrivateNativePrefix", "votingReviewValidated",
+        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "pairing", "cases",
+        "secondRequestCancelledBeforeProtectedRead", "doneTerminallyRetiresOwner",
+        "votingReviewValidated",
         "syntheticLogicalHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
@@ -719,20 +735,22 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or value.get("network") != "testnet" or value.get("profile") != profile
             or any(value.get(key) is not None
                    for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))
-            or value.get("badStageRejectedBeforeProtectedRead") is not (invocation == "ordinary")
+            or value.get("secondRequestCancelledBeforeProtectedRead") is not (invocation == "ordinary")
             or value.get("doneTerminallyRetiresOwner") is not True
-            or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
             or value.get("votingReviewValidated") is not voting):
         raise AdapterError("Android signing-round aggregate evidence changed")
     # This is a synthetic transport witness tied to the selected APK, not
     # protocol identity or authority to sign/adopt an operation.
-    account_digests = {
-        fixture_contract["files"][f"{case}/account-export.cbor"]["sha256"]
-        for case, _ in EXPECTED_ROUNDS[invocation]
-    }
     require_sha(value.get("pairingSha256"), "captured account export digest")
-    if account_digests != {value["pairingSha256"]}:
-        raise AdapterError("captured account export differs from selected app fixtures")
+    with zipfile.ZipFile(app_apk) as apk:
+        identity_fixtures = [apk.read(f"assets/signing-round-v1/{case}/account-export.cbor")
+                             for case, _ in EXPECTED_ROUNDS[invocation]]
+    try:
+        ACCOUNT_EVIDENCE["verify_pairing_evidence"](
+            value.get("pairing"), identity_fixtures, value["pairingSha256"],
+        )
+    except (AssertionError, ValueError, KeyError) as error:
+        raise AdapterError("captured account identity/name evidence differs") from error
     cases = value.get("cases")
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):
@@ -801,13 +819,17 @@ def verify_original_pczt(rounds: list[dict], output: Path) -> tuple[list[dict], 
         if result.returncode:
             raise AdapterError("Independent original-PCZT verifier failed")
         receipt = bounded_json(stdout, 64 * 1024)
+        expected_signatures = {
+            "base-owned-sapling-ironwood": 2, "base-external-sapling-ironwood": 2, "pq16": 16,
+        }.get(item["case"])
         if (set(receipt) != {"case", "roundIndex", "responseSha256", "childCount", "signatureCount"}
                 or receipt["case"] != item["case"]
                 or receipt["roundIndex"] != item["round"]
                 or type(receipt["roundIndex"]) is not int
                 or type(receipt["childCount"]) is not int or receipt["childCount"] <= 0
-                or receipt["signatureCount"] != (2 if item["case"] in {"base-owned-sapling-ironwood", "base-external-sapling-ironwood"} else receipt["childCount"])
-                or (item["case"] in {"base-owned-sapling-ironwood", "base-external-sapling-ironwood"} and receipt["childCount"] != 1)
+                or (expected_signatures is not None and receipt["childCount"] != 1)
+                or receipt["signatureCount"] != (expected_signatures or receipt["childCount"])
+                or (item["case"] == "pq16" and receipt["responseSha256"] != item["acceptedFixtureResponseSha256"])
                 or type(receipt["signatureCount"]) is not int):
             raise AdapterError("Independent original-PCZT verifier receipt changed")
         require_sha(receipt["responseSha256"], "verified response digest")
@@ -833,6 +855,20 @@ def run_instrumentation(target: list[object], invocation: str, output: Path,
     if result.returncode:
         raise AdapterError(f"Android instrumentation exited {result.returncode}")
     evidence = parse_instrumentation(result.stdout)
+    if invocation == "pq16":
+        # Full QR matrices exceed the instrumentation Binder transaction limit.
+        if set(evidence) != {"pq16Sha256"}:
+            raise AdapterError("missing PQ16 evidence commitment")
+        require_sha(evidence["pq16Sha256"], "PQ16 evidence")
+        local = output / "pq16-evidence.json"
+        with local.open("xb") as stream:
+            subprocess.run([str(item) for item in target + [
+                "exec-out", "run-as", PACKAGE, "cat", "files/pq16-evidence.json",
+            ]], cwd=ROOT, stdout=stream, timeout=60, check=True)
+        bounded_regular(local, 16 * 1024 * 1024, "PQ16 evidence")
+        if digest(local) != evidence["pq16Sha256"]:
+            raise AdapterError("PQ16 evidence commitment mismatch")
+        evidence = bounded_json(local, 16 * 1024 * 1024)
     rounds = validate_evidence(evidence, invocation, app_apk, build["appSha256"])
     pngs = capture_pngs(target, rounds, output)
     pczt_receipts, pczt_sha = verify_original_pczt(rounds, output)

@@ -1,19 +1,24 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
-import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_outcome_screens.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/account_display_native_fake.dart';
 import 'support/vault_semantic_finders.dart';
 
 void main() {
@@ -71,6 +76,117 @@ void main() {
       expect(rig.vault.authenticatedInspections, 1);
     },
   );
+  for (final remaining in [VaultState.empty, VaultState.locked]) {
+    testWidgets(
+      'folded removal result stays terminal without reading $remaining storage',
+      (tester) async {
+        const hinge = Rect.fromLTWH(420, 0, 24, 320);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 320)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        // Let the open wallet publish its initial summary before measuring removal.
+        await rig.app.refreshInventory();
+        await tester.pump();
+        expect(rig.app.savedWalletCount, 1);
+        final lookups = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformCapabilityClient.channel,
+          (call) async {
+            if (call.method == 'selectedWalletSummary' ||
+                call.method == 'selectedWalletDisplayIdentity') {
+              lookups.add(call.method);
+            }
+            return accountDisplayNativeReply(call);
+          },
+        );
+        final vault = rig.vault;
+        final reads = (
+          vault.inspections,
+          vault.authenticatedInspections,
+          vault.capacityReads,
+        );
+        rig.retirement.onLaunch = (_) async {
+          vault.state = remaining;
+          return RetirementStatus.removed;
+        };
+        rig.app.openRetirement();
+        await rig.app.launchRetirement();
+        expect(rig.app.stage, AppStage.walletRemoved);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final screen = find.byType(WalletRemovedScreen);
+        expect(
+          vaultSemanticsControl('vault.screen.wallet_removed'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<VaultTaskFrame>(find.byType(VaultTaskFrame)).minimum,
+          const Size(272, 96),
+        );
+        final title = find.text('Vault removed');
+        final detail = find.text('Close Vizor Vault and open it again.');
+        for (final target in [find.byType(ResultBadge), title, detail]) {
+          expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+        }
+        expect(
+          find.ancestor(of: title, matching: find.byType(VaultTaskFrame)),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widgetList<Text>(
+                find.descendant(of: screen, matching: find.bySubtype<Text>()),
+              )
+              .map((text) => text.data),
+          ['Vault removed', 'Close Vizor Vault and open it again.'],
+        );
+        final result = tester.widget<ResultScaffold>(
+          find.byType(ResultScaffold),
+        );
+        expect(result.actions, isEmpty);
+        expect(result.handlesSystemBack, isFalse);
+        expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
+        await tester.ensureVisible(detail);
+        await tester.pumpAndSettle();
+        expect(
+          Scrollable.of(tester.element(detail)).position.pixels,
+          greaterThan(0),
+        );
+        expect(tester.getRect(detail).bottom, lessThanOrEqualTo(hinge.height));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.walletRemoved);
+        expect(screen, findsOneWidget);
+        expect(rig.app.savedWalletCount, isNull);
+        expect(rig.app.selectedWalletNumber, isNull);
+        expect((
+          vault.inspections,
+          vault.authenticatedInspections,
+          vault.capacityReads,
+        ), reads);
+        expect(lookups, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('wallet status screens have only approved copy and actions', (
     tester,
   ) async {
@@ -112,9 +228,21 @@ void main() {
     expect(capacity.actions, hasLength(1));
     expect(
       tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-      ResultTone.warn,
+      ResultTone.neutral,
     );
-    expect(tester.getTopLeft(find.byWidget(capacity.actions.single)).dx, 24);
+    final frame = tester.getRect(find.byType(ResultScaffold));
+    expect(frame.width, 680);
+    expect(frame.center.dx, tester.getCenter(find.byType(WalletFullScreen)).dx);
+    final dock = tester.getRect(find.byWidget(capacity.actions.single));
+    expect(dock.left - frame.left, 24);
+    expect(frame.right - dock.right, 24);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    final phone = tester.widget<ResultScaffold>(find.byType(ResultScaffold));
+    expect(tester.getTopLeft(find.byWidget(phone.actions.single)).dx, 24);
     expect(
       find.text('This phone holds up to 5 vaults. Remove one first.'),
       findsOneWidget,
@@ -122,6 +250,90 @@ void main() {
     await tester.tap(find.text('Done'));
     expect(closed, 1);
   });
+
+  for (final systemBack in [false, true]) {
+    testWidgets(
+      'folded wallet limit scrolls at large text and returns to Settings via ${systemBack ? 'Back' : 'Done'}',
+      (tester) async {
+        const hinge = Rect.fromLTWH(420, 0, 24, 420);
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(864, 420)
+          ..displayFeatures = const [
+            ui.DisplayFeature(
+              bounds: hinge,
+              type: ui.DisplayFeatureType.hinge,
+              state: ui.DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        await rig.app.addWallet();
+        rig.vault.capacityReachedValue = true;
+        await rig.app.begin();
+        expect(rig.app.stage, AppStage.walletFull);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = find.text('Can’t add a vault');
+        expect(
+          vaultSemanticsControl('vault.screen.wallet_full'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<VaultTaskFrame>(find.byType(VaultTaskFrame)).minimum,
+          const Size(272, 170),
+        );
+        final detail = find.text(
+          'This phone holds up to 5 vaults. Remove one first.',
+        );
+        final action = tester
+            .widget<ResultScaffold>(find.byType(ResultScaffold))
+            .actions
+            .single;
+        final done = find.byWidget(action);
+        for (final target in [find.byType(ResultBadge), title, detail, done]) {
+          expect(tester.getRect(target).right, lessThanOrEqualTo(hinge.left));
+        }
+        expect(
+          find.ancestor(of: title, matching: find.byType(VaultTaskFrame)),
+          findsOneWidget,
+        );
+        final dock = tester.getRect(done);
+        await tester.ensureVisible(detail);
+        await tester.pumpAndSettle();
+        expect(
+          Scrollable.of(tester.element(detail)).position.pixels,
+          greaterThan(0),
+        );
+        expect(tester.getRect(detail).bottom, lessThanOrEqualTo(dock.top));
+        expect(tester.getRect(done), dock);
+        expect(find.text('Done').hitTestable(), findsOneWidget);
+        if (systemBack) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(find.text('Done'));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsScreen), findsOneWidget);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.section, AppSection.settings);
+        expect(rig.vault.walletLocks, 0);
+        expect(rig.vault.authenticatedInspections, 1);
+        expect(rig.recovery.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   testWidgets('manual Settings keeps lock and native security actions', (
     tester,
   ) async {

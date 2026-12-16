@@ -137,7 +137,7 @@ fn canonical_request_preserves_exact_pczt_and_detects_digest_tampering() {
     *tampered.last_mut().unwrap() ^= 1;
     assert_eq!(
         Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &tampered),
-        Err(Error::InvalidSigningRound("round digest")),
+        Err(Error::RequestDigestMismatch),
     );
 }
 
@@ -502,7 +502,7 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
         )
         .unwrap(),
     );
-    let account_original = with_information(account.encode().unwrap(), 23);
+    let account_original = with_information(account.encode().unwrap(), 24);
     let mut encoder =
         UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)
             .unwrap();

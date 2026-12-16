@@ -1,11 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
+
+import 'payment_round_test_fixtures.dart';
 
 Map<String, dynamic> publicSaplingPaymentReview(String destination) =>
-    jsonDecode(
-      File('../fixtures/app/sapling-payment-$destination-native-review.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
+    jsonDecode(jsonEncode(currentPaymentRound('payments/$destination.json')))
+        as Map<String, dynamic>;
 
 Map<String, dynamic> _content(Map<String, dynamic> round) =>
     round['content'] as Map<String, dynamic>;
@@ -28,7 +27,7 @@ Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
   if (batch) {
     final second = _members(publicSaplingPaymentReview('owned-transparent'))
         .single;
-    members.add(second..['global_ordinal'] = 1);
+    members.add(second..['ordinal'] = 1);
   } else {
     final review = _review(members.single);
     _outputs(review)
@@ -94,7 +93,7 @@ Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
       ..['external_output_zat'] = external
       ..['net_zat'] = '${input - owned}';
   }
-  round['end_ordinal'] = members.length;
+  round['member_count'] = members.length;
   content
     ..['members'] = members
     ..['fee_zat'] = members.fold<int>(

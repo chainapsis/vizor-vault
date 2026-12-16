@@ -1,7 +1,12 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -9,7 +14,9 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
 
 // Fix only the public presentation classification; actual guide routing and
@@ -20,14 +27,17 @@ class _StoragePresentation extends AppController {
     required bool recoveryEligible,
     required this.inspectable,
     this.problem,
-  }) : super(initialStage: AppStage.storageBlocked) {
-    inventory = VaultInventory.fromNative({
-      'version': 1,
-      'state': recoveryEligible ? 'locked' : 'unavailable',
-      if (recoveryEligible) 'profile': 'android-strongbox',
-      'recoveryEligible': recoveryEligible,
-    });
-  }
+  }) : observedInventory = VaultInventory.fromNative({
+         'version': 1,
+         'state': recoveryEligible ? 'locked' : 'unavailable',
+         if (recoveryEligible) 'profile': 'android-strongbox',
+         'recoveryEligible': recoveryEligible,
+       }),
+       super(initialStage: AppStage.storageBlocked);
+
+  final VaultInventory observedInventory;
+  @override
+  VaultInventory get inventory => observedInventory;
 
   final bool inspectable;
   final VaultProblem? problem;
@@ -41,6 +51,91 @@ class _StoragePresentation extends AppController {
 }
 
 void main() {
+  group('split recovery guide', () {
+    setUpAll(loadCaptureFonts);
+    for (final storage in [true, false]) {
+      testWidgets(
+        'scrolls to the last step and returns to ${storage ? 'storage' : 'Home'}',
+        (tester) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = const Size(864, 800)
+            ..displayFeatures = const [
+              ui.DisplayFeature(
+                bounds: Rect.fromLTWH(420, 0, 24, 800),
+                type: ui.DisplayFeatureType.hinge,
+                state: ui.DisplayFeatureState.postureHalfOpened,
+              ),
+            ];
+          addTearDown(tester.view.reset);
+          final AppController app;
+          if (storage) {
+            final signer = VaultController(CustodyObservationNative());
+            app = _StoragePresentation(
+              signer,
+              recoveryEligible: false,
+              inspectable: true,
+            );
+            addTearDown(() {
+              app.dispose();
+              signer.dispose();
+            });
+          } else {
+            final rig = RetirementRig();
+            addTearDown(rig.dispose);
+            await rig.app.refreshInventory();
+            app = rig.app;
+            app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+          }
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: ProductShell(controller: app),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            storage
+                ? vaultControl(VaultSemanticIds.recoverySteps)
+                : find.text('Secret passphrase may be exposed'),
+          );
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.recoveryGuide);
+          expect(find.byType(VaultTaskFrame), findsOneWidget);
+          tester.view.physicalSize = const Size(864, 460);
+          tester.platformDispatcher.textScaleFactorTestValue = 2;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpAndSettle();
+          final last = find.text(
+            storage
+                ? ScreenCopy.verifyRecoveryStep
+                : ScreenCopy.retireOldSignerStep,
+          );
+          final back = vaultControl(VaultSemanticIds.actionBack);
+          final dock = vaultControl(VaultSemanticIds.setupBackToCheck);
+          expect(dock, storage ? findsOneWidget : findsNothing);
+          expect(last.hitTestable(), findsNothing);
+          await tester.scrollUntilVisible(last, 160);
+          await tester.pumpAndSettle();
+          for (final target in [back, last, if (storage) dock]) {
+            expect(target.hitTestable(), findsOneWidget);
+            final rect = tester.getRect(target);
+            expect(rect.left, greaterThanOrEqualTo(0));
+            expect(rect.right, lessThanOrEqualTo(420));
+          }
+          if (storage) {
+            await tester.tap(dock);
+          } else {
+            await tester.binding.handlePopRoute();
+          }
+          await tester.pumpAndSettle();
+          expect(app.stage, storage ? AppStage.storageBlocked : AppStage.shell);
+          if (!storage) expect(app.section, AppSection.home);
+        },
+      );
+    }
+  });
+
   for (final recoveryEligible in [false, true]) {
     for (final canInspect in [false, true]) {
       testWidgets(

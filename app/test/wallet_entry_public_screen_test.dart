@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,13 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 
+import 'package:vizor_vault/app/app_privacy_host.dart';
+import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+
+import 'support/credential_operation_actor.dart';
 import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +54,151 @@ void main() {
         ),
         home: child,
       );
+
+  testWidgets('lock failure keeps retry in one pane while both stay covered', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: 'duo',
+      size: const Size(1114, 720),
+      textScale: 1.5,
+      brightness: Brightness.dark,
+    ));
+    tester.view.displayFeatures = const [
+      ui.DisplayFeature(
+        bounds: Rect.fromLTWH(540, 0, 34, 720),
+        type: ui.DisplayFeatureType.hinge,
+        state: ui.DisplayFeatureState.postureHalfOpened,
+      ),
+    ];
+    addTearDown(tester.view.resetDisplayFeatures);
+    final actor = CredentialOperationActor();
+    final privacy = PrivacyCoverController(actor, clearInput: () {});
+    addTearDown(() async {
+      privacy.dispose();
+      await actor.dispose();
+    });
+    actor.covers.add(const PrivacyCover(1, 1, PrivacyState.open));
+    var retries = 0, taps = 0;
+    Future<void> show({
+      bool failure = true,
+      bool retrying = false,
+      bool failed = false,
+    }) async {
+      await tester.pumpWidget(
+        host(
+          TargetPlatform.android,
+          Brightness.dark,
+          AppPrivacyHost(
+            privacy: privacy,
+            lockFailure: failure,
+            retrying: retrying,
+            retryFailed: failed,
+            onRetry: () => retries++,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => taps++,
+              child: const Text('Fixture underlay'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(privacy.covered, isFalse);
+    }
+
+    Future<void> checkBlocked(String title) async {
+      expect(tester.getRect(find.text(title)).right, lessThanOrEqualTo(540));
+      expect(find.bySemanticsLabel('Fixture underlay'), findsNothing);
+      await tester.tapAt(const Offset(100, 100));
+      await tester.tapAt(const Offset(900, 400));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(taps, 0);
+    }
+
+    await show();
+    await checkBlocked(ScreenCopy.closeCheckFailed);
+    final retry = vaultControl(VaultSemanticIds.walletFailureRetry);
+    expect(tester.getRect(retry).right, lessThanOrEqualTo(540));
+    await tester.tap(retry);
+    expect(retries, 1);
+    await show(retrying: true);
+    await checkBlocked(ScreenCopy.checkingAgain);
+    await tester.tapAt(tester.getCenter(retry));
+    expect(retries, 1);
+    await show(failed: true);
+    await checkBlocked(ScreenCopy.reopenApp);
+    expect(retry, findsNothing);
+    await show(failure: false);
+    await tester.tapAt(const Offset(100, 100));
+    await tester.tapAt(const Offset(900, 400));
+    expect(taps, 2);
+    expect(actor.issued, 0);
+  });
+
+  testWidgets('waiting keeps the tile clear and covers both panes', (
+    tester,
+  ) async {
+    const size = Size(864, 800);
+    configureCaptureViewport(tester, (
+      name: 'fold',
+      size: size,
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ));
+    addTearDown(tester.view.resetDisplayFeatures);
+    addTearDown(tester.view.resetViewInsets);
+    var taps = 0;
+    await tester.pumpWidget(
+      host(
+        TargetPlatform.android,
+        Brightness.light,
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => taps++,
+              child: const Text('Fixture underlay'),
+            ),
+            const WalletEntryPublicScreen(
+              state: WalletEntryPublicState.waiting,
+            ),
+          ],
+        ),
+      ),
+    );
+    final tile = find.byType(Image);
+    for (final (hinge, keyboard, center) in [
+      (const Rect.fromLTWH(420, 0, 24, 800), 0.0, const Offset(210, 400)),
+      (const Rect.fromLTWH(0, 360, 864, 24), 100.0, const Offset(432, 592)),
+      (const Rect.fromLTWH(0, 360, 864, 24), 0.0, const Offset(432, 592)),
+      (null, 0.0, const Offset(432, 400)),
+    ]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      tester.view.displayFeatures = [
+        if (hinge != null)
+          ui.DisplayFeature(
+            bounds: hinge,
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+      ];
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(Scaffold)), Offset.zero & size);
+      expect(
+        tester.getRect(tile),
+        Rect.fromCenter(center: center, width: 88, height: 88),
+      );
+      expect(find.bySemanticsLabel('Fixture underlay'), findsNothing);
+      await tester.tapAt(const Offset(100, 100));
+      await tester.tapAt(const Offset(750, 700));
+      expect(taps, 0);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {

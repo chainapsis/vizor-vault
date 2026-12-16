@@ -21,6 +21,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     required this.onExit,
     this.cameraBuilder,
     this.selectedController,
+    this.addressCheckScope,
     this.connectionOnline = false,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
     this.onOpenApplicationSettings,
@@ -30,6 +31,7 @@ final class UnifiedScanScreen extends StatelessWidget {
   final Future<void> Function() onExit;
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
+  final String? addressCheckScope;
   final bool connectionOnline;
   final String cancelIdentifier;
   final Future<void> Function()? onOpenApplicationSettings;
@@ -44,6 +46,19 @@ final class UnifiedScanScreen extends StatelessWidget {
       }
       if (controller.covered) {
         return const Scaffold(body: Center(child: Text(ScreenCopy.scanHidden)));
+      }
+      if (addressCheckScope case final scope?) {
+        return SharedScanPresentation(
+          connectionOnline: connectionOnline,
+          addressViewfinder: true,
+          contextLabel: scope,
+          title: ScreenCopy.checkReceiveAddress,
+          verifying: true,
+          camera: const _IdleCamera(),
+          message: ScreenCopy.checkingAddress,
+          cancelIdentifier: VaultSemanticIds.actionCancel,
+          onCancel: onExit,
+        );
       }
       final id = controller.operationId;
       final handle = controller.scanHandle;
@@ -138,15 +153,6 @@ final class UnifiedScanScreen extends StatelessWidget {
         : estimate == null
         ? 'Point your camera at the request'
         : 'Receiving request… ${(estimate * 100).floor()}% estimated';
-    final roundIndex = selected.visibleRoundIndex;
-    final roundCount = selected.visibleRoundCount;
-    final contextLabel =
-        roundIndex != null &&
-            roundCount != null &&
-            roundCount > 1 &&
-            roundIndex < roundCount
-        ? 'Request ${roundIndex + 1} of $roundCount'
-        : null;
     return SharedScanPresentation(
       connectionOnline: connectionOnline,
       requestViewfinder: true,
@@ -159,7 +165,6 @@ final class UnifiedScanScreen extends StatelessWidget {
             )
           : const _IdleCamera(),
       message: message,
-      contextLabel: contextLabel,
       progress: estimate,
       fragmentCounts: estimate == null
           ? null
