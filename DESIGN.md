@@ -399,8 +399,9 @@ radius and a 3-point stroke.
   spoken label.
 - **Review currency.** Wrap each amount-bearing review in `ReviewCurrency`
   using the verified review or round's frozen network (ZEC on mainnet, TAZ on
-  testnet). Provide the same scope on any details route or sheet that opens
-  outside that subtree. Only the display unit is inherited.
+  testnet). On separate details routes and sheets, restore the scope for
+  inherited amounts or format directly with `network.amount` on that same
+  frozen network. Only the display unit is inherited.
   `VaultAmountText` and `vaultAmountSpans` read the nearest scope. Pass a
   descendant context when building spans. The default spoken amount keeps
   the unit even when the visible text omits it. Use the same frozen network
@@ -507,7 +508,7 @@ radius and a 3-point stroke.
   its own Transaction details. These pages are read-only and return to the
   summary. Only the batch summary has a signing slider. Before approval, show
   **No expiry** for an unbounded single payment. For a batch, show one row
-  counting transactions with no expiry, even if only one lacks a bound.
+  saying **1 transaction has no expiry** or **N transactions have no expiry**.
   Omit the row when all transactions expire. Keep individual expiry heights
   and output memos in each transaction's details. A payment
   review shows the recipient memo once. Change memos stay in the output
@@ -541,7 +542,7 @@ radius and a 3-point stroke.
   output is explicitly native-verified as owned by this vault, with no opaque
   outputs, internal and pool moves instead use one card below the figure:
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
-  show any owned transparent destination. Type, mainnet Network, full addresses
+  show any owned transparent destination. Mainnet Network, full addresses
   and per-transaction amounts move into the one-tap Transaction details page;
   testnet Network remains on the review. Omit empty Memo rows. Show identical
   memo bytes once on a move summary and separately for each output in
@@ -574,8 +575,7 @@ radius and a 3-point stroke.
   All signing responses use the canonical QR layout with one catalog title
   and caption. Mark them **Signed**, or **Signed n of N** for continuing
   requests; voting keeps its native round label. Retain their continuation
-  action, help/playback row and applicable viewing-data warnings. QR
-  presentation has no countdown.
+  action and help/playback row. QR presentation has no countdown.
 - **Round details.** The shared read-only content groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
@@ -592,9 +592,8 @@ radius and a 3-point stroke.
   vault, Network, full owned addresses, per-member amounts, fees and expiry;
   show the offline-height limitation once after the last member. Present verified
   dependency pool, parent and amount directly as Spent from an earlier
-  transaction, also for external payments. Keep Type on single-transaction
-  Details only. Give each output its own amount, full address and normal row
-  divider; show native shielded-value increase separately from output values.
+  transaction, also for external payments. Give each output its own amount,
+  full address and normal row divider; show native shielded-value increase separately from output values.
   Omit zero Change/padding and the Details for support disclosure on these
   pages. Preserve nonempty text/data memos, scheduled/target heights,
   nonstandard input sources, opaque-output count/caveat and voting facts as
@@ -1422,7 +1421,7 @@ design and keep their recovery presentation.
   account QR only, outside the signing flow.
 - Pair each typed refusal with its own heading, detail and action. An account
   mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
-  and **Check the account in your wallet app.** It offers only normal dismissal
+  and **Check the account in Vizor Wallet.** It offers only normal dismissal
   and never suggests another vault or credential. A wrong network offers Scan
   again, a disabled one-time setting offers Settings, an update requirement offers the offline
   guide, and unreadable QR input offers **Scan again**. Keep **Close**

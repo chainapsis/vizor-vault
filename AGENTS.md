@@ -38,6 +38,9 @@ through QR only. Run `bash scripts/verify.sh host` as the everyday gate.
 
 ## Read before changing a boundary
 
+- Put new responsibilities in separate files by [ownership boundary](docs/ARCHITECTURE.md#file-size-and-ownership).
+  When changing a large file, explain in review why additions belong to its
+  existing owner or which subsystem was extracted.
 - Custody, authentication and private wallet data: matching sections of
   [docs/SECURITY.md](docs/SECURITY.md).
 - QR transport/lifetimes: [docs/QR_TRANSPORT.md](docs/QR_TRANSPORT.md);
