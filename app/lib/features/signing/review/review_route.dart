@@ -149,7 +149,10 @@ class ReviewActionAmount extends StatelessWidget {
     if (centered) {
       return Semantics(
         key: const ValueKey('review-action-amount'),
-        label: ScreenCopy.actionAmount(action, formatZat(amountZat)),
+        label: [
+          ScreenCopy.actionAmount(action, formatZat(amountZat)),
+          ?caption,
+        ].join('\n'),
         excludeSemantics: true,
         child: KeyedSubtree(
           key: const ValueKey('review-headline-number'),

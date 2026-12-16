@@ -10,6 +10,7 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart'
     show formatZat, formatBlockHeight;
 import '../../../core/review/spend_review.dart' show SpendNetwork;
+import 'pq_output_kind.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
 
 /// Transaction details of a post-quantum payment, from the same immutable native
@@ -77,6 +78,17 @@ class PqTransparentDetailsScreen extends StatelessWidget {
               DetailRow(
                 label: _label(output),
                 value: formatZat(output.amountZat),
+                below: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      pqOutputKindLabel(output.kind),
+                      style: context.type.callout,
+                    ),
+                    const SizedBox(height: 4),
+                    AddressBlock(output.address),
+                  ],
+                ),
               ),
             DetailRow(label: 'Fee', value: formatZat(review.feeZat)),
           ],
