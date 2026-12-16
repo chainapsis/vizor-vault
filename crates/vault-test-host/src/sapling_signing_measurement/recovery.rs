@@ -257,21 +257,57 @@ fn exercise(network: NetworkId, params_dir: Option<&Path>) -> Result<()> {
     };
     let db = open()?;
     let views = views()?;
-    ensure!(load(&db, &abandoned, &views).is_err());
-    let inputs = load(&db, &replacement, &views)?;
+    ensure!(Authority::open(Some(&mut history))?.confirmed()?.generation == 2);
+    verify_restored(
+        network,
+        params_dir,
+        &db,
+        &mut history,
+        frame.body(),
+        views,
+        Forks {
+            foreign: [foreign(1), foreign(3)],
+            replacement,
+            abandoned,
+        },
+    )
+}
+
+struct Forks {
+    foreign: [Node; 2],
+    replacement: Point,
+    abandoned: Point,
+}
+
+fn verify_restored(
+    network: NetworkId,
+    params_dir: Option<&Path>,
+    db: &Connection,
+    history: &mut crate::sapling_recovery::History,
+    body: &[u8],
+    views: [View; 2],
+    forks: Forks,
+) -> Result<()> {
+    let Forks {
+        foreign,
+        replacement,
+        abandoned,
+    } = forks;
+    ensure!(load(db, &abandoned, &views).is_err());
+    let inputs = load(db, &replacement, &views)?;
     let mut replay = CommitmentTree::empty();
     for node in [
         Node::from_cmu(&inputs[0].note.cmu()),
-        foreign(1),
+        foreign[0],
         Node::from_cmu(&inputs[1].note.cmu()),
-        foreign(3),
+        foreign[1],
     ] {
         replay.append(node).unwrap();
     }
     ensure!(replay.root() == replacement.root && replacement.root != abandoned.root);
-    let authority = Authority::open(Some(&mut history))?;
+    let authority = Authority::open(Some(history))?;
     let state = authority.confirmed()?;
-    ensure!(state.generation == 2);
+
     for (slot, scope) in [KeyScope::External, KeyScope::Internal]
         .into_iter()
         .enumerate()
@@ -279,11 +315,11 @@ fn exercise(network: NetworkId, params_dir: Option<&Path>) -> Result<()> {
         let idx: [u8; 11] =
             db.query_row("SELECT idx FROM notes WHERE slot=?", [slot], |r| r.get(0))?;
         ensure!(
-            authority.issued_index(state, frame.body(), scope, &inputs[slot].note.recipient())?
+            authority.issued_index(state, body, scope, &inputs[slot].note.recipient())?
                 == Some(idx.into())
         );
     }
-    authority.check_change(state, frame.body(), &inputs[1].note.recipient())?;
+    authority.check_change(state, body, &inputs[1].note.recipient())?;
     let paths = inputs
         .iter()
         .map(|input| input.witness.path().unwrap())
@@ -333,3 +369,5 @@ fn extract_from_reopened_replacement_branch() -> Result<()> {
     }
     Ok(())
 }
+
+mod restart;

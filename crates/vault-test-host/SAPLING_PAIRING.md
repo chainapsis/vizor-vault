@@ -255,3 +255,69 @@ durable chain checkpoints, deduplication by account, pool, transaction and
 output, and process restart and rescan comparison with full replay. Missing
 trusted checkpoints require rescan from an authenticated height. Never
 persist proof-generation keys with a checkpoint.
+
+### Persistent authority and separate processes
+
+The [persistent fixture](src/sapling_recovery/persistent.rs) adds an
+independent anchor to the earlier in-memory experiment. It is confined to
+unit tests and uses public synthetic accounts only. The fixture owner assigns
+one fixed storage namespace per account. Commissioning is a privileged
+one-time action in that namespace. An open error never commissions a new
+owner. A candidate must not let the scanning party choose another namespace.
+
+| Store | Contents | Recovery rule |
+| --- | --- | --- |
+| Anchor | Append-only revisions of the journal digest | Outside the restore domain. Require the last revision before trusting the journal. |
+| Journal | Epoch, network, initial mode, tip and all prepare/confirm events | Recompute the digest, then replay every event from the restored fixture account. |
+| History replica | Complete account and issuance snapshot plus body | Require an exact match, including unused receivers. |
+| Wallet | Second replica, discovered notes, indices, paths and spent state | Verify the replica separately from chain replay. A fork cannot rewind authority. |
+
+The Vault comparison is derived before reading a scan. The scanner derives
+network, full account commitment, derivation fingerprint and PQ mode from
+the body. Both comparison records include the independently supplied epoch
+challenge. Enrollment requires the reviewed values to match both records,
+then verifies the body again. Neither a label nor an abbreviated ID can
+stand in for this comparison. The fixture models comparison data only.
+No display, remote authentication or challenge signature is implemented.
+
+Journal and anchor updates share one immediate SQLite transaction in
+file-backed rollback-journal mode with full synchronization. The digest
+covers the initial selection, tip, ordered requests, bodies, snapshots and
+pending flags. It is an equality check against independent state. An
+untrusted copy of the digest cannot authenticate itself. This models an
+atomic owner operation on one host. An actual monotonic service must supply
+equivalent serialization and durability across its own failure boundary.
+
+1. Persist the pending operation before publishing either replica. Block
+   reads and subsequent transitions while pending.
+2. Commit the history replica and then the Wallet replica independently.
+   An interrupted publication may leave a genuine old Wallet and a genuine
+   new history. Neither authorizes use. Republish only the verified pending
+   record. Do not infer success from agreement between local copies.
+3. Reopen both files and check the complete pending record and body before
+   advancing the confirmed seal. A confirmed stale replica requires
+   independent recovery. The fixture refuses to auto-repair it.
+4. Reject restoration of both replicas together, even when accompanied by
+   their genuine old journal or the original pre-enrollment challenge.
+   Missing independent storage blocks recovery. Losing or rolling back the
+   anchor along with everything else is outside this guarantee. SQLite on
+   its own does not provide rollback protection.
+
+The [process test](src/sapling_signing_measurement/recovery/restart.rs)
+starts a fresh executable for each stage on each network. It exits with
+code 73 during the Wallet transaction without running Rust destructors.
+Later processes verify the split state, repair it, confirm promotion,
+scan, register two receivers, observe a spend, replace its branch and
+reopen for extraction. They rebuild reference checkpoints from the public
+chain fixture. No live History, witness or checkpoint crosses a process
+boundary. The final rollback exercise runs after the extraction stage.
+
+```sh
+cargo test --locked -p vault-test-host --lib interrupted_promotion_and_reorg_across_processes
+VAULT_NU8_SAPLING_PARAMS="$HOME/.zcash-params" cargo test --locked -p vault-test-host --lib extract_after_process_restart -- --ignored
+```
+
+This is a WalletRead model. Real synchronization, arbitrary crash points
+during note/index updates, chain authentication, hardware rollback resistance,
+device loss, production comparison UX and independent scope review remain
+open. The product signing, account wire and SDK contracts are unchanged.

@@ -236,3 +236,22 @@ impl<'a> Admission<'a> {
         })
     }
 }
+
+/// Display inputs decoded by the scanning side, before any trusted pin
+/// is supplied. No viewing component, label or raw body is display data.
+#[cfg(test)]
+pub(crate) fn scan_comparison(
+    frame: &[u8],
+) -> Result<(NetworkId, AccountCommitment, [u8; 32], Mode)> {
+    let (projection, _, keys) = wire::decode(frame)?;
+    Ok((
+        projection.profile.network,
+        projection.profile.commitment()?,
+        projection.fingerprint,
+        if keys.is_some() {
+            Mode::Quantum
+        } else {
+            Mode::Plain
+        },
+    ))
+}
