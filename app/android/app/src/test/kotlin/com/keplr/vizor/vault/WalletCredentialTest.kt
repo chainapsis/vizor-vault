@@ -292,6 +292,16 @@ class WalletCredentialTest {
         assertFalse(walletAuthorizationIsFresh(null, admittedAt))
     }
 
+    @Test(expected = ArithmeticException::class)
+    fun biometricAuthorizationDeadlineRejectsOverflow() {
+        walletAuthorizationDeadline(Long.MAX_VALUE - 119_999L)
+    }
+
+    @Test fun missingDeadlineCancelsBiometricSettlement() {
+        assertEquals("cancelled", walletBiometricSettlementStatus("configured", null, 0L))
+        assertEquals("cancelled", walletBiometricSettlementStatus("cancelled", null, 0L))
+    }
+
     @Test fun staleSuccessfulAuthorizationIsExactlyCancelledAndErased() {
         val token = ByteArray(32) { (it + 1).toByte() }
         val packet = ByteBuffer.allocate(44).putInt(0).putLong(0).put(token).array()
