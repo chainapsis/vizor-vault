@@ -4,7 +4,9 @@ import java.nio.ByteBuffer
 import java.lang.ref.WeakReference
 
 /** This numeric group controls refusal rollback and the post-admission event. */
+// BEGIN generated request refusals (scripts/generate-native-status.py)
 internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33)
+// END generated request refusals
 
 /** Local failures still select their existing post-admission delivery path. */
 private val localRequestRefusals = setOf(
