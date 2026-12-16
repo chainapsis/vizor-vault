@@ -2647,7 +2647,7 @@ void main() {
     );
   });
 
-  for (final (code, expected) in [
+  for (final (code, expected) in <(Object, ControllerMessage)>[
     ('expired', SharedRequestController.expiredMessage),
     (
       'denied',
@@ -2656,6 +2656,22 @@ void main() {
     ('cleanupUncertain', SharedRequestController.cleanupMessage),
     ('inactive', SharedRequestController.signingFailedMessage),
     ('busy', SharedRequestController.signingFailedMessage),
+    (
+      {'code': 'binding_mismatch'},
+      SharedRequestController.bindingMismatchMessage,
+    ),
+    (
+      {
+        'nativeStatus': 33,
+        'diagnostic': {
+          'version': 1,
+          'phase': 'signing-round-finish',
+          'reason': 'native',
+          'nativeStatus': 33,
+        },
+      },
+      SharedRequestController.quantumStorageNotOwnedMessage,
+    ),
   ]) {
     test('credential finish $code keeps the approval outcome', () async {
       final (service, controller) = fixtureController();
@@ -2680,8 +2696,25 @@ void main() {
           return {
             'version': 1,
             'operation': (call.arguments as Map)['operation'],
-            'next': 'failed',
-            'code': code,
+            if (code is String) ...{
+              'next': 'failed',
+              'code': code,
+            } else ...{
+              'next': 'done',
+              'result': {
+                'outcome': 'completed',
+                'selectionSession': null,
+                'biometricEnrollmentRetired': false,
+                'value': {
+                  'version': 1,
+                  'context': fixtureWalletContext().fields,
+                  'kind': 'sharedSpend',
+                  'id': id,
+                  'phase': 'error',
+                  'result': code,
+                },
+              },
+            },
           };
         });
         try {
@@ -2694,6 +2727,10 @@ void main() {
       await flush();
       expect(calls, 1);
       expect(controller.message, expected);
+      expect(controller.response, isNull);
+      if (code is Map && code.containsKey('nativeStatus')) {
+        expect(controller.supportDiagnostic?.nativeStatus, 33);
+      }
       expect(controller.hasCleanupFault, code == 'cleanupUncertain');
       expect(
         controller.phase,

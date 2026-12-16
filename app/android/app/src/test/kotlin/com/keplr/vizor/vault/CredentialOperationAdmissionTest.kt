@@ -20,6 +20,32 @@ class CredentialOperationAdmissionTest {
     private fun registry() = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
         { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
 
+    @Test fun admittedSigningRefusalIsNotACredentialDenialOrASignedResponse() {
+        for ((failure, expected) in listOf(
+            nativeStatusFailure(33) to mapOf("nativeStatus" to 33L),
+            VaultFailure(VaultFailureCode.BINDING_MISMATCH) to mapOf("code" to "binding_mismatch"),
+        )) {
+            val reply = Reply()
+            val operations = registry()
+            val start = CredentialOperationAdmission(operation, operations, reply)
+            start.admit({ true }, {})
+            val refusal = checkNotNull(failure.signingRefusal("request"))
+            start.success(refusal)
+            val step = reply.value as Map<*, *>
+            assertEquals("done", step["next"])
+            val receipt = step["result"] as Map<*, *>
+            assertEquals("completed", receipt["outcome"])
+            assertEquals(mapOf("version" to 1, "kind" to "sharedSpend", "id" to "request",
+                "phase" to "error", "result" to expected), receipt["value"])
+            assertEquals(1, reply.calls)
+            assertFalse(operations.hasPrivateWork)
+        }
+        for (code in listOf(VaultFailureCode.DENIED, VaultFailureCode.STORAGE, VaultFailureCode.CUSTODY_MISSING)) {
+            assertNull(VaultFailure(code).signingRefusal("request"))
+        }
+        assertNull(nativeStatusFailure(9).signingRefusal("request"))
+    }
+
     @Test fun preAdmissionCustodyErrorsRetainTheirExactTypedCodeAndFixedDetails() {
         for (code in listOf("vault_custody_missing", "vault_custody_corrupt", "vault_storage")) {
             val reply = Reply()

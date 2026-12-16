@@ -279,6 +279,11 @@ final class IOSCredentialOperationOwner {
     if let error = value as? FlutterError {
       if error.code == "vault_cancelled" { rawTerminal = done(id, outcome: "cancelled", value: nil, retired: false) }
       else { rawTerminal = Self.failure(id, Self.failureCode(error.code)) }
+    } else if let purposeError, let payload = value as? [String: Any],
+              payload["kind"] as? String == "sharedSpend",
+              Self.requestRefusalCodes.contains(purposeError) {
+      // Like numeric nativeStatus replies, the purpose failed even though the credential step settled.
+      rawTerminal = done(id, outcome: "completed", value: payload, retired: operation.biometricEnrollmentRetired)
     } else if let purposeError {
       rawTerminal = purposeError == "cancelled" ? done(id, outcome: "cancelled", value: nil, retired: false) :
         Self.failure(id, Self.failureCode("vault_" + purposeError))
@@ -315,6 +320,13 @@ final class IOSCredentialOperationOwner {
       "outcome": outcome, "selectionSession": (outcome == "completed" ? selectedSession() : nil) as Any? ?? NSNull(),
       "biometricEnrollmentRetired": retired, "value": value as Any? ?? NSNull()]]
   }
+
+  private static let requestRefusalCodes = Set([
+    IOSVaultFailure.invalidInput, .bindingMismatch, .signingFailed, .networkMismatch, .resourceLimit,
+    .unsupportedAddress, .consensusBranchExpiry, .oneTimeAddressVerificationDisabled, .unsupportedRequest,
+    .unsupportedVersion, .roundContinuationUnavailable, .externalSaplingRecipient, .orchardInflow,
+    .saplingNewFunds, .mixedPurpose, .expiryOutOfRange, .pqTransparentNotOwned,
+  ].compactMap { $0.signingErrorResult["code"] as? String })
 
   private static func failureCode(_ code: String) -> String {
     switch code {

@@ -70,6 +70,14 @@ private val localRequestRefusals = setOf(
     VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
 )
 
+internal fun VaultFailure.signingRefusal(id: String): Map<String, Any?>? {
+    val refusal = nativeStatus?.toInt()?.let { it in vaultRequestRefusalStatuses } ?: (code in localRequestRefusals)
+    if (!refusal) return null
+    val result = signingErrorResult().toMutableMap()
+    diagnostic?.let { result["diagnostic"] = it.wire() }
+    return mapOf("version" to 1, "kind" to "sharedSpend", "id" to id, "phase" to "error", "result" to result)
+}
+
 internal class AndroidSigningRoundAdapter(
     private val scheduler: VaultScheduler,
     private val native: SigningRoundNative,
@@ -795,15 +803,9 @@ internal class AndroidSigningRoundAdapter(
                     }
                 }
                 if (replied.isFailure) {
-                    // After admission the credential reply is closed, so a request refusal's
-                    // cause reaches Flutter only as this coded event, as on iOS. Other failures
-                    // keep the revoked close and the credential reply.
-                    val failure = replied.exceptionOrNull() as? VaultFailure
-                    val requestRefusal = failure?.nativeStatus?.toInt()?.let { it in vaultRequestRefusalStatuses }
-                        ?: (failure?.code in localRequestRefusals)
-                    if (requestRefusal) scheduler.main {
-                        event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id, "phase" to "error",
-                            "result" to checkNotNull(failure).signingErrorResult()))
+                    // The event and credential completion can arrive in either order.
+                    (replied.exceptionOrNull() as? VaultFailure)?.signingRefusal(current.id)?.let { refusal ->
+                        scheduler.main { event(refusal) }
                     }
                     terminate(id) { completion(replied) }
                 } else {
