@@ -31,7 +31,7 @@ import '../features/connectivity/state/connection_state_controller.dart';
 import '../features/connectivity/native/connection_state_client.dart';
 import '../features/connectivity/presentation/device_check_projection.dart';
 import '../core/native/native_client.dart';
-import '../core/native/app_version_client.dart';
+import '../features/settings/state/settings_presentation.dart';
 import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
 import '../features/settings/native/experimental_setting_client.dart';
@@ -56,6 +56,8 @@ import '../core/native/private_operation.dart';
 import '../features/settings/state/auto_lock_controller.dart';
 import '../features/settings/state/experimental_setting_controller.dart';
 
+export '../features/settings/state/settings_presentation.dart'
+    show SettingsPresentation;
 export 'navigation/app_state.dart' show AppStage;
 import '../features/signing/state/request_phase.dart' show RequestPhase;
 import 'vault_controller.dart';
@@ -153,14 +155,6 @@ final class _InventoryFlight {
     if (!presentation.isCompleted) presentation.complete();
   }
 }
-
-typedef SettingsPresentation = ({
-  VaultUnlockSettings? unlock,
-  VaultSigningSettings? signing,
-  AppVersionMetadata? version,
-  String? securityLogSession,
-  List<SecurityLogEvent>? securityEvents,
-});
 
 typedef _SettingsPresentationKey = ({
   int wallet,
@@ -1748,31 +1742,11 @@ class AppController extends ChangeNotifier {
     final route = _state.stamp;
     final navigation = _navigationEpoch;
     final selectedSection = section;
-    final session = securityLogSession;
-    Future<T?> read<T>(Future<T> Function() load) async {
-      try {
-        return await load();
-      } catch (_) {
-        return null;
-      }
-    }
-
-    // Read-only local facts settle on the existing screen. They grant no
-    // native authorization and are published only for the same presentation.
-    final unlock = read(_vault.readUnlockSettings);
-    final signing = hasPassphraseWallet
-        ? Future<VaultSigningSettings?>.value()
-        : read(_vault.readSigningSettings);
-    final version = AppVersionClient().read();
-    final events = session == null
-        ? Future<List<SecurityLogEvent>?>.value()
-        : read(() => securityLog.read(session));
-    final value = (
-      unlock: await unlock,
-      signing: await signing,
-      version: await version,
-      securityLogSession: session,
-      securityEvents: await events,
+    final value = await loadSettingsPresentation(
+      session: securityLogSession,
+      readUnlock: _vault.readUnlockSettings,
+      readSigning: hasPassphraseWallet ? null : _vault.readSigningSettings,
+      readEvents: securityLog.read,
     );
     if (!canManageWallet ||
         key != _settingsPresentationKey ||
