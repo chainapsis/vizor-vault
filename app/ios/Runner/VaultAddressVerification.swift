@@ -54,6 +54,14 @@ struct IOSAddressClassification: Equatable {
   let addressKind: UInt32
   let receiverMask: UInt32
 
+  var terminalFailure: IOSVaultFailure? {
+    switch status {
+    case 0, 1: return nil
+    case 9: return .storage
+    default: return .native
+    }
+  }
+
   static func classify(_ bytes: UnsafeBufferPointer<UInt8>) -> IOSAddressClassification? {
     var native = vault_address_classify_candidate(bytes.baseAddress, bytes.count)
     defer { withUnsafeMutableBytes(of: &native) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
@@ -121,6 +129,7 @@ final class IOSAddressVerificationResult {
         guard [UInt32(1), 2, 4, 5, 7, 9, 14, 15].contains(status),
               values.allSatisfy({ $0 == 0 }), count == 0,
               bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
+        if status == 9 { return .failure(.storage) }
         if [UInt32(7), 14, 15].contains(status) { return .failure(.unavailable) }
         return .failure(status == 5 ? .expired : (status == 4 ? .busy : .native))
       }
@@ -405,7 +414,7 @@ final class IOSVaultAddressScan {
       retire(current, reason: .storage); return false
     }
     guard classified.status == 0, classified.category == 1 else {
-      if ![UInt32(0), 1].contains(classified.status) { retire(current, reason: .native) }
+      if let failure = classified.terminalFailure { retire(current, reason: failure) }
       return false
     }
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }

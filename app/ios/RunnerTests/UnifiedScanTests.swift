@@ -1128,6 +1128,34 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
+  func testInternalAddressClassificationFaultBlocksUnifiedScan() throws {
+    let rig = Rig(begin: begin())
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
+    rig.classifications.append(try XCTUnwrap(IOSAddressClassification.accept(
+      status: 9, category: 0, detectedNetwork: 0, addressKind: 0, receiverMask: 0)))
+    XCTAssertEqual(rig.coordinator.receive(
+      handle: started["handle"] as! String, fragment: "candidate"), .inactive)
+    XCTAssertTrue(rig.coordinator.hasCleanupFault)
+    XCTAssertTrue(rig.gate.hasCleanupFault)
+  }
+
+  func testAddressVerificationDistinguishesInternalAndRecoverableFailures() {
+    Array("candidate".utf8).withUnsafeBufferPointer { candidate in
+      let cases: [(UInt32, IOSVaultFailure)] = [
+        (1, .native), (4, .busy), (5, .expired), (7, .unavailable),
+        (9, .storage), (14, .unavailable), (15, .unavailable),
+      ]
+      for (status, failure) in cases {
+        var result = VaultAddressVerificationResult()
+        result.status = status
+        switch IOSAddressVerificationResult.accept(&result, expected: candidate, expectedNetwork: 2) {
+        case .success: XCTFail("Unexpected verification success for status \(status)")
+        case .failure(let observed): XCTAssertEqual(observed, failure)
+        }
+      }
+    }
+  }
+
   func testClassifierCategoryMustMatchCandidateLength() throws {
     let short = Rig(begin: begin())
     let shortResponse = try short.coordinator.start(id: id, purpose: .any).get()
