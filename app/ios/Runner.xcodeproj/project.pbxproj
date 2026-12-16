@@ -95,6 +95,7 @@
 		7D5345414C00000100000004 /* VaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000004 /* VaultTests.swift */; };
 		7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000042 /* PresentationPreferencesTests.swift */; };
 		7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000043 /* SharedSpendCoordinator.swift */; };
+		C016AB454C00000100000043 /* SigningRoundHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016AB454C00000200000043 /* SigningRoundHandoff.swift */; };
 		D5A216FE4C00000100000043 /* SigningRoundPackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A216FE4C00000200000043 /* SigningRoundPackets.swift */; };
 		79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */; };
 		3BF8AB075FAB4FD1B3C1AC8C /* PqReviewKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */; };
@@ -282,6 +283,7 @@
 		7D5041535300000200000062 /* PassphraseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
+		C016AB454C00000200000043 /* SigningRoundHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundHandoff.swift; sourceTree = "<group>"; };
 		D5A216FE4C00000200000043 /* SigningRoundPackets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundPackets.swift; sourceTree = "<group>"; };
 		EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseLimits.swift; sourceTree = "<group>"; };
 		7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PqReviewKeys.swift; sourceTree = "<group>"; };
@@ -535,6 +537,7 @@
 				7D534E415400000200000003 /* VaultNativeSessions.swift */,
 				842ABE432BB943F88CF85691 /* VaultQueries.swift */,
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
+				C016AB454C00000200000043 /* SigningRoundHandoff.swift */,
 				D5A216FE4C00000200000043 /* SigningRoundPackets.swift */,
 				EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */,
 				7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */,
@@ -911,6 +914,7 @@
 				7D534E415400000100000003 /* VaultNativeSessions.swift in Sources */,
 				D758F913B103495D841D5C35 /* VaultQueries.swift in Sources */,
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
+				C016AB454C00000100000043 /* SigningRoundHandoff.swift in Sources */,
 				D5A216FE4C00000100000043 /* SigningRoundPackets.swift in Sources */,
 				79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */,
 				3BF8AB075FAB4FD1B3C1AC8C /* PqReviewKeys.swift in Sources */,
