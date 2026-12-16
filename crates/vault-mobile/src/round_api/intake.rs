@@ -343,6 +343,9 @@ fn scan_begin_admission(
     if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
         return Err(VaultNativeStatus::Pending);
     }
+    if viewing.round.worker_faulted() {
+        return Err(VaultNativeStatus::Internal);
+    }
     let identity =
         viewing_api::selected_identity(&viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
     let origin = viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;

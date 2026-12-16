@@ -4804,6 +4804,52 @@ fn next_request_failed_successor_guard_preserves_selection_and_escalation() {
 }
 
 #[test]
+fn faulted_worker_ledger_rejects_direct_scan_before_installing_an_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        viewing.round.set_worker_fault_for_test(true);
+    }
+
+    let result = crate::vault_custody_round_scan_begin();
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.worker_faulted());
+        viewing.round.set_worker_fault_for_test(false);
+    }
+    assert_eq!(result.status, VaultNativeStatus::Internal);
+    assert!(result.scan.bytes.iter().all(|byte| *byte == 0));
+    assert!(matches!(
+        OWNER.get().unwrap().lock().unwrap().state,
+        SessionState::Idle
+    ));
+}
+
+#[test]
+fn faulted_worker_ledger_rejects_direct_scan_without_replacing_response() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (begun, response, _) = publish_base_response(false);
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        viewing.round.set_worker_fault_for_test(true);
+    }
+
+    let result = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    );
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.worker_faulted());
+        viewing.round.set_worker_fault_for_test(false);
+    }
+    assert!(matches!(result, Err(VaultNativeStatus::Internal)));
+    assert!(redisplay(&response).is_ok());
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
 fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
