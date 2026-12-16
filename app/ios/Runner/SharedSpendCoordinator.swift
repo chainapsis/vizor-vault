@@ -776,6 +776,7 @@ final class IOSSigningRoundCoordinator {
     let scan: IOSNativeHandle<VaultNativeToken>
     var hidden: IOSNativeHandle<VaultNativeToken>?
     var phase: Phase = .scanning
+    var finalProgress: IOSSelectedScanMailbox.Progress?
     var review: IOSSigningRoundReview?
     var reviewToken: IOSNativeHandle<VaultNativeToken>?
     var reviewId: String?
@@ -1173,11 +1174,20 @@ final class IOSSigningRoundCoordinator {
         .merging(progress) { old, _ in old }
     }
     if isReady {
+      stage.finalProgress = .init(unique: result.unique_fragments, expected: result.expected_fragments)
       stage.phase = .awaitingCameraStop
       return ["ok": true, "handle": alias, "status": "sharedSpendAccepted"]
     }
     rollbackStage(current, stage: stage, failure: .native)
     return nil
+  }
+
+  // The Flutter scanReady payload carries only the handle.
+  func readyProgress(id: String, handle: String) -> IOSSelectedScanMailbox.Progress? {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.alias == handle, stage.phase == .awaitingHidden else { return nil }
+    return stage.finalProgress
   }
 
   func cameraStopped(handle alias: String, result: VaultRoundHiddenResult,

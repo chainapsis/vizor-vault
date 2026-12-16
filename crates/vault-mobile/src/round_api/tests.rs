@@ -2623,6 +2623,100 @@ fn one_time_policy_off_rejects_later_member_after_standard_member() {
     ));
 }
 
+fn one_time_review_request() -> SigningRoundRequest {
+    final_one_child_round(retained_one_time_child(include_bytes!(
+        "../../../../fixtures/mobile/one-time-mixed-request.cbor"
+    )))
+}
+
+#[test]
+fn committed_review_rechecks_one_time_policy_before_snapshot() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_one_time_testnet_selection();
+    assert_eq!(crate::one_time_policy::POLICY.set(1), VaultNativeStatus::Ok);
+    let begun = prepare_request(
+        one_time_review_request(),
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    assert!(review(begun.review()).is_ok());
+    // The public setter refuses changes while a round is active.
+    crate::one_time_policy::POLICY.reset_for_test();
+    assert!(matches!(
+        review(begun.review()),
+        Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+    ));
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
+fn preparation_rechecks_one_time_policy_before_publication() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_one_time_testnet_selection();
+    assert_eq!(crate::one_time_policy::POLICY.set(1), VaultNativeStatus::Ok);
+    let worker = PausedWorker::start(&PREPARE_FINAL_FENCE_PAUSE, || {
+        prepare_request(
+            one_time_review_request(),
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .map(|_| ())
+    });
+    crate::one_time_policy::POLICY.reset_for_test();
+    assert_eq!(
+        worker.resume(),
+        Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+    );
+    assert!(matches!(
+        OWNER.get().unwrap().lock().unwrap().state,
+        SessionState::Idle
+    ));
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+}
+
+#[test]
+fn replacement_rechecks_one_time_policy_and_preserves_previous_response() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_one_time_testnet_selection();
+    assert_eq!(crate::one_time_policy::POLICY.set(1), VaultNativeStatus::Ok);
+    let first = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let (begun, response) = publish_round_zero_predecessor(&selection, first);
+    let worker = PausedWorker::start(&PREPARE_FINAL_FENCE_PAUSE, || {
+        try_next_request_through_intake(&one_time_review_request()).map(|_| ())
+    });
+    crate::one_time_policy::POLICY.reset_for_test();
+    assert_eq!(
+        worker.resume(),
+        Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+    );
+    assert!(redisplay(&response).is_ok());
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
+fn preparation_rechecks_live_generation_before_publication() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    let worker = PausedWorker::start(&PREPARE_FINAL_FENCE_PAUSE, move || {
+        prepare_request(
+            request,
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .map(|_| ())
+    });
+    viewing_api::owner().lock().unwrap().generation += 1;
+    assert_eq!(worker.resume(), Err(VaultNativeStatus::ViewingStale));
+    assert!(matches!(
+        OWNER.get().unwrap().lock().unwrap().state,
+        SessionState::Idle
+    ));
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+}
+
 #[test]
 fn one_time_policy_mutation_rejected_during_first_round_review() {
     let _guard = crate::lock_process_owner_for_test();
@@ -4801,6 +4895,52 @@ fn next_request_failed_successor_guard_preserves_selection_and_escalation() {
     terminal.resume().unwrap();
     assert!(prior.upgrade().is_none());
     assert!(identity.upgrade().is_some());
+}
+
+#[test]
+fn faulted_worker_ledger_rejects_direct_scan_before_installing_an_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        viewing.round.set_worker_fault_for_test(true);
+    }
+
+    let result = crate::vault_custody_round_scan_begin();
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.worker_faulted());
+        viewing.round.set_worker_fault_for_test(false);
+    }
+    assert_eq!(result.status, VaultNativeStatus::Internal);
+    assert!(result.scan.bytes.iter().all(|byte| *byte == 0));
+    assert!(matches!(
+        OWNER.get().unwrap().lock().unwrap().state,
+        SessionState::Idle
+    ));
+}
+
+#[test]
+fn faulted_worker_ledger_rejects_direct_scan_without_replacing_response() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (begun, response, _) = publish_base_response(false);
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        viewing.round.set_worker_fault_for_test(true);
+    }
+
+    let result = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    );
+    {
+        let mut viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.round.worker_faulted());
+        viewing.round.set_worker_fault_for_test(false);
+    }
+    assert!(matches!(result, Err(VaultNativeStatus::Internal)));
+    assert!(redisplay(&response).is_ok());
+    terminal_cancel(begun.terminal_cancel()).unwrap();
 }
 
 #[test]

@@ -114,6 +114,25 @@ class OneTimeAddressVerificationPreferencesTest {
         assertFalse(this.store().readExperimental(preference))
     }
 
+    @Test fun writeMustReadBackTheExactValueBeforePublication() {
+        for ((requested, replacement) in listOf(
+            false to null, true to null, true to byteArrayOf(),
+            true to (preference.magic + 0.toByte()), true to (preference.magic + 2.toByte()),
+        )) {
+            val directory = temporary.newFolder().toPath().resolve("presentation")
+            val record = directory.resolve(preference.fileName)
+            val store = AndroidVaultPresentationStore(directory, experimentalFault = { point ->
+                if (point == ExperimentalPreferenceFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC) {
+                    if (replacement == null) Files.delete(record) else Files.write(record, replacement)
+                }
+            })
+            store.beginExperimentalMutation(preference)
+            assertStorageFailure { store.writeExperimental(preference, requested) }
+            assertTrue(Files.exists(directory.resolve("${preference.fileName}.pending")))
+            assertStorageFailure { AndroidVaultPresentationStore(directory).readExperimental(preference) }
+        }
+    }
+
     @Test fun valueSyncFailureAndFailedRollbackKeepColdReadsOff() {
         store().run {
             beginExperimentalMutation(preference)

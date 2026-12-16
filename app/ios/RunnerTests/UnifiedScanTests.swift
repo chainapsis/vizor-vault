@@ -508,7 +508,7 @@ final class UnifiedScanTests: XCTestCase {
       rig.coordinator.observeSelectedEvent([
         "version": 1, "kind": "sharedSpend", "id": id, "phase": "error",
         "result": ["code": code],
-      ], captureClosed: { false })
+      ], readyProgress: { _, _ in XCTFail(); return nil }, captureClosed: { false })
       let read = IOSSelectedScanCommand.parse(method: "readSelectedScanState", arguments: [
         "version": 1, "id": id, "handle": selected,
       ])!
@@ -602,7 +602,7 @@ final class UnifiedScanTests: XCTestCase {
       "result": [
         "uniqueFragments": UInt32(2), "expectedFragments": UInt32(3),
       ],
-    ], captureClosed: { false })
+    ], readyProgress: { _, _ in XCTFail(); return nil }, captureClosed: { false })
     XCTAssertFalse(rig.selectedHints.isEmpty)
 
     let acknowledgement = IOSUnifiedScanCommand.parse(
@@ -613,6 +613,17 @@ final class UnifiedScanTests: XCTestCase {
       ])!
     _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "snapshot")
+    rig.coordinator.observeSelectedEvent([
+      "version": 1, "kind": "sharedSpend", "id": id, "phase": "scanReady",
+      "result": ["handle": selected],
+    ], readyProgress: { requestID, handle in
+      XCTAssertEqual(requestID, self.id)
+      XCTAssertEqual(handle, self.selected)
+      return .init(unique: 3, expected: 3)
+    }, captureClosed: { true })
+    let ready = rig.coordinator.readSelected(read)
+    XCTAssertEqual(ready["phase"] as? String, "scanReady")
+    XCTAssertEqual(ready["progress"] as? [String: UInt32], ["uniqueFragments": 3, "expectedFragments": 3])
     var cleanupResults: [Bool] = []
     let cleanup = expectation(description: "overlapping selected capture cleanup completed")
     cleanup.expectedFulfillmentCount = 2
@@ -1114,6 +1125,34 @@ final class UnifiedScanTests: XCTestCase {
     for mask in [UInt32(0), 10, 11, 32] {
       XCTAssertNil(IOSAddressClassification.accept(
         status: 0, category: 1, detectedNetwork: 2, addressKind: 1, receiverMask: mask))
+    }
+  }
+
+  func testInternalAddressClassificationFaultBlocksUnifiedScan() throws {
+    let rig = Rig(begin: begin())
+    let started = try rig.coordinator.start(id: id, purpose: .any).get()
+    rig.classifications.append(try XCTUnwrap(IOSAddressClassification.accept(
+      status: 9, category: 0, detectedNetwork: 0, addressKind: 0, receiverMask: 0)))
+    XCTAssertEqual(rig.coordinator.receive(
+      handle: started["handle"] as! String, fragment: "candidate"), .inactive)
+    XCTAssertTrue(rig.coordinator.hasCleanupFault)
+    XCTAssertTrue(rig.gate.hasCleanupFault)
+  }
+
+  func testAddressVerificationDistinguishesInternalAndRecoverableFailures() {
+    Array("candidate".utf8).withUnsafeBufferPointer { candidate in
+      let cases: [(UInt32, IOSVaultFailure)] = [
+        (1, .native), (4, .busy), (5, .expired), (7, .unavailable),
+        (9, .storage), (14, .unavailable), (15, .unavailable),
+      ]
+      for (status, failure) in cases {
+        var result = VaultAddressVerificationResult()
+        result.status = status
+        switch IOSAddressVerificationResult.accept(&result, expected: candidate, expectedNetwork: 2) {
+        case .success: XCTFail("Unexpected verification success for status \(status)")
+        case .failure(let observed): XCTAssertEqual(observed, failure)
+        }
+      }
     }
   }
 

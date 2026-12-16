@@ -105,7 +105,7 @@ fn prepare_round(
     let fresh_terminal = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let request_identity = RoundRequestIdentity::from_request(&request)?;
     let opened_at = Instant::now();
-    let (generation, terminal_cancel, claim) = {
+    let (generation, origin, terminal_cancel, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
         if viewing.round.closing.is_some() {
             return Err(VaultNativeStatus::Pending);
@@ -116,6 +116,8 @@ fn prepare_round(
         let identity = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
         let generation = viewing.generation;
+        let origin =
+            viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -150,7 +152,7 @@ fn prepare_round(
                 candidate: None,
             }),
         })));
-        (generation, terminal_cancel, claim)
+        (generation, origin, terminal_cancel, claim)
     };
     complete_preparation(
         PreparationWork {
@@ -163,6 +165,7 @@ fn prepare_round(
             terminal_cancel,
             opened_at,
             generation,
+            origin,
             intake_scan: None,
         },
         claim,
@@ -179,6 +182,7 @@ pub(super) struct PreparationWork {
     pub(super) terminal_cancel: VaultNativeToken,
     pub(super) opened_at: Instant,
     pub(super) generation: u64,
+    pub(super) origin: viewing_api::SelectedOrigin,
     pub(super) intake_scan: Option<VaultNativeToken>,
 }
 
@@ -339,6 +343,23 @@ fn review_geometry(
     })
 }
 
+fn preparation_identity(
+    viewing: &viewing_api::ViewingOwner,
+    generation: u64,
+    origin: viewing_api::SelectedOrigin,
+    identity: &Arc<VaultProcessViewingIdentity>,
+) -> Result<Arc<VaultProcessViewingIdentity>, VaultNativeStatus> {
+    let selected =
+        viewing_api::selected_identity(viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
+    if viewing.generation != generation
+        || viewing_api::selected_origin(viewing) != Some(origin)
+        || !Arc::ptr_eq(&selected, identity)
+    {
+        return Err(VaultNativeStatus::ViewingStale);
+    }
+    Ok(selected)
+}
+
 pub(super) fn complete_preparation(
     work: PreparationWork,
     claim: RoundWorkerClaim,
@@ -355,6 +376,7 @@ pub(super) fn complete_preparation(
         terminal_cancel,
         opened_at,
         generation,
+        origin,
         intake_scan,
     } = work;
     let identity = phase_guard.claim().identity();
@@ -391,6 +413,8 @@ pub(super) fn complete_preparation(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
+        preparation_identity(&viewing, generation, origin, identity)?;
+        binding.experimental.check()?;
         round.phase = ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
             handle: handle.clone(),
             request_retire: request_retire.clone(),
@@ -435,6 +459,7 @@ pub(super) fn complete_staged_preparation(
         terminal_cancel,
         opened_at,
         generation,
+        origin,
         intake_scan,
     } = work;
     if !matches!(classification, RoundRequestClassification::Replacement) {
@@ -450,13 +475,7 @@ pub(super) fn complete_staged_preparation(
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     let (predecessor, retired_accepted) = {
         let mut viewing = viewing_api::healthy_lock()?;
-        let selected = viewing_api::selected_identity(&viewing)
-            .ok_or(VaultNativeStatus::ViewingUnavailable)?;
-        if viewing.generation != generation
-            || !Arc::ptr_eq(&selected, stage_guard.claim().identity())
-        {
-            return Err(VaultNativeStatus::ViewingStale);
-        }
+        preparation_identity(&viewing, generation, origin, identity)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -491,13 +510,13 @@ pub(super) fn complete_staged_preparation(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
         if terminal_cancel == staging.predecessor.value.terminal_cancel
             || request_identity.operation_id
                 == staging.predecessor.value.binding.request.operation_id
         {
             return Err(VaultNativeStatus::BindingMismatch);
         }
+        binding.experimental.check()?;
         let state = std::mem::replace(&mut session.state, SessionState::Idle);
         let SessionState::Round(round) = state else {
             unreachable!()
@@ -649,6 +668,7 @@ pub(super) fn complete_deferred_preparation(
         terminal_cancel,
         opened_at,
         generation,
+        origin,
         intake_scan,
     } = worker.work.take().expect("owned preparation work");
     let ReviewedRequest {
@@ -674,18 +694,12 @@ pub(super) fn complete_deferred_preparation(
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     {
         let viewing = viewing_api::healthy_lock()?;
-        let selected = viewing_api::selected_identity(&viewing)
-            .ok_or(VaultNativeStatus::ViewingUnavailable)?;
-        if viewing.generation != generation
-            || !Arc::ptr_eq(&selected, worker.claim().identity())
-            || viewing.round.closing.is_some()
-            || viewing_api::selection_mutation_pending(&viewing)
-        {
+        let selected =
+            preparation_identity(&viewing, generation, origin, worker.claim().identity())?;
+        if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
             return Err(VaultNativeStatus::ViewingStale);
         }
         binding.experimental.check()?;
-        let origin =
-            viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -773,6 +787,7 @@ pub fn review(handle: &RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNa
     if value.generation != viewing.generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
+    value.binding.experimental.check()?;
     let data = Arc::clone(&value.review);
     let claim = arm_worker(&mut viewing, identity, None)?;
     Ok(RoundReviewSnapshot {
@@ -1186,4 +1201,25 @@ pub fn finish(
             acknowledgement,
         },
     })
+}
+
+#[test]
+fn preparation_identity_requires_the_same_origin_and_instance() {
+    use viewing_api::SelectedOrigin::{Base, Passphrase};
+
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = fixture_tests::install_base_selection();
+    let generation = selection.generation;
+    let other = Arc::new(selection.material.into_process_viewing_identity().unwrap());
+    let viewing = viewing_api::healthy_lock().unwrap();
+    let current = viewing_api::selected_identity(&viewing).unwrap();
+    assert!(preparation_identity(&viewing, generation, Base, &current).is_ok());
+    assert!(matches!(
+        preparation_identity(&viewing, generation, Passphrase, &current),
+        Err(VaultNativeStatus::ViewingStale)
+    ));
+    assert!(matches!(
+        preparation_identity(&viewing, generation, Base, &other),
+        Err(VaultNativeStatus::ViewingStale)
+    ));
 }

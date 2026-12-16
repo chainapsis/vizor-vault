@@ -172,6 +172,9 @@ impl ValidatedVotingDelegation {
         let pczt =
             Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
         let mut signer = Signer::new(pczt).map_err(|_| GovernanceValidationError::Verification)?;
+        if signer.shielded_sighash() != *self.shielded_sighash() {
+            return Err(GovernanceValidationError::Verification);
+        }
         signer
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 orchard::ValuePool::Ironwood,
@@ -180,6 +183,11 @@ impl ValidatedVotingDelegation {
             ))
             .map_err(|_| GovernanceValidationError::Verification)?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invalidate_sighash_for_test(&mut self) {
+        self.review.shielded_sighash[0] ^= 1;
     }
 
     #[cfg(test)]

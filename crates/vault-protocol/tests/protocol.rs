@@ -191,6 +191,36 @@ fn response_rejects_duplicate_actions_and_checks_all_bindings() {
 }
 
 #[test]
+fn response_binding_checks_the_digest_against_the_current_request() {
+    let Message::SigningRoundRequest(round) = request(5, 100) else {
+        unreachable!()
+    };
+    let original = round.children()[0].request();
+    let signed = response(original);
+
+    let mut other_network = original.clone();
+    other_network.network = NetworkId::Mainnet;
+    let mut other_payload = SigningRequest::new(
+        original.request_id,
+        original.network,
+        original.account_commitment,
+        vec![8; 100],
+    )
+    .unwrap();
+    assert_eq!(
+        signed.verify_binding(&other_payload, signed.review_hash),
+        Err(Error::RequestBindingMismatch),
+    );
+    other_payload.request_digest = original.request_digest;
+    for stale in [other_network, other_payload] {
+        assert_eq!(
+            signed.verify_binding(&stale, signed.review_hash),
+            Err(Error::RequestDigestMismatch),
+        );
+    }
+}
+
+#[test]
 fn typed_ur_round_trips_single_and_reordered_multi_part_messages() {
     let account = Message::AccountExport(
         AccountExport::new(
@@ -358,6 +388,49 @@ fn same_metadata_cannot_replace_a_primary_fragment() {
         decoder.receive(&conflicting, Duration::from_secs(1)),
         Err(Error::MixedSession),
     );
+}
+
+#[test]
+fn repair_frames_must_agree_on_the_same_source_pieces() {
+    let frame =
+        |sequence, byte| fountain_fragment(UrMessageType::RoundRequest, sequence, 2, 2, 7, &[byte]);
+    // Find both orders of the same two-piece XOR using the receiver's index selection.
+    let sequence_for = |indexes: &[usize]| {
+        (3..=1024)
+            .find(|&sequence| {
+                let (_, encoded) = ur::decode(&frame(sequence, 0)).unwrap();
+                let part: ur::fountain::Part = minicbor::decode(&encoded).unwrap();
+                part.indexes() == indexes
+            })
+            .unwrap()
+    };
+    let first = sequence_for(&[0, 1]);
+    let reversed = sequence_for(&[1, 0]);
+    let mut decoder = UrReassembler::new();
+    for (sequence, count) in [(first, 1), (reversed, 2)] {
+        assert!(matches!(
+            decoder.receive(&frame(sequence, 42), Duration::ZERO),
+            Ok(ReceiveStatus::Incomplete { unique_fragments, .. }) if unique_fragments == count
+        ));
+    }
+    assert!(matches!(
+        decoder.receive(&frame(first, 42), Duration::ZERO),
+        Ok(ReceiveStatus::Duplicate {
+            unique_fragments: 2,
+            ..
+        })
+    ));
+
+    for (original, replacement) in [(first, first), (first, reversed), (1, sequence_for(&[0]))] {
+        let mut decoder = UrReassembler::new();
+        decoder
+            .receive(&frame(original, 42), Duration::ZERO)
+            .unwrap();
+        assert_eq!(
+            decoder.receive(&frame(replacement, 43), Duration::ZERO),
+            Err(Error::MixedSession)
+        );
+    }
 }
 
 #[test]

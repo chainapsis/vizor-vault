@@ -669,13 +669,14 @@ class VaultCoordinatorTest {
         var addressBegins = 0
         var addressBeginOverride: ByteArray? = null
         val addressResults = mutableListOf<Result<Map<String, Any>>>()
+        var classificationOverride: ByteArray? = null
         val addressWork = TestPrivateWork()
         val addressScans = AndroidVaultAddressScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, {
             addressBegins++
             val token = ByteArray(32) { (64 + addressBegins).toByte() }
             native.activeScan = token.copyOf()
             addressBeginOverride?.copyOf() ?: ByteBuffer.allocate(36).putInt(0).put(token).array()
-        }, native::classifyAddressCandidate,
+        }, { classificationOverride ?: native.classifyAddressCandidate(it) },
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
             { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { _, _ -> revocations++ }, {}, { 2 }, addressWork, { _ -> null })
         val results = mutableListOf<Result<ByteArray?>>()
@@ -2830,6 +2831,33 @@ class VaultCoordinatorTest {
             assertEquals(0, presentation["unsupportedMask"])
             result.close()
         }
+    }
+
+    @Test fun internalAddressClassificationFaultRetiresBeforeCameraCompletion() {
+        val f = fixture()
+        f.existingVault()
+        f.classificationOverride = ByteBuffer.allocate(20).putInt(9).array()
+        var handle = ""
+        f.addressScans.start(addressId) { handle = it.getOrThrow().handle }
+        assertFalse(f.addressScans.acceptCandidate(handle, "candidate") { error("Unexpected completion") })
+        f.scheduler.drain()
+        assertTrue(f.addressScans.hasCleanupFault)
+        assertTrue(f.addressWork.faulted)
+        assertEquals(0, f.native.addressVerifications)
+    }
+
+    @Test fun internalAddressVerificationFaultBlocksFurtherWork() {
+        val f = fixture()
+        f.existingVault()
+        f.native.viewingReady = true
+        addressCandidate(f)
+        f.native.addressPacketOverride = ByteBuffer.allocate(560).putInt(9).array()
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.addressScans.hasCleanupFault)
+        assertTrue(f.addressWork.faulted)
+        assertEquals(0, f.sessions.resets)
     }
 
     @Test fun `address viewing failures remain typed and do not invalidate replacement viewing context`() {

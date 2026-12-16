@@ -161,7 +161,7 @@ fn finish_revalidated_spend(
     if sapling_signatures.len() != expected_sapling {
         return Err(SpendError::WrongRequestProfile);
     }
-    let signed = sign_shielded_actions(pczt, &other_required, ask)?;
+    let signed = sign_shielded_actions(pczt, validated.shielded_sighash(), &other_required, ask)?;
     let mut signatures = Vec::with_capacity(validated.review().required_signatures.len());
     for location in &validated.review().required_signatures {
         let signature = if location.pool == ReviewPool::Transparent {
@@ -209,10 +209,14 @@ fn finish_revalidated_spend(
 /// Admission and fresh selected-account verification remain with the owner.
 pub(crate) fn sign_shielded_actions(
     pczt: Pczt,
+    reviewed_sighash: &[u8; 32],
     required: &[SignatureLocation],
     ask: &SpendAuthorizingKey,
 ) -> Result<Pczt, SpendError> {
     let mut signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
+    if signer.shielded_sighash() != *reviewed_sighash {
+        return Err(SpendError::ReviewBinding);
+    }
     for location in required {
         match location.pool {
             ReviewPool::Orchard => signer

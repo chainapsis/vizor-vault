@@ -79,6 +79,7 @@ internal class VaultAddressVerification private constructor(
                 throw VaultFailure(when (status) {
                     4 -> VaultFailureCode.BUSY
                     5 -> VaultFailureCode.EXPIRED
+                    9 -> VaultFailureCode.STORAGE
                     7, 14, 15 -> VaultFailureCode.UNAVAILABLE
                     else -> VaultFailureCode.NATIVE
                 })
@@ -267,7 +268,11 @@ internal class AndroidVaultAddressScan(
         }
         if (classified.status != 0 || classified.category != 1) {
             bytes.fill(0)
-            if (classified.status !in setOf(0, 1)) retire(current, VaultFailureCode.NATIVE)
+            when (classified.status) {
+                0, 1 -> Unit
+                9 -> retire(current, VaultFailureCode.STORAGE)
+                else -> retire(current, VaultFailureCode.NATIVE)
+            }
             return false
         }
         current.candidate = bytes; current.phase = Phase.COMPLETING
