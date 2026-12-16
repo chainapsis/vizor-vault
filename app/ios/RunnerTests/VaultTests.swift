@@ -9556,6 +9556,33 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testViewingInstallOwnerCommitsOnceAndOnlyCancelsAbandonedWork() {
+    var cancels = 0
+    func makeOwner() -> IOSViewingInstallOwner {
+      var token = VaultNativeToken()
+      withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 7 }
+      let owner = IOSViewingInstallOwner(&token) { _ in cancels += 1; return 0 }
+      XCTAssertTrue(withUnsafeBytes(of: token.bytes) { $0.allSatisfy { $0 == 0 } })
+      return owner
+    }
+
+    var owner: IOSViewingInstallOwner? = makeOwner()
+    XCTAssertEqual(owner?.withToken { withUnsafeBytes(of: $0.bytes) { $0[0] } }, 7)
+    var commits = 0
+    XCTAssertEqual(owner?.commit { _ in commits += 1; return 0 }, true)
+    XCTAssertNil(owner?.withToken { _ in true })
+    XCTAssertEqual(owner?.commit { _ in commits += 1; return 0 }, false)
+    XCTAssertEqual(owner?.cancel(), true)
+    owner = nil
+    XCTAssertEqual(commits, 1)
+    XCTAssertEqual(cancels, 0)
+
+    owner = makeOwner()
+    XCTAssertNotNil(owner)
+    owner = nil
+    XCTAssertEqual(cancels, 1)
+  }
+
   func testViewingInstallOwnerRequiresOneFreshSuccessfulCommit() {
     for commitStatus in [UInt32(2), 5] {
       var token = VaultNativeToken()
