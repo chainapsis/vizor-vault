@@ -69,6 +69,10 @@ file names below omit `.kt`.
 - `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
   `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
   `RecoverySession`.
+- `AndroidWalletSession` coordinates wallet entry, authenticated actions,
+  network changes, disclosure and lock settlement. Its private adapter in
+  `MainActivity` reads live Activity state across callbacks. Rust owns
+  session transitions.
 - `AndroidVaultCoordinator` in `VaultCoordinator` extends `VaultOperationExecution`
   for authentication, retries and result delivery. Its base `VaultOperationLifecycle`
   owns reservations, retirement and cleanup. `VaultNativeSessions` wraps native
