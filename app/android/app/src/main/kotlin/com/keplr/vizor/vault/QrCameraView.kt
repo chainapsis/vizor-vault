@@ -14,8 +14,6 @@ import java.util.concurrent.ThreadFactory
 import com.google.common.util.concurrent.ListenableFuture
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Camera
-import androidx.camera.core.CameraState
-import androidx.camera.core.TorchState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -87,11 +85,7 @@ internal class QrCameraView(
     private val analyzing = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
-    private var torchObserver: Observer<Int>? = null
-    private var lastTorchState: Pair<Boolean, Boolean>? = null
-    // Closed by transient inactivity or focus loss; only a foreground, focused,
-    // presentable republish reopens it. Focus loss alone keeps canUseTorch true.
-    private var torchFenced = false
+    private val torch = QrCameraTorch(activity, channel, viewId, { camera }, ::canUseTorch, { disposed })
     private var addressOpenObserver: AutoCloseable? = null
     private var addressCameraOpened = false
     private var preview: Preview? = null
@@ -118,7 +112,7 @@ internal class QrCameraView(
                         }
                     }
                 }
-                "setTorch" -> setTorch(call.arguments, result)
+                "setTorch" -> torch.setTorch(call.arguments, result)
                 STOP_METHOD -> {
                     if (call.arguments != null) {
                         result.error("invalid_argument", "stop takes no arguments.", null)
@@ -248,7 +242,7 @@ internal class QrCameraView(
             firstVideoFrameObserved = false
         }
         removePreviewObserver()
-        publishTorchState()
+        torch.publishTorchState()
     }
 
     private fun canUseTorch(): Boolean {
@@ -258,100 +252,20 @@ internal class QrCameraView(
             activity.canPublishCameraPreview(record, physical, viewId, presentationConsumerEpoch)
     }
 
-    private fun observeTorch() {
-        val bound = camera ?: return
-        // CameraX owns the flash for this bound camera; no separate camera is opened.
-        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
-        val recipient = WeakReference(this)
-        val observer = Observer<Int> { recipient.get()?.publishTorchState() }
-        torchObserver = observer
-        bound.cameraInfo.torchState.observeForever(observer)
-    }
-
-    /**
-     * The fence reopens only for a foreground (in canUseTorch), uncovered and
-     * focused view, whether on republish, the first frame or a state change.
-     * While it stays closed, no availability is shown that setTorch would refuse.
-     */
-    private fun torchPresentable(): Boolean {
-        if (!canUseTorch()) return false
-        if (torchFenced && activity.hasWindowFocus()) torchFenced = false
-        return !torchFenced
-    }
-
-    private fun publishTorchState() {
-        if (!torchPresentable()) return
-        val bound = camera ?: return
-        val available = bound.cameraInfo.hasFlashUnit()
-        val enabled = available && bound.cameraInfo.torchState.value == TorchState.ON
-        val state = available to enabled
-        if (lastTorchState == state) return
-        lastTorchState = state
-        try {
-            channel.invokeMethod("torchState", mapOf("version" to 1, "viewId" to viewId,
-                "available" to available, "enabled" to enabled))
-        } catch (_: Exception) { lastTorchState = null }
-    }
-
-    private fun setTorch(argument: Any?, result: MethodChannel.Result) {
-        if (argument !is Boolean) {
-            result.error("invalid_argument", "setTorch takes a boolean.", null)
-            return
-        }
-        val bound = camera
-        if (torchFenced || !canUseTorch() || bound == null) {
-            result.error("camera_inactive", null, null)
-            return
-        }
-        if (!bound.cameraInfo.hasFlashUnit()) {
-            result.error("torch_unavailable", null, null)
-            return
-        }
-        try {
-            val change = bound.cameraControl.enableTorch(argument)
-            val recipient = WeakReference(this)
-            change.addListener({
-                try {
-                    change.get()
-                    recipient.get()?.publishTorchState()
-                    result.success(null)
-                } catch (_: Exception) { result.error("torch_unavailable", null, null) }
-            }, ContextCompat.getMainExecutor(activity))
-        } catch (_: Exception) { result.error("torch_unavailable", null, null) }
-    }
+    private fun observeTorch() = torch.observeTorch()
 
     /** Like iOS on resign: turn the torch off and publish nothing until [republishTorch]. */
     override fun pauseTorch() {
         if (Looper.myLooper() != Looper.getMainLooper() || closed) return
-        torchFenced = true
-        val bound = camera ?: return
-        lastTorchState = null
-        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
+        torch.pauseTorch()
     }
 
-    /** The preview gate drops state changes while covered; report the current fact. */
     override fun republishTorch() {
         if (Looper.myLooper() != Looper.getMainLooper() || closed || disposed) return
-        lastTorchState = null
-        // The first STREAMING update may have arrived behind the global cover.
-        // Recheck its current native owner before restoring preview/torch metadata.
-        previewView.previewStreamState.value?.let(::previewStreamChanged)
-        publishTorchState()
-    }
-
-    private fun closeTorch() {
-        val bound = camera ?: return
-        torchObserver?.let { bound.cameraInfo.torchState.removeObserver(it) }
-        torchObserver = null
-        // Request OFF before unbinding; CameraX also turns the torch off on unbind.
-        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
-        if (lastTorchState != null && !disposed) {
-            try {
-                channel.invokeMethod("torchState", mapOf("version" to 1, "viewId" to viewId,
-                    "available" to false, "enabled" to false))
-            } catch (_: Exception) { /* Torch metadata never blocks capture cleanup. */ }
+        torch.republishTorch {
+            // A STREAMING update may have arrived behind the global cover.
+            previewView.previewStreamState.value?.let(::previewStreamChanged)
         }
-        lastTorchState = null
     }
 
     private fun removePreviewObserver() {
@@ -625,7 +539,7 @@ internal class QrCameraView(
     internal fun stopCaptureOnMain(record: ScanCaptureRecord) {
         if (record !== captureRecord || closed) return
         closed = true
-        closeTorch()
+        torch.closeTorch()
         removePreviewObserver()
         callbackManager.withdrawWaiter(this)
         previewView.visibility = View.INVISIBLE
@@ -688,77 +602,4 @@ internal class QrCameraView(
         const val STOP_METHOD = "stop"
         const val RESULT_METHOD = "result"
     }
-}
-
-/** Framework observers and queued cleanup carry only weak exact-capture recipients. */
-private class CaptureClosedObserver(record: ScanCaptureRecord) : Observer<CameraState> {
-    private val recordRef = WeakReference(record)
-    override fun onChanged(value: CameraState) {
-        if (value.type == CameraState.Type.CLOSED) recordRef.get()?.let { it.observeCameraClosed(it.source) }
-    }
-}
-
-private class CaptureCleanupDelivery(actor: QrCameraView, record: ScanCaptureRecord, private val finalizer: Boolean) : Runnable {
-    private val actorRef = WeakReference(actor)
-    private val recordRef = WeakReference(record)
-    override fun run() {
-        val record = recordRef.get() ?: return
-        val actor = record.promoteResources(actorRef) ?: run { record.failCleanup(); return }
-        if (finalizer) actor.finishAppWork(record) else actor.stopCaptureOnMain(record)
-    }
-}
-
-internal class CaptureProviderDelivery(actor: QrCameraView, record: ScanCaptureRecord,
-    private val debt: ScanCaptureRecord.Debt, private val future: ListenableFuture<ProcessCameraProvider>) : Runnable {
-    private val actorRef = WeakReference(actor)
-    private val recordRef = WeakReference(record)
-    override fun run() {
-        try {
-            val record = recordRef.get() ?: throw VaultFailure(VaultFailureCode.STORAGE)
-            val actor = record.promoteResources(actorRef) ?: run { record.failCleanup(); return }
-            actor.providerAvailable(future)
-        } finally { debt.close() }
-    }
-}
-
-/** A throwing registration is not proof that its already-admitted callback was discarded. */
-internal fun registerCaptureProviderListener(future: ListenableFuture<ProcessCameraProvider>, listener: Runnable,
-    executor: Executor, record: ScanCaptureRecord) {
-    try { future.addListener(listener, executor) }
-    catch (_: Throwable) { record.failCleanup() }
-}
-
-private class CaptureOpenedObserver(actor: QrCameraView) : Observer<CameraState> {
-    private val actorRef = WeakReference(actor)
-    override fun onChanged(value: CameraState) {
-        if (value.type == CameraState.Type.OPEN) actorRef.get()?.cameraOpened()
-    }
-}
-
-internal enum class CameraDeliveryKind { UNIFIED, UNSUPPORTED, ADDRESS, PROGRESS, NATIVE_ERROR, PREFLIGHT, FATAL }
-internal class CameraDelivery(val kind: CameraDeliveryKind, val admission: CameraAdmission,
-    var bytes: ByteArray? = null, val text: String? = null, val error: String? = null) {
-    fun takeBytes(): ByteArray? = bytes.also { bytes = null }
-    fun erase() { bytes?.fill(0); bytes = null }
-}
-
-private class CameraFrameDelivery(actor: QrCameraView, record: ScanCaptureRecord, private val debt: ScanCaptureRecord.Debt,
-    private val delivery: CameraDelivery) : Runnable {
-    private val actorRef = WeakReference(actor)
-    private val recordRef = WeakReference(record)
-    override fun run() {
-        try {
-            val actor = if (delivery.kind == CameraDeliveryKind.FATAL) recordRef.get()?.promoteResources(actorRef)
-                else debt.promoteActor(actorRef)
-            if (actor != null) actor.receiveFrame(delivery)
-            else if (debt.canRun) debt.failCapture()
-        } catch (_: Throwable) { debt.failCapture() }
-        finally { delivery.erase(); debt.close() }
-    }
-}
-
-private class CameraChannelReceipt(private val analyzing: AtomicBoolean) : MethodChannel.Result {
-    override fun success(result: Any?) { analyzing.set(false) }
-    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) { analyzing.set(false) }
-    override fun notImplemented() { analyzing.set(false) }
 }
