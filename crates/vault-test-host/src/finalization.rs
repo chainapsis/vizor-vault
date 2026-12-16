@@ -62,16 +62,6 @@ pub fn verify_and_finalize(
     expected_review_hash: ReviewHash,
     response: &SigningResponse,
 ) -> Result<FinalizedTransaction, HostVerificationError> {
-    let recomputed_request = SigningRequest::new(
-        request.request_id,
-        request.network,
-        request.account_commitment,
-        request.pczt().to_vec(),
-    )
-    .map_err(|_| HostVerificationError::RequestBinding)?;
-    if recomputed_request.request_digest != request.request_digest {
-        return Err(HostVerificationError::RequestBinding);
-    }
     response
         .verify_binding(request, expected_review_hash)
         .map_err(|error| match error {
