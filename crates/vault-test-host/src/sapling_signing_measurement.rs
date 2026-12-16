@@ -1215,7 +1215,7 @@ mod tests {
                         "mixed-sapling-ironwood-v6",
                         6,
                         [PoolId::Sapling, PoolId::Ironwood],
-                        mixed_original(network, target, false),
+                        mixed_original(network, target, 0),
                     ),
                 ] {
                     let label = format!("{prefix}/{network:?}/{name}");
@@ -1225,7 +1225,20 @@ mod tests {
                         u32::from(branch),
                         "{label}"
                     );
-                    match crate::nu8_export::sign_prove_extract(network, &original, Some(&params)) {
+                    let result =
+                        crate::nu8_export::sign_prove_extract(network, &original, Some(&params));
+                    if branch == SupportedConsensusBranch::Nu8
+                        && name == "mixed-sapling-ironwood-v6"
+                    {
+                        assert_eq!(original.sapling().outputs().len(), 2);
+                        assert_eq!(
+                            result.err().unwrap().to_string(),
+                            "review: UnsupportedSapling",
+                            "{label}"
+                        );
+                        continue;
+                    }
+                    match result {
                         Ok(signed) => {
                             assert_eq!(signed.signature_pools, pools, "{label}");
                             eprintln!(
@@ -1255,7 +1268,7 @@ mod tests {
     fn mixed_builder(
         network: NetworkId,
         target: u32,
-        new_sapling_funds: bool,
+        svalue: u64,
     ) -> Builder<crate::fixture::SyntheticNu8Schedule, ()> {
         let params = crate::fixture::synthetic_schedule(network);
         let coin = params.network_type().coin_type();
@@ -1340,7 +1353,6 @@ mod tests {
         builder
             .add_ironwood_spend::<StandardFeeRule>(o.clone(), inote, ipath.into())
             .unwrap();
-        let svalue = if new_sapling_funds { 1_500_000 } else { 0 };
         for (i, address) in [s.default_address().1, s.change_address().1]
             .into_iter()
             .enumerate()
@@ -1372,7 +1384,7 @@ mod tests {
         builder
     }
 
-    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
+    fn mixed_original(network: NetworkId, target: u32, svalue: u64) -> Pczt {
         use zcash_protocol::consensus::BranchId;
         let build = |height, deposit| {
             mixed_builder(network, height, deposit)
@@ -1380,19 +1392,19 @@ mod tests {
         };
         let branch =
             BranchId::for_height(&crate::fixture::synthetic_schedule(network), target.into());
-        let parts = if new_sapling_funds && branch == BranchId::Nu8 {
+        let parts = if svalue > 1_000_000 && branch == BranchId::Nu8 {
             // ZIP 219 stops the normal producer before Vault sees the request.
             // Also exercise untrusted intake with genuine mixed bundles. Keep
             // the NU8 envelope and fee, replacing both sides of the transfer
             // before IO finalization, while no signatures exist.
             assert!(matches!(
-                build(target, true),
+                build(target, svalue),
                 Err(zcash_primitives::transaction::builder::Error::SaplingDeposit)
             ));
-            let mut envelope = build(target, false).unwrap().pczt_parts;
+            let mut envelope = build(target, 0).unwrap().pczt_parts;
             let deposit = build(
                 crate::fixture::synthetic_nu7_target_height(network).unwrap(),
-                true,
+                svalue,
             )
             .unwrap()
             .pczt_parts;
@@ -1402,7 +1414,7 @@ mod tests {
             envelope.ironwood = deposit.ironwood;
             envelope
         } else {
-            build(target, new_sapling_funds).unwrap().pczt_parts
+            build(target, svalue).unwrap().pczt_parts
         };
         assert_eq!(parts.consensus_branch_id, branch);
         IoFinalizer::new(Creator::build_from_parts(parts).unwrap())
@@ -1431,7 +1443,7 @@ mod tests {
                     }
                 }
                 .unwrap();
-                let original = mixed_original(network, target, false);
+                let original = mixed_original(network, target, 0);
                 assert_eq!(*original.global().consensus_branch_id(), u32::from(branch));
                 let mut words = [0; 24];
                 words[23] = 102;
@@ -1457,18 +1469,45 @@ mod tests {
                             vault_core::spend::SpendScope::Single,
                         )
                 };
-                assert!(
-                    validate(original.clone()).is_ok(),
-                    "mixed positive validation: {:?}",
-                    validate(original.clone()).err()
-                );
-                let deposit = mixed_original(network, target, true);
+                let deposit = mixed_original(network, target, 1_500_000);
                 assert_eq!(*deposit.global().consensus_branch_id(), u32::from(branch));
                 assert_eq!(*deposit.sapling().value_sum(), -500_000);
                 assert!(matches!(
                     validate(deposit.clone()),
                     Err(vault_core::spend::SpendError::SaplingNewFunds)
                 ));
+                let refused =
+                    measure_original(network, 1, Destination::Ironwood, deposit, None, None)
+                        .unwrap();
+                assert_eq!(refused["admitted"], false, "{refused}");
+                assert_eq!(refused["stage"], "review");
+                assert_eq!(refused["cause"], "SaplingNewFunds");
+
+                if branch == vault_core::SupportedConsensusBranch::Nu8 {
+                    for (output, mixed) in [
+                        (0, original),
+                        (500_000, mixed_original(network, target, 500_000)),
+                    ] {
+                        assert_eq!(mixed.sapling().outputs().len(), 2);
+                        assert_eq!(*mixed.sapling().value_sum(), 1_000_000 - output);
+                        assert!(matches!(
+                            validate(mixed.clone()),
+                            Err(vault_core::spend::SpendError::UnsupportedSapling)
+                        ));
+                        let refused =
+                            measure_original(network, 1, Destination::Ironwood, mixed, None, None)
+                                .unwrap();
+                        assert_eq!(refused["admitted"], false, "{refused}");
+                        assert_eq!(refused["stage"], "review");
+                        assert_eq!(refused["cause"], "UnsupportedSapling");
+                    }
+                    continue;
+                }
+                assert!(
+                    validate(original.clone()).is_ok(),
+                    "mixed positive validation: {:?}",
+                    validate(original.clone()).err()
+                );
                 let params =
                     std::env::var_os("VAULT_SAPLING_MIXED_PARAMS").map(std::path::PathBuf::from);
                 let result = measure_original(
@@ -1486,12 +1525,6 @@ mod tests {
                 }
                 assert_eq!(result["admitted"], true, "{result}");
                 assert_eq!(result["scopes"], 1);
-                let refused =
-                    measure_original(network, 1, Destination::Ironwood, deposit, None, None)
-                        .unwrap();
-                assert_eq!(refused["admitted"], false, "{refused}");
-                assert_eq!(refused["stage"], "review");
-                assert_eq!(refused["cause"], "SaplingNewFunds");
             }
         }
     }

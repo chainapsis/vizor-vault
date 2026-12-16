@@ -1957,7 +1957,7 @@ void main() {
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
     expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
     expect(find.byType(BadgeNote), findsNothing);
-    expect(find.textContaining('Sapling activity'), findsNothing);
+    expect(find.text(ScreenCopy.saplingResponseDisclosure), findsOneWidget);
     expect(instruction, findsOneWidget);
     if (size.height < 812) {
       expect(scroll.position.maxScrollExtent, greaterThan(0));
@@ -2051,6 +2051,16 @@ void main() {
       expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(controller.response!.frameCount, 2);
+      await controller.hideResponse();
+      await _pumpFrames(tester);
+      expect(find.text(ScreenCopy.saplingResponseDisclosure), findsNothing);
+      expect(controller.canRedisplayResponse, isTrue);
+      await controller.redisplayResponse();
+      await _pumpFrames(tester, count: 12);
+      expect(controller.phase, RequestPhase.responded);
+      expect(controller.review, same(ready));
+      expect(service.approvals, hasLength(1));
+      await expectSaplingResponseLayout(tester, size);
       capture.verifyUnchanged();
     });
   }
@@ -2621,11 +2631,10 @@ void main() {
           final frozen = controller.review! as SharedRoundReviewReady;
           expect(frozen.review.disclosesSaplingViewing, isTrue);
           const poolWarning = 'Amounts moving between pools are public.';
-          void expectNoViewingWarning() {
-            expect(find.textContaining('Sapling activity'), findsNothing);
-          }
-
-          expectNoViewingWarning();
+          final warning = find.text(ScreenCopy.saplingApprovalDisclosure);
+          expect(warning.hitTestable(), findsOneWidget);
+          expect(find.text(ScreenCopy.saplingResponseDisclosure), findsNothing);
+          expect(service.approvals, isEmpty);
           if (collection) {
             final spends = frozen.review.members.map(
               (member) => member.review.review,
@@ -2788,7 +2797,7 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
-            expectNoViewingWarning();
+            expect(warning, findsNothing);
             final wallet = find.descendant(
               of: find.byWidgetPredicate(
                 (w) => w is PaymentDetailsScreen || w is RoundDetailsScreen,
@@ -2894,7 +2903,7 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
-            expectNoViewingWarning();
+            expect(warning, findsNothing);
             expect(find.text('2 notes · Sapling'), findsOneWidget);
             expect(find.text(disclosure), findsOneWidget);
             expect(find.text('Stays shielded'), findsNothing);
@@ -2980,7 +2989,7 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
-            expectNoViewingWarning();
+            expect(warning, findsNothing);
             expect(find.byType(PaymentDetailsScreen), findsOneWidget);
             expect(
               find.descendant(
@@ -3082,6 +3091,7 @@ void main() {
           } else {
             expect(find.text(poolWarning), findsOneWidget);
           }
+          expect(warning, findsOneWidget);
           await controller.approve();
           await _pumpFrames(tester, count: 12);
           await tester.pump(const Duration(milliseconds: 180));
@@ -3133,6 +3143,32 @@ void main() {
             await tester.pump(const Duration(milliseconds: 1));
           }
           expect(qr, findsOneWidget);
+          if (viewport.textScale > 1) {
+            expect(
+              find.text(ScreenCopy.saplingResponseDisclosure).hitTestable(),
+              findsOneWidget,
+            );
+            final plate = find.byKey(const ValueKey('qr-plate-square'));
+            await tester.ensureVisible(plate);
+            await _pumpFrames(tester);
+            final viewportRect = tester.getRect(
+              find.byKey(const ValueKey('shared-request-scroll')),
+            );
+            final qrRect = tester.getRect(plate);
+            expect(qrRect.top, greaterThanOrEqualTo(viewportRect.top - 0.01));
+            expect(
+              qrRect.bottom,
+              lessThanOrEqualTo(viewportRect.bottom + 0.01),
+            );
+            expect(
+              qrRect.bottom,
+              lessThanOrEqualTo(
+                tester
+                    .getTopLeft(vaultControl(VaultSemanticIds.responseDone))
+                    .dy,
+              ),
+            );
+          }
           if (viewport.textScale > 1 && scenario != 'consolidation') {
             await captureDesignSurface(
               tester,
@@ -3142,7 +3178,11 @@ void main() {
               primaryControls: const [ScreenCopy.done],
             );
           }
-          expectNoViewingWarning();
+          expect(warning, findsNothing);
+          expect(
+            find.text(ScreenCopy.saplingResponseDisclosure),
+            findsOneWidget,
+          );
           expect(find.byType(BadgeNote), findsNothing);
           expect(find.textContaining(' public'), findsNothing);
           if (scenario != 'consolidation') {
@@ -5540,7 +5580,7 @@ void main() {
     );
     expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
     expect(find.textContaining(' public'), findsNothing);
-    expect(find.textContaining('Sapling activity'), findsNothing);
+    expect(find.text(ScreenCopy.saplingResponseDisclosure), findsNothing);
     expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
     expect(find.textContaining('Part '), findsNothing);
     await tester.tap(find.text(ScreenCopy.scanNotWorking));
@@ -6573,7 +6613,9 @@ void main() {
       expect(value.controller.hasCleanupFault, isFalse);
       expect(value.controller.hasOwner, isFalse);
       expect(
-        find.text('Some of these funds are in the older Sapling pool.'),
+        find.text(
+          'Create a new request in Vizor Wallet using only Sapling funds.',
+        ),
         findsOneWidget,
       );
       expect(find.textContaining('shield or move them first'), findsNothing);

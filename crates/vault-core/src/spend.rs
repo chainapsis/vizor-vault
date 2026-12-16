@@ -838,6 +838,12 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::ResourceSignatures);
     }
 
+    validate_sapling_sources(
+        policy.consensus_branch,
+        !pczt.sapling().outputs().is_empty(),
+        &required,
+    )?;
+
     let transparent_output_zat = sum_outputs(&outputs, ReviewPool::Transparent)?;
     let transparent_input_zat = transparent_inputs
         .iter()
@@ -1010,6 +1016,25 @@ fn revalidate_validated_spend(validated: &ValidatedSpend) -> Result<ValidatedSpe
     }
 
     Ok(fresh)
+}
+
+// Mirror ZIP 219's wallet creation rule per transaction, including padded
+// Sapling outputs. Every transparent input and real shielded spend requires
+// authorization here. Verified preauthorized dummy Actions do not.
+fn validate_sapling_sources(
+    branch: crate::SupportedConsensusBranch,
+    has_sapling_outputs: bool,
+    required: &[SignatureLocation],
+) -> Result<(), SpendError> {
+    if branch == crate::SupportedConsensusBranch::Nu8
+        && has_sapling_outputs
+        && required
+            .iter()
+            .any(|input| input.pool != ReviewPool::Sapling)
+    {
+        return Err(SpendError::UnsupportedSapling);
+    }
+    Ok(())
 }
 
 fn validate_global(policy: SpendPolicy, pczt: &Pczt) -> Result<(), SpendError> {
@@ -2189,6 +2214,37 @@ mod tests {
     use super::*;
     use crate::MAX_REVIEW_ADDRESS_BYTES;
     use zcash_protocol::consensus::Parameters as _;
+
+    #[test]
+    fn nu8_checks_each_real_source_only_when_sapling_outputs_exist() {
+        use crate::SupportedConsensusBranch::{Nu6_3, Nu7, Nu8};
+        let sapling = SignatureLocation {
+            pool: ReviewPool::Sapling,
+            action_index: 0,
+        };
+        assert!(validate_sapling_sources(Nu8, true, std::slice::from_ref(&sapling)).is_ok());
+        for pool in [
+            ReviewPool::Transparent,
+            ReviewPool::Orchard,
+            ReviewPool::Ironwood,
+        ] {
+            let required = [
+                sapling.clone(),
+                SignatureLocation {
+                    pool,
+                    action_index: 0,
+                },
+            ];
+            assert!(matches!(
+                validate_sapling_sources(Nu8, true, &required),
+                Err(SpendError::UnsupportedSapling)
+            ));
+            assert!(validate_sapling_sources(Nu8, false, &required).is_ok());
+            for branch in [Nu6_3, Nu7] {
+                assert!(validate_sapling_sources(branch, true, &required).is_ok());
+            }
+        }
+    }
 
     #[test]
     fn bounded_preflight_distinguishes_malformed_pczt_from_resource_limits() {

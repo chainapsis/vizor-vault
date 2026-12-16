@@ -1056,8 +1056,11 @@ compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
-payment child. Ordinary receive addresses use only Orchard. The separate
-Quantum-Safe address is available on Mainnet and Testnet.
+payment child. On NU8 also enforce the [Sapling source
+restriction](../crates/vault-protocol/PROTOCOL.md#pool-policy) during
+preparation and fresh validation of each child. Ordinary receive addresses
+use only Orchard. The separate Quantum-Safe address is available on Mainnet
+and Testnet.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to
@@ -1391,8 +1394,12 @@ to the approved scope or transaction. Spend authorization still requires
 a separate signature.
 
 Anyone who scans a response receives proving and viewing authority for
-the included scopes, even without pairing. Only the account QR displays the viewing
-warning. Signing review, details and the signed response omit it.
+the included scopes, even without pairing. Explain the permanent combined
+capability when linking an account. Keep the account QR warning. Before
+approval, use the bound review's required Sapling signatures to explain
+disclosure. Show a warning with the signed QR and on every redisplay using
+that response's retained review. Neither a pool balance nor an unverified
+host label determines whether a response carries these keys.
 Preserve ordinary response ownership and concealment. Cleanup protects
 local copies only. It cannot revoke a recipient's retained capability.
 

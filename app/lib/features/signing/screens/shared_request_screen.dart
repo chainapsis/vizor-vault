@@ -613,6 +613,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final frozen = controller.review;
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
+      // Redisplay restores the review bound to this response, even after a
+      // later scan. Never infer disclosure from a pool balance or QR frame.
+      final sharesSapling = roundReview?.disclosesSaplingViewing ?? false;
       final votingRound = roundReview?.voting;
       final pqTransparent = roundReview?.pqTransparent;
       final singleRoundReview = switch (roundReview) {
@@ -913,6 +916,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                     ),
                                   ],
                                 ),
+                                if (sharesSapling) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    ScreenCopy.saplingResponseDisclosure,
+                                    textAlign: TextAlign.center,
+                                    style: context.type.body,
+                                  ),
+                                ],
                                 const SizedBox(height: 12),
                               ],
                             );
@@ -1051,6 +1062,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             ),
                                           )
                                         else if (showingReview) ...[
+                                          if (sharesSapling) ...[
+                                            Text(
+                                              ScreenCopy
+                                                  .saplingApprovalDisclosure,
+                                              textAlign: TextAlign.center,
+                                              style: context.type.body,
+                                            ),
+                                            const SizedBox(height: 16),
+                                          ],
                                           if (currentPresentation &&
                                               familyReview) ...[
                                             Semantics(

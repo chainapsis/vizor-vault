@@ -2037,6 +2037,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(handoff.getJSONArray("syntheticLogicalClosureOrder").toString() ==
                     "[\"fixtureConcealed\",\"fixtureEndpointRetired\",\"fixtureUnbound\",\"fixtureCameraClosedEvent\",\"fixtureChannelRetired\",\"fixtureCaptureUseClosed\",\"fixtureHiddenAck\",\"fixtureHostReleased\"]")
             }
+            if (fixture.case in setOf("base-owned-sapling-ironwood", "base-external-sapling-ironwood")) {
+                revealFlutter("Anyone scanning the response can permanently view Sapling activity and create proofs. A paired wallet gains this ability for both received funds and change. It still needs Vault to sign.")
+            }
             if (fixture.case == "base-owned-sapling-ironwood") {
                 val expected = targetContext.assets.open("signing-round-v1/${fixture.case}/rounds/000-review.json").use {
                     JSONObject(it.readBytes().toString(Charsets.UTF_8))
@@ -2121,8 +2124,9 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
         }
         if (fixture.case in setOf("base-owned-sapling-ironwood", "base-external-sapling-ironwood")) {
+            scrollFlutterToTop()
+            revealFlutter("Anyone scanning this QR can permanently view Sapling activity and create proofs.")
             revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
-            check(flutterNode("Anyone who scans this can see this vault's Sapling activity.") == null)
         }
         if (completeResponse) {
             revealFlutter("Signed")

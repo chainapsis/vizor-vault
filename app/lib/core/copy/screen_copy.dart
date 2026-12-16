@@ -75,6 +75,12 @@ abstract final class ScreenCopy {
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
+  static const accountLinkDisclosure =
+      "Vizor Wallet will see this vault's balance, activity and messages. One Sapling response permanently lets it create proofs for received funds and change. Vault must still sign.";
+  static const saplingApprovalDisclosure =
+      'Anyone scanning the response can permanently view Sapling activity and create proofs. A paired wallet gains this ability for both received funds and change. It still needs Vault to sign.';
+  static const saplingResponseDisclosure =
+      'Anyone scanning this QR can permanently view Sapling activity and create proofs.';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';
@@ -662,9 +668,9 @@ abstract final class ScreenCopy {
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
       "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
-  static const saplingRefusal = 'Vault can’t sign Sapling funds';
+  static const saplingRefusal = 'This request mixes Sapling with other funds';
   static const saplingRefusalDetail =
-      'Some of these funds are in the older Sapling pool.';
+      'Create a new request in Vizor Wallet using only Sapling funds.';
   static const upgradeExpiryRefusal =
       'This request would expire during a network upgrade';
   static const upgradeExpiryRefusalDetail =

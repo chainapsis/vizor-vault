@@ -316,7 +316,7 @@ void main() {
           await tester.pump();
           expect(
             find.textContaining(
-              "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+              "Vizor Wallet will see this vault's balance, activity and messages. One Sapling response permanently lets it create proofs for received funds and change. Vault must still sign.",
             ),
             findsOneWidget,
           );

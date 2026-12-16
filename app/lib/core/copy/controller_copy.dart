@@ -65,7 +65,8 @@ String controllerMessageText(
   ControllerMessageCode.orchardInflow => ScreenCopy.orchardInflowRefusalDetail,
   ControllerMessageCode.saplingNewFunds =>
     ScreenCopy.saplingNewFundsRefusalDetail,
-  ControllerMessageCode.saplingUnsupported => 'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
+  ControllerMessageCode.saplingUnsupported =>
+    '${ScreenCopy.saplingRefusal}. ${ScreenCopy.saplingRefusalDetail}',
   ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,

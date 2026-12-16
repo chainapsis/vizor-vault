@@ -32,12 +32,8 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final height = MediaQuery.sizeOf(context).height;
-    final compact = height < 764;
-    final gap = compact
-        ? VaultSpace.sm
-        : height < 850
-        ? VaultSpace.md
-        : VaultSpace.lg;
+    final compact = height < 850;
+    final gap = compact ? VaultSpace.sm : VaultSpace.lg;
     final enabled =
         !controller.busy &&
         controller.hasLockedVault &&
@@ -99,7 +95,7 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
         BadgeNote(
           balanceText: notice == null,
           icon: VaultIcons.shield,
-          text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+          text: ScreenCopy.accountLinkDisclosure,
         ),
         SizedBox(height: gap),
         choices,
@@ -170,7 +166,7 @@ class _QrChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final compact = MediaQuery.sizeOf(context).height < 764;
+    final compact = MediaQuery.sizeOf(context).height < 850;
     return MergeSemantics(
       child: Semantics(
         inMutuallyExclusiveGroup: true,
@@ -247,10 +243,8 @@ class _ConnectStep extends StatelessWidget {
     final t = context.type;
     final last = number == 3;
     final size = MediaQuery.sizeOf(context);
-    final gap = size.height < 764
+    final gap = size.height < 850
         ? 12.0
-        : size.height < 850
-        ? 16.0
         : size.width >= 600
         ? 32.0
         : 24.0;
