@@ -33,25 +33,22 @@ enum CollectionReviewKind {
       return null;
     }
     final members = round.members.map((member) => member.review.review);
-    if (members.any(
-      (member) =>
-          member.scope is! SingleSpendScope ||
-          member.paymentDestinations.isEmpty ||
-          !member.paymentDestinations.every(
-            (output) =>
-                output.role == SpendOutputRole.externalPayment ||
-                (member.hasSaplingSpends &&
-                    output.pool == SpendPool.transparent),
-          ),
-    )) {
+    if (members.any((member) => member.scope is! SingleSpendScope)) {
       return null;
     }
-    if (members.length == 1 && members.single.paymentDestinations.length > 1) {
-      return payments;
+    if (members.length > 1) {
+      // One row per independent transaction, even when the number of
+      // destinations varies. Shielding retains its net-increase review.
+      return round.allMembersShielding ? null : transactions;
     }
-    if (members.length > 1 &&
-        members.every((member) => member.paymentDestinations.length == 1)) {
-      return transactions;
+    final spend = members.single;
+    if (spend.paymentDestinations.length > 1 &&
+        spend.paymentDestinations.every(
+          (output) =>
+              output.role == SpendOutputRole.externalPayment ||
+              (spend.hasSaplingSpends && output.pool == SpendPool.transparent),
+        )) {
+      return payments;
     }
     return null;
   }
@@ -83,6 +80,117 @@ class PaymentCollectionReview extends StatelessWidget {
   final String? walletName;
   final bool isPassphraseWallet;
 
+  Widget _transactionRow(int index, NativeSigningRoundMember member) {
+    final spend = member.review.review;
+    final payments = spend.paymentDestinations.toList();
+    final external = payments
+        .where((output) => output.role == SpendOutputRole.externalPayment)
+        .toList();
+    final move = external.isEmpty;
+    // Change is not a payment. For a pure move, show the owned destinations
+    // instead of dropping the member or attributing it to another transaction.
+    final destinations = !move
+        ? external
+        : spend.isShieldedSaplingMove || payments.isEmpty
+        ? spend.outputs.where((o) => o.amountZat > 0).toList()
+        : payments;
+    final amount = destinations.fold<int>(0, (sum, o) => sum + o.amountZat);
+    final destination = destinations.length == 1
+        ? compactReviewAddress(destinations.single.address)
+        : move
+        ? '${destinations.length} owned outputs'
+        : ScreenCopy.recipients(destinations.length);
+    final fee = formatReviewZecAmount(spend.feeZat);
+    final alsoOwned = !move && payments.length > external.length;
+    return NavRow(
+      identifier: VaultSemanticIds.reviewOutputSummary(index),
+      title: move
+          ? 'Transaction ${index + 1} · To this vault'
+          : 'Transaction ${index + 1}',
+      subtitle: alsoOwned
+          ? 'Fee $fee · $destination · ${payments.length - external.length} to this vault'
+          : 'Fee $fee · $destination',
+      trailing: formatZat(amount),
+      onTap: () => openPage(
+        (back) => _PaymentCollectionItem(
+          title: 'Transaction ${index + 1} of ${round.members.length}',
+          onBack: back,
+          content: [
+            SigningIntentReview(
+              amountZat: amount,
+              action: move ? ScreenCopy.youMove : ScreenCopy.youSend,
+              review: spend,
+              terminalChangeIndexUnusual: member.changeIndexUnusual,
+              showOwnedPaymentRecipient: true,
+              accountName: accountName,
+              walletName: walletName,
+              isPassphraseWallet: isPassphraseWallet,
+              detailsContent: const SizedBox.shrink(),
+              onOpenDetails: (_) => openPage(
+                (back) => PaymentDetailsScreen(
+                  review: spend,
+                  account: walletName ?? ScreenCopy.walletLabel,
+                  isPassphraseWallet: isPassphraseWallet,
+                  moveZat: move && payments.isEmpty ? amount : null,
+                  onBack: back,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _recipientRow(int index, SpendOutput output, int count) {
+    final owned = output.role == SpendOutputRole.ownedExternalPayment;
+    return NavRow(
+      identifier: VaultSemanticIds.reviewOutputSummary(index),
+      title: owned ? 'To this vault' : 'Recipient ${index + 1}',
+      subtitle: compactReviewAddress(output.address),
+      trailingBelow: PoolBadge(
+        shielded: output.pool != SpendPool.transparent,
+        label: _poolName(output.pool),
+      ),
+      trailing: formatZat(output.amountZat),
+      onTap: () => openPage(
+        (back) => _PaymentCollectionItem(
+          title: '${owned ? 'Payment' : 'Recipient'} ${index + 1} of $count',
+          onBack: back,
+          content: [
+            AmountHero(
+              amount: formatReviewZecAmount(output.amountZat),
+              unit: reviewAmountUnit,
+            ),
+            const SizedBox(height: 24),
+            PayeeCard(
+              kind: owned
+                  ? ScreenCopy.verifiedThisAccount
+                  : output.pool == SpendPool.transparent
+                  ? ScreenCopy.transparentAddress
+                  : ScreenCopy.shieldedAddress,
+              address: output.address,
+              transparent: output.pool == SpendPool.transparent,
+              addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
+            ),
+            sectionGap,
+            Section(
+              children: [
+                ReviewMessageRow(
+                  value: output.pool == SpendPool.transparent
+                      ? ScreenCopy.noTransparentMemo
+                      : output.memo?.kind == ReviewMemoKind.arbitrary
+                      ? ScreenCopy.memoDataDetails
+                      : output.memo?.decodedText ?? ScreenCopy.intentNone,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final members = round.members
@@ -92,9 +200,9 @@ class PaymentCollectionReview extends StatelessWidget {
     final outputs = [
       for (final member in members) ...member.paymentDestinations,
     ];
-    final hasSelfPayment = outputs.any(
-      (o) => o.role == SpendOutputRole.ownedExternalPayment,
-    );
+    final hasSelfPayment =
+        (batch && members.any((m) => m.paymentDestinations.isEmpty)) ||
+        outputs.any((o) => o.role == SpendOutputRole.ownedExternalPayment);
     final publicCount = outputs
         .where((output) => output.pool == SpendPool.transparent)
         .length;
@@ -105,7 +213,9 @@ class PaymentCollectionReview extends StatelessWidget {
       ),
     );
     final publicInputs = members.any(
-      (member) => member.transparentInputs.isNotEmpty,
+      (member) =>
+          member.transparentInputs.isNotEmpty ||
+          member.internalOutputs.any((o) => o.pool == SpendPool.transparent),
     );
     final crossPool = members.any(
       (member) =>
@@ -114,42 +224,19 @@ class PaymentCollectionReview extends StatelessWidget {
     final change = members
         .expand((member) => member.internalOutputs)
         .fold<int>(0, (sum, output) => sum + output.amountZat);
+    final privacy = switch ((round.hasExternalPayment, publicInputs)) {
+      (true, true) => ScreenCopy.publicInputPrivacy,
+      (true, false) => ScreenCopy.crossPoolPrivacy,
+      (false, true) => ScreenCopy.retainedPublicInputPrivacy,
+      (false, false) => ScreenCopy.retainedCrossPoolPrivacy,
+    };
     final links = <Widget>[
-      for (final (index, output) in outputs.indexed)
-        NavRow(
-          identifier: VaultSemanticIds.reviewOutputSummary(index),
-          title: output.role == SpendOutputRole.ownedExternalPayment
-              ? (batch
-                    ? 'Transaction ${index + 1} · To this vault'
-                    : 'To this vault')
-              : batch
-              ? 'Transaction ${index + 1}'
-              : 'Recipient ${index + 1}',
-          subtitle: batch
-              ? 'Fee ${formatReviewZecAmount(members[index].feeZat)} · ${compactReviewAddress(output.address)}'
-              : compactReviewAddress(output.address),
-          trailingBelow: batch
-              ? null
-              : PoolBadge(
-                  shielded: output.pool != SpendPool.transparent,
-                  label: _poolName(output.pool),
-                ),
-          trailing: formatZat(output.amountZat),
-          onTap: () => openPage(
-            (back) => _PaymentCollectionItem(
-              output: output,
-              kind: kind,
-              index: index,
-              count: outputs.length,
-              member: round.members[batch ? index : 0],
-              accountName: accountName,
-              walletName: walletName,
-              isPassphraseWallet: isPassphraseWallet,
-              openPage: openPage,
-              onBack: back,
-            ),
-          ),
-        ),
+      if (batch)
+        for (final (index, member) in round.members.indexed)
+          _transactionRow(index, member)
+      else
+        for (final (index, output) in outputs.indexed)
+          _recipientRow(index, output, outputs.length),
     ];
     return SigningReviewLayout(
       value: Column(
@@ -168,6 +255,8 @@ class PaymentCollectionReview extends StatelessWidget {
                   : ScreenCopy.youMove,
               amountZat: round.hasExternalPayment
                   ? round.externalOutgoingZat
+                  : round.allMembersInternalMove
+                  ? round.internalOutputZat
                   : round.paymentOutputZat,
               centered: true,
               caption: hasSelfPayment && round.hasExternalPayment
@@ -191,13 +280,7 @@ class PaymentCollectionReview extends StatelessWidget {
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
         if (recipientPrivacyCaution != null || publicInputs || crossPool) ...[
-          VaultCautionCard(
-            text:
-                recipientPrivacyCaution ??
-                (publicInputs
-                    ? ScreenCopy.publicInputPrivacy
-                    : ScreenCopy.crossPoolPrivacy),
-          ),
+          VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
           sectionGap,
         ],
       ],
@@ -263,25 +346,13 @@ class PaymentCollectionReview extends StatelessWidget {
 
 class _PaymentCollectionItem extends StatelessWidget {
   const _PaymentCollectionItem({
-    required this.output,
-    required this.kind,
-    required this.index,
-    required this.count,
-    required this.member,
-    required this.accountName,
-    required this.walletName,
-    required this.isPassphraseWallet,
-    required this.openPage,
+    required this.title,
+    required this.content,
     required this.onBack,
   });
-  final SpendOutput output;
-  final CollectionReviewKind kind;
-  final int index, count;
-  final NativeSigningRoundMember member;
-  final AccountDisplayName accountName;
-  final String? walletName;
-  final bool isPassphraseWallet;
-  final void Function(Widget Function(VoidCallback)) openPage;
+
+  final String title;
+  final List<Widget> content;
   final VoidCallback onBack;
 
   @override
@@ -294,62 +365,9 @@ class _PaymentCollectionItem extends StatelessWidget {
 
   StepScaffold _page() => StepScaffold(
     onBack: onBack,
-    title:
-        '${kind == CollectionReviewKind.payments ? (output.role == SpendOutputRole.ownedExternalPayment ? 'Payment' : 'Recipient') : 'Transaction'} ${index + 1} of $count',
+    title: title,
     headingGap: 8,
-    content: [
-      if (kind == CollectionReviewKind.transactions)
-        SigningIntentReview(
-          amountZat: output.amountZat,
-          action: output.role == SpendOutputRole.ownedExternalPayment
-              ? ScreenCopy.youMove
-              : ScreenCopy.youSend,
-          review: member.review.review,
-          terminalChangeIndexUnusual: member.changeIndexUnusual,
-          showOwnedPaymentRecipient: true,
-          accountName: accountName,
-          walletName: walletName,
-          isPassphraseWallet: isPassphraseWallet,
-          detailsContent: const SizedBox.shrink(),
-          onOpenDetails: (_) => openPage(
-            (back) => PaymentDetailsScreen(
-              review: member.review.review,
-              account: walletName ?? ScreenCopy.walletLabel,
-              isPassphraseWallet: isPassphraseWallet,
-              onBack: back,
-            ),
-          ),
-        )
-      else ...[
-        AmountHero(
-          amount: formatReviewZecAmount(output.amountZat),
-          unit: reviewAmountUnit,
-        ),
-        const SizedBox(height: 24),
-        PayeeCard(
-          kind: output.role == SpendOutputRole.ownedExternalPayment
-              ? ScreenCopy.verifiedThisAccount
-              : output.pool == SpendPool.transparent
-              ? ScreenCopy.transparentAddress
-              : ScreenCopy.shieldedAddress,
-          address: output.address,
-          transparent: output.pool == SpendPool.transparent,
-          addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
-        ),
-        sectionGap,
-        Section(
-          children: [
-            ReviewMessageRow(
-              value: output.pool == SpendPool.transparent
-                  ? ScreenCopy.noTransparentMemo
-                  : output.memo?.kind == ReviewMemoKind.arbitrary
-                  ? ScreenCopy.memoDataDetails
-                  : output.memo?.decodedText ?? ScreenCopy.intentNone,
-            ),
-          ],
-        ),
-      ],
-    ],
+    content: content,
     actions: [
       VaultButton.secondary(label: 'Back to summary', onPressed: onBack),
     ],
