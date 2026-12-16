@@ -42,4 +42,11 @@ abstract final class ResponseLimits {
   static const responseFragmentBytes = 600;
   static const responseUniqueFragments = 512;
   static const votingUnitZat = 12500000;
+
+  static (int, int) forReview(Object? purpose) => switch (purpose) {
+    'payment' => (ordinaryResponseBytes, ordinaryResponseFrames),
+    'voting_delegation' => (ordinaryResponseBytes, ordinaryResponseFrames),
+    'pq_transparent' => (pqResponseBytes, pqResponseFrames),
+    _ => throw const FormatException(),
+  };
 }

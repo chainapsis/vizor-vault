@@ -112,7 +112,7 @@ pub(super) fn encode_voting_round_review_json<'a>(
     let wrapper = RoundReviewJson {
         schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
         profile: "signing_request",
-        purpose: "voting_delegation",
+        purpose: VOTING_PURPOSE,
         operation_id: HexBytes(facts.operation_id),
         request_digest: HexBytes(facts.request_digest),
         network: network_name(facts.network),

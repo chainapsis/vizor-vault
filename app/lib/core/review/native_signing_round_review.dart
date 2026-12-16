@@ -238,17 +238,9 @@ final class NativeSigningRoundReview {
         ResponseLimits.maximumMembers,
       );
       if (memberCount == 0) throw const FormatException();
-      final (maximumBytes, maximumFrames) = switch (map['purpose']) {
-        'payment' || 'voting_delegation' => (
-          ResponseLimits.ordinaryResponseBytes,
-          ResponseLimits.ordinaryResponseFrames,
-        ),
-        'pq_transparent' => (
-          ResponseLimits.pqResponseBytes,
-          ResponseLimits.pqResponseFrames,
-        ),
-        _ => throw const FormatException(),
-      };
+      final (maximumBytes, maximumFrames) = ResponseLimits.forReview(
+        map['purpose'],
+      );
       final geometry = _object(map['projected_response_geometry']);
       _keys(geometry, const {
         'canonical_bytes',

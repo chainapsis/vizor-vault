@@ -116,7 +116,7 @@ fn encode_single_round(
     let source = RoundReviewJson {
         schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
         profile: "signing_request",
-        purpose: "pq_transparent",
+        purpose: PQ_PURPOSE,
         operation_id: HexBytes(request_id.as_bytes()),
         request_digest: HexBytes(digest.as_bytes()),
         network: network_name(network),

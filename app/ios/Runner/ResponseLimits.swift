@@ -42,4 +42,13 @@ enum IOSSigningRoundLimits {
   static let responseFragmentBytes = 600
   static let responseUniqueFragments = 512
   static let votingUnitZat = 12500000
+
+  static func forReview(_ purpose: String) -> (bytes: Int, frames: Int)? {
+    switch purpose {
+    case "payment": return (ordinaryResponseBytes, ordinaryResponseFrames)
+    case "voting_delegation": return (ordinaryResponseBytes, ordinaryResponseFrames)
+    case "pq_transparent": return (pqResponseBytes, pqResponseFrames)
+    default: return nil
+    }
+  }
 }
