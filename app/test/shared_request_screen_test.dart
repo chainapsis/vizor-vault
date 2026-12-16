@@ -1102,13 +1102,18 @@ Map<String, dynamic> _paymentFactsRound(
   }
   memo(member(source)['outputs'][1]);
   if (scenario == 'single') return source;
+  if (scenario == 'single-unbounded') {
+    member(source)['expiry_height'] = 0;
+    return source;
+  }
   final r = jsonDecode(
     jsonEncode(repeatIndependentRoundMembers(source, count: 2)),
   ) as Map<String, dynamic>;
   member(r)['expiry_height'] = 0;
-  if (scenario == 'unbounded') {
+  if (scenario == 'unbounded' || scenario == 'batch-last') {
     r['content']['members'][1]['review']['expiry_height'] = 0;
-  } else if (scenario == 'bounded') {
+  }
+  if (scenario == 'bounded' || scenario == 'batch-last') {
     member(r)['expiry_height'] = 4134059;
   }
   return r;
@@ -1438,6 +1443,8 @@ void main() {
   )) {
     for (final scenario in [
       'batch',
+      'batch-last',
+      'single-unbounded',
       'unbounded',
       'bounded',
       'single',
@@ -1522,19 +1529,30 @@ void main() {
 
         switch (scenario) {
           case 'batch':
+          case 'batch-last':
           case 'bounded':
           case 'unbounded':
-            final common = scenario == 'unbounded';
+            final firstUnbounded =
+                scenario == 'batch' || scenario == 'unbounded';
+            final lastUnbounded =
+                scenario == 'batch-last' || scenario == 'unbounded';
+            final mixed = firstUnbounded != lastUnbounded;
+            expect(find.byType(SlideToApprove), findsOneWidget);
+            expect(
+              find.text('1 transaction has no expiry'),
+              mixed ? findsOneWidget : findsNothing,
+            );
             expect(find.byType(ReviewMessageRow), findsNothing);
             expect(find.textContaining(' · Expiry'), findsNothing);
             expect(find.textContaining('Block 4,134,'), findsNothing);
             expect(
               find.text(ScreenCopy.expiry),
-              common ? findsOneWidget : findsNothing,
+              firstUnbounded || lastUnbounded ? findsOneWidget : findsNothing,
             );
+            expect(find.text(ScreenCopy.noExpiry), findsNothing);
             expect(
-              find.text(ScreenCopy.noExpiry),
-              common ? findsOneWidget : findsNothing,
+              find.text('2 transactions have no expiry'),
+              firstUnbounded && lastUnbounded ? findsOneWidget : findsNothing,
             );
             for (final index in [0, 1]) {
               final row = vaultControl(
@@ -1546,19 +1564,28 @@ void main() {
               );
               await open(row);
               expectRecipientMemoOnly();
+              expect(find.textContaining('has no expiry'), findsNothing);
+              expect(find.textContaining('have no expiry'), findsNothing);
               expect(find.byType(SlideToApprove), findsNothing);
               final expiry = index == 0
-                  ? (scenario == 'bounded' ? '4,134,059' : ScreenCopy.noExpiry)
-                  : (common ? ScreenCopy.noExpiry : '4,134,060');
+                  ? (firstUnbounded ? ScreenCopy.noExpiry : '4,134,059')
+                  : (lastUnbounded ? ScreenCopy.noExpiry : '4,134,060');
               await checkDetails(expiry);
               await open(find.text('Back to summary'));
               expect(find.byType(SlideToApprove), findsOneWidget);
               expect(controller.review, same(frozen));
             }
           case 'single':
+          case 'single-unbounded':
+            final unbounded = scenario == 'single-unbounded';
+            expect(find.text('1 transaction has no expiry'), findsNothing);
+            expect(
+              find.text(ScreenCopy.noExpiry),
+              unbounded ? findsOneWidget : findsNothing,
+            );
             expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
             expectRecipientMemoOnly();
-            await checkDetails('4,134,060');
+            await checkDetails(unbounded ? ScreenCopy.noExpiry : '4,134,060');
             expectRecipientMemoOnly();
           case 'owned':
             expect(find.text('Moves'), findsOneWidget);

@@ -19,7 +19,7 @@ import 'review_route.dart';
 import 'review_layout.dart';
 import 'sapling_payment_chip.dart';
 import 'signing_intent_review.dart'
-    show SigningIntentReview, ReviewMessageRow, reviewHasNoExpiry;
+    show SigningIntentReview, ReviewMessageRow, reviewExpiryWarning;
 import '../../../core/design/widgets/vault_components.dart'
     show VaultCautionCard;
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
@@ -322,11 +322,8 @@ class PaymentCollectionReview extends StatelessWidget {
                     ? const ChangeIndexUnusualWarning()
                     : null,
               ),
-            if (reviewHasNoExpiry(members))
-              const DetailRow(
-                label: ScreenCopy.expiry,
-                value: ScreenCopy.noExpiry,
-              ),
+            if (reviewExpiryWarning(members) case final expiry?)
+              DetailRow(label: ScreenCopy.expiry, value: expiry),
             ReviewFactWithWarning(
               fact: VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.reviewTotalDebit,
