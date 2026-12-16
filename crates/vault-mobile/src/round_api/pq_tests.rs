@@ -1,6 +1,9 @@
 //! A post-quantum payment, or a move of the account's own coins to or from a
 //! post-quantum key, through the entry points that native code calls.
 
+#[path = "tests/pq_admission.rs"]
+mod admission;
+
 #[path = "pq_approval_tests.rs"]
 mod approval;
 
