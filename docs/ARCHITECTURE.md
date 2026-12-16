@@ -39,8 +39,11 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
 - `SigningRoundChannel` parses channel requests. `SigningRoundPackets` owns
   native leases, review buffers and response frames for
   `IOSSigningRoundCoordinator` in `SharedSpendCoordinator`.
-- `VaultStore` houses `IOSVaultCoordinator` and delegates review and address
-  reads to `VaultViewingReads`. `AddressVerificationData` holds verification
+- `VaultStore` keeps the queue, operation lifetime and retirement in
+  `IOSVaultCoordinator`. Its `VaultProtectedRequests` extension admits and
+  dispatches signing, export, passphrase, phrase and address requests through
+  a transient view of the same coordinator. `VaultViewingReads` handles review
+  and address reads. `AddressVerificationData` holds verification
   inputs and results. `VaultReadStatus` maps read statuses and `VaultFailure`
   defines failures.
 - `ViewingInstallOwner` commits or cancels prepared installs.

@@ -82,6 +82,7 @@
 		C016CA024C00000100000002 /* QRFrameCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA024C00000200000002 /* QRFrameCoordinator.swift */; };
 		C016CA014C00000100000002 /* QRCameraRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA014C00000200000002 /* QRCameraRegistration.swift */; };
 		7D5345414C00000100000003 /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000003 /* VaultStore.swift */; };
+		C016BA454C00000100000003 /* VaultProtectedRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA454C00000200000003 /* VaultProtectedRequests.swift */; };
 		C016BA414C00000100000003 /* VaultProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA414C00000200000003 /* VaultProtectedStore.swift */; };
 		C016BA424C00000100000003 /* VaultOperationOwners.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA424C00000200000003 /* VaultOperationOwners.swift */; };
 		7D534E415400000100000003 /* VaultNativeSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D534E415400000200000003 /* VaultNativeSessions.swift */; };
@@ -267,6 +268,7 @@
 		C016CA024C00000200000002 /* QRFrameCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRFrameCoordinator.swift; sourceTree = "<group>"; };
 		C016CA014C00000200000002 /* QRCameraRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCameraRegistration.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000003 /* VaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStore.swift; sourceTree = "<group>"; };
+		C016BA454C00000200000003 /* VaultProtectedRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultProtectedRequests.swift; sourceTree = "<group>"; };
 		C016BA414C00000200000003 /* VaultProtectedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultProtectedStore.swift; sourceTree = "<group>"; };
 		C016BA424C00000200000003 /* VaultOperationOwners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultOperationOwners.swift; sourceTree = "<group>"; };
 		7D534E415400000200000003 /* VaultNativeSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultNativeSessions.swift; sourceTree = "<group>"; };
@@ -544,6 +546,7 @@
 				7D42494F4D00000200000001 /* VaultBiometrics.swift */,
 				7D5345434C00000200000001 /* WalletSecurityLog.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
+				C016BA454C00000200000003 /* VaultProtectedRequests.swift */,
 				C016BA414C00000200000003 /* VaultProtectedStore.swift */,
 				C016BA424C00000200000003 /* VaultOperationOwners.swift */,
 				7D534E415400000200000003 /* VaultNativeSessions.swift */,
@@ -925,6 +928,7 @@
 				7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */,
 				7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
+				C016BA454C00000100000003 /* VaultProtectedRequests.swift in Sources */,
 				C016BA414C00000100000003 /* VaultProtectedStore.swift in Sources */,
 				C016BA424C00000100000003 /* VaultOperationOwners.swift in Sources */,
 				7D534E415400000100000003 /* VaultNativeSessions.swift in Sources */,
