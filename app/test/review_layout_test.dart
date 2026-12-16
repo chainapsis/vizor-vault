@@ -59,11 +59,8 @@ void main() {
                             ),
                           ),
                         ],
-                        details: ReviewDetailsEntry(
-                          child: DetailsLink(
-                            label: "Transaction details",
-                            onPressed: () => detailsPressed++,
-                          ),
+                        details: ReviewDetailsEntry.transaction(
+                          onPressed: () => detailsPressed++,
                         ),
                       ),
                     ),
@@ -100,8 +97,20 @@ void main() {
                       .dy,
               24,
             );
-            await tester.tap(find.text('Transaction details'));
+            final subtitle = find.text('Pools, inputs, outputs, expiry');
+            final title = find.text('Transaction details');
+            expect(
+              tester.getTopLeft(subtitle).dy,
+              greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+            );
+            expect(
+              tester.getCenter(subtitle).dx,
+              closeTo(tester.getCenter(entry).dx, 0.5),
+            );
+            await tester.tap(subtitle);
             expect(detailsPressed, 1);
+            await tester.tap(title);
+            expect(detailsPressed, 2);
             expect(scroll.positions, hasLength(1));
             scroll.jumpTo(0);
             await tester.pumpAndSettle();

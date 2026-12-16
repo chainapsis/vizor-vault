@@ -91,6 +91,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final frozen = controller.review;
+        expect(find.text(ScreenCopy.transactionDetailsContents), findsNothing);
         final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
         await tester.ensureVisible(link);
         await tester.pumpAndSettle();
@@ -99,8 +100,14 @@ void main() {
         expect(find.byType(PqTransparentDetailsScreen), findsOneWidget);
         final header = vaultControl(VaultSemanticIds.actionBack);
         final footer = find.text('Back to review');
-        final limit = find.text(
-          "Vizor Vault can't see the current block height.",
+        final expiry = find.text('5,000,100');
+        expect(
+          tester
+              .widget<Section>(
+                find.ancestor(of: expiry, matching: find.byType(Section)),
+              )
+              .footer,
+          isNull,
         );
         for (final target in [
           header,
@@ -115,15 +122,14 @@ void main() {
           find.text('0.0095 TAZ'),
           find.text('0.0005 TAZ'),
           find.text('Fee'),
-          find.text('5,000,100'),
-          limit,
+          expiry,
           footer,
         ]) {
           final rect = tester.getRect(target);
           expect(rect.left, greaterThanOrEqualTo(0));
           expect(rect.right, lessThanOrEqualTo(420));
         }
-        await tester.ensureVisible(limit);
+        await tester.ensureVisible(expiry);
         await tester.pumpAndSettle();
         expect(
           tester
@@ -132,7 +138,7 @@ void main() {
               .pixels,
           greaterThan(0),
         );
-        expect(limit.hitTestable(), findsOneWidget);
+        expect(expiry.hitTestable(), findsOneWidget);
         expect(header.hitTestable(), findsOneWidget);
         expect(footer.hitTestable(), findsOneWidget);
         if (back == 'system') {

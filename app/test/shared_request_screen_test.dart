@@ -1958,6 +1958,26 @@ void main() {
             .moveZat,
         move,
       );
+      final sections = find.descendant(
+        of: find.byType(PaymentDetailsScreen),
+        matching: find.byType(Section),
+      );
+      expect(tester.widgetList<Section>(sections).map((s) => s.label), [
+        null, // Account and network
+        'Pools',
+        ScreenCopy.inputs,
+        ScreenCopy.outputs,
+        ScreenCopy.expiry,
+      ]);
+      expect(tester.widget<Section>(sections.last).footer, isNull);
+      for (var i = 1; i < sections.evaluate().length; i++) {
+        final previous = tester.getRect(sections.at(i - 1));
+        final current = tester.getRect(sections.at(i));
+        expect(
+          current.top - previous.bottom,
+          closeTo(sectionGap.height!, 0.01),
+        );
+      }
       final outputs = round.members.single.review.review.outputs
           .where((output) => output.amountZat > 0)
           .toList();
@@ -2124,11 +2144,13 @@ void main() {
             find.byKey(const ValueKey('review-pool-direction')),
             findsOneWidget,
           );
-          expect(
-            find.text(ScreenCopy.transactionDetailsContents),
-            findsOneWidget,
-          );
         }
+        final link = tester.widget<DetailsLink>(find.byType(DetailsLink));
+        expect(link.label, ScreenCopy.transactionDetails);
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          findsOneWidget,
+        );
         if (board != 'R2') expect(find.text(heading), findsOneWidget);
         expect(find.text('Review swap deposit'), findsNothing);
         expect(find.text('Fund gift cards'), findsNothing);
@@ -2652,6 +2674,8 @@ void main() {
               find.byKey(const ValueKey('review-pool-direction')),
               findsOneWidget,
             );
+            final link = tester.widget<DetailsLink>(find.byType(DetailsLink));
+            expect(link.label, ScreenCopy.transactionDetails);
             expect(
               find.text(ScreenCopy.transactionDetailsContents),
               findsOneWidget,
@@ -3613,6 +3637,7 @@ void main() {
 
       expect(round.allMembersShielding, isTrue);
       expect(round.shieldedValueIncreaseZat, count * 90000);
+      expect(find.text(ScreenCopy.transactionDetailsContents), findsOneWidget);
       expect(
         tester
             .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
@@ -3768,6 +3793,10 @@ void main() {
             : 'Slide to send 0.001 TAZ';
 
         expect(rawMemberPaymentZat, internalDestination ? 110000 : 210000);
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          findsOneWidget,
+        );
         expect(round.intermediates, hasLength(1));
         expect(round.intermediates.single.parentOrdinal, 0);
         expect(round.intermediates.single.pool, SpendPool.transparent);

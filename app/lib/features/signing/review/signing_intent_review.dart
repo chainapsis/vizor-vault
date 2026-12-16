@@ -17,14 +17,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart'
-    show
-        ChipTone,
-        DetailRow,
-        DetailsLink,
-        KindChip,
-        PayeeCard,
-        Section,
-        sectionGap;
+    show ChipTone, DetailRow, KindChip, PayeeCard, Section, sectionGap;
 import '../../../core/design/widgets/vault_components.dart';
 import 'review_route.dart';
 import 'review_layout.dart';
@@ -336,12 +329,8 @@ class SigningIntentReview extends StatelessWidget {
             ],
           ),
         ],
-        details: ReviewDetailsEntry(
-          child: DetailsLink(
-            label: ScreenCopy.transactionDetails,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: () => onOpenDetails!(detailsContent),
-          ),
+        details: ReviewDetailsEntry.transaction(
+          onPressed: () => onOpenDetails!(detailsContent),
         ),
       );
     }
@@ -418,12 +407,8 @@ class SigningIntentReview extends StatelessWidget {
             ],
           ),
         ],
-        details: ReviewDetailsEntry(
-          child: DetailsLink(
-            label: ScreenCopy.transactionDetails,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: () => onOpenDetails!(detailsContent),
-          ),
+        details: ReviewDetailsEntry.transaction(
+          onPressed: () => onOpenDetails!(detailsContent),
         ),
       );
     }
@@ -528,12 +513,8 @@ class SigningIntentReview extends StatelessWidget {
             ],
           ),
         ],
-        details: ReviewDetailsEntry(
-          child: DetailsLink(
-            label: ScreenCopy.transactionDetails,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: () => onOpenDetails!(detailsContent),
-          ),
+        details: ReviewDetailsEntry.transaction(
+          onPressed: () => onOpenDetails!(detailsContent),
         ),
       );
     }
