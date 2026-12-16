@@ -134,7 +134,7 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
           sectionGap,
-          for (final message in reviewExposures(spends, round: round)) ...[
+          if (reviewExposure(spends, round: round) case final message?) ...[
             Note(message, tone: NoteTone.warn),
             sectionGap,
           ],

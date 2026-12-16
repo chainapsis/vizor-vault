@@ -791,14 +791,17 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text(
-            zeroValue
-                ? ScreenCopy.staysInWallet
-                : ScreenCopy.retainedCrossPoolPrivacy,
+          find.textContaining(
+            zeroValue ? ScreenCopy.staysInWallet : ScreenCopy.crossPoolAmounts,
           ),
           findsWidgets,
         );
-        expect(find.text(ScreenCopy.crossPoolPrivacy), findsNothing);
+        if (zeroValue) {
+          expect(
+            find.textContaining(ScreenCopy.crossPoolAmounts),
+            findsNothing,
+          );
+        }
         expect(find.text(ScreenCopy.privateIntent), findsNothing);
       }
     },
@@ -933,14 +936,17 @@ void main() {
           isTrue,
         );
         expect(
-          find.text(
-            zeroValue
-                ? ScreenCopy.staysInWallet
-                : ScreenCopy.retainedCrossPoolPrivacy,
+          find.textContaining(
+            zeroValue ? ScreenCopy.staysInWallet : ScreenCopy.crossPoolAmounts,
           ),
           findsWidgets,
         );
-        expect(find.text(ScreenCopy.crossPoolPrivacy), findsNothing);
+        if (zeroValue) {
+          expect(
+            find.textContaining(ScreenCopy.crossPoolAmounts),
+            findsNothing,
+          );
+        }
         expect(find.text(ScreenCopy.privateIntent), findsNothing);
       }
     },
@@ -995,7 +1001,12 @@ void main() {
             .map((amount) => amount.amount),
         contains(round.totalLeavingZat),
       );
-      expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
+      expect(
+        find.textContaining(
+          'transparent addresses and amounts (1 public recipient)',
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(VaultCautionCard), findsOneWidget);
       expect(
         tester
@@ -1290,7 +1301,7 @@ void main() {
         expect(find.text(ScreenCopy.youShield), findsOneWidget);
         expect(find.text(ScreenCopy.transactionCount(count)), findsOneWidget);
         expect(
-          find.text(ScreenCopy.retainedPublicInputPrivacy),
+          find.textContaining(ScreenCopy.transparentAmounts),
           findsOneWidget,
         );
         expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);

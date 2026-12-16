@@ -176,7 +176,7 @@ void main() {
             expect(find.textContaining('gift card'), findsNothing);
             expect(find.text(ScreenCopy.noFundsSent), findsNothing);
             expect(
-              find.text(ScreenCopy.publicRecipientCaution),
+              find.textContaining(ScreenCopy.publicRecipients(1)),
               findsOneWidget,
             );
           }

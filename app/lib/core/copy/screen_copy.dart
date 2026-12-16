@@ -149,32 +149,43 @@ abstract final class ScreenCopy {
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
-  static const publicRecipientCaution = 'This recipient is public.';
-  static const saplingToIronwoodPrivacy =
-      'The amount moving out of Sapling is visible on the blockchain.';
-  static String? recipientPrivacyCaution(
-    int publicCount, {
-    required bool movesSaplingToIronwood,
+  static const publicOnChain = 'Public on chain';
+  static const transparentAmounts = 'transparent addresses and amounts';
+  static const crossPoolAmounts = 'cross-pool amounts';
+  static const saplingOutflow = 'amount leaving Sapling';
+  static const saplingReviewWarning =
+      "The signed QR reveals this vault's Sapling activity.";
+  static String publicRecipients(int count) => count == 1
+      ? '1 recipient address and amount'
+      : '$count recipient addresses and amounts';
+
+  static String? reviewDisclosure({
+    required int publicCount,
+    required bool transparentFunds,
+    required bool saplingToIronwood,
+    required bool otherPoolTransfers,
+    required bool saplingViewing,
   }) {
-    final messages = [
-      if (publicCount == 1)
-        publicRecipientCaution
-      else if (publicCount > 1)
-        '$publicCount recipients are public.',
-      if (movesSaplingToIronwood) saplingToIronwoodPrivacy,
+    final facts = [
+      if (transparentFunds && publicCount > 0)
+        '$transparentAmounts ($publicCount public ${publicCount == 1 ? 'recipient' : 'recipients'})'
+      else if (transparentFunds)
+        transparentAmounts
+      else if (publicCount > 0)
+        publicRecipients(publicCount),
+      if (saplingToIronwood && otherPoolTransfers)
+        '$crossPoolAmounts including funds leaving Sapling'
+      else if (saplingToIronwood)
+        saplingOutflow
+      else if (otherPoolTransfers)
+        crossPoolAmounts,
     ];
-    return messages.isEmpty ? null : messages.join('\n');
+    if (facts.isEmpty) return saplingViewing ? saplingReviewWarning : null;
+    final chain = '$publicOnChain · ${facts.join(', ')}';
+    return saplingViewing ? '$chain\n$saplingReviewWarning' : chain;
   }
 
-  static const publicInputPrivacy =
-      'Shielded recipient. Transparent amounts are public.';
-  static const crossPoolPrivacy =
-      'Shielded recipient. Cross-pool amounts are public.';
   static const privateIntent = 'Your recipient and amount stay private.';
-  static const retainedCrossPoolPrivacy =
-      'Stays in your wallet. Cross-pool amounts are public.';
-  static const retainedPublicInputPrivacy =
-      'Stays in your wallet. Transparent amounts are public.';
   static const verifiedThisAccount = 'Verified as this account';
   static const votingRoundLabel = 'Voting round';
   static const memoDataDetails = 'Data · see transaction details';

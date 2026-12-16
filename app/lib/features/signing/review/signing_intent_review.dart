@@ -229,14 +229,10 @@ class SigningIntentReview extends StatelessWidget {
         : round?.isPayment == true
         ? round!.totalLeavingZat
         : review!.externalDebitZat;
-    final publicCount = recipients
-        .where((recipient) => recipient.public)
-        .length;
-    final publicRecipient = publicCount > 0;
-    final exposures = voting == null
-        ? reviewExposures(spends, round: round)
-        : const <String>[];
-    final recipientPrivacyCaution = exposures.firstOrNull;
+    final publicRecipient = recipients.any((recipient) => recipient.public);
+    final exposure = voting == null
+        ? reviewExposure(spends, round: round)
+        : null;
     final internalOnly =
         voting == null &&
         ((round?.isPayment == true &&
@@ -313,12 +309,8 @@ class SigningIntentReview extends StatelessWidget {
         ),
         warnings: [
           ?connectionWarning,
-          if (recipientPrivacyCaution != null) ...[
-            Note(recipientPrivacyCaution, tone: NoteTone.warn),
-            for (final message in exposures.skip(1)) ...[
-              sectionGap,
-              Note(message, tone: NoteTone.warn),
-            ],
+          if (exposure != null) ...[
+            Note(exposure, tone: NoteTone.warn),
             sectionGap,
           ] else
             const SizedBox(height: 24),
@@ -399,12 +391,8 @@ class SigningIntentReview extends StatelessWidget {
         warnings: [
           ?connectionWarning,
           if (connectionWarning == null) const SizedBox(height: 24),
-          if (recipientPrivacyCaution != null) ...[
-            VaultCautionCard(text: recipientPrivacyCaution),
-            for (final message in exposures.skip(1)) ...[
-              sectionGap,
-              Note(message, tone: NoteTone.warn),
-            ],
+          if (exposure != null) ...[
+            VaultCautionCard(text: exposure),
             sectionGap,
           ],
         ],
@@ -481,15 +469,11 @@ class SigningIntentReview extends StatelessWidget {
         ),
         warnings: [
           ?connectionWarning,
-          if (recipientPrivacyCaution != null || internalOnly) ...[
+          if (exposure != null || internalOnly) ...[
             Note(
-              recipientPrivacyCaution ?? privacy,
-              tone: exposures.isNotEmpty ? NoteTone.warn : NoteTone.info,
+              exposure ?? privacy,
+              tone: exposure != null ? NoteTone.warn : NoteTone.info,
             ),
-            for (final message in exposures.skip(1)) ...[
-              sectionGap,
-              Note(message, tone: NoteTone.warn),
-            ],
             sectionGap,
           ],
         ],
@@ -615,7 +599,7 @@ class SigningIntentReview extends StatelessWidget {
               if (effect != null) ...[
                 Semantics(container: true, child: Align(child: effect)),
                 const SizedBox(height: 4),
-              ] else if (hasOneTimeInput || exposures.isEmpty) ...[
+              ] else if (hasOneTimeInput || exposure == null) ...[
                 Semantics(
                   container: true,
                   child: Align(
@@ -970,9 +954,9 @@ class SigningIntentReview extends StatelessWidget {
         SizedBox(height: singlePayment ? 4 : 10),
         if (voting != null)
           const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok)
-        else if (recipientPrivacyCaution != null)
+        else if (exposure != null)
           VaultCautionCard(
-            text: recipientPrivacyCaution,
+            text: exposure,
             icon: publicRecipient ? VaultGlyph.eye : VaultGlyph.warning,
           )
         else
@@ -988,10 +972,6 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ),
           ),
-        for (final message in exposures.skip(1)) ...[
-          sectionGap,
-          Note(message, tone: NoteTone.warn),
-        ],
         SizedBox(height: singlePayment ? 8 : 20),
         VaultSurface(
           padding: const EdgeInsets.symmetric(horizontal: 16),

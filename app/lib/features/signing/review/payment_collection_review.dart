@@ -231,7 +231,7 @@ class PaymentCollectionReview extends StatelessWidget {
     final publicCount = outputs
         .where((o) => o.pool == SpendPool.transparent)
         .length;
-    final exposures = reviewExposures(members, round: round);
+    final exposure = reviewExposure(members, round: round);
     final change = members
         .expand((member) => member.internalOutputs)
         .fold<int>(0, (sum, output) => sum + output.amountZat);
@@ -278,10 +278,7 @@ class PaymentCollectionReview extends StatelessWidget {
       warnings: [
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
-        for (final message in exposures) ...[
-          VaultCautionCard(text: message),
-          sectionGap,
-        ],
+        if (exposure != null) ...[VaultCautionCard(text: exposure), sectionGap],
       ],
       keyRows: [
         Section(children: links),

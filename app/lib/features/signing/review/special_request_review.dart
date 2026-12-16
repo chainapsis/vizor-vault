@@ -265,11 +265,10 @@ class SpecialRequestReview extends StatelessWidget {
           SizedBox(
             height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
           ),
-        for (final message in reviewExposures(
-          spends,
-          round: round,
-          shielding: shielding,
-        )) ...[Note(message, tone: NoteTone.warn), const SizedBox(height: 16)],
+        if (reviewExposure(spends, round: round) case final message?) ...[
+          Note(message, tone: NoteTone.warn),
+          const SizedBox(height: 16),
+        ],
       ],
       keyRows: [Section(children: facts)],
       details: ReviewDetailsEntry.transaction(onPressed: openDetails),
