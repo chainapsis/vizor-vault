@@ -565,8 +565,8 @@ final class IOSUnifiedScanCoordinator {
         retireNeutral(current, failure: .storage); return .inactive
       }
       if classified.status != 0 {
-        if classified.status != 1 {
-          retireNeutral(current, failure: classified.status == 13 ? .unavailable : .native)
+        if let failure = classified.terminalFailure {
+          retireNeutral(current, failure: classified.status == 13 ? .unavailable : failure)
           return .inactive
         }
       } else {
