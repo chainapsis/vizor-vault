@@ -213,6 +213,36 @@ fn zero_output_plaintext_without_user_address_is_rejected() {
 }
 
 #[test]
+fn a_zero_value_memo_change_binds_a_different_request_and_review() {
+    let reviewed = |memo: &[u8]| {
+        let (request, account) =
+            zero_output_with_memo(serde_json::json!({"MemoPlaintext": memo}), false);
+        validate_fixture_member(
+            SpendPolicy::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScope::Single,
+        )
+        .unwrap()
+    };
+    let first = reviewed(b"Public memo A");
+    let second = reviewed(b"Public memo B");
+    assert_eq!(first.request_id(), second.request_id());
+    assert_eq!(first.pczt().len(), second.pczt().len());
+    assert_eq!(
+        first
+            .pczt()
+            .iter()
+            .zip(second.pczt())
+            .filter(|(a, b)| a != b)
+            .count(),
+        1
+    );
+    assert_ne!(first.request_digest(), second.request_digest());
+    assert_ne!(first.review_hash(), second.review_hash());
+}
+
+#[test]
 fn zero_output_host_ciphertext_keeps_explicit_opaque_review() {
     let (request, account) =
         zero_output_with_memo(serde_json::json!({"Encrypted": vec![0x42u8; 580]}), true);

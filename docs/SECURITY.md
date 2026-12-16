@@ -1133,8 +1133,10 @@ unsupported transactions fail closed. Never expose generic blind/hash signing.
 Real shielded spends, including the account-bound governance authorization,
 require a non-zero spend-authorization randomizer before approval. Verify the
 randomized key against that randomizer and the selected account as usual.
-Already-authorized zero-value dummy padding retains its independently verified
-dummy identity and signature; it is not a real account spend.
+For ordinary payments, Vault independently verifies the identity and signature
+of preauthorized zero-value dummy spends.
+[Post-quantum shielding](#experimental-post-quantum-transparent-signing)
+has a separate rule for wallet-supplied dummy signatures.
 
 After approval, native code consumes the exact lease, performs one freshly
 authorized protected read, compares the full fresh identity and generations,
@@ -1291,8 +1293,8 @@ An ordinary review shows only ownership it has verified. A post-quantum one cann
 account data names a post-quantum key, so ownership needs the seed, and opening
 the seed before the review would mean authenticating twice. Instead:
 
-- Review runs every check that needs no seed. An output that carries a key
-  origin for this account's seed is the host's claim that the account owns it.
+- Review runs every ownership check that needs no seed. An output carrying a
+  key origin for this account's seed is the host's claim that the account owns it.
   Review requires that origin's key to be the one the output pays, and ignores
   origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
   whose coin type is not the PCZT's is still refused. Apart from verified
@@ -1340,10 +1342,12 @@ account's, holds the value shown, and is found again after a restore. Every spen
 bundle must be proven to hold nothing.
 
 The post-quantum signature covers the fee and the whole Ironwood bundle except its
-anchor, proof and signatures. The wallet makes those; with wrong ones the network
-refuses the transaction, and no others can change what it pays. Review ignores
-outputs proven to hold nothing, which only pad the bundle. As upstream asks of signers,
-it refuses a request that still holds the key of a dummy spend.
+anchor, proof and signatures. The wallet supplies those. Vault does not
+cryptographically verify the dummy spend signatures in this shielding path.
+The network rejects invalid anchors, proofs or signatures. Replacing them
+cannot change what the transaction pays. Review ignores outputs proven to
+hold nothing, which only pad the bundle. It refuses a request that still
+holds the key of a dummy spend.
 
 A move-in spends ordinary transparent coins without the checks of an ordinary
 payment, so this path cannot pay anyone else. Review proves from the account's public
