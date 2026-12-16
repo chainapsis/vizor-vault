@@ -165,7 +165,7 @@ fn assert_forms(
     let canonical = expected_message.encode_sensitive().unwrap();
     if id == "testnet-named64" {
         assert_eq!(plain.len(), 660);
-        assert_eq!(canonical.len(), 754);
+        assert_eq!(canonical.len(), 822);
     }
     let actual = copied_native(unsafe {
         // SAFETY: The test-owned protected record lives for this synchronous call.

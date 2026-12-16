@@ -5,7 +5,9 @@
 
 use std::ops::Range;
 
+use secp256k1::{Message, ecdsa};
 use secrecy::{ExposeSecret as _, SecretVec};
+use transparent::keys::{NonHardenedChildIndex, TransparentKeyScope};
 
 use vault_protocol::VaultAccountIndex;
 use vault_protocol::pq_keys::{
@@ -96,6 +98,30 @@ pub fn account_keys(seed: &[u8], account: &PqAccount) -> Result<AccountPqKeys, P
     }
     let end = PqKeyIndex::new(u32::from(ACCOUNT_QR_PQ_KEYS)).ok_or(PqError::Malformed)?;
     let seed = SecretVec::new(seed.to_vec());
-    AccountPqKeys::new(OwnSeed::new(&seed, account)?.public_keys(PqKeyIndex::ZERO..end)?)
-        .map_err(|_| PqError::Signing)
+    let keys =
+        AccountPqKeys::new(OwnSeed::new(&seed, account)?.public_keys(PqKeyIndex::ZERO..end)?)
+            .map_err(|_| PqError::Signing)?;
+
+    // Only sign locally derived keys, never a caller-supplied list or digest.
+    let mut slot = crate::move_in::AccountKeySlot::new();
+    let private = slot.derive(seed.expose_secret(), account)?;
+    let public = private.to_account_pubkey();
+    if public.serialize() != account.transparent_account {
+        return Err(PqError::WrongAccount);
+    }
+    let child = NonHardenedChildIndex::ZERO;
+    let verifier = public
+        .derive_address_pubkey(TransparentKeyScope::EXTERNAL, child)
+        .map_err(|_| PqError::Signing)?;
+    let message = Message::from_digest(
+        keys.binding_digest(&account.commitment)
+            .map_err(|_| PqError::Signing)?,
+    );
+    let mut secret = private
+        .derive_external_secret_key(child)
+        .map_err(|_| PqError::Signing)?;
+    let signature = ecdsa::sign(message, &secret);
+    secret.non_secure_erase();
+    ecdsa::verify(&signature, message, &verifier).map_err(|_| PqError::Signing)?;
+    Ok(keys.with_binding_signature(signature.serialize_compact()))
 }

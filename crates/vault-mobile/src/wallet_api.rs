@@ -3475,7 +3475,7 @@ mod tests {
 
     #[test]
     fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
-        use vault_protocol::pq_keys::AccountPqKeys;
+        use vault_store::passphrase::NativePassphrase;
         use vault_test_host::pq_wallet::PqWallet;
 
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
@@ -3524,9 +3524,20 @@ mod tests {
                     .unwrap()
                     .public_keys(0, 2)
                     .unwrap();
-                let keyed = Message::AccountExport(
-                    account.with_pq_keys(Some(AccountPqKeys::new(keys).unwrap())),
-                );
+                let phrase = (!word.is_empty()).then(|| {
+                    NativePassphrase::from_utf8(Zeroizing::new(word.as_bytes().to_vec())).unwrap()
+                });
+                let bound =
+                    vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(
+                        &record[..],
+                    )
+                    .unwrap()
+                    .derive_network_material(network)
+                    .pq_account_keys(phrase.as_ref(), &selected.identity)
+                    .unwrap();
+                assert!(bound.public_keys() == keys);
+                assert!(bound.binding_signature().is_some());
+                let keyed = Message::AccountExport(account.with_pq_keys(Some(bound)));
                 let canonical = keyed.encode_sensitive().unwrap();
                 let expected = crate::display::account_bytes_display(&canonical).unwrap();
                 assert!(actual.as_slice() == expected.as_slice());

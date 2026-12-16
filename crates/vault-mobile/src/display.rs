@@ -1667,7 +1667,9 @@ mod tests {
         let Message::AccountExport(account) = public_account_message(network) else {
             unreachable!()
         };
-        let keys = vault_protocol::pq_keys::AccountPqKeys::new(vec![[0x5a; 40]; count]).unwrap();
+        let keys = vault_protocol::pq_keys::AccountPqKeys::new(vec![[0x5a; 40]; count])
+            .unwrap()
+            .with_binding_signature([0x42; 64]);
         Message::AccountExport(
             account
                 .with_display_name(name)

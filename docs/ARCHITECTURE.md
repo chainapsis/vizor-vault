@@ -688,8 +688,8 @@ signing setting are removed; raw status 32 is unknown. See the
 
 On both networks, Connect preserves both Quantum-storage and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
-purpose 6 on every reveal and emits optional key 23 (keys 0/1); ordinary
-`revealAccount` preserves verification-only kind 8 and omits key 23.
+purpose 6 on every reveal and emits keys 0/1 with their [binding](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys). Ordinary
+`revealAccount` preserves verification-only kind 8 and omits both fields.
 Neither account disclosure is authorized by
 having the prepared receive address. The one-time setting remains independent.
 
