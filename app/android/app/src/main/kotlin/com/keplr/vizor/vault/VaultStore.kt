@@ -1,16 +1,8 @@
 package com.keplr.vizor.vault
 
-import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyInfo
-import android.security.keystore.KeyProperties
 import java.nio.ByteBuffer
-import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
@@ -24,319 +16,15 @@ internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
     }
 }
 
-internal class VaultWrappingKey(val key: SecretKey, val observation: VaultKeyObservation)
-
-internal fun inspectNewVaultKey(
-    key: SecretKey,
-    inspect: (SecretKey) -> VaultWrappingKey,
-    deleteAndConfirm: () -> Boolean,
-): VaultWrappingKey {
-    try { return inspect(key) }
-    catch (failure: Exception) {
-        val absent = try { deleteAndConfirm() }
-            catch (_: Exception) { false }
-        if (!absent) throw VaultFailure(VaultFailureCode.STORAGE)
-        throw failure
+private fun <T> directPayload(payload: ByteArray, body: (ByteBuffer) -> T): T {
+    val direct = ByteBuffer.allocateDirect(VaultEnvelope.PLAINTEXT_BYTES)
+    direct.put(payload).flip()
+    return try { body(direct) }
+    finally {
+        direct.clear()
+        repeat(direct.capacity()) { direct.put(0) }
+        direct.clear()
     }
-}
-
-internal interface VaultKeys {
-    fun contains(): Boolean
-    /// Exactly one known alias exists and it is the alias named by `form`.
-    fun containsExactly(form: AndroidVaultStorageForm): Boolean = contains()
-    fun generate(profile: AndroidVaultProfile): VaultWrappingKey
-    fun load(): VaultWrappingKey
-    fun load(form: AndroidVaultStorageForm): VaultWrappingKey = load()
-    fun observationForInventory(): VaultKeyObservation = load().observation
-    fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation = load(form).observation
-    fun deleteCreated(key: VaultWrappingKey)
-}
-
-internal interface MultiWalletRootKeys : VaultKeys, VaultRemovalKeys
-
-internal class SystemVaultKeys(
-    private val ALIAS: String,
-) : MultiWalletRootKeys {
-    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-
-    // AndroidKeyStore metadata existence can fold provider failures into false.
-    // A key lookup preserves non-missing failures; never turn those into deletion permission.
-    private fun readKey(source: KeyStore = store): java.security.Key? = try {
-        source.getKey(ALIAS, null)
-    } catch (_: Exception) {
-        throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-    }
-
-    override fun contains(): Boolean = readKey() != null
-    override fun containsExactly(form: AndroidVaultStorageForm): Boolean =
-        form.network == VaultNetwork.MAINNET && contains()
-
-    // Explicit removal retires only current app-owned network aliases.
-    override fun deleteFixed() { val fresh = freshStore(); fresh.deleteEntry(ALIAS) }
-    override fun requireAbsent() {
-        val fresh = freshStore()
-        if (readKey(fresh) != null) throw VaultFailure(VaultFailureCode.STORAGE)
-    }
-    private fun freshStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-
-    override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
-        if (Build.VERSION.SDK_INT < 31) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        if (contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
-        val spec = KeyGenParameterSpec.Builder(
-            ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setKeySize(256)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setRandomizedEncryptionRequired(true)
-            .setUserAuthenticationRequired(false)
-            .setIsStrongBoxBacked(profile == AndroidVaultProfile.STRONGBOX)
-            .build()
-        val key = KeyGenerator.getInstance("AES", "AndroidKeyStore")
-            .apply { init(spec) }.generateKey()
-        // The global creation lock and absent-alias precondition prove this
-        // alias was created here and has not escaped to any caller yet.
-        return inspectNewVaultKey(key, ::inspect) {
-            store.deleteEntry(ALIAS)
-            readKey() == null
-        }
-    }
-
-    override fun load(): VaultWrappingKey = load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET))
-
-    override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
-        form.requireBoundTo(VaultNetwork.MAINNET)
-        val loaded = readKey() ?: throw VaultFailure(VaultFailureCode.MISSING)
-        val key = loaded as? SecretKey ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        return inspect(key)
-    }
-
-    override fun observationForInventory(): VaultKeyObservation =
-        load().observation
-
-    override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation =
-        load(form).observation
-
-    override fun deleteCreated(key: VaultWrappingKey) {
-        // The store's process-wide lock excludes every other creator. Never
-        // delete a pre-existing key, and never repair a committed vault here.
-        if (store.getKey(ALIAS, null) == key.key) store.deleteEntry(ALIAS)
-    }
-
-    private fun inspect(key: SecretKey): VaultWrappingKey {
-        if (Build.VERSION.SDK_INT < 31 || key.algorithm != "AES") {
-            throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        }
-        val info = SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
-            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        val exported = key.encoded
-        val nonExportable = exported == null
-        exported?.fill(0)
-        return VaultWrappingKey(key, VaultKeyObservation(
-            apiLevel = Build.VERSION.SDK_INT,
-            securityLevel = info.securityLevel,
-            keySize = info.keySize,
-            purposes = info.purposes,
-            blockModes = info.blockModes.toSet(),
-            encryptionPaddings = info.encryptionPaddings.toSet(),
-            generated = info.origin == KeyProperties.ORIGIN_GENERATED,
-            nonExportable = nonExportable,
-            authenticationRequired = info.isUserAuthenticationRequired,
-            authenticationTypes = info.userAuthenticationType,
-            authenticationValiditySeconds = info.userAuthenticationValidityDurationSeconds,
-            hardwareAuthentication = info.isUserAuthenticationRequirementEnforcedBySecureHardware,
-            onBodyReuse = info.isUserAuthenticationValidWhileOnBody,
-        ))
-    }
-
-}
-
-
-internal class VaultEnvelope private constructor(
-    val version: Int,
-    val profile: AndroidVaultProfile,
-    val iv: ByteArray,
-    val ciphertext: ByteArray,
-) : AutoCloseable {
-    fun encode(): ByteArray =
-        ByteBuffer.allocate(BYTES).put(MAGIC).putShort(version.toShort()).put(profile.tag).put(iv).put(ciphertext).array()
-
-    override fun close() { iv.fill(0); ciphertext.fill(0) }
-
-    companion object {
-        const val HEADER_BYTES = 11
-        const val PLAINTEXT_BYTES = 80
-        const val BYTES = 8 + 2 + 1 + 12 + PLAINTEXT_BYTES + 16
-        private val MAGIC = byteArrayOf(0x56, 0x5a, 0x41, 0x56, 0x4c, 0x54, 0x31, 0)
-        // Keep the current network-authenticated envelope bytes unchanged.
-        private const val BOUND_VERSION = 2
-
-        private fun domain(network: VaultNetwork) =
-            "com.keplr.vizor.vault/vault/bip39-english-24/${network.label}/0".encodeToByteArray()
-
-        fun aad(profile: AndroidVaultProfile, network: VaultNetwork): ByteArray {
-            val domain = domain(network)
-            return ByteBuffer.allocate(MAGIC.size + 4 + domain.size).put(MAGIC)
-                .putShort(BOUND_VERSION.toShort()).put(profile.tag).put(network.wire).put(domain).array()
-        }
-
-        fun aad(form: AndroidVaultStorageForm): ByteArray = aad(form.profile, form.network)
-
-        fun encrypted(profile: AndroidVaultProfile, iv: ByteArray, ciphertext: ByteArray): VaultEnvelope {
-            if (iv.size != 12 || ciphertext.size != PLAINTEXT_BYTES + 16) {
-                throw VaultFailure(VaultFailureCode.CORRUPT)
-            }
-            return VaultEnvelope(BOUND_VERSION, profile, iv.copyOf(), ciphertext.copyOf())
-        }
-
-        fun parse(bytes: ByteArray): VaultEnvelope {
-            if (bytes.size != BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
-            val source = ByteBuffer.wrap(bytes)
-            val (version, profile) = parseRecordHeader(bytes.copyOfRange(0, HEADER_BYTES))
-            source.position(HEADER_BYTES)
-            return VaultEnvelope(version, profile, ByteArray(12).also { source.get(it) },
-                ByteArray(PLAINTEXT_BYTES + 16).also { source.get(it) })
-        }
-
-        fun parseHeader(bytes: ByteArray): AndroidVaultProfile {
-            val (version, profile) = parseRecordHeader(bytes)
-            if (version != BOUND_VERSION) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return profile
-        }
-
-        fun parseRecordHeader(bytes: ByteArray): Pair<Int, AndroidVaultProfile> {
-            if (bytes.size != HEADER_BYTES) throw VaultFailure(VaultFailureCode.CORRUPT)
-            val source = ByteBuffer.wrap(bytes)
-            val marker = ByteArray(8).also { source.get(it) }
-            val version = source.short.toInt()
-            if (!marker.contentEquals(MAGIC) || version != BOUND_VERSION) {
-                throw VaultFailure(VaultFailureCode.CORRUPT)
-            }
-            return version to AndroidVaultProfile.fromTag(source.get())
-        }
-    }
-
-    fun matches(form: AndroidVaultStorageForm): Boolean = version == form.version && profile == form.profile
-}
-
-internal interface VaultNativeAccess {
-    fun confirm(token: ByteArray, answers: ByteArray): ByteArray
-    fun completeRestore(token: ByteArray): ByteArray
-    fun validate(payload: ByteArray): Int
-    fun networkStatus(payload: ByteArray): Int
-    fun classifyAddressCandidate(address: ByteArray): ByteArray
-    fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray
-    fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
-    fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray =
-        throw VaultFailure(VaultFailureCode.NATIVE)
-    fun roundConceal(requestRetire: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun roundTerminate(terminal: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun roundRollback(lease: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun networkPrepare(token: ByteArray, payload: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun viewingInstallBegin(): ByteArray
-    fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer): Int
-    fun viewingInstallCommit(token: ByteArray): Int
-    fun viewingInstallCancel(token: ByteArray): Int
-    fun viewingInvalidate(): Int
-    fun viewingStatus(): Int
-    fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int =
-        throw VaultFailure(VaultFailureCode.NATIVE)
-    fun pqAccountQr(payload: ByteBuffer): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun cancelHandle(handle: ByteArray): Int
-}
-
-internal object DirectVaultNativeAccess : VaultNativeAccess {
-    override fun confirm(token: ByteArray, answers: ByteArray): ByteArray {
-        require(answers.isEmpty())
-        return NativeBridge.vaultCompleteCreation(token)
-    }
-    override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
-    override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
-    override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-    override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
-    override fun verifyAddress(handle: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, address)
-    override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
-    override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload)
-    override fun roundConceal(requestRetire: ByteArray) = NativeBridge.roundConcealRequest(requestRetire)
-    override fun roundTerminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
-    override fun roundRollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
-    override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
-    override fun viewingInstallBegin() = NativeBridge.viewingInstallBegin()
-    override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer) =
-        NativeBridge.vaultViewingInstallPrepare(token, payload)
-    override fun viewingInstallCommit(token: ByteArray) = NativeBridge.viewingInstallCommit(token)
-    override fun viewingInstallCancel(token: ByteArray) = NativeBridge.viewingInstallCancel(token)
-    override fun viewingInvalidate() = NativeBridge.viewingInvalidate()
-    override fun viewingStatus() = NativeBridge.viewingStatus()
-    override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
-        NativeBridge.passphrasePrepare(token, payload)
-    override fun pqAccountQr(payload: ByteBuffer) = NativeBridge.vaultPqAccountQr(payload)
-    override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-}
-
-/** Reconcile only evidence owned by one exact durable creation transaction. */
-internal fun reconcilePendingCreation(
-    keys: VaultKeys,
-    blobs: VaultBlobs,
-    expectations: VaultExpectations,
-    pendingCreations: VaultPendingCreations,
-    network: VaultNetwork,
-) {
-    val pending = pendingCreations.read() ?: return
-    val form = pending.form
-    if (form.network != network) throw VaultFailure(VaultFailureCode.STORAGE)
-    val marker = expectations.readForm()
-    val hasBlob = blobs.contains()
-
-    if (pending.state == VaultPendingCreationState.PREPARED) {
-        // PREPARED has no authenticated payload, so it can only roll back an
-        // otherwise-empty installation whose key is exactly the owned form.
-        if (marker != null || hasBlob) throw VaultFailure(VaultFailureCode.STORAGE)
-        // Classify every transaction-owned temporary before mutating the key.
-        // A foreign or unsafe occupant must preserve all custody unchanged.
-        expectations.requireOwnedTemporaryAbsent(pending.transactionId)
-        blobs.deleteOwnedTemporary(pending.transactionId)
-        pendingCreations.deleteOwnedTemporary(pending)
-        if (keys.contains()) {
-            if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
-            val key = keys.load(form)
-            if (!AndroidVaultPolicy.accepts(form.profile, key.observation)) throw VaultFailure(VaultFailureCode.STORAGE)
-            keys.deleteCreated(key)
-            if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-        pendingCreations.deleteExact(pending)
-        return
-    }
-
-    if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
-    val key = keys.load(form)
-    if (!AndroidVaultPolicy.accepts(form.profile, key.observation)) throw VaultFailure(VaultFailureCode.STORAGE)
-    val digest = VaultPendingCreationCodec.digest(pending.record)
-    try {
-        if (!digest.contentEquals(pending.recordDigest)) throw VaultFailure(VaultFailureCode.STORAGE)
-    } finally { digest.fill(0) }
-
-    if (hasBlob) {
-        val existing = blobs.read()
-        try { if (!existing.contentEquals(pending.record)) throw VaultFailure(VaultFailureCode.STORAGE) }
-        finally { existing.fill(0) }
-    } else {
-        if (marker != null) throw VaultFailure(VaultFailureCode.STORAGE)
-        blobs.reconcileOwnedTemporary(pending.record, pending.transactionId)
-        blobs.commitOwned(pending.record, pending.transactionId)
-    }
-
-    when (marker) {
-        null -> {
-            expectations.reconcileOwnedTemporary(form.profile, pending.transactionId, pending.expectation)
-            expectations.commitOwned(form.profile, pending.transactionId, pending.expectation)
-        }
-        form -> Unit
-        else -> throw VaultFailure(VaultFailureCode.STORAGE)
-    }
-    if (expectations.readForm() != form) throw VaultFailure(VaultFailureCode.STORAGE)
-    pendingCreations.deleteOwnedTemporary(pending)
-    pendingCreations.deleteExact(pending)
 }
 
 /// Native UI only. The adapter has no plaintext getter or generic key-access callback.
@@ -488,17 +176,6 @@ internal class AndroidVaultStore(
             }
         }
 
-        private fun <T> directPayload(payload: ByteArray, body: (ByteBuffer) -> T): T {
-            val direct = ByteBuffer.allocateDirect(VaultEnvelope.PLAINTEXT_BYTES)
-            direct.put(payload).flip()
-            return try { body(direct) }
-            finally {
-                direct.clear()
-                repeat(direct.capacity()) { direct.put(0) }
-                direct.clear()
-            }
-        }
-
         @Synchronized override fun close() {
             if (consumed.compareAndSet(false, true)) try {
                 synchronized(CREATION_LOCK) { cleanupCreated(key, pending) }
@@ -624,7 +301,7 @@ internal class AndroidVaultStore(
                     }
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
-                        ReadPurpose.SIGNING_ROUND_SIGN -> directSpendPayload(payload) {
+                        ReadPurpose.SIGNING_ROUND_SIGN -> directPayload(payload) {
                             val packet = native.roundFinish(lease!!, roundTerminal!!, it)
                             // Publish before checking the post-call lifetime: cleanup must
                             // close the exact terminal if native signing already succeeded.
@@ -647,7 +324,7 @@ internal class AndroidVaultStore(
                             try { AndroidPhraseWords.validate(packet); packet }
                             catch (failure: Exception) { packet.fill(0); throw failure }
                         }
-                        ReadPurpose.PASSPHRASE_OPEN -> directSpendPayload(payload) {
+                        ReadPurpose.PASSPHRASE_OPEN -> directPayload(payload) {
                             when (native.passphrasePrepare(lease!!, it)) {
                                 0 -> ByteArray(0)
                                 3 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
@@ -665,17 +342,6 @@ internal class AndroidVaultStore(
                     result
                 } finally { payload.fill(0) }
             } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0); roundTerminal?.fill(0) }
-        }
-
-        private fun directSpendPayload(payload: ByteArray, body: (ByteBuffer) -> ByteArray): ByteArray {
-            val direct = ByteBuffer.allocateDirect(VaultEnvelope.PLAINTEXT_BYTES)
-            direct.put(payload).flip()
-            return try { body(direct) }
-            finally {
-                direct.clear()
-                repeat(direct.capacity()) { direct.put(0) }
-                direct.clear()
-            }
         }
 
         @Synchronized override fun close() {

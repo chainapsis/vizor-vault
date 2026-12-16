@@ -397,6 +397,8 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     var viewingReady = false
     var viewingPrepares = 0
+    var viewingBuffer: ByteBuffer? = null
+    var passphraseBuffer: ByteBuffer? = null
     var viewingInvalidates = 0
     var viewingCancelStatus = 0
     var viewingInstallPending = false
@@ -410,6 +412,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     }
     override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer): Int {
         viewingPrepares++
+        viewingBuffer = payload
         return 0
     }
     override fun viewingInstallCommit(token: ByteArray): Int {
@@ -432,6 +435,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     override fun viewingStatus(): Int = if (viewingReady) 0 else 14
     override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer): Int {
         passphrasePrepares++
+        passphraseBuffer = payload
         passphraseBufferWasDirect = passphraseBufferWasDirect && payload.isDirect
         secretReferences.add(ByteArray(payload.remaining()).also(payload::get))
         return passphrasePrepareStatus
@@ -460,6 +464,28 @@ class VaultStoreTest {
     }
 
     private fun fixture() = Fixture(temporary.newFolder().toPath())
+
+    @Test fun directBuffersAreClearedAfterRestoreAndRejectedReads() {
+        val f = fixture()
+        f.store.prepareCreation(AndroidVaultProfile.STRONGBOX).use { creation ->
+            creation.completeRestoreAndPersist(
+                creation.cipher, ByteArray(32) { 7 }, f.lifetime, f.ticket, ByteArray(32) { 1 },
+            ).fill(0)
+        }
+        assertTrue(requireNotNull(f.native.viewingBuffer).zeroedDirectBuffer())
+
+        f.native.passphrasePrepareStatus = 4
+        f.store.preparePassphraseOpen(ByteArray(32) { 2 }).use { read ->
+            fails(VaultFailureCode.BUSY) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        }
+        assertTrue(requireNotNull(f.native.passphraseBuffer).zeroedDirectBuffer())
+
+        f.native.signingStatus = 11
+        f.store.prepareRoundForTest(ByteArray(32) { 3 }).use { read ->
+            fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        }
+        assertTrue(f.native.spendBuffers.single().zeroedDirectBuffer())
+    }
 
     @Test fun restoredDraftCompletesWithoutBackupConfirmationAndPersists() {
         val f = fixture()
