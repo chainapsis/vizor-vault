@@ -177,6 +177,16 @@ void main() {
           ),
         );
         await tester.pump();
+        final link = find.byType(DetailsLink);
+        final details = tester.widget<DetailsLink>(link);
+        expect(
+          details.label,
+          scenario == 'voting'
+              ? ScreenCopy.delegationDetails
+              : ScreenCopy.transactionDetails,
+        );
+        expect(details.subtitle, isNull);
+        expect(tester.getSize(link).height, greaterThanOrEqualTo(44));
         if (scenario == 'voting') {
           expect(find.text('Signing with'), findsNothing);
           final account = tester.widget<DetailRow>(
@@ -246,7 +256,6 @@ void main() {
           );
           expect(find.text('Selected vault'), findsOneWidget);
           expect(find.text('Wrong fallback'), findsNothing);
-          expect(find.text('Pools, inputs, outputs, expiry'), findsOneWidget);
         }
         await captureDesignSurface(
           tester,

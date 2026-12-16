@@ -1958,6 +1958,25 @@ void main() {
             .moveZat,
         move,
       );
+      final sections = find.descendant(
+        of: find.byType(PaymentDetailsScreen),
+        matching: find.byType(Section),
+      );
+      expect(tester.widgetList<Section>(sections).map((s) => s.label), [
+        null, // Account and network
+        'Pools',
+        ScreenCopy.inputs,
+        ScreenCopy.outputs,
+        ScreenCopy.expiry,
+      ]);
+      for (var i = 1; i < sections.evaluate().length; i++) {
+        final previous = tester.getRect(sections.at(i - 1));
+        final current = tester.getRect(sections.at(i));
+        expect(
+          current.top - previous.bottom,
+          closeTo(sectionGap.height!, 0.01),
+        );
+      }
       final outputs = round.members.single.review.review.outputs
           .where((output) => output.amountZat > 0)
           .toList();
@@ -2124,11 +2143,10 @@ void main() {
             find.byKey(const ValueKey('review-pool-direction')),
             findsOneWidget,
           );
-          expect(
-            find.text(ScreenCopy.transactionDetailsContents),
-            findsOneWidget,
-          );
         }
+        final link = tester.widget<DetailsLink>(find.byType(DetailsLink));
+        expect(link.label, ScreenCopy.transactionDetails);
+        expect(link.subtitle, isNull);
         if (board != 'R2') expect(find.text(heading), findsOneWidget);
         expect(find.text('Review swap deposit'), findsNothing);
         expect(find.text('Fund gift cards'), findsNothing);
@@ -2627,10 +2645,9 @@ void main() {
               find.byKey(const ValueKey('review-pool-direction')),
               findsOneWidget,
             );
-            expect(
-              find.text(ScreenCopy.transactionDetailsContents),
-              findsOneWidget,
-            );
+            final link = tester.widget<DetailsLink>(find.byType(DetailsLink));
+            expect(link.label, ScreenCopy.transactionDetails);
+            expect(link.subtitle, isNull);
             await captureDesignSurface(
               tester,
               boundaryKey: boundary,

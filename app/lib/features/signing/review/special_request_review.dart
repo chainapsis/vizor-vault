@@ -315,7 +315,6 @@ class SpecialRequestReview extends StatelessWidget {
         child: DetailsLink(
           label: ScreenCopy.transactionDetails,
           identifier: VaultSemanticIds.reviewTransactionDetails,
-          subtitle: ScreenCopy.transactionDetailsContents,
           onPressed: openDetails,
         ),
       ),
