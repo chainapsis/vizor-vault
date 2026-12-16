@@ -95,6 +95,15 @@ fn host_rejects_wrong_request_and_review_bindings() {
         verify_and_finalize(FROZEN_PROVEN, &other_request, review_hash(), &response),
         Err(HostVerificationError::RequestBinding)
     ));
+    let mut stale_network = request.clone();
+    stale_network.network = match request.network {
+        NetworkId::Mainnet => NetworkId::Testnet,
+        NetworkId::Testnet => NetworkId::Mainnet,
+    };
+    assert!(matches!(
+        verify_and_finalize(FROZEN_PROVEN, &stale_network, review_hash(), &response),
+        Err(HostVerificationError::RequestBinding)
+    ));
     let mut internally_inconsistent_request = request.clone();
     internally_inconsistent_request.request_digest = RequestDigest::new([0x66; 32]);
     assert!(matches!(

@@ -191,6 +191,36 @@ fn response_rejects_duplicate_actions_and_checks_all_bindings() {
 }
 
 #[test]
+fn response_binding_checks_the_digest_against_the_current_request() {
+    let Message::SigningRoundRequest(round) = request(5, 100) else {
+        unreachable!()
+    };
+    let original = round.children()[0].request();
+    let signed = response(original);
+
+    let mut other_network = original.clone();
+    other_network.network = NetworkId::Mainnet;
+    let mut other_payload = SigningRequest::new(
+        original.request_id,
+        original.network,
+        original.account_commitment,
+        vec![8; 100],
+    )
+    .unwrap();
+    assert_eq!(
+        signed.verify_binding(&other_payload, signed.review_hash),
+        Err(Error::RequestBindingMismatch),
+    );
+    other_payload.request_digest = original.request_digest;
+    for stale in [other_network, other_payload] {
+        assert_eq!(
+            signed.verify_binding(&stale, signed.review_hash),
+            Err(Error::RequestDigestMismatch),
+        );
+    }
+}
+
+#[test]
 fn typed_ur_round_trips_single_and_reordered_multi_part_messages() {
     let account = Message::AccountExport(
         AccountExport::new(

@@ -655,6 +655,19 @@ impl SigningRequest {
         &self.pczt
     }
 
+    fn verify_digest(&self) -> Result<(), Error> {
+        let digest = compute_request_digest(
+            self.request_id,
+            self.network,
+            self.account_commitment,
+            self.pczt(),
+        )?;
+        if digest != self.request_digest {
+            return Err(Error::RequestDigestMismatch);
+        }
+        Ok(())
+    }
+
     /// Transfers the private payload; its caller becomes responsible for cleanup.
     pub fn into_pczt(mut self) -> Vec<u8> {
         std::mem::take(&mut self.pczt)
@@ -769,6 +782,7 @@ impl SigningResponse {
         {
             return Err(Error::RequestBindingMismatch);
         }
+        request.verify_digest()?;
         if self.review_hash != review_hash {
             return Err(Error::ReviewBindingMismatch);
         }

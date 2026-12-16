@@ -493,15 +493,7 @@ fn validate_request_shape(
         if child.request.network != network || child.request.account_commitment != account {
             return Err(invalid("child request binding"));
         }
-        if crate::compute_request_digest(
-            child.request.request_id,
-            network,
-            account,
-            child.request.pczt(),
-        )? != child.request.request_digest
-        {
-            return Err(Error::RequestDigestMismatch);
-        }
+        child.request.verify_digest()?;
         total = total
             .checked_add(child.request.pczt().len())
             .ok_or(Error::ResourceLimit)?;
