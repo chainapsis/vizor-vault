@@ -10,7 +10,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
-/** Only a nonsecret theme enum crosses this channel; no wallet/session authority. */
+/** Only public display preferences cross this channel; no wallet/session authority. */
 internal class AppAppearanceChannel(
     activity: Activity,
     messenger: BinaryMessenger,
@@ -37,6 +37,10 @@ internal class AppAppearanceChannel(
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method in setOf("pinShuffleRead", "pinShuffleWrite", "pinShuffleSetupRead", "pinShuffleSetupComplete")) {
+            pinShuffle(call, result)
+            return
+        }
         if (call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
             result.notImplemented(); return
         }
@@ -69,6 +73,34 @@ internal class AppAppearanceChannel(
                     return@post unavailable(result)
                 }
                 result.success(mapOf("version" to 1, "theme" to observed.wire))
+            }
+        }
+    }
+
+    private fun pinShuffle(call: MethodCall, result: MethodChannel.Result) {
+        val write = call.method == "pinShuffleWrite"
+        val args = call.arguments as? Map<*, *>
+        val marker = call.method == "pinShuffleSetupRead" || call.method == "pinShuffleSetupComplete"
+        val key = if (marker) "pin_shuffle_setup_complete" else "pin_shuffle"
+        val enabled = if (call.method == "pinShuffleSetupComplete") true else args?.get("enabled") as? Boolean
+        if (args == null || args.keys != (if (write) setOf("version", "enabled") else setOf("version")) ||
+            args["version"] != 1 || (write && enabled == null)) {
+            result.error("invalid_argument", "Invalid keypad preference.", null)
+            return
+        }
+        val context = currentActivity()?.applicationContext ?: return unavailable(result)
+        storage.execute {
+            val observed = try {
+                val prefs = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
+                val previous = prefs.getBoolean(key, false)
+                if (enabled != null && !prefs.edit().putBoolean(key, enabled).commit()) {
+                    prefs.edit().putBoolean(key, previous).commit()
+                    null
+                } else prefs.getBoolean(key, false)
+            } catch (_: Exception) { null }
+            main.post {
+                if (currentActivity() == null || observed == null) unavailable(result)
+                else result.success(mapOf("version" to 1, "enabled" to observed))
             }
         }
     }

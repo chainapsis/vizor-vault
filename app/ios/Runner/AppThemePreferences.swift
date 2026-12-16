@@ -83,6 +83,31 @@ final class AppThemePreferences {
       guard let self, let methods, self.channel === methods else {
         result(AppThemePreferences.unavailable()); return
       }
+      let marker = call.method == "pinShuffleSetupRead" || call.method == "pinShuffleSetupComplete"
+      if marker || call.method == "pinShuffleRead" || call.method == "pinShuffleWrite" {
+        let write = call.method == "pinShuffleWrite"
+        guard let map = call.arguments as? [String: Any],
+              Set(map.keys) == (write ? ["version", "enabled"] : ["version"]),
+              let version = map["version"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(), !CFNumberIsFloatType(version),
+              version.intValue == 1,
+              !write || (map["enabled"] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true
+        else {
+          result(FlutterError(code: "invalid_argument", message: "Invalid keypad preference.", details: nil))
+          return
+        }
+        let value = call.method == "pinShuffleSetupComplete" ? true : map["enabled"] as? Bool
+        self.storage.async { [weak self, weak methods] in
+          let observed = try? self?.makeStore().pinShuffle(writing: value, setupMarker: marker)
+          DispatchQueue.main.async { [weak self, weak methods] in
+            guard let self, let methods, self.channel === methods, let observed else {
+              result(AppThemePreferences.unavailable()); return
+            }
+            result(["version": 1, "enabled": observed])
+          }
+        }
+        return
+      }
       guard call.method == "appAppearanceRead" || call.method == "appAppearanceWrite" else {
         result(FlutterMethodNotImplemented); return
       }

@@ -48,6 +48,10 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('com.keplr.vizor.vault/app_appearance'),
     (call) async {
+      if (call.method == 'pinShuffleRead' ||
+          call.method == 'pinShuffleSetupRead') {
+        return {'version': 1, 'enabled': false};
+      }
       if (call.method == 'appAppearanceRead') {
         return {'version': 1, 'theme': 'system'};
       }

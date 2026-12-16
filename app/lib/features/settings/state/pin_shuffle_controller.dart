@@ -1,0 +1,134 @@
+import 'dart:math';
+
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/widgets.dart';
+
+import '../native/app_appearance_client.dart';
+import 'app_appearance_controller.dart';
+
+/// Installation-wide, public presentation preference. Never holds a keypad.
+final class PinShuffleController extends ChangeNotifier {
+  bool enabled = false;
+  bool _setupComplete = false;
+  bool get setupComplete => _setupComplete;
+  bool ready = false;
+  bool busy = false;
+  String? error;
+  bool _disposed = false;
+
+  // In memory only. Reject a repeat of the entire last permutation.
+  List<int>? _previous;
+  List<int> nextDigits() {
+    final random = Random.secure();
+    final digits = List<int>.generate(10, (i) => i);
+    do {
+      digits.shuffle(random);
+    } while (listEquals(digits, _previous));
+    return _previous = List<int>.unmodifiable(digits);
+  }
+
+  Future<bool> _request(bool? value, {String? method}) async {
+    final reply = await PlatformAppAppearanceClient.channel
+        .invokeMethod<Object?>(
+          method ?? (value == null ? 'pinShuffleRead' : 'pinShuffleWrite'),
+          {'version': 1, 'enabled': ?value},
+        )
+        .timeout(AppAppearanceController.requestTimeout);
+    if (reply is Map &&
+        reply.length == 2 &&
+        reply['version'] is int &&
+        reply['version'] == 1 &&
+        reply['enabled'] is bool) {
+      return reply['enabled'] as bool;
+    }
+    throw const FormatException('Invalid keypad preference');
+  }
+
+  // Completion is independent of the PIN choice, including password and restore.
+  Future<void> markSetupComplete() async {
+    if (_disposed || _setupComplete) return;
+    _setupComplete = true;
+    try {
+      await _request(null, method: 'pinShuffleSetupComplete');
+    } catch (_) {
+      // A failed presentation marker must never undo a completed setup.
+    }
+  }
+
+  Future<void> _loadSetupMarker() async {
+    try {
+      final done = await _request(null, method: 'pinShuffleSetupRead');
+      if (!_disposed && done) _setupComplete = true;
+    } catch (_) {
+      // Keep Settings available if first-run eligibility cannot be determined.
+      _setupComplete = true;
+    }
+  }
+
+  Future<bool> load() => _update(null);
+  Future<bool> set(bool value) => _update(value);
+
+  Future<bool> _update(bool? value) async {
+    if (busy || _disposed) return false;
+    busy = true;
+    notifyListeners();
+    try {
+      final marker = value == null ? _loadSetupMarker() : null;
+      bool observed;
+      try {
+        try {
+          observed = await _request(value);
+        } finally {
+          await marker;
+        }
+      } catch (_) {
+        if (value == null || _disposed) rethrow;
+        // A lost reply can follow a successful commit. Never replay the write.
+        observed = await _request(null);
+      }
+      if (_disposed) return false;
+      enabled = observed;
+      error = value == null || value == observed
+          ? null
+          : PinShuffleCopy.saveError;
+    } catch (_) {
+      error = value == null
+          ? PinShuffleCopy.readError
+          : PinShuffleCopy.saveError;
+    } finally {
+      ready = true;
+      busy = false;
+      if (!_disposed) notifyListeners();
+    }
+    return !_disposed && error == null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+abstract final class PinShuffleCopy {
+  static const title = 'Shuffle PIN keypad';
+  static const scope = 'For all vaults on this device.';
+  static const detail =
+      'Digits move before each PIN entry. Applies to all vaults on this device.';
+  static const readError = 'Couldn’t load the PIN keypad setting.';
+  static const saveError = 'Couldn’t save the PIN keypad setting. Try again.';
+}
+
+class PinShuffleScope extends InheritedWidget {
+  const PinShuffleScope({
+    super.key,
+    required this.controller,
+    required super.child,
+  });
+  final PinShuffleController controller;
+  static PinShuffleController? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PinShuffleScope>()?.controller;
+  @override
+  bool updateShouldNotify(PinShuffleScope oldWidget) =>
+      oldWidget.controller != controller;
+}

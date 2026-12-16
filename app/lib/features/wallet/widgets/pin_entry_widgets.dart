@@ -1,3 +1,6 @@
+import '../../settings/state/pin_shuffle_controller.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+
 import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
 import 'package:material_ui/material_ui.dart';
@@ -38,8 +41,8 @@ class VaultPinDots extends StatelessWidget {
   );
 }
 
-/// Emits a digit index only; never assembles a credential or opens system input.
-class VaultPinKeypad extends StatelessWidget {
+/// Emits a digit value only; never assembles a credential or opens system input.
+class VaultPinKeypad extends StatefulWidget {
   const VaultPinKeypad({
     super.key,
     required this.onDigit,
@@ -55,12 +58,82 @@ class VaultPinKeypad extends StatelessWidget {
   final FocusNode? focusNode;
   final bool autofocus;
 
-  static const _keys = [1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, -1];
+  @override
+  State<VaultPinKeypad> createState() => _VaultPinKeypadState();
+}
+
+// CredentialRoutePresenter keys the form by its fresh prompt identity.
+// Never derive the layout from dot count, focus or a settings rebuild.
+class _VaultPinKeypadState extends State<VaultPinKeypad>
+    with SingleTickerProviderStateMixin {
+  static const _standard = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
+  late final _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 340),
+    value: 1,
+  );
+  List<int>? _digits;
+  bool _reduced = false;
+  bool _unavailable = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = MediaQuery.disableAnimationsOf(context);
+    if (_reduced) _finish();
+    _admit();
+  }
+
+  @override
+  void didUpdateWidget(VaultPinKeypad oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _finish();
+    if (widget.enabled && !oldWidget.enabled) _admit();
+  }
+
+  void _admit() {
+    if (!widget.enabled || _digits != null) return;
+    final preference = PinShuffleScope.of(context);
+    if (preference == null || !preference.enabled) {
+      _digits = _standard;
+      return;
+    }
+    try {
+      _digits = preference.nextDigits();
+    } on UnsupportedError {
+      _digits = _standard;
+      _unavailable = true;
+      return;
+    }
+    if (!_reduced) _settle.forward(from: 0);
+  }
+
+  void _finish() {
+    if (_settle.isAnimating) _settle.value = 1;
+  }
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    super.dispose();
+  }
+
+  bool get enabled => widget.enabled;
+  bool get canDelete => widget.canDelete;
+  void onDigit(int value) {
+    _finish();
+    widget.onDigit(value);
+  }
+
+  void onDelete() {
+    _finish();
+    widget.onDelete();
+  }
 
   @override
   Widget build(BuildContext context) => Focus(
-    focusNode: focusNode,
-    autofocus: autofocus && enabled,
+    focusNode: widget.focusNode,
+    autofocus: widget.autofocus && enabled,
     canRequestFocus: enabled,
     includeSemantics: false,
     onKeyEvent: (_, event) {
@@ -107,29 +180,63 @@ class VaultPinKeypad extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, box) {
         final side = ((box.maxWidth - 48) / 3).clamp(44.0, 76.0);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var row = 0; row < 4; row++) ...[
-              if (row > 0) const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (var col = 0; col < 3; col++) ...[
-                    if (col > 0) const SizedBox(width: 24),
-                    _key(context, _keys[row * 3 + col], side),
-                  ],
+        final shuffled = _digits != null && !identical(_digits, _standard);
+        final blank =
+            _digits == null && (PinShuffleScope.of(context)?.enabled ?? false);
+        return Listener(
+          onPointerDown: (_) => _finish(),
+          child: Semantics(
+            container: shuffled,
+            explicitChildNodes: shuffled,
+            label: shuffled ? 'PIN keypad, digits shuffled.' : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var row = 0; row < 4; row++) ...[
+                  if (row > 0) const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var col = 0; col < 3; col++) ...[
+                        if (col > 0) const SizedBox(width: 24),
+                        _slot(context, row * 3 + col, side, blank),
+                      ],
+                    ],
+                  ),
                 ],
-              ),
-            ],
-            const SizedBox(height: 32),
-          ],
+                if (_unavailable)
+                  Text(
+                    'Keypad shuffle is unavailable. Using the standard layout.',
+                    style: context.type.footnote,
+                  ),
+                const SizedBox(height: 32),
+              ],
+            ),
+          ),
         );
       },
     ),
   );
 
-  Widget _key(BuildContext context, int? value, double side) {
+  Widget _slot(BuildContext context, int slot, double side, bool blank) {
+    if (blank && slot != 9 && slot != 11) {
+      return Container(
+        width: side,
+        height: side,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: context.colors.surface,
+          boxShadow: VaultShadows.raised(context.colors),
+        ),
+      );
+    }
+    final value = switch (slot) {
+      9 => null,
+      11 => -1,
+      10 => (_digits ?? _standard)[9],
+      _ => (_digits ?? _standard)[slot],
+    };
+
     if (value == null || (value == -1 && !canDelete)) {
       return SizedBox.square(dimension: side);
     }
@@ -161,9 +268,13 @@ class VaultPinKeypad extends StatelessWidget {
                     size: const Size.square(28),
                     painter: _AndroidPinDeletePainter(ink),
                   )
-          : Text(label, style: context.type.keypad.copyWith(color: ink)),
+          : _digitLabel(
+              Text(label, style: context.type.keypad.copyWith(color: ink)),
+              slot,
+            ),
     );
     return Semantics(
+      key: ValueKey(value),
       identifier: value == -1
           ? 'vault.credential.pin.delete'
           : 'vault.credential.pin.key.$value',
@@ -190,6 +301,21 @@ class VaultPinKeypad extends StatelessWidget {
               onTap: enabled ? action : null,
               child: key,
             ),
+    );
+  }
+
+  Widget _digitLabel(Widget label, int slot) {
+    if (_digits == null || identical(_digits, _standard)) return label;
+    return AnimatedBuilder(
+      animation: _settle,
+      child: label,
+      builder: (context, child) {
+        final remaining = 1 - VaultMotion.easeOut.transform(_settle.value);
+        return Transform.translate(
+          offset: Offset((slot.isEven ? -4 : 4) * remaining, 0),
+          child: Opacity(opacity: 1 - .32 * remaining, child: child),
+        );
+      },
     );
   }
 }

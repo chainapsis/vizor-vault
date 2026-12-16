@@ -1,3 +1,4 @@
+import '../state/pin_shuffle_controller.dart';
 import '../native/app_appearance_client.dart';
 import '../state/app_appearance_controller.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
@@ -853,6 +854,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : controller.canManageWalletSecurity
                         ? () => unawaited(_openUnlockMethod())
                         : null,
+                  ),
+                  ListenableBuilder(
+                    listenable: controller.pinShuffle,
+                    builder: (context, _) {
+                      final pref = controller.pinShuffle;
+                      if (pref.error == PinShuffleCopy.readError) {
+                        return _Row(
+                          icon: VaultIcons.shuffle,
+                          title: PinShuffleCopy.readError,
+                          value: 'Try again',
+                          identifier: VaultSemanticIds.settingsPinShuffle,
+                          onPressed: pref.busy
+                              ? null
+                              : () => unawaited(pref.load()),
+                        );
+                      }
+                      return _SettingsLayout(
+                        current: false,
+                        child: _BoolRow(
+                          icon: VaultIcons.shuffle,
+                          title: PinShuffleCopy.title,
+                          identifier: VaultSemanticIds.settingsPinShuffle,
+                          detail: pref.error ?? PinShuffleCopy.scope,
+                          value: pref.enabled,
+                          available: true,
+                          changing: pref.busy,
+                          onChanged: pref.busy || controller.busy
+                              ? null
+                              : (value) => unawaited(pref.set(value)),
+                        ),
+                      );
+                    },
                   ),
                   _SettingsLayout(
                     current: false,

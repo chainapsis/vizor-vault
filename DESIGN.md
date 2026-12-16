@@ -1085,6 +1085,21 @@ Use a 14/16 medium label in ghost ink, or disabled text ink while busy, without
 a background or capsule. At enlarged text sizes, wrap and grow vertically
 within the screen margins.
 
+**Shuffle PIN keypad** is an installation preference, off by default. Read it
+before unlocking. Offer it under **Extra security** only for PIN on first vault
+creation, independently of biometric availability. Remember completed first
+setup separately across vault removal, including password setup and recovery.
+Cancellation leaves the offer available. In Settings → Security
+place it after Unlock method for all vaults, without credential confirmation.
+Apply changes on the next prompt. Never persist the permutation.
+
+Shuffle all ten digits with secure randomness for each admitted PIN prompt
+(including confirmation and retry). Keep the bottom-left space and bottom-right
+Delete fixed. Keep the layout through edits, empty input, checking and rebuilds.
+While preparing a shuffled prompt, show empty key shapes. Key labels, semantic
+IDs and actions follow digit values. Physical keyboards retain their mapping.
+This option does not affect password, phrase, biometric or OS input.
+
 Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
 has two tall native inputs with persistent labels, a show or hide control on
@@ -1206,6 +1221,10 @@ shapes until the selected hidden context is adopted. Use the ordinary
 finishing page or completed-open claim.
 Remaining native content reveals over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
+Only the shuffled digits settle on entry, over 340 ms with VaultMotion.easeOut,
+from alternating horizontal offsets of 4pt and 68% opacity. Keep hit areas
+fixed and active. Finish on the first touch, key or accessibility action.
+Reduce Motion shows the final layout immediately.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 

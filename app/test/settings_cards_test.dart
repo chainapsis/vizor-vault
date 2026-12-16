@@ -241,6 +241,35 @@ void main() {
         .setMockMethodCallHandler(channel, null),
   );
 
+  testWidgets('PIN shuffle saves directly for all vaults', (tester) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var value = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'appAppearanceRead') {
+        return {'version': 1, 'theme': 'system'};
+      }
+      if (call.method == 'pinShuffleWrite') {
+        value = call.arguments['enabled'] as bool;
+      }
+      return {'version': 1, 'enabled': value};
+    });
+    await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Shuffle PIN keypad');
+    final row = vaultControl(VaultSemanticIds.settingsPinShuffle);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(value, isTrue);
+    expect(
+      tester.getSemantics(row).getSemanticsData().flagsCollection.isToggled,
+      Tristate.isTrue,
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(value, isFalse);
+  });
+
   testWidgets(
     'Settings stays on one pane and keeps its scroll position on return',
     (tester) async {

@@ -1,3 +1,5 @@
+import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -320,15 +322,23 @@ void main() {
                 });
                 final isPublic = scenario.name.startsWith('public-');
                 final boundary = GlobalKey();
+                final preference = PinShuffleController()
+                  ..enabled = const bool.fromEnvironment(
+                    'VAULT_CAPTURE_SHUFFLE',
+                  );
+                addTearDown(preference.dispose);
                 await tester.pumpWidget(
                   MaterialApp(
                     theme: buildAppTheme(brightness),
                     builder: (context, child) => RepaintBoundary(
                       key: boundary,
-                      child: VaultKeyboardToolbar(
-                        child: CredentialRoutePresenter(
-                          credentials: controller,
-                          child: child!,
+                      child: PinShuffleScope(
+                        controller: preference,
+                        child: VaultKeyboardToolbar(
+                          child: CredentialRoutePresenter(
+                            credentials: controller,
+                            child: child!,
+                          ),
                         ),
                       ),
                     ),

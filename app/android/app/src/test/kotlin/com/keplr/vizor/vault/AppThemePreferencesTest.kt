@@ -204,6 +204,31 @@ class AppThemePreferencesTest {
         }
     }
 
+    @Test fun keypadPreferenceIsIndependentOfThemeAndDefaultsOff() = withActivity { activity ->
+        val channel = AppAppearanceChannel(activity, Messenger()) { error("No theme repaint") }
+        try {
+            fun invoke(method: String, args: Map<String, Any>): Result = Result().also {
+                channel.onMethodCall(MethodCall(method, args), it)
+                it.awaitReply()
+            }
+            val version = mapOf("version" to 1)
+            val off = version + ("enabled" to false)
+            val on = version + ("enabled" to true)
+            assertEquals(off, invoke("pinShuffleRead", version).value)
+            assertEquals("invalid_argument", invoke("pinShuffleWrite", version + ("enabled" to 1)).error)
+            assertEquals(on, invoke("pinShuffleWrite", on).value)
+            AppThemePreferences.write(activity, AppTheme.DARK)
+            assertEquals(on, invoke("pinShuffleRead", version).value)
+            assertEquals(off, invoke("pinShuffleSetupRead", version).value)
+            assertEquals(on, invoke("pinShuffleSetupComplete", version).value)
+            assertEquals(off, invoke("pinShuffleWrite", off).value)
+            assertEquals(on, invoke("pinShuffleSetupRead", version).value)
+            assertEquals(AppTheme.DARK, AppThemePreferences.read(activity))
+        } finally {
+            channel.dispose()
+        }
+    }
+
     @Test fun persistsAllModesAndSystemClearsTheApplicationOverride() = withActivity { activity ->
         val channel = AppAppearanceChannel(activity, Messenger()) {}
         try {

@@ -53,6 +53,7 @@ abstract final class VaultIcons {
     fontFamily: _symbols,
   ); // no_photography
   /// PIN (keypad).
+  static const shuffle = IconData(0xe043, fontFamily: _symbols);
   static const pin = IconData(0xe0bc, fontFamily: _symbols); // dialpad
   static const password = IconData(0xf042, fontFamily: _symbols); // password
   static const shield = IconData(0xf013, fontFamily: _symbols); // verified_user

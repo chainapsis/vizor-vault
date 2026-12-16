@@ -1,3 +1,5 @@
+import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -65,6 +67,7 @@ void main() {
     CredentialPurpose purpose = CredentialPurpose.unlock,
     CredentialFeedback? initialFeedback,
     int delay = 0,
+    bool shuffle = false,
     Duration Function()? now,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
@@ -101,16 +104,21 @@ void main() {
       controller.dispose();
       await native.dispose();
     });
+    final preference = PinShuffleController()..enabled = shuffle;
+    addTearDown(preference.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(brightness),
-        builder: (_, child) => VaultKeyboardToolbar(
-          child: CredentialRoutePresenter(
-            credentials: controller,
-            child: child!,
+      PinShuffleScope(
+        controller: preference,
+        child: MaterialApp(
+          theme: buildAppTheme(brightness),
+          builder: (_, child) => VaultKeyboardToolbar(
+            child: CredentialRoutePresenter(
+              credentials: controller,
+              child: child!,
+            ),
           ),
+          home: const Scaffold(body: Text('Public route')),
         ),
-        home: const Scaffold(body: Text('Public route')),
       ),
     );
     unawaited(
@@ -148,6 +156,31 @@ void main() {
     await tester.tap(find.byType(VaultButton));
     await _paint(tester);
   }
+
+  testWidgets('shuffled PIN survives edits and changes on an actual retry', (
+    tester,
+  ) async {
+    await mount(tester, platform: TargetPlatform.android, shuffle: true);
+    List<String> order() => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(VaultPinKeypad),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((t) => t.data!)
+        .toList();
+    final first = order();
+    expect(first, unorderedEquals(List.generate(10, (i) => '$i')));
+    for (var i = 0; i < 5; i++) {
+      await digit(tester);
+      expect(order(), first);
+    }
+    await digit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('That PIN didn’t open a vault.'), findsOneWidget);
+    expect(order(), isNot(equals(first)));
+  });
 
   for (final (feedback, message) in [
     (

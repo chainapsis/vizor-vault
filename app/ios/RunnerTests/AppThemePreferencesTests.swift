@@ -5,6 +5,25 @@ import Flutter
 
 @MainActor
 final class AppThemePreferencesTests: XCTestCase {
+  func testPinShuffleDefaultsOffAndPersistsIndependentlyOfTheme() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    XCTAssertFalse(try store.pinShuffle())
+    let preference = AppThemePreferences { store }
+    let messenger = ThemeTestMessenger()
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("pinShuffleWrite", arguments: ["version": 1, "enabled": 1])?.first, 1)
+    XCTAssertEqual(messenger.call("pinShuffleWrite", arguments: ["version": 1, "enabled": true])?.first, 0)
+    XCTAssertFalse(try store.pinShuffle(setupMarker: true))
+    XCTAssertEqual(messenger.call("pinShuffleSetupComplete", arguments: ["version": 1])?.first, 0)
+    try store.writeAppTheme(.dark)
+    XCTAssertTrue(try IOSVaultPresentationStore(directory: path).pinShuffle())
+    XCTAssertFalse(try store.pinShuffle(writing: false))
+    XCTAssertTrue(try IOSVaultPresentationStore(directory: path).pinShuffle(setupMarker: true))
+    XCTAssertEqual(try store.readAppTheme(), .dark)
+  }
+
   func testRegistrationUsesOnlyTheSnapshotUntilTheChannelRead() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }

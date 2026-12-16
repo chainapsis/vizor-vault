@@ -191,6 +191,29 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
     guard try readAutoLockDelay() == seconds else { throw IOSPresentationFailure.storage }
   }
 
+  func pinShuffle(writing enabled: Bool? = nil, setupMarker: Bool = false) throws -> Bool {
+    let pinShuffleURL = directory.appendingPathComponent(
+      setupMarker ? "pin-shuffle-setup.v1" : "pin-shuffle.v1"
+    )
+    if let enabled {
+      try write(pinShuffleURL, bytes: Data([1, enabled ? 1 : 0]))
+    }
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT && enabled == nil { return false }
+      throw IOSPresentationFailure.storage
+    }
+    try validateDirectory()
+    guard let bytes = try read(pinShuffleURL, maximum: 2) else {
+      if enabled == nil { return false }
+      throw IOSPresentationFailure.storage
+    }
+    guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
+      throw IOSPresentationFailure.storage
+    }
+    return bytes[1] == 1
+  }
+
   func readAppTheme() throws -> AppTheme {
     var info = stat()
     if lstat(directory.path, &info) != 0 {
