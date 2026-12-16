@@ -4,7 +4,9 @@ use crate::{
     spend::{OutputRole, ReviewPool, ValidatedSpend},
     transparent_inputs::{ReviewedTransparentInput, ReviewedTransparentOutput},
 };
-use vault_protocol::{NetworkId, PoolId, signing_round::SigningRoundRequest};
+use vault_protocol::{
+    NetworkId, PoolId, signing_limits::MAX_INTERMEDIATES, signing_round::SigningRoundRequest,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OutputCoordinate {
     pub(crate) ordinal: u32,
@@ -276,6 +278,21 @@ fn validate_unique_inputs(facts: &VerifiedGraphFacts) -> Result<(), GraphCheckEr
     Ok(())
 }
 
+fn push_verified_edge(
+    edges: &mut Vec<EdgeCoordinate>,
+    edge: EdgeCoordinate,
+) -> Result<(), GraphCheckError> {
+    if edges.contains(&edge) {
+        return Err(GraphCheckError::AmbiguousDependency);
+    }
+    // Each matched edge contributes one intermediate to the shared round review.
+    if edges.len() >= MAX_INTERMEDIATES {
+        return Err(GraphCheckError::GrowthOverflow);
+    }
+    edges.push(edge);
+    Ok(())
+}
+
 fn actual_edges_for_request(
     facts: &VerifiedGraphFacts,
     member_count: u32,
@@ -295,7 +312,7 @@ fn actual_edges_for_request(
         .ok_or(GraphCheckError::GrowthOverflow)?;
     let mut edges = Vec::new();
     edges
-        .try_reserve_exact(current_inputs)
+        .try_reserve_exact(current_inputs.min(MAX_INTERMEDIATES))
         .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for input in facts
         .shielded_inputs
@@ -340,10 +357,7 @@ fn actual_edges_for_request(
             }) {
                 return Err(GraphCheckError::DuplicateConsumption);
             }
-            if edges.contains(&edge) {
-                return Err(GraphCheckError::AmbiguousDependency);
-            }
-            edges.push(edge);
+            push_verified_edge(&mut edges, edge)?;
         }
     }
 
@@ -388,10 +402,7 @@ fn actual_edges_for_request(
                 child_pool: PoolId::Transparent as u8,
                 child_input_index: input.fact.action_index,
             };
-            if edges.contains(&edge) {
-                return Err(GraphCheckError::AmbiguousDependency);
-            }
-            edges.push(edge);
+            push_verified_edge(&mut edges, edge)?;
         }
     }
 
@@ -479,6 +490,37 @@ mod tests {
             note_commitment: [cmx; 32],
         }
     }
+    #[test]
+    fn intermediate_limit_counts_matched_edges_across_pools_only() {
+        let mut facts = empty_prefix();
+        for index in 0..65u8 {
+            let pool = if index < 32 {
+                PoolId::Orchard
+            } else {
+                PoolId::Ironwood
+            };
+            let parent = u32::from(index >= 32);
+            let action = u32::from(if parent == 0 { index } else { index - 32 });
+            facts
+                .shielded_inputs
+                .push(shielded_input(parent + 2, pool, action, index));
+            facts
+                .shielded_outputs
+                .push(shielded_output(parent, pool, action, index));
+        }
+        validate_unique_inputs(&facts).unwrap();
+        assert_eq!(
+            actual_edges_for_request(&facts, 4),
+            Err(GraphCheckError::GrowthOverflow)
+        );
+
+        // The remaining inputs are still present but have no in-request parent.
+        for count in [64, 63, 0] {
+            facts.shielded_outputs.truncate(count);
+            assert_eq!(actual_edges_for_request(&facts, 4).unwrap().len(), count);
+        }
+    }
+
     #[test]
     fn child_traversal_does_not_depend_on_input_traversal_order() {
         let mut facts = empty_prefix();
