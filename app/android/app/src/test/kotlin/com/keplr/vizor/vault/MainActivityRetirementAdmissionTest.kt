@@ -1,5 +1,6 @@
 package com.keplr.vizor.vault
 
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.lang.reflect.Proxy
 import org.junit.Assert.*
@@ -17,6 +18,28 @@ class MainActivityRetirementAdmissionTest {
         override fun error(code: String, message: String?, details: Any?) =
             fail("No credential operation should settle")
         override fun notImplemented() = fail("Unexpected method")
+    }
+
+    @Test fun idleWalletActionsKeepDistinctCancellationRepliesAndLeaveOtherCallsUntouched() {
+        val activity = testMainActivityController().get()
+        val actions = ReflectionHelpers.getField<AndroidWalletActions>(activity, "walletSession")
+        val replies = mutableListOf<Any?>()
+        val reply = object : MethodChannel.Result {
+            override fun success(result: Any?) { replies.add(result) }
+            override fun error(code: String, message: String?, details: Any?) = fail(code)
+            override fun notImplemented() = fail("Unexpected method")
+        }
+        val id = "ab".repeat(32)
+        val args = mapOf("version" to 1, "id" to id)
+        assertTrue(actions.handleWalletAction(MethodCall("cancelVaultRetirement", args), reply))
+        assertTrue(actions.handleWalletAction(MethodCall("cancelVaultPasscodeChange", args), reply))
+        assertTrue(actions.handleWalletAction(MethodCall("cancelAccountReveal", args), reply))
+        assertFalse(actions.handleWalletAction(MethodCall("networkState", null), reply))
+        assertEquals(listOf(
+            args + ("status" to "absent"),
+            args + ("status" to "cancelled"),
+            mapOf("version" to 1, "status" to "absent"),
+        ), replies)
     }
 
     @Test fun busyRetirementLaunchPublishesNoNativeAttempt() {

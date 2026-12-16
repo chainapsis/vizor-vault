@@ -78,6 +78,28 @@ void main() {
       expect(rig.app.recoveryMessage, AppMessage.phraseInterrupted);
     },
   );
+  test('returning from guidance preserves a newer exposure notice', () async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    final app = rig.app;
+    await app.refreshInventory();
+    app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    final shown = app.pendingHomeAttention!;
+    await app.reviewRecoveryWordExposure();
+    expect(app.stage, AppStage.recoveryGuide);
+    app.recoveryMessage = null;
+    app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    await app.closeRecoveryGuide();
+    expect(app.stage, AppStage.shell);
+    app.acknowledgeHomeAttention(shown);
+    final current = app.pendingHomeAttention!;
+    expect(current.occurrence, isNot(same(shown.occurrence)));
+    expect(current.appMessage, AppMessage.phraseScreenshotExposure);
+    app.acknowledgeHomeAttention(current);
+    expect(app.pendingHomeAttention, isNull);
+    expect(app.recoveryMessage, isNull);
+  });
+
   testWidgets(
     'scan failure and support precede recovery; unconfirmed ACK keeps the safety flag',
     (tester) async {

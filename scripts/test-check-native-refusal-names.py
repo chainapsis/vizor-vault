@@ -47,6 +47,16 @@ class RefusalContract(unittest.TestCase):
             'case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33:',
             'case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31:'))
 
+    def test_duplicate_or_unregistered_native_status(self):
+        for path in (checker.KOTLIN, checker.SWIFT):
+            for extra in ('33', '32'):
+                self.assertTrue(mutated(path, '31, 33', f'31, 33, {extra}'))
+
+    def test_swift_early_return_cannot_bypass_membership(self):
+        signature = 'static func requestRefusal(_ status: UInt32) -> Self? {'
+        bypass = signature + '\n    if status == 32 { return .rustStatus(status) }'
+        self.assertTrue(mutated(checker.SWIFT, signature, bypass))
+
     def test_duplicated_dart_name(self):
         path = next(iter(checker.CONSUMERS))
         self.assertTrue(mutated(path, 'final _stableErrorCodes = {',

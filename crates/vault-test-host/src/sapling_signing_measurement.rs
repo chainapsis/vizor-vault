@@ -215,6 +215,26 @@ fn build_notes_with_version(
     target: u32,
     version: Option<TxVersion>,
 ) -> Result<Pczt> {
+    build_with_paths(
+        network,
+        spends,
+        destination,
+        provided,
+        target,
+        version,
+        None,
+    )
+}
+
+fn build_with_paths(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    provided: Option<Vec<(sapling::keys::FullViewingKey, Note)>>,
+    target: u32,
+    version: Option<TxVersion>,
+    restored: Option<Vec<sapling::MerklePath>>,
+) -> Result<Pczt> {
     ensure!((1..=64).contains(&spends), "public spend count is 1..64");
     let chained = provided.is_some();
     let params = crate::fixture::synthetic_schedule(network);
@@ -259,16 +279,32 @@ fn build_notes_with_version(
             .collect()
     });
     let input_total: u64 = notes.iter().map(|(_, note)| note.value().inner()).sum();
-    for (_, note) in &notes {
-        tree.append(Node::from_cmu(&note.cmu()), Retention::Marked)
-            .unwrap();
+    ensure!(notes.len() == spends, "unexpected public input count");
+    let paths = if let Some(paths) = restored {
+        ensure!(paths.len() == spends, "missing restored witness");
+        paths
+    } else {
+        for (_, note) in &notes {
+            tree.append(Node::from_cmu(&note.cmu()), Retention::Marked)
+                .unwrap();
+        }
+        tree.checkpoint(target - 1).unwrap();
+        (0..spends)
+            .map(|i| {
+                tree.witness_at_checkpoint_depth((i as u64).into(), 0)
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let root = paths[0].root(Node::from_cmu(&notes[0].1.cmu()));
+    for ((_, note), path) in notes.iter().zip(&paths) {
+        ensure!(
+            path.root(Node::from_cmu(&note.cmu())) == root,
+            "inconsistent witness root"
+        );
     }
-    tree.checkpoint(target - 1).unwrap();
-    let first = tree
-        .witness_at_checkpoint_depth(0.into(), 0)
-        .unwrap()
-        .unwrap();
-    let anchor = first.root(Node::from_cmu(&notes[0].1.cmu())).into();
+    let anchor = root.into();
     let has_orchard = matches!(destination, Destination::Orchard);
     let has_ironwood = matches!(
         destination,
@@ -319,15 +355,9 @@ fn build_notes_with_version(
             ironwood_padding: BundlePadding::DEFAULT,
         },
     );
-    for (i, (fvk, note)) in notes.into_iter().enumerate() {
+    for ((fvk, note), path) in notes.into_iter().zip(paths) {
         builder
-            .add_sapling_spend::<StandardFeeRule>(
-                fvk,
-                note,
-                tree.witness_at_checkpoint_depth((i as u64).into(), 0)
-                    .unwrap()
-                    .unwrap(),
-            )
+            .add_sapling_spend::<StandardFeeRule>(fvk, note, path)
             .map_err(|e| anyhow!("public Sapling input: {e:?}"))?;
     }
     // ZIP317 counts max(S spends, S outputs), plus the two O/I actions.
@@ -521,6 +551,26 @@ fn measure_original(
     params: Option<&Path>,
     capture: Option<&Path>,
 ) -> Result<Value> {
+    measure_with_views(
+        network,
+        spends,
+        destination,
+        original,
+        params,
+        capture,
+        None,
+    )
+}
+
+fn measure_with_views(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    original: Pczt,
+    params: Option<&Path>,
+    capture: Option<&Path>,
+    views: Option<&[sapling::keys::FullViewingKey; 2]>,
+) -> Result<Value> {
     let branch =
         vault_core::SupportedConsensusBranch::try_from(*original.global().consensus_branch_id())
             .map_err(debug_error)?;
@@ -659,7 +709,10 @@ fn measure_original(
     let response = verified.response();
     let verification_ms = verification_start.elapsed().as_secs_f64() * 1000.0;
     let effects = effect_hash(&original_bytes)?;
-    let signed = apply_verified_original(network, &export.canonical_ufvk, original, response)?;
+    let signed = match views {
+        Some(pair) => apply_scoped(pair, original, response)?,
+        None => apply_verified_original(network, &export.canonical_ufvk, original, response)?,
+    };
     let scopes = response.sapling_proof_keys().len();
     let signature_count = response.children()[0].signatures().len();
     let response_bytes = completed.canonical_response().len();
@@ -881,6 +934,18 @@ fn apply_verified_original(
     let ufvk = zcash_keys::keys::UnifiedFullViewingKey::decode(&params_network, ufvk)
         .map_err(debug_error)?;
     let dfvk = ufvk.sapling().context("selected Sapling viewing key")?;
+    apply_scoped(
+        &[dfvk.fvk().clone(), dfvk.to_internal_fvk()],
+        original,
+        response,
+    )
+}
+
+fn apply_scoped(
+    views: &[sapling::keys::FullViewingKey; 2],
+    original: Pczt,
+    response: &vault_protocol::signing_round::SigningRoundResponse,
+) -> Result<Pczt> {
     let effects =
         crate::fixture::txid_from_io_finalized_pczt(original.clone()).map_err(debug_error)?;
     let original_sighash = Signer::new(original.clone())
@@ -893,23 +958,17 @@ fn apply_verified_original(
         .update_sapling_with(|mut bundle| {
             for index in 0..bundle.bundle().spends().len() {
                 let spend = &bundle.bundle().spends()[index];
-                let external = spend.verify_nullifier(Some(dfvk.fvk())).is_ok()
-                    && spend.verify_rk(Some(dfvk.fvk())).is_ok();
-                let internal = spend
-                    .verify_nullifier(Some(&dfvk.to_internal_fvk()))
-                    .is_ok()
-                    && spend.verify_rk(Some(&dfvk.to_internal_fvk())).is_ok();
+                let external = spend.verify_nullifier(Some(&views[0])).is_ok()
+                    && spend.verify_rk(Some(&views[0])).is_ok();
+                let internal = spend.verify_nullifier(Some(&views[1])).is_ok()
+                    && spend.verify_rk(Some(&views[1])).is_ok();
                 assert_ne!(external, internal, "exactly one original spend scope");
                 let scope = if external {
                     SaplingProofKeyScope::External
                 } else {
                     SaplingProofKeyScope::Internal
                 };
-                let fvk = if external {
-                    dfvk.fvk().clone()
-                } else {
-                    dfvk.to_internal_fvk()
-                };
+                let fvk = if external { &views[0] } else { &views[1] };
                 let raw = response
                     .sapling_proof_keys()
                     .iter()
@@ -1193,7 +1252,11 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
+    fn mixed_builder(
+        network: NetworkId,
+        target: u32,
+        new_sapling_funds: bool,
+    ) -> Builder<crate::fixture::SyntheticNu8Schedule, ()> {
         let params = crate::fixture::synthetic_schedule(network);
         let coin = params.network_type().coin_type();
         let s = zcash_keys::keys::sapling::spending_key(
@@ -1306,10 +1369,43 @@ mod tests {
                 )
                 .unwrap();
         }
-        let built = builder
-            .build_for_pczt(StdRng::from_seed([0x94; 32]), &StandardFeeRule::Zip317)
-            .unwrap();
-        IoFinalizer::new(Creator::build_from_parts(built.pczt_parts).unwrap())
+        builder
+    }
+
+    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
+        use zcash_protocol::consensus::BranchId;
+        let build = |height, deposit| {
+            mixed_builder(network, height, deposit)
+                .build_for_pczt(StdRng::from_seed([0x94; 32]), &StandardFeeRule::Zip317)
+        };
+        let branch =
+            BranchId::for_height(&crate::fixture::synthetic_schedule(network), target.into());
+        let parts = if new_sapling_funds && branch == BranchId::Nu8 {
+            // ZIP 219 stops the normal producer before Vault sees the request.
+            // Also exercise untrusted intake with genuine mixed bundles. Keep
+            // the NU8 envelope and fee, replacing both sides of the transfer
+            // before IO finalization, while no signatures exist.
+            assert!(matches!(
+                build(target, true),
+                Err(zcash_primitives::transaction::builder::Error::SaplingDeposit)
+            ));
+            let mut envelope = build(target, false).unwrap().pczt_parts;
+            let deposit = build(
+                crate::fixture::synthetic_nu7_target_height(network).unwrap(),
+                true,
+            )
+            .unwrap()
+            .pczt_parts;
+            assert_eq!(deposit.consensus_branch_id, BranchId::Nu7);
+            assert_eq!(envelope.fee, deposit.fee);
+            envelope.sapling = deposit.sapling;
+            envelope.ironwood = deposit.ironwood;
+            envelope
+        } else {
+            build(target, new_sapling_funds).unwrap().pczt_parts
+        };
+        assert_eq!(parts.consensus_branch_id, branch);
+        IoFinalizer::new(Creator::build_from_parts(parts).unwrap())
             .finalize_io()
             .unwrap()
     }
@@ -1366,8 +1462,11 @@ mod tests {
                     "mixed positive validation: {:?}",
                     validate(original.clone()).err()
                 );
+                let deposit = mixed_original(network, target, true);
+                assert_eq!(*deposit.global().consensus_branch_id(), u32::from(branch));
+                assert_eq!(*deposit.sapling().value_sum(), -500_000);
                 assert!(matches!(
-                    validate(mixed_original(network, target, true)),
+                    validate(deposit.clone()),
                     Err(vault_core::spend::SpendError::SaplingNewFunds)
                 ));
                 let params =
@@ -1387,15 +1486,9 @@ mod tests {
                 }
                 assert_eq!(result["admitted"], true, "{result}");
                 assert_eq!(result["scopes"], 1);
-                let refused = measure_original(
-                    network,
-                    1,
-                    Destination::Ironwood,
-                    mixed_original(network, target, true),
-                    None,
-                    None,
-                )
-                .unwrap();
+                let refused =
+                    measure_original(network, 1, Destination::Ironwood, deposit, None, None)
+                        .unwrap();
                 assert_eq!(refused["admitted"], false, "{refused}");
                 assert_eq!(refused["stage"], "review");
                 assert_eq!(refused["cause"], "SaplingNewFunds");
@@ -1770,3 +1863,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recovery;

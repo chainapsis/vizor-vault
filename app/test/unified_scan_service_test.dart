@@ -597,6 +597,8 @@ void main() {
       {
         'bytes': <int>[1],
       },
+      // Status 33 is a signing refusal, outside the unified scan vocabulary.
+      {'code': 'pq_transparent_not_owned'},
       {'code': 'not_frozen'},
     ]) {
       expect(

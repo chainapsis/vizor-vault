@@ -1347,7 +1347,7 @@ class E2EMainActivity : MainActivity() {
         val coordinator = delegate.value as AndroidSharedSpendCoordinator
         val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
             .get(coordinator)
-        val operation = rounds.javaClass.getDeclaredField("operation").apply { isAccessible = true }
+        val operation = SigningRoundLifecycle::class.java.getDeclaredField("operation").apply { isAccessible = true }
             .get(rounds)
         fun field(owner: Any?, name: String): Any? = owner?.javaClass
             ?.getDeclaredField(name)?.apply { isAccessible = true }?.get(owner)
@@ -1531,7 +1531,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         if (multiWalletStoreMode) {
-            return AndroidMultiWalletStore.inventory(
+            return MultiWalletInventory.read(
                 AndroidVaultStorageGate.process,
                 AndroidWalletFiles(testRoot.resolve("multi-wallet")),
                 multiWalletKeys,
@@ -1545,7 +1545,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory {
         if (!multiWalletStoreMode) return owner.acquireUse().use { inspectNativeInventory() }
         inventoryReads.incrementAndGet()
-        return AndroidMultiWalletStore.inventoryForOwner(
+        return MultiWalletInventory.readForOwner(
             owner,
             AndroidWalletFiles(testRoot.resolve("multi-wallet")),
             multiWalletKeys,

@@ -128,7 +128,7 @@ class MainActivityUnifiedClosureTest {
 
         fun acknowledgeDirectHidden(alias: String) {
             if (!currentRecord().presentationReleased) {
-                val method = AndroidScanSession::class.java.getDeclaredMethod("retireDirectCapture", String::class.java, String::class.java)
+                val method = AndroidCameraSession::class.java.getDeclaredMethod("retireDirectCapture", String::class.java, String::class.java)
                     .apply { isAccessible = true }
                 assertEquals(true, method.invoke(activity.scanSession, id, alias))
             }

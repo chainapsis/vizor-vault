@@ -60,6 +60,108 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
+  for (final successor in [false, true]) {
+    final action = successor ? 'successor start' : 'redisplay';
+    for (final malformed in [false, true]) {
+      test(
+        'failed $action preserves concealed owner (malformed $malformed)',
+        () async {
+          final service = RecordingSharedSpendService(canonicalRound: true)
+            ..installChannel();
+          final controller = SharedRequestController(
+            service,
+            waitForHiddenFrame: () async {},
+            camera: RequestCamera(),
+          );
+          addTearDown(() async {
+            await controller.close(terminal: true);
+            controller.dispose();
+            await service.dispose();
+          });
+          await _sign(controller, service);
+          final id = controller.operationId!;
+          final frozen = controller.review;
+          final reads = controller.protectedReadSerial;
+          await controller.hideResponse(completedNormally: successor);
+          if (malformed) {
+            final method = successor
+                ? 'startSigningScan'
+                : 'redisplaySharedSpendResponse';
+            service.transformReply = (name, value) =>
+                name == method ? {...value as Map, 'id': 'invalid'} : value;
+          } else if (successor) {
+            service.onStart = (_) async => throw const NativeFailure('busy');
+          } else {
+            service.onRedisplay = (_, _) async =>
+                throw const NativeFailure('busy');
+          }
+          await (successor
+              ? controller.start()
+              : controller.redisplayResponse());
+          expect(service.terminated, isEmpty);
+          expect(service.cancelCalls, isEmpty);
+          expect(controller.operationId, id);
+          expect(controller.responseSource, isNull);
+          expect(controller.response, isNull);
+          if (malformed) {
+            expect(controller.hasCleanupFault, isTrue);
+            await controller.close();
+            expect(service.terminated, isEmpty);
+            expect(controller.phase, RequestPhase.blocked);
+            expect(controller.canStart, isFalse);
+            expect(controller.canRedisplayResponse, isFalse);
+          } else {
+            expect(controller.phase, RequestPhase.idle);
+            expect(controller.canRedisplayResponse, isTrue);
+            service.onStart = null;
+            service.onRedisplay = null;
+            await controller.redisplayResponse();
+            expect(controller.phase, RequestPhase.responded);
+            expect(controller.operationId, id);
+            expect(controller.review, same(frozen));
+          }
+          expect(service.approvals, [id]);
+          expect(controller.protectedReadSerial, reads);
+          await controller.close(terminal: true);
+          expect(service.terminated, [id]);
+          expect(controller.hasOwner, isFalse);
+        },
+      );
+    }
+  }
+
+  test('terminal close wins while refused redisplay settles', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    Completer<void>? barrier;
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async => await barrier?.future,
+      camera: RequestCamera(),
+    );
+    addTearDown(() async {
+      if (barrier?.isCompleted == false) barrier!.complete();
+      await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await _sign(controller, service);
+    final id = controller.operationId!;
+    await controller.hideResponse();
+    barrier = Completer<void>();
+    service.onRedisplay = (_, _) async => throw const NativeFailure('busy');
+    final retry = controller.redisplayResponse();
+    await _flush();
+    expect(controller.phase, RequestPhase.closing);
+    expect(service.terminated, isEmpty);
+    final close = controller.close(terminal: true);
+    barrier.complete();
+    await Future.wait([retry, close]);
+    expect(service.terminated, [id]);
+    expect(controller.hasOwner, isFalse);
+    expect(controller.canRedisplayResponse, isFalse);
+  });
+
   for (final retained in [true, false]) {
     test(
       'in-flow concealment follows native successor retention: $retained',

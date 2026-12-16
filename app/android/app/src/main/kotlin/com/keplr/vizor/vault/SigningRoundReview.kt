@@ -37,11 +37,7 @@ internal fun validSigningRoundReview(
     if (count == 0L) return false
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     // Unclassified metadata has wider structural limits. The captured review already knows its purpose.
-    val (maxBytes, maxFrames) = when (root["purpose"]) {
-        "payment", "voting_delegation" -> ResponseLimits.ordinaryResponseBytes.toLong() to ResponseLimits.ordinaryResponseFrames.toLong()
-        "pq_transparent" -> ResponseLimits.pqResponseBytes.toLong() to ResponseLimits.pqResponseFrames.toLong()
-        else -> return false
-    }
+    val (maxBytes, maxFrames) = ResponseLimits.forReview(root["purpose"] as? String) ?: return false
     if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
         uint(geometry["canonical_bytes"], maxBytes) !in 1L..maxBytes ||
         uint(geometry["fragment_count"], maxFrames) !in 1L..maxFrames ||

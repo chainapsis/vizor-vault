@@ -66,6 +66,7 @@ enum IOSVaultFailure: Error, Equatable {
   }
 
   /// Typed request refusals only; custody and cleanup status policies stay at their call sites.
+  // BEGIN generated request refusals (scripts/generate-native-status.py)
   static func requestRefusal(_ status: UInt32) -> Self? {
     switch status {
     case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33:
@@ -73,6 +74,7 @@ enum IOSVaultFailure: Error, Equatable {
     default: return nil
     }
   }
+  // END generated request refusals
 
   var nativeStatus: UInt32? {
     if case .rustStatus(let status) = self { return status }

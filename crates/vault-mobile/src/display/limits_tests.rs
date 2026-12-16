@@ -2,6 +2,7 @@
 //! response_limits_fixture_matches_rust. Mobile builds need no JSON parser or file access.
 
 use super::*;
+use crate::spend_api::{PAYMENT_PURPOSE, PQ_PURPOSE, VOTING_PURPOSE};
 use std::{collections::BTreeMap, fs, path::Path};
 use vault_protocol::signing_limits as policy;
 
@@ -110,24 +111,58 @@ fn response_limits_fixture_matches_rust() {
     let fixture: serde_json::Value = serde_json::from_str(&json).unwrap();
     let platform: BTreeMap<String, u64> =
         serde_json::from_value(fixture["platform"].clone()).unwrap();
-    for (path, header, declaration, suffix) in [
+    // Only classified reviews use this table. Keep unclassified response
+    // metadata on its separate structural ceilings. Reference constants by
+    // family even when the qualified limits coincide.
+    let mut kotlin = String::from(
+        "\n    internal fun forReview(purpose: String?): Pair<Long, Long>? = when (purpose) {\n",
+    );
+    let mut swift = String::from(
+        "\n  static func forReview(_ purpose: String) -> (bytes: Int, frames: Int)? {\n    switch purpose {\n",
+    );
+    let mut dart =
+        String::from("\n  static (int, int) forReview(Object? purpose) => switch (purpose) {\n");
+    for (purpose, family) in [
+        (PAYMENT_PURPOSE, "ordinary"),
+        (VOTING_PURPOSE, "ordinary"),
+        (PQ_PURPOSE, "pq"),
+    ] {
+        let bytes = format!("{family}ResponseBytes");
+        let frames = format!("{family}ResponseFrames");
+        assert!(platform.contains_key(&bytes) && platform.contains_key(&frames));
+        kotlin.push_str(&format!(
+            "        \"{purpose}\" -> {bytes}.toLong() to {frames}.toLong()\n"
+        ));
+        swift.push_str(&format!(
+            "    case \"{purpose}\": return ({bytes}, {frames})\n"
+        ));
+        dart.push_str(&format!("    '{purpose}' => ({bytes}, {frames}),\n"));
+    }
+    kotlin.push_str("        else -> null\n    }\n");
+    swift.push_str("    default: return nil\n    }\n  }\n");
+    dart.push_str("    _ => throw const FormatException(),\n  };\n");
+
+    for (path, header, declaration, suffix, selector) in [
         (
             "app/android/app/src/main/kotlin/com/keplr/vizor/vault/ResponseLimits.kt",
             "package com.keplr.vizor.vault\n\nobject ResponseLimits",
             "    const val",
             "",
+            kotlin,
         ),
         (
             "app/ios/Runner/ResponseLimits.swift",
             "enum IOSSigningRoundLimits",
             "  static let",
             "",
+            swift,
         ),
         (
             "app/lib/core/qr/response_limits.dart",
             "abstract final class ResponseLimits",
             "  static const",
             ";",
+            dart,
         ),
     ] {
         let mut source = format!(
@@ -136,6 +171,7 @@ fn response_limits_fixture_matches_rust() {
         for (key, value) in &platform {
             source.push_str(&format!("{declaration} {key} = {value}{suffix}\n"));
         }
+        source.push_str(&selector);
         source.push_str("}\n");
         pin(path, &source);
     }

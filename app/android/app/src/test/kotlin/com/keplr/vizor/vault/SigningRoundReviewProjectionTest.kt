@@ -28,6 +28,12 @@ class SigningRoundReviewProjectionTest {
     }
     private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, votingBinding) { "mainnet" }
 
+    @Test fun unknownPurposeHasNoResponseLimits() {
+        for (purpose in listOf(null, "", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting")) {
+            assertNull(ResponseLimits.forReview(purpose))
+        }
+    }
+
     @Test fun leavesVotingArithmeticToRust() {
         val root = projection()
         root["content"] = (root["content"] as Map<*, *>).toMutableMap().apply {

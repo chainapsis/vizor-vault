@@ -25,16 +25,44 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
-  for (final action in ['continue', 'back', 'nativeInterrupt']) {
-    final back = action == 'back';
+  for (final action in [
+    'continue',
+    'back',
+    'nativeInterrupt',
+    'shuffle',
+    'restore',
+    'previousSetup',
+  ]) {
+    final shuffle = action == 'shuffle';
+    final restore = action == 'restore';
+    final previous = action == 'previousSetup';
+    final back = action == 'back' || restore || previous;
     final interrupted = action == 'nativeInterrupt';
     testWidgets(
       'local Lock frame needs no native visual ACK and ${interrupted
           ? 'native interruption settles without user action'
           : back
-          ? 'Back drains owner'
+          ? 'Back drains owner ($action)'
+          : shuffle
+          ? 'Shuffle is saved before the first PIN'
           : 'Continue records exact choices after folding'}',
       (tester) async {
+        var stored = false;
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('com.keplr.vizor.vault/app_appearance'),
+          (call) async {
+            if (call.method == 'appAppearanceRead') {
+              return {'version': 1, 'theme': 'system'};
+            }
+            if (call.method == 'pinShuffleSetupRead') {
+              return {'version': 1, 'enabled': previous};
+            }
+            if (call.method == 'pinShuffleWrite') {
+              stored = call.arguments['enabled'] as bool;
+            }
+            return {'version': 1, 'enabled': stored};
+          },
+        );
         final rig = RetirementRig(
           recoveryClient: PlatformRecoveryClient(
             credentialOperations: const TerminalCredentialRunner(),
@@ -42,7 +70,11 @@ void main() {
         )..empty();
         addTearDown(rig.dispose);
         await rig.app.refreshInventory();
-        await rig.app.begin();
+        if (restore) {
+          await rig.app.beginRestore();
+        } else {
+          await rig.app.begin();
+        }
         rig.app.continueSetupIntroduction();
         await rig.app.inspectProtection();
         final terminal = Completer<Map<String, Object>>();
@@ -83,8 +115,9 @@ void main() {
             return terminal.future;
           }
           if (call.method == 'continueSetupFlow') {
-            expect(arguments['method'], 'password');
-            expect(arguments['useBiometrics'], true);
+            expect(arguments['method'], shuffle ? 'pin' : 'password');
+            expect(stored, shuffle);
+            expect(arguments['useBiometrics'], !shuffle);
             return advance.future;
           }
           if (call.method == 'cancelSetupFlow') {
@@ -99,7 +132,9 @@ void main() {
             home: ProductShell(controller: rig.app),
           ),
         );
-        final launched = rig.app.launchRecovery(RecoveryMode.create);
+        final launched = rig.app.launchRecovery(
+          restore ? RecoveryMode.restore : RecoveryMode.create,
+        );
         // A native modal may return a public frame before Flutter resumes.
         rig.app.onLifecycle(AppLifecycleState.inactive);
         await tester.pumpAndSettle();
@@ -130,7 +165,15 @@ void main() {
           expect(tester.takeException(), isNull);
           return;
         }
-        if (back) {
+        final control = vaultControl(VaultSemanticIds.setupPinShuffle);
+        expect(control, restore || previous ? findsNothing : findsOneWidget);
+        if (shuffle) {
+          await tester.ensureVisible(control);
+          await tester.tap(control);
+          await tester.pumpAndSettle();
+          expect(stored, isFalse);
+          await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
+        } else if (back) {
           await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         } else {
           await tester.tap(
@@ -146,6 +189,7 @@ void main() {
             reason: 'Choice edits retain the page',
           );
 
+          expect(control, findsNothing);
           // Fold between selection and submission without reopening the flow.
           const hinge = Rect.fromLTWH(420, 0, 24, 800);
           addTearDown(tester.view.reset);

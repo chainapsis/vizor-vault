@@ -13,8 +13,8 @@ generator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(generator)
 RUST = generator.RUST
 DART = generator.DART
-KOTLIN = Path('app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningRoundAdapter.kt')
-SWIFT = Path('app/ios/Runner/VaultFailure.swift')
+KOTLIN = generator.KOTLIN
+SWIFT = generator.SWIFT
 CONSUMERS = {
     Path('app/lib/features/signing/native/signing_round_client.dart'): '_stableErrorCodes',
     Path('app/lib/features/scanning/native/unified_scan_client.dart'): '_stableUnifiedFailureCodes',

@@ -241,6 +241,38 @@ void main() {
         .setMockMethodCallHandler(channel, null),
   );
 
+  testWidgets('PIN shuffle saves directly for all vaults', (tester) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var value = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'appAppearanceRead') {
+        return {'version': 1, 'theme': 'system'};
+      }
+      if (call.method == 'pinShuffleWrite') {
+        value = call.arguments['enabled'] as bool;
+      }
+      return {'version': 1, 'enabled': value};
+    });
+    await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Unlock method');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+    await tester.pumpAndSettle();
+    await _show(tester, 'Shuffle PIN keypad');
+    final row = vaultControl(VaultSemanticIds.settingsPinShuffle);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(value, isTrue);
+    expect(
+      tester.getSemantics(row).getSemanticsData().flagsCollection.isToggled,
+      Tristate.isTrue,
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(value, isFalse);
+  });
+
   testWidgets(
     'Settings stays on one pane and keeps its scroll position on return',
     (tester) async {
@@ -299,6 +331,35 @@ void main() {
       expect(entry.hitTestable(), findsOneWidget);
     },
   );
+
+  testWidgets('Vault keyboard switch saves without credential entry', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+    var enabled = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'appAppearanceRead') {
+        return {'version': 1, 'theme': 'system'};
+      }
+      if (call.method == 'passwordKeyboardWrite') {
+        enabled = call.arguments['enabled'] as bool;
+      }
+      return {'version': 1, 'enabled': enabled};
+    });
+    await _mount(tester, captureViewports[1]);
+    await _show(tester, 'Unlock method');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.settingsInputPassword));
+    await tester.pumpAndSettle();
+    await _show(tester, 'Vault keyboard for passwords');
+    await tester.tap(vaultControl(VaultSemanticIds.settingsPasswordKeyboard));
+    await tester.pumpAndSettle();
+    expect(enabled, isTrue);
+    expect(find.text('Vault keyboard for passwords'), findsOneWidget);
+  });
 
   testWidgets('passcode change recovers an optional Settings Vault ID', (
     tester,
@@ -457,7 +518,13 @@ void main() {
                 of: row,
                 matching: find.text(expected),
               );
-              expect(value, findsNothing);
+              expect(
+                value,
+                id == VaultSemanticIds.settingsUnlockMethod &&
+                        expected == credential
+                    ? findsOneWidget
+                    : findsNothing,
+              );
               final title = find.descendant(
                 of: row,
                 matching: find.text(
@@ -1272,7 +1339,7 @@ void main() {
             if (id == VaultSemanticIds.settingsUnlockMethod) {
               expect(
                 find.descendant(of: row, matching: find.text(value)),
-                findsNothing,
+                findsOneWidget,
               );
               expect(
                 find.descendant(

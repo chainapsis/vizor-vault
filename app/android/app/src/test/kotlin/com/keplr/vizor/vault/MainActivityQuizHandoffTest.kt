@@ -155,9 +155,7 @@ class MainActivityQuizHandoffTest {
         fun awake() = activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
         fun settle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600)) }
         private fun install(snapshot: Map<String, Any>) {
-            AndroidSetupSession::class.java.getDeclaredMethod("installSetupWordDisplay", Map::class.java, scope.javaClass,
-                AndroidRecoveryOwner::class.java, SetupFlowOwner::class.java).apply { isAccessible = true }
-                .invoke(activity.setupSession, snapshot, scope, overlay, parent)
+            activity.setupSession.words.installSetupWordDisplay(snapshot, scope as MainActivity.NativeScope, overlay, parent)
         }
         private fun decode(reply: WordDisplayReply): Map<*, *> {
             val packet = WordDisplayPacket.encode(reply)

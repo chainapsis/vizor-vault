@@ -683,7 +683,7 @@ fn scoped_key_field_has_exact_cost_and_cannot_accompany_non_sapling_signatures()
         vault_store::signing_round_capacity_fixture::SigningRoundCapacityShape::LowIndices,
     );
     let original = fixture.response.encode_sensitive().unwrap();
-    assert_eq!(original[0], 0xa9); // Current nine-field response map.
+    assert_eq!(original[0], 0xa6); // Six required fields without key 11.
     for (scopes, expected_bytes) in [(&[0u8][..], 70), (&[1u8][..], 70), (&[0, 1][..], 138)] {
         let mut field = minicbor::Encoder::new(Vec::new());
         field.u8(11).unwrap().array(scopes.len() as u64).unwrap();
@@ -701,7 +701,7 @@ fn scoped_key_field_has_exact_cost_and_cannot_accompany_non_sapling_signatures()
         // Nonsecret size placeholders, not actual proof keys or a valid
         // Sapling response. This ordinary response has no Sapling signature.
         let mut proposed = original.to_vec();
-        proposed[0] = 0xaa;
+        proposed[0] = 0xa7; // Add key 11 to the six-field map.
         proposed.extend(field);
         assert_eq!(proposed.len(), original.len() + expected_bytes);
         assert!(matches!(

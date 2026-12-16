@@ -391,3 +391,68 @@ private fun validateIncompletePendingCreationFile(path: Path, maximumSize: Long)
         catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 }
+
+/** Reconcile only evidence owned by one exact durable creation transaction. */
+internal fun reconcilePendingCreation(
+    keys: VaultKeys,
+    blobs: VaultBlobs,
+    expectations: VaultExpectations,
+    pendingCreations: VaultPendingCreations,
+    network: VaultNetwork,
+) {
+    val pending = pendingCreations.read() ?: return
+    val form = pending.form
+    if (form.network != network) throw VaultFailure(VaultFailureCode.STORAGE)
+    val marker = expectations.readForm()
+    val hasBlob = blobs.contains()
+
+    if (pending.state == VaultPendingCreationState.PREPARED) {
+        // PREPARED has no authenticated payload, so it can only roll back an
+        // otherwise-empty installation whose key is exactly the owned form.
+        if (marker != null || hasBlob) throw VaultFailure(VaultFailureCode.STORAGE)
+        // Classify every transaction-owned temporary before mutating the key.
+        // A foreign or unsafe occupant must preserve all custody unchanged.
+        expectations.requireOwnedTemporaryAbsent(pending.transactionId)
+        blobs.deleteOwnedTemporary(pending.transactionId)
+        pendingCreations.deleteOwnedTemporary(pending)
+        if (keys.contains()) {
+            if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
+            val key = keys.load(form)
+            if (!AndroidVaultPolicy.accepts(form.profile, key.observation)) throw VaultFailure(VaultFailureCode.STORAGE)
+            keys.deleteCreated(key)
+            if (keys.contains()) throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        pendingCreations.deleteExact(pending)
+        return
+    }
+
+    if (!keys.containsExactly(form)) throw VaultFailure(VaultFailureCode.STORAGE)
+    val key = keys.load(form)
+    if (!AndroidVaultPolicy.accepts(form.profile, key.observation)) throw VaultFailure(VaultFailureCode.STORAGE)
+    val digest = VaultPendingCreationCodec.digest(pending.record)
+    try {
+        if (!digest.contentEquals(pending.recordDigest)) throw VaultFailure(VaultFailureCode.STORAGE)
+    } finally { digest.fill(0) }
+
+    if (hasBlob) {
+        val existing = blobs.read()
+        try { if (!existing.contentEquals(pending.record)) throw VaultFailure(VaultFailureCode.STORAGE) }
+        finally { existing.fill(0) }
+    } else {
+        if (marker != null) throw VaultFailure(VaultFailureCode.STORAGE)
+        blobs.reconcileOwnedTemporary(pending.record, pending.transactionId)
+        blobs.commitOwned(pending.record, pending.transactionId)
+    }
+
+    when (marker) {
+        null -> {
+            expectations.reconcileOwnedTemporary(form.profile, pending.transactionId, pending.expectation)
+            expectations.commitOwned(form.profile, pending.transactionId, pending.expectation)
+        }
+        form -> Unit
+        else -> throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+    if (expectations.readForm() != form) throw VaultFailure(VaultFailureCode.STORAGE)
+    pendingCreations.deleteOwnedTemporary(pending)
+    pendingCreations.deleteExact(pending)
+}

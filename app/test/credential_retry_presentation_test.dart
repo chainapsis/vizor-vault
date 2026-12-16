@@ -1,4 +1,13 @@
+import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart';
+
 import 'dart:async';
+import 'dart:ui' show DisplayFeature, DisplayFeatureType, DisplayFeatureState;
+
+import 'package:vizor_vault/features/settings/state/password_keyboard_preference.dart';
+import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
+import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
+
+import 'support/vault_semantic_finders.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,6 +73,8 @@ void main() {
     CredentialFlow flow = CredentialFlow.unlock,
     CredentialPurpose purpose = CredentialPurpose.unlock,
     CredentialFeedback? initialFeedback,
+    bool shuffle = false,
+    PasswordKeyboardPreference? keyboard,
     int delay = 0,
     Duration Function()? now,
   }) async {
@@ -80,6 +91,7 @@ void main() {
     final native = CredentialOperationActor();
     final controller = CredentialRouteController(
       native,
+      passwordKeyboard: keyboard == null ? null : () => keyboard,
       contextFor: (_) => CredentialContext(
         flow,
         signing: flow == CredentialFlow.signing
@@ -101,16 +113,21 @@ void main() {
       controller.dispose();
       await native.dispose();
     });
+    final preference = PinShuffleController()..enabled = shuffle;
+    addTearDown(preference.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(brightness),
-        builder: (_, child) => VaultKeyboardToolbar(
-          child: CredentialRoutePresenter(
-            credentials: controller,
-            child: child!,
+      PinShuffleScope(
+        controller: preference,
+        child: MaterialApp(
+          theme: buildAppTheme(brightness),
+          builder: (_, child) => VaultKeyboardToolbar(
+            child: CredentialRoutePresenter(
+              credentials: controller,
+              child: child!,
+            ),
           ),
+          home: const Scaffold(body: Text('Public route')),
         ),
-        home: const Scaffold(body: Text('Public route')),
       ),
     );
     unawaited(
@@ -148,6 +165,31 @@ void main() {
     await tester.tap(find.byType(VaultButton));
     await _paint(tester);
   }
+
+  testWidgets('shuffled PIN survives edits and changes on an actual retry', (
+    tester,
+  ) async {
+    await mount(tester, platform: TargetPlatform.android, shuffle: true);
+    List<String> order() => tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(VaultPinKeypad),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((t) => t.data!)
+        .toList();
+    final first = order();
+    expect(first, unorderedEquals(List.generate(10, (i) => '$i')));
+    for (var i = 0; i < 5; i++) {
+      await digit(tester);
+      expect(order(), first);
+    }
+    await digit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('That PIN didn’t open a vault.'), findsOneWidget);
+    expect(order(), isNot(equals(first)));
+  });
 
   for (final (feedback, message) in [
     (
@@ -410,4 +452,167 @@ void main() {
       },
     );
   }
+  for (final combined in [true, false]) {
+    testWidgets(
+      'Vault keyboard submits without IME and resets on retry paired=$combined',
+      (tester) async {
+        final keyboard = PasswordKeyboardPreference();
+        addTearDown(keyboard.dispose);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (_) async => {'version': 1, 'enabled': true},
+        );
+        await keyboard.load();
+        final (native, controller) = await mount(
+          tester,
+          platform: combined ? TargetPlatform.iOS : TargetPlatform.android,
+          method: CredentialMethod.password,
+          keyboard: keyboard,
+          flow: combined ? CredentialFlow.setupCreate : CredentialFlow.unlock,
+          purpose: combined ? CredentialPurpose.set : CredentialPurpose.unlock,
+        );
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+        Future<void> key(String name) async {
+          final control = vaultControl(
+            '${VaultSemanticIds.passwordKeyboard}.$name',
+          );
+          await tester.ensureVisible(control);
+          await tester.tap(control);
+          await tester.pump();
+        }
+
+        for (final field in [_primary, if (combined) _confirmation]) {
+          if (combined &&
+              tester.widget<VaultSecretTextField>(_primary).controller.length >
+                  0) {
+            await tester.tap(find.text('Next'));
+          } else {
+            await tester.ensureVisible(field);
+            await _paint(tester);
+            await tester.tap(field);
+          }
+          await _paint(tester);
+          await key('page.0');
+          await key('shift');
+          for (final code in 'Public'.codeUnits) {
+            await key('key.$code');
+          }
+          await key('page.2');
+          await key('key.126');
+          await key('delete');
+          await key('page.1');
+          await key('key.57');
+          await key('key.33');
+          expect(
+            tester.widget<VaultSecretTextField>(field).controller.length,
+            8,
+          );
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+        }
+        await tester.tap(
+          find.bySemanticsLabel(
+            combined ? 'Show confirm password' : 'Show password',
+          ),
+        );
+        await _paint(tester);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(find.bySemanticsLabel(_password), findsNothing);
+        await submit(tester);
+        expect(native.comparisons, 1);
+        expect(
+          tester.widget<VaultSecretTextField>(_primary).controller.isEmpty,
+          isTrue,
+        );
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        await key('key.97');
+        controller.clearForPrivacy();
+        await _paint(tester);
+        expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      },
+    );
+  }
+  testWidgets('unreadable preference blocks OS attachment and can retry', (
+    tester,
+  ) async {
+    final pref = PasswordKeyboardPreference();
+    addTearDown(pref.dispose);
+    var fail = true;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformAppAppearanceClient.channel,
+      (_) async {
+        if (fail) return null;
+        return {'version': 1, 'enabled': true};
+      },
+    );
+    await pref.load();
+    await mount(
+      tester,
+      platform: TargetPlatform.android,
+      method: CredentialMethod.password,
+      keyboard: pref,
+    );
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(find.byType(VaultSecretTextField), findsNothing);
+    fail = false;
+    await tester.tap(find.text('Try again'));
+    await _paint(tester);
+    expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+  testWidgets(
+    'Vault keyboard keeps a single editing owner across rotation and hinges',
+    (tester) async {
+      final pref = PasswordKeyboardPreference();
+      addTearDown(pref.dispose);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (_) async => {'version': 1, 'enabled': true},
+      );
+      await pref.load();
+      await mount(
+        tester,
+        platform: TargetPlatform.android,
+        method: CredentialMethod.password,
+        keyboard: pref,
+      );
+      final owner = tester.widget<VaultSecretTextField>(_primary).controller;
+      await tester.tap(
+        vaultControl('${VaultSemanticIds.passwordKeyboard}.key.113'),
+      );
+      await _paint(tester);
+      for (final size in [
+        const Size(320, 568),
+        const Size(812, 375),
+        const Size(900, 700),
+      ]) {
+        tester.view.physicalSize = size;
+        if (size.width == 900) {
+          tester.view.displayFeatures = const [
+            DisplayFeature(
+              bounds: Rect.fromLTWH(438, 0, 24, 700),
+              type: DisplayFeatureType.hinge,
+              state: DisplayFeatureState.postureHalfOpened,
+            ),
+          ];
+        }
+        await _paint(tester);
+        final panel = find.byType(VaultPasswordKeyboard);
+        expect(
+          tester.widget<VaultSecretTextField>(_primary).controller,
+          same(owner),
+        );
+        expect(owner.length, 1);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        if (size.width == 900) {
+          expect(tester.getRect(_primary).right, lessThanOrEqualTo(438));
+          expect(tester.getRect(panel).left, greaterThanOrEqualTo(462));
+        } else {
+          await tester.ensureVisible(_primary);
+          await _paint(tester);
+          expect(_primary.hitTestable(), findsOneWidget);
+        }
+      }
+    },
+  );
 }

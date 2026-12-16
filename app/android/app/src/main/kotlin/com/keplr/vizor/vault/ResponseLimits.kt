@@ -44,4 +44,11 @@ object ResponseLimits {
     const val responseFragmentBytes = 600
     const val responseUniqueFragments = 512
     const val votingUnitZat = 12500000
+
+    internal fun forReview(purpose: String?): Pair<Long, Long>? = when (purpose) {
+        "payment" -> ordinaryResponseBytes.toLong() to ordinaryResponseFrames.toLong()
+        "voting_delegation" -> ordinaryResponseBytes.toLong() to ordinaryResponseFrames.toLong()
+        "pq_transparent" -> pqResponseBytes.toLong() to pqResponseFrames.toLong()
+        else -> null
+    }
 }

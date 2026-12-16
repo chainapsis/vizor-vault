@@ -19,6 +19,110 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Android / iOS native | Only the six native responsibilities below |
 | JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles, non-secret results and only the bounded secret exceptions in Security |
 
+### File size and ownership
+
+Give each new subsystem its own file at the boundary that owns its state,
+lifetime or contract. Keep entry points focused on wiring. Split existing
+large files incrementally by extracting coherent responsibilities with their
+tests. Preserve behavior, cleanup order and test coverage across each move.
+
+### Flutter app coordination
+
+[AppController](../app/lib/app/app_controller.dart) coordinates navigation,
+session changes and the shared private operation lease. Its public calls delegate
+to library-private owners that read live app state across asynchronous work.
+
+- [Wallet entry](../app/lib/app/wallet_entry.dart) handles explicit locking,
+  failure retry and network changes through re-entry.
+- [Wallet addition](../app/lib/app/wallet_addition.dart) owns the capacity read,
+  transfer from an open vault and cancellation before setup takes over.
+- [Context changes](../app/lib/app/wallet_context_change.dart) own extra-word
+  transitions, their presentation deadline and verified display refresh.
+- [Phrase view](../app/lib/app/phrase_view.dart) and
+  [account reveal](../app/lib/app/account_reveal.dart) each track their own
+  presentation receipt, cancellation and cleanup across route exits.
+- [Scan routes](../app/lib/app/scan_routes.dart) coordinate selection, review
+  and dismissal through the existing scan handoff owner.
+- [Recovery guidance](../app/lib/app/recovery_guide.dart) retains the return
+  path. [Home notices](../app/lib/app/wallet_notices.dart) match each dismissal
+  to the occurrence shown, even when a later notice has the same text.
+
+The [wallet retirement owner](../app/lib/app/wallet_retirement.dart) tracks the
+selected wallet’s removal attempt through launch, cancellation, receipt
+reconciliation and disposal. An unresolved attempt keeps its original ID
+even when the Dart lease has been released.
+
+### Native entry points
+
+Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
+
+- `NativeBridge` wires channels and owns live state. `NativeBridge+Purpose` checks
+  session context, routes requests and coordinates cancellation and account
+  disclosure. `NativeBridge+Camera` handles camera admission
+  and capture. `NativeBridge+ScanSession` wires scan owners and handoffs.
+  `NativeBridge+Setup` handles setup, recovery input, word display and wallet addition.
+  `NativeBridge+Session` coordinates wallet credential attempts, lock scheduling,
+  background retirement and foreground resumption. The bridge retains the live
+  state and Rust owns the session transitions.
+  `NativeBridge+Responses` maps replies and errors. `QRCameraRegistration`
+  registers the platform view, `QRFrameCoordinator` handles frames and
+  `UnifiedScanInput` defines commands and frozen input.
+- `SigningRoundChannel` parses channel requests. `SigningRoundPackets` owns
+  native leases, review buffers and response frames for
+  `IOSSigningRoundCoordinator` in `SharedSpendCoordinator`.
+- `VaultStore` owns the protected queue, custody admission and network activation
+  in `IOSVaultCoordinator`. Its `VaultProtectedRequests` extension admits and
+  dispatches signing, export, passphrase, phrase and address requests.
+  `VaultOperationLifecycle` tracks the active operation, selected reauthorization,
+  delivery, interruption and cleanup on the same coordinator.
+  `VaultViewingReads` handles review
+  and address reads. `AddressVerificationData` holds verification
+  inputs and results. `VaultReadStatus` maps read statuses and `VaultFailure`
+  defines failures.
+- `ViewingInstallOwner` commits or cancels prepared installs.
+  `AccountReveal` handles reveal IDs, intents and cleanup. `LifecycleGate`
+  validates active-state tickets.
+- `SelectedWalletAuthorizationRequests` defines authorization inputs and
+  `WalletAuthorizationDeadline` tracks their budget. `SelectedWalletPresentation`
+  handles presentation reads. `SettingsGuidance` and `AppVersionMetadata`
+  isolate OS settings and bundle queries.
+
+Under the [Android vault package](../app/android/app/src/main/kotlin/com/keplr/vizor/vault),
+file names below omit `.kt`.
+
+- `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
+  `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
+  `RecoverySession`.
+- `AndroidWalletSession` coordinates scopes, network changes and lock settlement.
+  `AndroidWalletActions` extends it with wallet entry, authenticated actions,
+  disclosure and wallet command handling. The private adapter in `MainActivity`
+  reads live Activity state for both layers on one instance. Rust owns session
+  transitions.
+- `AndroidVaultCoordinator` in `VaultCoordinator` extends `VaultOperationExecution`
+  for authentication, retries and result delivery. Its base `VaultOperationLifecycle`
+  owns reservations, retirement and cleanup. `VaultNativeSessions` wraps native
+  session calls and `SessionTransitions` drives Rust session commands.
+- `AndroidMultiWalletStore` in `MultiWalletStore` owns creation and restore.
+  Its sealed base `MultiWalletOperations` handles existing-wallet reads and
+  credential actions on the same store instance. `MultiWalletInventory` reads
+  inventory and capacity with a fresh observation or the current owner's use
+  lease. Addition recovery renewal always uses the current owner.
+  `WalletRootEnvelope` defines the root record shared by inspection and creation.
+- `WalletAuthorizationPresenters` adapts passcode and biometric prompts.
+  `BiometricConfigurationFlow` coordinates enrollment changes and
+  `BiometricConfigurationAttempt` tracks each attempt.
+- `SigningRoundAdapter` uses `SigningRoundNative` for native calls and
+  `SigningRoundReview` for review validation.
+- `AndroidVaultStore` in `VaultStore` coordinates protected creation and reads.
+  `VaultKeys` handles Android Keystore access, `VaultEnvelope` defines the encrypted
+  record and `VaultBlobFiles` handles ciphertext files. `VaultPendingCreation`
+  reconciles journaled writes. The store scopes direct buffers to calls through
+  `VaultNativeAccess`.
+
+Both platforms separate wallet presentation and settings calls into
+`WalletPresentationChannel` and `WalletSettingsChannel`. `WalletFiles` owns
+wallet file I/O on each platform.
+
 ### Native responsibilities
 
 Native production code is limited to these six responsibilities:
@@ -696,6 +800,16 @@ through rendering and reject stale publication. The explicit seal, display
 concealment and hidden-frame ACK remain. The former purpose-5 read ABI and
 signing setting are removed; raw status 32 is unknown. See the
 [viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
+
+[Rust native statuses](../crates/vault-mobile/src/native_api.rs) define request
+refusal membership through `refusal_name`. Run
+`python3 scripts/generate-native-status.py` after a reviewed status change,
+then run it with `--check` and run `python3 scripts/check-native-refusal-names.py`.
+The generator owns the Dart enum and the marked Kotlin and Swift numeric
+groups. Review changes to the independent expected sets explicitly.
+Stage-specific rollback, viewing invalidation, local errors and display
+remain with their callers. Status 33 is a signing refusal and stays outside
+the unified scan failure vocabulary.
 
 On both networks, Connect preserves both Quantum-storage and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes

@@ -86,6 +86,7 @@ final class _SharedRequestOperation {
   String? completingScanHandle;
   bool canonicalRound = false;
   bool terminalCleanup = false;
+  bool preserveConcealedResponse = false;
   SharedRoundBinding? roundBinding;
   bool retainedOwner = false;
   SharedReviewReady? responseReview;
@@ -737,8 +738,7 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
-        _recordFailure(failure);
-        await close(message: _failureMessage(failure));
+        await _closeFailedAttempt(current, failure);
       }
     }
   }
@@ -1334,10 +1334,36 @@ final class SharedRequestController extends ChangeNotifier {
       );
     } catch (failure) {
       if (identical(_operation, current) && current.cleanup == null) {
-        _recordFailure(failure);
-        await close(message: _failureMessage(failure));
+        await _closeFailedAttempt(current, failure);
       }
     }
+  }
+
+  Future<void> _closeFailedAttempt(
+    _SharedRequestOperation current,
+    Object failure,
+  ) {
+    _recordFailure(failure);
+    if (current.canonicalRound &&
+        current.retainedOwner &&
+        current.retainedResponseIsSigningRound == true &&
+        current.responseReview != null &&
+        current.displayId == null &&
+        current.session == null &&
+        current.roundBinding == null) {
+      final info = failure is NativeFailure ? NativeFailureInfo(failure) : null;
+      if (info?.kind != NativeFailureKind.expired && info?.cancelled != true) {
+        // No new scan or display was admitted by Dart. Only retry after a
+        // known refusal. A malformed reply may hide an admitted native stage
+        // whose handle we cannot safely cancel.
+        current.preserveConcealedResponse = true;
+        if (info?.deferred != true &&
+            info?.failure.code != 'camera_permission') {
+          _cleanupFault = true;
+        }
+      }
+    }
+    return close(message: _failureMessage(failure));
   }
 
   Future<void> close({ControllerMessage? message, bool terminal = false}) {
@@ -1441,6 +1467,8 @@ final class SharedRequestController extends ChangeNotifier {
           !current.terminalCleanup &&
           roundBinding != null) {
         retainOwner = await _service.cancelReview(current.id, roundBinding);
+      } else if (current.preserveConcealedResponse) {
+        retainOwner = true;
       } else if (current.canonicalRound) {
         await _service.terminate(current.id);
       } else {
@@ -1490,6 +1518,8 @@ final class SharedRequestController extends ChangeNotifier {
           ? (_SharedRequestOperation(current.id)
               ..canonicalRound = true
               ..retainedOwner = true
+              ..preserveConcealedResponse =
+                  _cleanupFault && current.preserveConcealedResponse
               ..responseReview = current.responseReview
               ..unconfirmedMessage = current.unconfirmedMessage
               ..retainedResponseIsSigningRound =

@@ -392,25 +392,27 @@ UR text cannot cross Dart, logs, errors, clipboard or durable storage. Claimed
 erasure is limited to owned buffers: dependency key/prover/renderer objects and UR-decoder internal copies,
 compiler/register and OS copies have no implied zeroization guarantee.
 
-Once received, the key is stable **account-and-scope** proving authority, not a
-cryptographically per-spend, revocable or single-use grant. It does not reveal
-`ask` or authorize a new spend signature. Releasing only scopes needed for
-approved spends limits disclosure; it cannot limit what a recipient retains.
+**Authority after disclosure.** Exact coverage constrains the entries on
+the wire and their application to the approved spends. It does not provide
+cryptographic isolation between scopes. Under [ZIP 32](https://zips.z.cash/zip-0032),
+a recipient with the account's full Sapling DFVK from pairing and **either**
+scope's proof-generation key can derive proof-generation keys for **both**
+external and internal spends of that account. The DFVK alone provides viewing
+authority. The first such response adds durable proving capability even when
+key 11 carries a single entry. This capability is neither revocable nor
+single-use. It does not disclose `ask` or authorize new spend signatures.
 
 This is also **viewing disclosure**, not only proving authority. From `(ak, nsk)`
 the recipient derives `nk = [nsk]G` and `ivk = CRH_ivk(ak, nk)`, and can
 trial-decrypt that scope's incoming Sapling notes and detect their spends.
-The account QR already discloses the full DFVK, so this is not an additional
-capability; the disclosure now occurs at every approved Sapling signing rather
-than only at pairing. The account QR keeps its viewing warning. The signing
-review, transaction details and signed response do not repeat it. The response
-still carries the same scoped viewing authority. Like other response QRs,
-it stays open without a display timer until explicit exit, Lock, background,
-replacement or privacy revocation.
+Pairing discloses the full DFVK to the paired host. Each approved Sapling
+response independently discloses the included scopes to anyone who scans it.
+See [scoped Sapling signing responses](../../docs/SECURITY.md#scoped-sapling-signing-responses)
+and [QR presentation lifetime](../../docs/QR_TRANSPORT.md#qr-presentation-lifetime).
 The usual concealment, hidden acknowledgement and cleanup rules apply. Protected reads,
 authentication and signing keep their separate 120-second action cap.
 
-**Capacity.** With the native response's nine current fields, one entry adds
+**Capacity.** With six required response fields, adding key 11 with one entry costs
 exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
 and 64-byte strings included). Vault projects that cost and the actual
 signature coordinates before approval, without deriving keys. The 70 KiB
