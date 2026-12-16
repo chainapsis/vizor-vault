@@ -327,6 +327,26 @@ fn selected_account_exports_keys_zero_and_one_on_both_networks() {
 }
 
 #[test]
+fn pq_account_release_deadline_applies_after_derivation_and_encoding() {
+    use crate::pq_transparent_api::{note_protected_read, reveal_read_for_test};
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_testnet();
+    let payload = selection.payload.as_slice();
+    let deadline = std::time::Instant::now() + crate::SESSION_TIMEOUT;
+    note_protected_read(Some(reveal_read_for_test(6, deadline)), payload).unwrap();
+    crate::RELEASE_TIME.set(Some(deadline));
+    let late = ungranted_account_qr(payload);
+    crate::RELEASE_TIME.set(None);
+    assert_eq!(late.err(), Some(VaultNativeStatus::Expired));
+    assert_eq!(
+        ungranted_account_qr(payload).err(),
+        Some(VaultNativeStatus::BindingMismatch)
+    );
+    assert!(account_qr(payload).is_ok());
+    assert_retired();
+}
+
+#[test]
 fn a_reveal_grant_cannot_outlive_its_record_deadline_or_network_activation() {
     use crate::pq_transparent_api::{
         grant_reveal_for_test, note_protected_read, reveal_read_for_test,
@@ -344,9 +364,12 @@ fn a_reveal_grant_cannot_outlive_its_record_deadline_or_network_activation() {
         );
         assert_eq!(derivations(), before);
     };
-    note_protected_read(
-        Some(reveal_read_for_test(6, std::time::Instant::now())),
-        payload,
+    assert_eq!(
+        note_protected_read(
+            Some(reveal_read_for_test(6, std::time::Instant::now())),
+            payload,
+        ),
+        Err(VaultNativeStatus::Expired)
     );
     refused(payload);
     grant_reveal_for_test(6, payload);

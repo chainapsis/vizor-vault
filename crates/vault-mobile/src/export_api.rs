@@ -34,10 +34,11 @@ pub(super) struct ExportAuthorizingSession {
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     viewing: viewing_api::SelectedDisclosureClaim,
-    credential_verified: bool,
+    verified_until: Option<Instant>,
 }
 
 pub(super) struct ExportingSession {
+    verified_until: Option<Instant>,
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
@@ -80,7 +81,7 @@ fn begin(
             kind,
             intent,
             viewing,
-            credential_verified: false,
+            verified_until: None,
         });
         Ok(lease)
     })?
@@ -109,7 +110,7 @@ pub(crate) fn capture_account_authorization(
             return Err(VaultNativeStatus::InvalidLease);
         };
         if value.kind != ExportKind::Account
-            || value.credential_verified
+            || value.verified_until.is_some()
             || lease != value.lease.as_slice()
             || value.viewing.generation() != current.generation()
             || !std::ptr::eq(value.viewing.identity(), current.identity())
@@ -133,7 +134,7 @@ pub(crate) fn authorize_account(
             return Err(VaultNativeStatus::InvalidLease);
         };
         if value.kind != ExportKind::Account
-            || value.credential_verified
+            || value.verified_until.is_some()
             || *value.lease != *authorization.lease
             || *value.intent != *authorization.intent
             || value.viewing.generation() != authorization.generation
@@ -145,7 +146,7 @@ pub(crate) fn authorize_account(
         if Instant::now() >= authorization.deadline {
             return Err(VaultNativeStatus::Expired);
         }
-        value.credential_verified = true;
+        value.verified_until = Some(authorization.deadline);
         Ok(())
     })?
 }
@@ -164,10 +165,17 @@ fn take_authorization(
         let SessionState::ExportAuthorizing(value) = &owner.state else {
             return Err(VaultNativeStatus::InvalidLease);
         };
-        if *value.lease != lease.bytes
-            || (value.kind == ExportKind::Account && !value.credential_verified)
-        {
+        if *value.lease != lease.bytes {
             return Err(VaultNativeStatus::InvalidLease);
+        }
+        if value.kind == ExportKind::Account {
+            let deadline = value
+                .verified_until
+                .ok_or(VaultNativeStatus::InvalidLease)?;
+            if Instant::now() >= deadline {
+                owner.state = SessionState::Idle;
+                return Err(VaultNativeStatus::Expired);
+            }
         }
         let SessionState::ExportAuthorizing(value) =
             std::mem::replace(&mut owner.state, SessionState::Idle)
@@ -178,6 +186,7 @@ fn take_authorization(
         let kind = value.kind;
         let authorization = value.viewing;
         owner.state = SessionState::Exporting(ExportingSession {
+            verified_until: value.verified_until,
             lease: value.lease,
             kind,
             intent: value.intent,
@@ -277,6 +286,9 @@ fn finish(lease: &VaultNativeToken) -> Result<VaultNativeFinishResult, VaultNati
         else {
             unreachable!("exporting state was checked above")
         };
+        if value.verified_until.is_some_and(release_expired) {
+            return Err(VaultNativeStatus::Expired);
+        }
         // Moving the intent through the terminal state proves the original
         // approval binding was retained without exposing it in the response.
         drop(value.intent);
@@ -956,6 +968,38 @@ mod tests {
         assert_eq!(result.status, VaultNativeStatus::Ok);
         // SAFETY: The exact one-use result owns this returned allocation.
         unsafe { vault_mobile_free(result.response) };
+    }
+
+    #[test]
+    fn account_release_deadline_retires_only_the_expired_disclosure() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = material(102).protected_payload().unwrap();
+        select_stored_payload(payload.as_slice());
+        let intent = [0x65; EXPORT_INTENT_BYTES];
+        let start = || {
+            // SAFETY: The fixed public intent remains readable for this call.
+            let begun = unsafe {
+                vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
+            };
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            let proof = capture_account_authorization(&begun.lease.bytes).unwrap();
+            let deadline = proof.deadline();
+            authorize_account(proof).unwrap();
+            (begun.lease, deadline)
+        };
+        let (lease, deadline) = start();
+        RELEASE_TIME.set(Some(deadline));
+        let late = vault_custody_export_finish(lease.clone());
+        RELEASE_TIME.set(None);
+        assert_eq!(late.status, VaultNativeStatus::Expired);
+        assert!(late.response.data.is_null());
+        assert_eq!(late.response.len, 0);
+        let (next, _) = start();
+        assert_eq!(
+            vault_custody_export_finish(lease).status,
+            VaultNativeStatus::InvalidLease
+        );
+        assert!(!copied(vault_custody_export_finish(next)).is_empty());
     }
 
     #[test]

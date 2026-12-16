@@ -77,7 +77,7 @@ enum Operation {
     BeginChange(WalletAction),
     Change(Authorization),
     Remove(WalletAction),
-    Reauthorize(WalletAction, [u8; 33]),
+    Reauthorize(ReadAuthorization),
     VerifyAccountReveal(WalletAction, crate::export_api::AccountRevealAuthorization),
     VerifyNetworkSwitch(WalletAction, crate::network_api::NetworkSwitchAuthorization),
 }
@@ -561,7 +561,11 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             if !selection::document_is_current(&action, &document) {
                 return Err(MultiWalletError::StaleSelection);
             }
-            Operation::Reauthorize(action, read_intent.ok_or(MultiWalletError::InvalidInput)?)
+            Operation::Reauthorize(ReadAuthorization {
+                action,
+                intent: read_intent.ok_or(MultiWalletError::InvalidInput)?,
+                deadline: Instant::now() + SESSION_TIMEOUT,
+            })
         }
         [8] => {
             let action = selection::begin_read_authorization(f[6])?;
@@ -593,6 +597,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let result = response(OK, 0, &handle.bytes, reservation.checkpoint(), &[], &[]);
     gate.entry_deadline = Some(match &operation {
         Operation::Change(auth) => auth.deadline,
+        Operation::Reauthorize(auth) => auth.deadline,
         Operation::VerifyAccountReveal(_, export) => export.deadline(),
         Operation::VerifyNetworkSwitch(_, authorization) => authorization.deadline(),
         _ => Instant::now() + SESSION_TIMEOUT,
@@ -896,14 +901,11 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     Err(error) => Publication::Failure(error, None),
                 }
             }
-            Operation::Reauthorize(action, intent) => {
-                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
-                    Ok(()) if selection::document_is_current(&action, &document) => {
-                        Publication::ReadAuthorization(ReadAuthorization {
-                            action,
-                            intent,
-                            deadline: Instant::now() + SESSION_TIMEOUT,
-                        })
+            Operation::Reauthorize(auth) => {
+                match document.verify_selected_passcode(auth.action.selection(), &pin, &mut attempt)
+                {
+                    Ok(()) if selection::document_is_current(&auth.action, &document) => {
+                        Publication::ReadAuthorization(auth)
                     }
                     Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
                     Err(error) => Publication::Failure(error, None),
@@ -1120,7 +1122,7 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 let mut token = Zeroizing::new(EMPTY_TOKEN);
                 fill_token(&mut token)?;
                 let mut gate = gate()?;
-                if gate.epoch != epoch || !gate.busy {
+                if gate.epoch != epoch || !gate.busy || auth.deadline <= Instant::now() {
                     return Err(MultiWalletError::StaleSelection);
                 }
                 let reply = response(OK, 0, &token, &[], &[], &cleared_extra(cleared_failures));
@@ -1627,8 +1629,11 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             if let Some(hook) = AFTER_SELECTED_PAYLOAD.with(|hook| hook.take()) {
                 hook();
             }
-            crate::pq_transparent_api::note_protected_read(granted, payload.as_slice());
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], payload.as_slice()))
+            let mut reply =
+                Zeroizing::new(response(OK, 0, &EMPTY_TOKEN, &[], &[], payload.as_slice()));
+            crate::pq_transparent_api::note_protected_read(granted, payload.as_slice())
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+            Ok(std::mem::take(&mut *reply))
         }
         6 => {
             let status = selection::lock();
@@ -3219,6 +3224,105 @@ mod tests {
             drop(retired);
             current = next;
         }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn read_release_deadline_matches_the_original_reservation() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, current) = open_quantum_safe_wallet();
+        let session = call(15, [&[]; 8]).extra;
+        let mut intent = [42; 33];
+        intent[0] = 3;
+        let now = clock();
+        let reserved = call(
+            2,
+            [
+                &root,
+                &current.doc,
+                &current.counter,
+                &[],
+                &intent,
+                &now,
+                &session,
+                &[7],
+            ],
+        );
+        assert_eq!(reserved.code, OK);
+        let deadline = gate().unwrap().entry_deadline.unwrap();
+        let prepared = call(
+            3,
+            [
+                &root,
+                &current.doc,
+                &reserved.counter,
+                b"012345",
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let grant = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(grant.code, OK);
+        let actual = gate().unwrap().read.as_ref().unwrap().1.deadline;
+        assert_eq!(actual, deadline);
+        expire_pending(deadline).unwrap();
+        assert!(gate().unwrap().read.is_none());
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn read_release_deadline_refuses_late_payload_and_reveal() {
+        let _serial = crate::global_c_abi_test_guard();
+        let (root, mut current) = open_quantum_safe_wallet();
+        for purpose in [1, 2, 3, 4, 6] {
+            let session = call(15, [&[]; 8]).extra;
+            let mut intent = [42; 33];
+            intent[0] = purpose;
+            let (next, grant) = reauthorize(
+                &root,
+                &current.doc,
+                &current.counter,
+                b"012345",
+                &intent,
+                &session,
+            );
+            assert_eq!(grant.code, OK);
+            let deadline = gate().unwrap().read.as_ref().unwrap().1.deadline;
+            let read = || {
+                call(
+                    5,
+                    [&root, &next.doc, &[], &[], &intent, &[], &[], &grant.token],
+                )
+            };
+            RELEASE_TIME.set(Some(deadline));
+            let late = read();
+            RELEASE_TIME.set(None);
+            assert_eq!(late.code, STALE);
+            assert!(late.extra.is_empty());
+            assert_eq!(read().code, STALE);
+            assert_eq!(
+                reveal_account_qr(&material()[..]),
+                VaultNativeStatus::BindingMismatch
+            );
+            current = next;
+        }
+        let (record, _) = account_qr_read(&root, &mut current);
+        assert_eq!(reveal_account_qr(&record), VaultNativeStatus::Ok);
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 

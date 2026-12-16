@@ -97,15 +97,16 @@ fn record_digest(record: &[u8]) -> Zeroizing<[u8; 32]> {
 /// The grant is published under the viewing lock, only if the action is still current
 /// there, so nothing that ends the action falls between the check and the grant.
 /// `REVEAL_GRANT` is always the innermost lock.
-pub(crate) fn note_protected_read(granted: Option<RevealRead>, record: &[u8]) {
+pub(crate) fn note_protected_read(
+    granted: Option<RevealRead>,
+    record: &[u8],
+) -> Result<(), VaultNativeStatus> {
+    let deadline = granted.as_ref().map(|read| read.deadline);
     let Some(read) = granted.filter(|read| read.purpose == ACCOUNT_QR_READ) else {
         withdraw_reveal_grant();
-        return;
+        return check_release_deadline(deadline);
     };
-    let Ok(viewing) = viewing_api::healthy_lock() else {
-        withdraw_reveal_grant();
-        return;
-    };
+    let viewing = viewing_api::healthy_lock().inspect_err(|_| withdraw_reveal_grant())?;
     let grant =
         wallet_selection::action_is_current_in(&viewing, &read.action).then(|| RevealGrant {
             purpose: read.purpose,
@@ -114,10 +115,21 @@ pub(crate) fn note_protected_read(granted: Option<RevealRead>, record: &[u8]) {
             action: read.action,
             token: read.token,
         });
-    *REVEAL_GRANT
+    let mut slot = REVEAL_GRANT
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = grant;
-    drop(viewing);
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Include time spent reopening the record, deriving its digest and waiting for locks.
+    *slot = None;
+    check_release_deadline(deadline)?;
+    *slot = grant;
+    Ok(())
+}
+
+fn check_release_deadline(deadline: Option<Instant>) -> Result<(), VaultNativeStatus> {
+    if deadline.is_some_and(crate::release_expired) {
+        return Err(VaultNativeStatus::Expired);
+    }
+    Ok(())
 }
 
 /// Withdraws the reveal grant and the digest it keeps. Lock and every other gate
@@ -164,7 +176,8 @@ pub(crate) fn grant_reveal_for_test(purpose: u8, record: &[u8]) {
             Instant::now() + std::time::Duration::from_secs(60),
         )),
         record,
-    );
+    )
+    .unwrap();
 }
 
 /// Takes the reveal grant out, so that no later call can use it whatever this one returns.
@@ -276,6 +289,7 @@ pub unsafe extern "C" fn vault_custody_pq_account_qr(
     let _network_entry = crate::network_api::entry();
     catch_unwind(AssertUnwindSafe(|| {
         let grant = take_reveal_grant()?;
+        let deadline = grant.as_ref().map(|grant| grant.deadline);
         if payload.is_null() || len != PAYLOAD_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
@@ -285,6 +299,9 @@ pub unsafe extern "C" fn vault_custody_pq_account_qr(
         if encoded.is_empty() || encoded.len() > MAX_OUTPUT_BYTES {
             return Err(VaultNativeStatus::ResponseLimit);
         }
+        // The one-use grant was consumed before derivation. Its time budget
+        // still applies to the completed display at the native handoff.
+        check_release_deadline(deadline)?;
         Ok(VaultNativeFinishResult {
             status: VaultNativeStatus::Ok,
             response: into_buffer(std::mem::take(&mut *encoded)),
