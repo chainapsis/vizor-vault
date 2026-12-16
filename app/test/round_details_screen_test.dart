@@ -227,7 +227,7 @@ void main() {
                 find.widgetWithText(DetailRow, 'Total leaving'),
               )
               .value,
-          formatZat(round.totalLeavingZat),
+          formatZat(round.totalLeavingZat, denomination: 'ZEC'),
         );
         final addresses = tester.widgetList<AddressBlock>(
           find.byType(AddressBlock),
