@@ -1,0 +1,308 @@
+use super::*;
+
+pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
+    let Entry::Prepared(mut prepared) = entry else {
+        if retire_claim(epoch, handle, entry, None)? {
+            return pending_reply(f[6]);
+        }
+        return Err(MultiWalletError::InvalidAttempt);
+    };
+    let cleared_failures = prepared.cleared_failures;
+    let must_lock_on_failure = matches!(
+        &prepared.publication,
+        Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
+    );
+    if prepared.counter != f[2] || prepared.document != f[1] {
+        if must_lock_on_failure {
+            drop(prepared);
+            let _ = selection::lock();
+        } else {
+            retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
+        }
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let result = (|| {
+        if let Publication::Opening(ticket, _, _) = &prepared.publication {
+            let status = selection::poll_switch(ticket);
+            if status == VaultNativeStatus::Pending {
+                publish(epoch, handle, Entry::Prepared(prepared))?;
+                return pending_reply(f[6]);
+            }
+            if status != VaultNativeStatus::Ok {
+                retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
+                return Err(MultiWalletError::StaleSelection);
+            }
+        }
+        let status = match prepared.publication {
+            Publication::Open(ticket, opened, proof) => {
+                let committed = proof.acknowledge(f[1])?;
+                let ticket = selection::commit_setup_switch(ticket)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                let status = selection::poll_switch(&ticket);
+                if status == VaultNativeStatus::Pending {
+                    prepared.publication = Publication::Opening(ticket, opened, committed);
+                    publish(epoch, handle, Entry::Prepared(prepared))?;
+                    return pending_reply(f[6]);
+                }
+                if status != VaultNativeStatus::Ok {
+                    let _ = selection::cancel_switch(&ticket);
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let status = selection::commit_switch(ticket, opened, &committed);
+                if status != VaultNativeStatus::Ok {
+                    let _ = selection::lock();
+                }
+                status
+            }
+            Publication::Opening(ticket, opened, committed) => {
+                let status = selection::commit_switch(ticket, opened, &committed);
+                if status != VaultNativeStatus::Ok {
+                    let _ = selection::lock();
+                }
+                status
+            }
+            Publication::Changed(action, selected, proof) => {
+                selection::commit_passcode_change(action, selected, &proof.acknowledge(f[1])?)
+            }
+            Publication::AdditionAuthorization(ticket, addition, lifetime) => {
+                if !selection::setup_is_current(&ticket) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let token = token()?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let reply = response(
+                    OK,
+                    0,
+                    &token.bytes,
+                    &[],
+                    &[],
+                    &cleared_extra(cleared_failures),
+                );
+                gate.addition = Some((
+                    token,
+                    AdditionAuthorization {
+                        ticket,
+                        prepared: addition,
+                        document: prepared.document,
+                        counter: prepared.counter,
+                        deadline: match lifetime {
+                            AdditionLifetime::Immediate => Some(Instant::now() + SESSION_TIMEOUT),
+                            AdditionLifetime::RecoveryOwner => None,
+                        },
+                    },
+                ));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(reply);
+            }
+            Publication::AdditionRetry(error, ticket) => {
+                selection::return_addition_setup(ticket)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                clear_claim(epoch);
+                let (code, wait) = outcome(&error);
+                return Ok(response(
+                    code,
+                    wait.max(prepared.remaining_delay_ms),
+                    &EMPTY_TOKEN,
+                    &[],
+                    &[],
+                    &[],
+                ));
+            }
+            Publication::ChangeAuthorization(auth) => {
+                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let token = token()?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let reply = response(
+                    OK,
+                    0,
+                    &token.bytes,
+                    &[],
+                    &[],
+                    &cleared_extra(cleared_failures),
+                );
+                gate.change = Some((token, auth));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(reply);
+            }
+            Publication::ReadAuthorization(auth) => {
+                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let mut token = Zeroizing::new(EMPTY_TOKEN);
+                fill_token(&mut token)?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy || auth.deadline <= Instant::now() {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let reply = response(OK, 0, &token, &[], &[], &cleared_extra(cleared_failures));
+                gate.read = Some((token, auth));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(reply);
+            }
+            Publication::AccountRevealVerified(action, export) => {
+                if !selection::action_is_current(&action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                // Serialize publication with exact wallet-attempt invalidation,
+                // as with a read grant, without creating any read authority.
+                let gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                crate::export_api::authorize_account(export)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                drop(gate);
+                VaultNativeStatus::Ok
+            }
+            Publication::NetworkSwitchVerified(action, authorization) => {
+                if !selection::action_is_current(&action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                crate::network_api::authorize_switch(authorization)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                drop(gate);
+                VaultNativeStatus::Ok
+            }
+            Publication::Failure(error, retry) => {
+                if error == MultiWalletError::Full {
+                    crate::vault_api::reset_draft();
+                }
+                let (code, wait) = outcome(&error);
+                let delay = wait.max(prepared.remaining_delay_ms);
+                let reply = if let Some(auth) = retry
+                    && selection::action_is_current(&auth.action)
+                {
+                    let token = token()?;
+                    let mut gate = gate()?;
+                    if gate.epoch != epoch || !gate.busy {
+                        return Err(MultiWalletError::StaleSelection);
+                    }
+                    let reply = response(code, delay, &token.bytes, &[], &[], &[]);
+                    gate.change = Some((token, auth));
+                    reply
+                } else {
+                    response(code, delay, &EMPTY_TOKEN, &[], &[], &[])
+                };
+                clear_claim(epoch);
+                return Ok(reply);
+            }
+            Publication::Removal(removal) => {
+                let mut removal = removal.acknowledge(f[1])?;
+                let status = selection::commit_remove(&mut removal);
+                if status == VaultNativeStatus::Pending {
+                    prepared.publication = Publication::RemovalDraining(removal);
+                    publish(epoch, handle, Entry::Prepared(prepared))?;
+                    return pending_reply(f[6]);
+                }
+                status
+            }
+            Publication::RemovalDraining(mut removal) => {
+                let status = selection::commit_remove(&mut removal);
+                if status == VaultNativeStatus::Pending {
+                    prepared.publication = Publication::RemovalDraining(removal);
+                    publish(epoch, handle, Entry::Prepared(prepared))?;
+                    return pending_reply(f[6]);
+                }
+                status
+            }
+        };
+        if status != VaultNativeStatus::Ok {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        clear_claim(epoch);
+        Ok(response(
+            OK,
+            0,
+            &EMPTY_TOKEN,
+            &[],
+            &[],
+            &cleared_extra(cleared_failures),
+        ))
+    })();
+    if result.is_err() {
+        if must_lock_on_failure {
+            let _ = selection::lock();
+        }
+        clear_claim(epoch);
+    }
+    result
+}
+
+pub(super) fn cancel(
+    handle: &[u8],
+    unchanged_document: &[u8],
+) -> Result<Vec<u8>, MultiWalletError> {
+    if handle.len() != 32 || handle == EMPTY_TOKEN {
+        return Err(MultiWalletError::InvalidAttempt);
+    }
+    // A read that already returned its record may still allow one reveal. Its
+    // release withdraws that first, even while other work keeps the gate busy.
+    crate::pq_transparent_api::withdraw_reveal_grant_for(handle);
+    let entry = {
+        let worker;
+        let mut gate = gate()?;
+        if gate.busy || workers_pending() {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        if gate
+            .change
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token.bytes)
+        {
+            gate.change = None;
+        }
+        if gate
+            .read
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token.as_slice())
+        {
+            gate.read = None;
+        }
+        if gate
+            .addition
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token.bytes)
+        {
+            gate.addition = None;
+        }
+        if gate
+            .entry
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token.bytes)
+        {
+            worker = Worker::begin();
+            let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
+            gate.busy = true;
+            Some((worker, gate.epoch, token, entry))
+        } else {
+            None
+        }
+    };
+    if let Some((_worker, epoch, claimed, entry)) = entry
+        && retire_claim(
+            epoch,
+            claimed,
+            entry,
+            (!unchanged_document.is_empty()).then_some(unchanged_document),
+        )?
+    {
+        return pending_reply(handle);
+    }
+    Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
+}
