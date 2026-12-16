@@ -396,4 +396,57 @@ final class _AccountReveal {
       }());
     }
   }
+
+  Future<void> closeAccountReveal({
+    bool returnHome = true,
+    AppMessage? message,
+  }) {
+    if (closing) {
+      return joinClose(returnHome: returnHome, message: message);
+    }
+    if (_app.stage != AppStage.accountReveal && !hasOperation) {
+      return Future<void>.value();
+    }
+    final lease = _app._privateOwner.isKind(PrivateOperationKind.account)
+        ? _app._privateOwner.current
+        : null;
+    if (lease != null) _app._privateOwner.close(lease);
+    final route = _app._state.stamp;
+    final (:done, :epoch, :id, :read) = beginClose(
+      returnHome: returnHome,
+      message: message,
+    );
+
+    if (!_app._disposed) _notify();
+    unawaited(() async {
+      try {
+        if (id != null) {
+          await _app._waitForHiddenFrame();
+          await cancel(id);
+        }
+      } catch (_) {
+        _app._setupCleanupFault = true;
+      }
+      _app._settleOperation(lease, PrivateCloseOutcome.released);
+      if (!_app._disposed && epoch == this.epoch) {
+        if (returnHomeAfterCleanup) {
+          if (this.message == AppMessage.accountQrPresentationFailed) {
+            _app.recoveryMessage = this.message;
+          }
+          _app._dispatch(AppEvent.closeAccount, from: route);
+        }
+        _app._blockAfterCleanup();
+        if (_app._setupCleanupFault) {
+          _app.recoveryMessage = AppMessage.custodyCleanupUncertain;
+        }
+        _notify();
+        if (_app._inventoryReads.foregroundDeferred) {
+          await _app._inventoryReads.drain(routeExit: true);
+        }
+      }
+      read?.presented();
+      done.complete();
+    }());
+    return done.future;
+  }
 }
