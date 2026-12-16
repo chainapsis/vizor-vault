@@ -76,6 +76,10 @@
 		80F49AF4AB8C47E79132FEC3 /* SelectedWalletPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE53DAB32793488E8067F254 /* SelectedWalletPresentation.swift */; };
 		DD19C72C05C64C8D9318E3ED /* CapabilityProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F61DE68A6FB4D71A76C81F9 /* CapabilityProbe.swift */; };
 		7D5345414C00000100000002 /* QRCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000002 /* QRCameraView.swift */; };
+		C016CA044C00000100000002 /* AddressVerificationData.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA044C00000200000002 /* AddressVerificationData.swift */; };
+		C016CA034C00000100000002 /* UnifiedScanInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA034C00000200000002 /* UnifiedScanInput.swift */; };
+		C016CA024C00000100000002 /* QRFrameCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA024C00000200000002 /* QRFrameCoordinator.swift */; };
+		C016CA014C00000100000002 /* QRCameraRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA014C00000200000002 /* QRCameraRegistration.swift */; };
 		7D5345414C00000100000003 /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000003 /* VaultStore.swift */; };
 		7D534E415400000100000003 /* VaultNativeSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D534E415400000200000003 /* VaultNativeSessions.swift */; };
 		D758F913B103495D841D5C35 /* VaultQueries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 842ABE432BB943F88CF85691 /* VaultQueries.swift */; };
@@ -252,6 +256,10 @@
 		CE53DAB32793488E8067F254 /* SelectedWalletPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SelectedWalletPresentation.swift"; sourceTree = "<group>"; };
 		8F61DE68A6FB4D71A76C81F9 /* CapabilityProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapabilityProbe.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000002 /* QRCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCameraView.swift; sourceTree = "<group>"; };
+		C016CA044C00000200000002 /* AddressVerificationData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddressVerificationData.swift; sourceTree = "<group>"; };
+		C016CA034C00000200000002 /* UnifiedScanInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanInput.swift; sourceTree = "<group>"; };
+		C016CA024C00000200000002 /* QRFrameCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRFrameCoordinator.swift; sourceTree = "<group>"; };
+		C016CA014C00000200000002 /* QRCameraRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCameraRegistration.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000003 /* VaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStore.swift; sourceTree = "<group>"; };
 		7D534E415400000200000003 /* VaultNativeSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultNativeSessions.swift; sourceTree = "<group>"; };
 		842ABE432BB943F88CF85691 /* VaultQueries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultQueries.swift; sourceTree = "<group>"; };
@@ -505,6 +513,10 @@
 				F25000000000000200000001 /* SelectedScanState.swift */,
 				F27000000000000200000001 /* CaptureAuthority.swift */,
 				7D5345414C00000200000002 /* QRCameraView.swift */,
+				C016CA044C00000200000002 /* AddressVerificationData.swift */,
+				C016CA034C00000200000002 /* UnifiedScanInput.swift */,
+				C016CA024C00000200000002 /* QRFrameCoordinator.swift */,
+				C016CA014C00000200000002 /* QRCameraRegistration.swift */,
 				A52500000000000200000002 /* ScanPreviewRenderer.swift */,
 				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
@@ -877,6 +889,10 @@
 				F25000000000000100000001 /* SelectedScanState.swift in Sources */,
 				F27000000000000100000001 /* CaptureAuthority.swift in Sources */,
 				7D5345414C00000100000002 /* QRCameraView.swift in Sources */,
+				C016CA044C00000100000002 /* AddressVerificationData.swift in Sources */,
+				C016CA034C00000100000002 /* UnifiedScanInput.swift in Sources */,
+				C016CA024C00000100000002 /* QRFrameCoordinator.swift in Sources */,
+				C016CA014C00000100000002 /* QRCameraRegistration.swift in Sources */,
 				A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */,
 				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
