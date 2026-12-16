@@ -1,3 +1,5 @@
+import '../../settings/state/pin_shuffle_controller.dart';
+import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +22,10 @@ import '../model/setup_lock_options.dart';
 class SetupLockScreen extends StatelessWidget {
   const SetupLockScreen({
     super.key,
+    this.shuffle,
+    this.onShuffleChanged,
+    this.shuffleError,
+    this.onShuffleRetry,
     required this.method,
     required this.useBiometrics,
     required this.biometricName,
@@ -30,6 +36,12 @@ class SetupLockScreen extends StatelessWidget {
     required this.onBack,
   });
 
+  final bool? shuffle;
+  final String? shuffleError;
+  final ValueChanged<bool>? onShuffleChanged;
+  final VoidCallback? onShuffleRetry;
+  bool get showShuffle =>
+      shuffle != null && method == SetupCredentialMethod.pin;
   final SetupCredentialMethod method;
   final bool useBiometrics;
   final String biometricName;
@@ -86,11 +98,16 @@ class SetupLockScreen extends StatelessWidget {
                       ? null
                       : () => onMethodChanged!(SetupCredentialMethod.password),
                 ),
-                if (biometricAvailability !=
-                    SetupBiometricAvailability.noHardware) ...[
+                if (showShuffle ||
+                    biometricAvailability !=
+                        SetupBiometricAvailability.noHardware) ...[
                   const SizedBox(height: 28),
                   const SectionLabel('Extra security'),
-                  _BiometricChoice(
+                  _SecurityChoices(
+                    shuffle: showShuffle ? shuffle : null,
+                    shuffleError: shuffleError,
+                    onShuffleRetry: onShuffleRetry,
+                    onShuffleChanged: onShuffleChanged,
                     name: biometricName,
                     availability: biometricAvailability,
                     value: useBiometrics,
@@ -239,8 +256,16 @@ class _MethodChoice extends StatelessWidget {
   }
 }
 
-class _BiometricChoice extends StatelessWidget {
-  const _BiometricChoice({
+class _SecurityChoices extends StatelessWidget {
+  final bool? shuffle;
+  final String? shuffleError;
+  final ValueChanged<bool>? onShuffleChanged;
+  final VoidCallback? onShuffleRetry;
+  const _SecurityChoices({
+    required this.shuffle,
+    required this.shuffleError,
+    required this.onShuffleRetry,
+    required this.onShuffleChanged,
     required this.name,
     required this.availability,
     required this.value,
@@ -274,70 +299,61 @@ class _BiometricChoice extends StatelessWidget {
       SetupBiometricAvailability.noHardware => '',
     };
     final c = context.colors;
-    final flip = !available || onChanged == null
-        ? null
-        : (bool next) {
-            Haptics.toggle();
-            onChanged!(next);
-          };
+    final biometric = availability != SetupBiometricAvailability.noHardware;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          key: const ValueKey(VaultSemanticIds.setupLockBiometricsSwitch),
-          identifier: VaultSemanticIds.setupLockBiometricsSwitch,
-          label: 'Use $name after the PIN or password',
-          hint: detail,
-          toggled: value,
-          enabled: flip != null,
-          onTap: flip == null ? null : () => flip(!value),
-          excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: flip == null ? null : () => flip(!value),
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: c.surface,
-                shadows: VaultShadows.raised(c),
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.circular(VaultRadius.card),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            name,
-                            style: context.type.headline.copyWith(
-                              color: available ? c.ink : c.inkSecondary,
-                            ),
-                          ),
-                        ),
-                        Switch.adaptive(
-                          value: value,
-                          onChanged: flip,
-                          activeTrackColor: c.ok,
-                        ),
-                      ],
-                    ),
-                    Text(
-                      detail,
-                      style: context.type.callout.copyWith(
-                        color: c.inkSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shadows: VaultShadows.raised(c),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VaultRadius.card),
             ),
           ),
+          child: Column(
+            children: [
+              if (biometric)
+                _choice(
+                  context,
+                  VaultSemanticIds.setupLockBiometricsSwitch,
+                  name,
+                  'Use $name after the PIN or password',
+                  detail,
+                  value,
+                  available ? onChanged : null,
+                  available: available,
+                ),
+              if (shuffle case final enabled?) ...[
+                if (biometric)
+                  Divider(
+                    height: 1,
+                    indent: 18,
+                    endIndent: 18,
+                    color: c.hairline,
+                  ),
+                if (shuffleError == PinShuffleCopy.readError)
+                  TextButton(
+                    onPressed: onShuffleRetry,
+                    child: const Text(
+                      'Couldn’t load the PIN keypad setting. Try again',
+                    ),
+                  )
+                else
+                  _choice(
+                    context,
+                    VaultSemanticIds.setupPinShuffle,
+                    PinShuffleCopy.title,
+                    PinShuffleCopy.title,
+                    shuffleError ?? PinShuffleCopy.detail,
+                    enabled,
+                    onShuffleChanged,
+                  ),
+              ],
+            ],
+          ),
         ),
-        if (!available) ...[
+        if (biometric && !available) ...[
           const SizedBox(height: 12),
           Text(
             'You can turn this on later in Settings › Unlock method.',
@@ -345,6 +361,75 @@ class _BiometricChoice extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _choice(
+    BuildContext context,
+    String id,
+    String title,
+    String label,
+    String detail,
+    bool selected,
+    ValueChanged<bool>? changed, {
+    bool available = true,
+  }) {
+    final c = context.colors;
+    final flip = changed == null
+        ? null
+        : (bool next) {
+            Haptics.toggle();
+            changed(next);
+          };
+    return Semantics(
+      key: ValueKey(id),
+      identifier: id,
+      label: label,
+      hint: detail,
+      toggled: selected,
+      enabled: flip != null,
+      onTap: flip == null ? null : () => flip(!selected),
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: flip == null ? null : () => flip(!selected),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: context.type.headline.copyWith(
+                        color: available ? c.ink : c.inkSecondary,
+                      ),
+                    ),
+                  ),
+                  if (id == VaultSemanticIds.setupPinShuffle)
+                    VaultSettingsToggle(
+                      value: selected,
+                      available: available,
+                      onChanged: flip,
+                    )
+                  else
+                    Switch.adaptive(
+                      value: selected,
+                      onChanged: flip,
+                      activeTrackColor: c.ok,
+                    ),
+                ],
+              ),
+              Text(
+                detail,
+                style: context.type.callout.copyWith(color: c.inkSecondary),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

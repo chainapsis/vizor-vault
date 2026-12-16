@@ -53,6 +53,7 @@ void main() {
           if (platform == TargetPlatform.iOS) 'edge',
         ]) {
           await rig.app.addWallet();
+          expect(rig.app.offersPinShuffle, isFalse);
           await tester.pumpAndSettle();
           await tester.tap(vaultControl(VaultSemanticIds.setupHowContinue));
           await tester.pumpAndSettle();

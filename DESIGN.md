@@ -368,8 +368,9 @@ radius and a 3-point stroke.
   Unlock method, Ask before signing, Testnet or Remove opens the
   same neutral sheet: Not available in this vault / This option can't be used in
   the current vault. / Done. Keep connection and capacity restrictions distinct.
-  Unlock method, Ask before signing and Security log have no right-hand values
-  in any vault. Testnet keeps its visible on/off control in every vault.
+  Keep the existing method icon in both contexts. Omit the right-hand value
+  and its spoken equivalent for restricted Unlock method rows. Ask before signing
+  and Security log have no right-hand values. Testnet keeps its visible on/off control in every vault.
 - **Vault display identity.** Every vault uses its own name, short ID and picture
   in the same positions. An extra-word selection defaults to Vault N, using the
   selected base slot's number, and never borrows its custom name or picture.
@@ -1024,6 +1025,44 @@ The toolbar publishes this viewport inset to its content; screen layout owns
 scrolling and bottom action placement.
 PIN's own keypad and remaining native word screens are excluded.
 
+### Unlock method and optional Vault keyboard
+
+Settings → Security → Unlock method groups input preferences under **On this device**.
+The Security row shows only the confirmed PIN or Password for the selected vault,
+or the loading or retry state. **This vault** keeps the existing Change PIN or
+Change password action. **Extra security** keeps the biometric control.
+
+Open the device options on the enrolled method. PIN and Password are mutually
+exclusive views of two independent installation preferences. Show one switch at
+a time and stack the selectors when the longer label cannot fit. Save each
+option immediately without reauthentication. Back discards the view selection.
+Viewing another option never changes the credential or its change flow.
+Converting an enrolled PIN to a password or vice versa requires a separate
+authentication contract across Rust, Android and iOS.
+
+The Password view offers **Vault keyboard for passwords**.
+The installation preference defaults off. Choose the input surface once per
+password prompt. While the preference is unknown, do not open an editor or
+attach platform input. Offer retry on read failure. Only Vault app passwords
+participate. PIN, extra words, recovery words and OS prompts remain independent.
+
+When enabled, keep the existing masked field, caret, reveal, checks and action
+dock. Use Next to focus the second field and Continue only for a matching pair.
+The built-in panel does not attach a system text client, show the OS Done
+accessory, accept clipboard input or echo the last key. The system option
+continues to support direct physical typing. The panel uses focusable buttons
+with static character names, distinct case, named punctuation and selected
+page and Shift semantics. Do not announce typed values or add key sounds.
+
+Keep a fixed letter order, one-shot Shift, Delete, ABC, 123 and #+= pages.
+Together they cover all 94 visible ASCII characters without a space key.
+Use seven columns at regular phone widths, five for narrow or enlarged layouts,
+and four in tighter panes. Keep page controls reachable while rows scroll.
+Use ordinary press colors without key travel or character pop-ups. Place the
+keyboard under the form or in the companion pane on a fitting wide window.
+Keep input and focus in the same form across rotation and hinge changes.
+The panel has no independent credential buffer or submission authority.
+
 Credential automation roles are static public semantics identifiers. PIN keys
 use `vault.credential.pin.key.0` through `.9`, and Delete uses
 `vault.credential.pin.delete`. The password field's optional `identifier` names
@@ -1083,6 +1122,21 @@ width, 12-point side padding, a 16-point leading icon and 4-point label gaps.
 Use a 14/16 medium label in ghost ink, or disabled text ink while busy, without
 a background or capsule. At enlarged text sizes, wrap and grow vertically
 within the screen margins.
+
+**Shuffle PIN keypad** is an installation preference, off by default. Read it
+before unlocking. Offer it under **Extra security** only for PIN on first vault
+creation, independently of biometric availability. Remember completed first
+setup separately across vault removal, including password setup and recovery.
+Cancellation leaves the offer available. The PIN view in Unlock method
+controls the same preference for all vaults.
+Apply changes on the next prompt. Never persist the permutation.
+
+Shuffle all ten digits with secure randomness for each admitted PIN prompt
+(including confirmation and retry). Keep the bottom-left space and bottom-right
+Delete fixed. Keep the layout through edits, empty input, checking and rebuilds.
+While preparing a shuffled prompt, show empty key shapes. Key labels, semantic
+IDs and actions follow digit values. Physical keyboards retain their mapping.
+This option does not affect password, phrase, biometric or OS input.
 
 Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
@@ -1205,6 +1259,10 @@ shapes until the selected hidden context is adopted. Use the ordinary
 finishing page or completed-open claim.
 Remaining native content reveals over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
+Only the shuffled digits settle on entry, over 340 ms with VaultMotion.easeOut,
+from alternating horizontal offsets of 4pt and 68% opacity. Keep hit areas
+fixed and active. Finish on the first touch, key or accessibility action.
+Reduce Motion shows the final layout immediately.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 

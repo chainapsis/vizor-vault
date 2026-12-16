@@ -9,6 +9,7 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/review_format.dart' show formatZat;
+import 'package:vizor_vault/core/review/spend_review.dart' show SpendNetwork;
 
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
@@ -505,7 +506,10 @@ void main() {
             .firstWhere((output) => output['role'] == 'external_payment');
         external['memo_kind'] = 'arbitrary';
         external['memo_hex'] = 'f5${'00' * 511}';
+        // The native fixture stays on mainnet even under a testnet signer.
+        expect(reviewFields['network'], 'mainnet');
         final round = _round(source);
+        expect(round.network, SpendNetwork.mainnet);
         final semantics = tester.ensureSemantics();
         try {
           await tester.pumpWidget(
@@ -584,7 +588,7 @@ void main() {
           );
           expect(
             semanticHeadline.label,
-            contains(formatZat(round.paymentOutputZat)),
+            contains(formatZat(round.paymentOutputZat, denomination: 'ZEC')),
           );
           expect(find.text(ScreenCopy.memoDataDetails), findsOneWidget);
           final details = find.text(ScreenCopy.transactionDetails);

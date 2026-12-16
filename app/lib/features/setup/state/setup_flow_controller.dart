@@ -73,6 +73,15 @@ final class SetupFlowController extends ChangeNotifier {
   bool _disposed = false;
   RecoveryMode? _mode;
   bool cleanupUncertain = false;
+  bool offersPinShuffle = false;
+  bool? shuffleChoice;
+
+  void selectShuffle(bool value) {
+    if (!canEdit) return;
+    shuffleChoice = value;
+    _notify();
+  }
+
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
   NativeFailure? _wordFailure;
@@ -129,8 +138,9 @@ final class SetupFlowController extends ChangeNotifier {
 
   Future<RecoveryOutcome> run(
     RecoveryMode mode,
-    RecoveryProfile profile,
-  ) async {
+    RecoveryProfile profile, {
+    bool firstSetup = false,
+  }) async {
     if (active || _disposed || cleanupUncertain) {
       throw const NativeFailure('vault_busy');
     }
@@ -140,6 +150,8 @@ final class SetupFlowController extends ChangeNotifier {
     result.ignore();
     _terminal = terminal;
     _mode = mode;
+    offersPinShuffle = firstSetup && mode == RecoveryMode.create;
+    shuffleChoice = null;
     _resumedDisplayFrame = null;
     _wordFailure = null;
     _advancing = false;

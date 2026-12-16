@@ -1,5 +1,7 @@
+import '../state/pin_shuffle_controller.dart';
 import '../native/app_appearance_client.dart';
 import '../state/app_appearance_controller.dart';
+import '../state/password_keyboard_preference.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/task_components.dart'
     show showVaultDetailsSheet, showVaultSheet;
@@ -54,6 +56,8 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+
+part 'unlock_input_options.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -846,6 +850,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       null => VaultIcons.lock,
                     },
                     title: 'Unlock method',
+                    value: hidden
+                        ? null
+                        : _currentUnlockSettings?.credentialLabel ??
+                              (_unlockSettingsReadFailed
+                                  ? ShellCopy.couldnTLoadTapToRetry
+                                  : ShellCopy.loading),
                     identifier: VaultSemanticIds.settingsUnlockMethod,
                     keepTitleOnOneLine: true,
                     onPressed: hidden
@@ -1779,11 +1789,12 @@ class _BoolRow extends StatelessWidget {
     this.detail,
     this.changing = false,
     this.temporarilyBusy = false,
+    this.stackControl = false,
   });
   final IconData icon;
   final String title;
   final String? detail;
-  final bool changing, temporarilyBusy;
+  final bool changing, temporarilyBusy, stackControl;
   final String identifier;
   final bool value, available;
   final ValueChanged<bool>? onChanged;
@@ -1856,7 +1867,9 @@ class _BoolRow extends StatelessWidget {
                   painter.dispose();
                 }
                 // Current Material3 adaptive control: 60pt width plus 4pt padding per side.
-                final stacked = widestWord > box.maxWidth - 26 - 14 - 10 - 68;
+                final stacked =
+                    stackControl ||
+                    widestWord > box.maxWidth - 26 - 14 - 10 - 68;
                 final control = VaultSettingsToggle(
                   value: value,
                   available: available,
@@ -2096,6 +2109,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           },
           content: [
             _Section(
+              label: 'This vault',
               children: [
                 _Row(
                   icon: settings == null
@@ -2130,6 +2144,14 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
               ],
             ),
             const SizedBox(height: 26),
+            if (settings != null && _current) ...[
+              _UnlockInputOptions(
+                controller: controller,
+                initialPassword: settings.usesPassword,
+                active: active,
+              ),
+              const SizedBox(height: 26),
+            ],
             _Section(
               label: 'Extra security',
               children: [
