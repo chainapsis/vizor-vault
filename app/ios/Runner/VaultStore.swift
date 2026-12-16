@@ -234,11 +234,6 @@ private final class IOSAccountExportOwner {
   deinit { _ = requestCancellation() }
 }
 
-struct IOSPreparedRoundSnapshot {
-  let binding: [UInt8]
-  let byteCount: Int
-}
-
 private enum IOSVaultReadIntent {
   case signingRoundReview(IOSNativeHandle<VaultNativeToken>)
   case signingRoundFinish(IOSSigningRoundLeaseOwner)
@@ -492,16 +487,8 @@ private final class IOSVaultStore {
               let status = owner.withValue({ vault_network_switch_prepare($0, pointer, IOSVaultQueries.payloadBytes) })
         else { return failed(.cancelled) }
         guard isCurrent(), admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
-        switch status {
-        case 0: return .success(.inventory(IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
-        case 2, 6, 15: return failed(.cancelled)
-        case 4: return failed(.busy)
-        case 5: return failed(.expired)
-        case 11: return failed(.networkMismatch)
-        case 9: return failed(.storage)
-        case 1: return failed(.custodyCorrupt)
-        default: return failed(.native)
-        }
+        if let failure = IOSVaultReadStatus.networkEntry(status) { return failed(failure) }
+        return .success(.inventory(IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
       }
       if case .viewingInstall(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
@@ -511,17 +498,9 @@ private final class IOSVaultStore {
             $0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
         }
         guard isCurrent(), admission.isCurrent(admissionTicket) else { return failed(.cancelled) }
-        switch status {
-        case 0?:
-          return .success(.viewingPrepared(
-            owner, IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
-        case 2?: return failed(.cancelled)
-        case 5?: return failed(.expired)
-        case 11?: return failed(.networkMismatch)
-        case 9?: return failed(.storage)
-        case 14?, 15?: return failed(.unavailable)
-        default: return failed(.native)
-        }
+        if let failure = IOSVaultReadStatus.viewingInstall(status) { return failed(failure) }
+        return .success(.viewingPrepared(
+          owner, IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
       }
       if case .passphrase(let owner) = intent {
         guard admission.isCurrent(admissionTicket), isCurrent() else {
@@ -534,16 +513,8 @@ private final class IOSVaultStore {
         guard admission.isCurrent(admissionTicket), isCurrent() else {
           return .failure(.cancelled)
         }
-        switch status {
-        case 0?: return .success(.passphrasePrepared(owner))
-        case 2?: return .failure(.cancelled)
-        case 3?: return .failure(.custodyCorrupt)
-        case 5?: return .failure(.expired)
-        case 7?, 14?, 15?: return .failure(.unavailable)
-        case 11?: return .failure(.networkMismatch)
-
-        default: return .failure(.native)
-        }
+        if let failure = IOSVaultReadStatus.passphrase(status) { return .failure(failure) }
+        return .success(.passphrasePrepared(owner))
       }
       if case .signingRoundFinish(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else {
@@ -557,16 +528,7 @@ private final class IOSVaultStore {
           var native = sessions.finishRound(lease, protected)
           defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
           guard native.status == 0 else {
-            let failure: IOSVaultFailure
-            switch native.status {
-            case 3: failure = .custodyCorrupt
-            case 5: failure = .expired
-            case 11: failure = .networkMismatch
-            case 21: failure = .oneTimeAddressVerificationDisabled
-            case 22: failure = .unsupportedRequest
-            case 23: failure = .unsupportedVersion
-            default: failure = IOSVaultFailure.ownerFailure(native.status) ?? .native
-            }
+            let failure = IOSVaultReadStatus.signingFailure(native.status)
             diagnostics?.fail(failure.diagnosticReason, nativeStatus: native.status)
             return .failure(failure)
           }
@@ -607,17 +569,10 @@ private final class IOSVaultStore {
         }
         guard display.status == 0 else {
           guard display.isEmptyAllocation else { display.close(); return failed(.native) }
-          // 3 is another vault's record or a changed selection, never corrupt custody.
-          switch display.status {
-          case 4: return failed(.busy)
-          case 7, 14, 15: return failed(.unavailable)
-          case 11: return failed(.networkMismatch)
-          default: return failed(IOSVaultFailure.ownerFailure(display.status) ?? .native)
-          }
+          return failed(IOSVaultReadStatus.accountDisplayFailure(display.status))
         }
         return display.publicResult(maximumBytes: 96 * 1024)
       }
-      let result: VaultNativeFinishResult
       switch intent {
       case .phrase(let owner):
         guard admission.isCurrent(admissionTicket), isCurrent() else { return failed(.cancelled) }
@@ -634,28 +589,10 @@ private final class IOSVaultStore {
         guard let revealed else { return failed(.cancelled) }
         if case .failure(let failure) = revealed { diagnostics?.fail(failure.diagnosticReason) }
         return revealed.map { .phrase($0) }
-      case .addressVerify(let input):
-        // The exact Rust address claim rejects a stale owner. Do not hold the
-        // admission mutex through derivation or block main-thread cancellation.
-        guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
-        let verified: Result<IOSVaultReadResult, IOSVaultFailure>? = input.withInputs { token, candidate in
-          var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
-          defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-          return IOSAddressVerificationResult.accept(
-            &value, expected: candidate, expectedNetwork: input.expectedNetwork).map { .address($0) }
-        }
-        guard isCurrent(), admission.isCurrent(admissionTicket) else {
-          if case .success(let result)? = verified { result.closePresentation() }
-          return .failure(.cancelled)
-        }
-        return verified ?? .failure(.cancelled)
-      case .signingRoundReview, .signingRoundFinish,
+      case .addressVerify, .signingRoundReview, .signingRoundFinish,
            .viewingInstall, .networkEntry, .passphrase, .pqAccountQr:
         return .failure(.native)
       }
-      let buffer = IOSNativeVaultBuffer(result)
-      guard isCurrent() else { return .failure(.cancelled) }
-          return buffer.publicResult()
         }
       } catch let failure as IOSVaultFailure {
         return failed(failure.custodyReadFailure)
@@ -672,36 +609,10 @@ private final class IOSVaultStore {
     isCurrent: () -> Bool,
     prepared: IOSPreparedRoundSnapshot? = nil
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
-    guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
-    var native = prepared == nil ? sessions.reviewRound(token) : sessions.preparedReviewRound(token)
-    defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
-    var binding = withUnsafeBytes(of: &native.review_binding) { Array($0) }
-    withUnsafeMutableBytes(of: &native.review_binding) { IOSSharedSpendBytes.erase($0) }
-    let buffer = IOSSigningRoundReviewBuffer(native)
-    guard native.status == 0 else {
-      let emptyBinding = binding.allSatisfy { $0 == 0 }
-      binding.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) }
-      guard emptyBinding, buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
-      switch native.status {
-      case 2: return .failure(.cancelled)
-      case 5: return .failure(.expired)
-      case 7, 14, 15: return .failure(.unavailable)
-      default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
-      }
-    }
-    guard IOSSharedSpendBytes.sameToken(native.review, token),
-          prepared.map({ expected in
-            expected.binding == binding && expected.byteCount > 0 &&
-              expected.byteCount <= IOSSigningRoundLimits.maximumReviewBytes &&
-              buffer.withBytes({ $0.count == expected.byteCount }) == true
-          }) ?? true,
-          let review = buffer.withBytes({ IOSSigningRoundReview(bytes: $0, binding: binding) }) ?? nil,
-          isCurrent(), admission.isCurrent(admissionTicket)
-    else {
-      binding.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) }
-      return .failure(.cancelled)
-    }
-    return .success(.signingRoundReview(review))
+    IOSVaultViewingReads.reviewSigningRound(
+      sessions: sessions, token: token, admission: admission, admissionTicket: admissionTicket,
+      isCurrent: isCurrent, prepared: prepared
+    ).map { .signingRoundReview($0) }
   }
 
   func verifyAddress(
@@ -709,18 +620,9 @@ private final class IOSVaultStore {
     admission: IOSRustAdmission, admissionTicket: IOSRustAdmission.Ticket,
     isCurrent: () -> Bool
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
-    guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
-    let verified: Result<IOSVaultReadResult, IOSVaultFailure>? = input.withInputs { token, candidate in
-      var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
-      defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-      return IOSAddressVerificationResult.accept(
-        &value, expected: candidate, expectedNetwork: input.expectedNetwork).map { .address($0) }
-    }
-    guard isCurrent(), admission.isCurrent(admissionTicket) else {
-      if case .success(let result)? = verified { result.closePresentation() }
-      return .failure(.cancelled)
-    }
-    return verified ?? .failure(.cancelled)
+    IOSVaultViewingReads.verifyAddress(
+      input: input, admission: admission, admissionTicket: admissionTicket, isCurrent: isCurrent
+    ).map { .address($0) }
   }
 }
 
