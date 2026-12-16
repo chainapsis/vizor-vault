@@ -217,19 +217,6 @@ enum IOSWalletAttemptKind: UInt8 {
   case delete = 5
 }
 
-enum IOSSelectedReauthorizationPurpose: UInt8 {
-  case ordinarySign = 1
-  case sharedSpendFinish = 2
-  case signingRoundFinish = 3
-  case phrase = 4
-  /// The Quantum storage keys of the account QR require a fresh protected read.
-  case pqAccountQr = 6
-
-  func intent(token: VaultNativeToken) -> Data {
-    IOSWalletBytes.tokenData(token, prefix: rawValue)
-  }
-}
-
 enum IOSWalletNative {
   static func call(_ command:UInt32, root:UnsafeBufferPointer<UInt8> = .init(start:nil,count:0),
                    document:Data=Data(),counter:Data=Data(),pin:UnsafeBufferPointer<UInt8> = .init(start:nil,count:0),
