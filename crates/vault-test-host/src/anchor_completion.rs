@@ -92,21 +92,17 @@ fn read_bound(relative: &str, sha256: &str) -> Vec<u8> {
     bytes
 }
 
-fn canonical_message(
-    relative: &str,
-    sha256: &str,
-    ur_type: vault_protocol::UrMessageType,
-) -> Message {
-    let bytes = read_bound(relative, sha256);
-    let message = Message::decode_for_ur_type(ur_type.as_str(), &bytes).unwrap();
+// Check canonical encoding on the current wire after verifying the complete
+// retained source against its capture hash and pinned domain bindings.
+fn canonical_message(bytes: &[u8], ur_type: vault_protocol::UrMessageType) -> Message {
+    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes).unwrap();
     assert_eq!(message.encode().unwrap(), bytes);
     message
 }
 
 fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
     let Message::AccountExport(pairing) = canonical_message(
-        "account-export.cbor",
-        PAIRING_SHA256,
+        &crate::current_account::encoded(&read_bound("account-export.cbor", PAIRING_SHA256)),
         vault_protocol::UrMessageType::Account,
     ) else {
         panic!("retained account is not an account export")
@@ -114,6 +110,7 @@ fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
     let canonical =
         crate::round_fixture::account_from_seed(NetworkId::Testnet, &PUBLIC_SDK_SEED).unwrap();
     assert_eq!(pairing, canonical);
+    assert_eq!(pairing.seed_fingerprint, canonical.seed_fingerprint);
     let account =
         vault_store::synthetic_account::account_context(NetworkId::Testnet, &[0; 32]).unwrap();
     assert_eq!(account.network(), NetworkId::Testnet);
@@ -144,13 +141,15 @@ fn load_node(
 ) -> LoadedNode {
     let original = read_bound(&format!("{root}/original.pczt"), original_sha256);
     let compact = read_bound(&format!("{root}/compact.pczt"), compact_sha256);
+    let captured = read_bound(&format!("{root}/single-request.cbor"), request_sha256);
+    let current = crate::round_fixture::retained_public_request(&captured);
     let Message::SigningRoundRequest(round) = canonical_message(
-        &format!("{root}/single-request.cbor"),
-        request_sha256,
+        &current.encode().unwrap(),
         vault_protocol::UrMessageType::RoundRequest,
     ) else {
         panic!("retained request is not a sign-request")
     };
+    assert_eq!(round.children().len(), 1);
     let request = round.children()[0].request();
     assert_eq!(request.pczt(), compact);
     assert_eq!(request.account_commitment, account.account_commitment());
