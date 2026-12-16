@@ -464,6 +464,9 @@ void main() {
     final source = _review();
     source['network'] = 'mainnet';
     source['content']['network'] = 'mainnet';
+    await pumpReview(tester, source);
+    expect(find.text(ScreenCopy.networkLabel), findsNothing);
+    expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
@@ -478,6 +481,66 @@ void main() {
     expect(row(tester, 'Fee').value, '0.00265 ZEC');
     expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
   });
+
+  for (final (name, source, kinds) in [
+    (
+      'payment',
+      _review(),
+      [ScreenCopy.transparentAddress, ScreenCopy.quantumStorage],
+    ),
+    (
+      'return',
+      _moveOut(),
+      [ScreenCopy.transparentYours, ScreenCopy.quantumStorage],
+    ),
+    (
+      'shielding',
+      _shielding(),
+      [ScreenCopy.quantumStorage, ScreenCopy.shieldedYours],
+    ),
+  ]) {
+    testWidgets('PQ details keep each $name output address and kind at 200%', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'narrow',
+        size: const Size(320, 740),
+        textScale: 2.0,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      final review = _parse(source).pqTransparent!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: PqTransparentDetailsScreen(
+            review: review,
+            walletName: 'Public vault',
+            onBack: () {},
+          ),
+        ),
+      );
+      final addresses = find.byType(AddressBlock);
+      expect(addresses, findsNWidgets(kinds.length));
+      for (final (index, output) in review.outputs.indexed) {
+        final address = addresses.at(index);
+        expect(tester.widget<AddressBlock>(address).address, output.address);
+        final fact = find.ancestor(
+          of: address,
+          matching: find.byType(DetailRow),
+        );
+        expect(
+          find.descendant(of: fact, matching: find.text(kinds[index])),
+          findsOne,
+        );
+        await tester.ensureVisible(fact);
+        await tester.pumpAndSettle();
+        final label = tester.getSemantics(fact).label;
+        expect(label, contains(ScreenCopy.fullAddress(output.address)));
+        expect(label, contains(kinds[index]));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Transaction details names the vault and the network', (
     tester,
@@ -539,8 +602,12 @@ void main() {
     await pumpReview(tester, _review(feeAboveStandard: true));
     expect(headline(tester).action, ScreenCopy.youSend);
     expect(headline(tester).amountZat, _sent + _returned);
-    // The vault and network are in Transaction details, not on the review.
-    expect(find.textContaining(ScreenCopy.zcashTestnet), findsNothing);
+    expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashTestnet);
+    expect(find.text(ScreenCopy.zcashTestnet), findsOne);
+    expect(
+      tester.getBottomLeft(find.text(ScreenCopy.networkLabel)).dy,
+      lessThan(tester.getTopLeft(find.text('Tx fee')).dy),
+    );
     expect(
       find.widgetWithText(Note, ScreenCopy.quantumStoragePaymentNote),
       findsOne,

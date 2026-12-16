@@ -2362,6 +2362,18 @@ void main() {
                   )
                   .fold<int>(0, (total, output) => total + output.amountZat),
             );
+            final hero = find.byKey(const ValueKey('review-action-amount'));
+            final caption = tester
+                .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+                .caption!;
+            expect(
+              tester
+                  .getSemantics(hero)
+                  .label
+                  .split('\n')
+                  .where((line) => line == caption),
+              hasLength(1),
+            );
             final network = find.widgetWithText(
               DetailRow,
               ScreenCopy.networkLabel,
@@ -3899,7 +3911,10 @@ void main() {
 
     expect(round.externalOutgoingZat, 0);
     expect(round.hasExternalPayment, isTrue);
-    expect(find.bySemanticsLabel('You send 0 TAZ'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('You send 0 TAZ\nin 2 separate transactions'),
+      findsOneWidget,
+    );
     expect(find.byType(KindChip), findsNothing);
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
@@ -5554,7 +5569,7 @@ void main() {
       tester
           .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'You move 142.22500001 TAZ\nFrom Vault 1\n · Zcash testnet',
+      'You move 142.22500001 TAZ\nFrom Vault 1\n · Zcash testnet\n1 note in one transaction',
     );
     expect(find.text('Spending from'), findsNothing);
     await tester.ensureVisible(

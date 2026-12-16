@@ -185,6 +185,11 @@ class SpecialRequestReview extends StatelessWidget {
                     input.authorization == SpendInputAuthorization.required,
               )
               .length;
+    final caption = switch (notes) {
+      null => null,
+      1 => '1 note in one transaction',
+      _ => '$notes notes in one transaction',
+    };
     final amount = shielding
         ? round.shieldedValueIncreaseZat
         : round.internalOutputZat;
@@ -273,16 +278,13 @@ class SpecialRequestReview extends StatelessWidget {
             'From $walletName',
             if (round.network == SpendNetwork.testnet)
               ' · ${ScreenCopy.zcashTestnet}',
+            ?caption,
           ].join('\n'),
           child: AmountHero(
             amount: formatReviewZecAmount(amount),
             unit: unit,
             verticalPadding: 24,
-            caption: notes == null
-                ? null
-                : notes == 1
-                ? '1 note in one transaction'
-                : '$notes notes in one transaction',
+            caption: caption,
           ),
         ),
       ),

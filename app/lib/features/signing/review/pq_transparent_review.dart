@@ -7,10 +7,12 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
+import '../../../core/review/spend_review.dart' show SpendNetwork;
+import 'pq_output_kind.dart';
 import 'review_layout.dart';
 import 'review_route.dart';
 
-/// The amount. The vault and network are in Transaction details.
+/// The amount. Testnet is identified alongside the fee.
 class _QuantumStorageHeadline extends StatelessWidget {
   const _QuantumStorageHeadline({
     required this.action,
@@ -52,21 +54,8 @@ class PqTransparentReview extends StatelessWidget {
   final bool isPassphraseWallet;
   final Widget? connectionWarning;
 
-  /// Opens Transaction details, which names the vault and the network.
+  /// Transaction details always names the vault and network.
   final VoidCallback? onOpenDetails;
-
-  String _kind(NativePqTransparentOutput output) =>
-      output.role == PqOutputRole.ownAddressPayment
-      ? ScreenCopy.paymentToOwnAddress
-      : switch (output.kind) {
-          NativePqTransparentOutputKind.quantumSafe =>
-            ScreenCopy.quantumStorage,
-          NativePqTransparentOutputKind.transparent =>
-            ScreenCopy.transparentAddress,
-          NativePqTransparentOutputKind.shielded => ScreenCopy.shieldedYours,
-          NativePqTransparentOutputKind.transparentChange =>
-            ScreenCopy.transparentYours,
-        };
 
   String get _note => switch (review.action) {
     PqReviewAction.send => ScreenCopy.quantumStoragePaymentNote,
@@ -104,7 +93,9 @@ class PqTransparentReview extends StatelessWidget {
               review.outputs.indexOf(output),
             ),
             child: PayeeCard(
-              kind: _kind(output),
+              kind: output.role == PqOutputRole.ownAddressPayment
+                  ? ScreenCopy.paymentToOwnAddress
+                  : pqOutputKindLabel(output.kind),
               address: output.address,
               transparent: !output.isShielded,
               quantumSafe: output.isQuantumSafe,
@@ -128,6 +119,11 @@ class PqTransparentReview extends StatelessWidget {
         ],
         Section(
           children: [
+            if (review.network == SpendNetwork.testnet)
+              const DetailRow(
+                label: ScreenCopy.networkLabel,
+                value: ScreenCopy.zcashTestnet,
+              ),
             ReviewFactWithWarning(
               fact: DetailRow(label: 'Tx fee', value: formatZat(review.feeZat)),
               warning: review.feeAboveStandard
