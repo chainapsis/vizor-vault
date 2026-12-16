@@ -198,7 +198,8 @@ open class MainActivity : FlutterActivity() {
     // Read the current Activity fields even in callbacks delivered after a transition.
     private val walletSession = ActivityWalletSession(this)
 
-    private class ActivityWalletSession(activity: MainActivity) : AndroidWalletSession(activity) {
+    private class ActivityWalletSession(activity: MainActivity) : AndroidWalletActions(activity) {
+        override fun screenIsInteractive() = activity.screenIsInteractive()
         override var nativeScope: NativeScope? by activity::nativeScope
         override var pendingSetupInterruption: RecoverySetupInterruption? by activity::pendingSetupInterruption
         override val setupScope: NativeScope? get() = activity.setupScope
@@ -249,17 +250,11 @@ open class MainActivity : FlutterActivity() {
             activity.randomPrivateId()
     }
 
-    private fun showWalletLockFailureGuidance() =
-        walletSession.showWalletLockFailureGuidance()
-
     private fun sessionDeliveryDidFail() =
         walletSession.sessionDeliveryDidFail()
 
     private fun publishSessionState(): Boolean =
         walletSession.publishSessionState()
-
-    private fun publishSessionRetirement(publicFramePainted: Boolean = false) =
-        walletSession.publishSessionRetirement(publicFramePainted)
 
     private fun retryWalletLockOnForeground() =
         walletSession.retryWalletLockOnForeground()
@@ -276,40 +271,14 @@ open class MainActivity : FlutterActivity() {
     private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) =
         walletSession.lockWalletExplicitly(result, publicFramePainted)
 
-    private fun runtimeNetworkState(): Map<String, Any> =
-        walletSession.runtimeNetworkState()
-
     internal fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) =
         walletSession.switchNetwork(target, expectedSession, result)
-
-    private fun presentWalletAction(kind: Int, id: String = randomPrivateId(),
-        admission: CredentialOperationAdmission? = null, completion: (Result<Unit>) -> Unit) =
-        walletSession.presentWalletAction(kind, id, admission, completion)
-
-    private fun revealAccount(
-        id: String,
-        result: MethodChannel.Result,
-        export: ((Result<ByteArray?>) -> Unit) -> Unit,
-    ) =
-        walletSession.revealAccount(id, result, export)
-
-    private fun coverAccountDisplay() =
-        walletSession.coverAccountDisplay()
 
     private fun configureVaultBiometrics(
         result: MethodChannel.Result,
         signingPolicy: WalletSigningPolicy? = null,
     ) =
         walletSession.configureVaultBiometrics(result, signingPolicy)
-
-    private fun writeSlotPresentation(
-        name: String,
-        avatar: Int,
-        expectedSession: ByteArray,
-        result: MethodChannel.Result,
-        completed: (Throwable?) -> Unit,
-    ) =
-        walletSession.writeSlotPresentation(name, avatar, expectedSession, result, completed)
 
     private fun inspectVaultWithViewing(result: MethodChannel.Result) =
         walletSession.inspectVaultWithViewing(result)
@@ -470,9 +439,9 @@ open class MainActivity : FlutterActivity() {
         override fun bindScopeWork(scope: NativeScope, workKind: Int) =
             this@MainActivity.bindScopeWork(scope, workKind)
         override fun showWalletLockFailureGuidance() =
-            this@MainActivity.showWalletLockFailureGuidance()
+            walletSession.showWalletLockFailureGuidance()
         override fun publishSessionRetirement(publicFramePainted: Boolean) =
-            this@MainActivity.publishSessionRetirement(publicFramePainted)
+            walletSession.publishSessionRetirement(publicFramePainted)
     })
 
     private var phraseStarting = false
@@ -507,7 +476,7 @@ open class MainActivity : FlutterActivity() {
 
     internal fun presentRetirement(id: String, admission: CredentialOperationAdmission? = null,
         completion: (Result<VaultRetirementOutcome>) -> Unit) {
-        presentWalletAction(5, id, admission = admission){outcome->
+        walletSession.presentWalletAction(5, id, admission = admission){outcome->
             completion(outcome.fold({Result.success(VaultRetirementOutcome.REMOVED)},{error->
                 if((error as? VaultFailure)?.code==VaultFailureCode.CANCELLED)Result.success(VaultRetirementOutcome.CANCELLED)else Result.failure(error)
             }))
@@ -807,88 +776,11 @@ open class MainActivity : FlutterActivity() {
                 if (setupSession.handle(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleSelection(call, result)) return@setMethodCallHandler
                 if (vaultObservations.handle(call, result)) return@setMethodCallHandler
+                if (walletSession.handleWalletAction(call, result)) return@setMethodCallHandler
                 when (call.method) {
-                    "launchVaultRetirement" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid wallet removal request.", null)
-                        else presentRetirement(id, result as? CredentialOperationAdmission) { outcome -> outcome.fold(
-                            { status ->
-                                if (status == VaultRetirementOutcome.REMOVED) {
-                                    qrPresentation.revokeAll()
-                                    accountDisplayId = null
-                                    // Removal clears one encrypted slot; global settings and root stay.
-                                }
-                                result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT)))
-                            },
-                            { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE).name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null) },
-                        ) }
-                    }
-                    "cancelVaultRetirement" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
-                        else if(walletFlowId==id&&walletFlowKind==5&&walletFlow!=null)walletFlow!!.close{cleanup->
-                            if(cleanup.isSuccess)result.success(mapOf("version" to 1,"id" to id,"status" to "cancelled"))
-                            else result.error("vault_storage","Wallet removal closure was not confirmed.",null)
-                        }
-                        else result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
-                    }
-                    "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount" -> {
-                        val id = AccountReveal.parse(call.arguments)
-                        when {
-                            id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
-                            !isForeground -> result.error("vault_inactive", "Account reveal is unavailable now.", null)
-                            custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            custodyBusy -> result.error("vault_busy", "Account reveal is unavailable now.", null)
-                            else -> revealAccount(id, result) { completion ->
-                                when (call.method) {
-                                    "revealAccount" ->
-                                        nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, completion)
-                                    "revealReceiveAddress" ->
-                                        nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
-                                    // Same owner, id and concealment; a fresh protected read.
-                                    "revealQuantumSafeAddress" -> nativeVault.revealPqReceiveAddress(id, completion)
-                                    else -> nativeVault.revealPqAccountQr(id, completion)
-                                }
-                            }
-                        }
-                    }
-                    "cancelAccountReveal" -> {
-                        val id = AccountReveal.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid account cancellation.", null)
-                        else if (accountDisplayId == id) {
-                            accountObservation?.close()
-                            qrPresentation.revoke(id)
-                            accountDisplayId = null
-                            appPrivacyCover.reconsiderSafety()
-                            finishScope(ScopeKind.ACCOUNT, id, true) { result.success(mapOf("version" to 1, "status" to "closed")) }
-                        } else if (accountRevealId != id) result.success(mapOf("version" to 1, "status" to "absent"))
-                        else {
-                            accountObservation?.close()
-                            accountRevealId = null
-                            nativeVault.cancel { cleanup ->
-                                finishScope(ScopeKind.ACCOUNT, id, cleanup.isSuccess) {
-                                    if (cleanup.isFailure) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                                    else result.success(mapOf("version" to 1, "status" to "closed"))
-                                }
-                            }
-                        }
-                    }
-                    "readAccountReveal" -> {
-                        val id = AccountReveal.parse(call.arguments)
-                        val owner = accountObservation
-                        if (id == null) result.error("invalid_argument", null, null)
-                        else if (owner?.id != id || !isForeground || !screenIsInteractive())
-                            result.error("vault_cancelled", null, null)
-                        else try {
-                            val value = checkNotNull(owner).read(credentialFlutterEngine)
-                            try { result.success(value) } finally { CredentialOperationProtocol.erase(value) }
-                        } catch (failure: Exception) {
-                            result.error(vaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null)
-                        }
-                    }
                     "networkState" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
-                        else try { result.success(runtimeNetworkState()) }
+                        else try { result.success(walletSession.runtimeNetworkState()) }
                         catch (_: Exception) { result.error("vault_native", "Network could not be checked.", null) }
                     }
                     "beginQrPresentation" -> {
@@ -922,17 +814,6 @@ open class MainActivity : FlutterActivity() {
                                 if (fault) "Wallet lock did not complete." else "Wallet lock is unavailable now.", null)
                         }
                         else lockWalletExplicitly(result, painted)
-                    }
-                    "launchVaultPasscodeChange" -> {
-                        val id=VaultReviewScanRequest.parse(call.arguments)
-                        if(id==null)result.error("invalid_argument","Invalid passcode change request.",null)
-                        else presentWalletAction(3,id, admission = result as? CredentialOperationAdmission){outcome->outcome.fold({result.success(mapOf("version" to 1,"id" to id,"status" to "changed"))},{result.error(vaultChannelCode((it as? VaultFailure)?.code?:VaultFailureCode.NATIVE),"Passcode change did not complete.",null)})}
-                    }
-                    "cancelVaultPasscodeChange" -> {
-                        val id=VaultReviewScanRequest.parse(call.arguments)
-                        if(id==null)result.error("invalid_argument","Invalid passcode change cancellation.",null)
-                        else if(walletFlowId==id&&walletFlowKind==3&&walletFlow!=null)walletFlow!!.close{outcome->outcome.fold({result.success(mapOf("version" to 1,"id" to id,"status" to "cancelled"))},{result.error("vault_storage","Passcode change closure was not confirmed.",null)})}
-                        else result.success(mapOf("version" to 1,"id" to id,"status" to "cancelled"))
                     }
                     "vaultInspect" -> {
                         if (!VaultInspectContract.accepts(call.arguments)) result.error("invalid_argument", "Invalid vault inspection request.", null)
@@ -1435,7 +1316,7 @@ open class MainActivity : FlutterActivity() {
         available = { isForeground && !custodyFault && !custodyBusy },
         context = { nativeVault.passphraseContextKind() },
         network = { if (VaultNetwork.selected() == VaultNetwork.MAINNET) 0 else 1 },
-        write = ::writeSlotPresentation,
+        write = walletSession::writeSlotPresentation,
     )
 
     internal fun createCaptureRecord(admission: CameraAdmission, resources: ScanCaptureResources) =

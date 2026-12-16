@@ -2,11 +2,10 @@ package com.keplr.vizor.vault
 
 import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Coordinates wallet entry, authenticated actions and retirement on one Activity.
+ * Coordinates shared scopes, session delivery, network changes and lock settlement.
  * Rust owns session transitions. The Activity keeps its live scopes and presenters.
  */
 internal sealed class AndroidWalletSession(protected val activity: MainActivity) {
@@ -22,38 +21,28 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val privateWorkEffects: PrivateWorkEffects
     protected abstract val recoveryOwner: AndroidRecoveryOwner?
     protected abstract var walletFlow: AndroidWalletFlow?
-    protected abstract var walletFlowId: String?
-    protected abstract var walletFlowKind: Int?
     protected abstract var biometricConfiguration: BiometricConfigurationOwner<NativeScope>?
-    protected abstract var vaultInspectEpoch: Long
     protected abstract val wordDisplay: WordDisplayOwner?
     protected abstract val extraWordInput: ExtraWordInputOwner?
     protected abstract val phraseStarting: Boolean
     protected abstract val recoveryStarting: Boolean
-    protected abstract var recoveryFault: Boolean
     protected abstract var accountRevealId: String?
     protected abstract var accountObservation: AccountRevealObservationOwner?
     protected abstract var accountDisplayId: String?
     protected abstract val accountHandler: android.os.Handler
-    protected abstract val biometricFlow: BiometricConfigurationFlow<NativeScope>
     protected abstract val custodyFault: Boolean
     protected abstract val custodyBusy: Boolean
     protected abstract val isForeground: Boolean
     protected abstract val cameraPermission: AndroidCameraPermissionGate
-    protected abstract var retiredPasscodeChangeId: String?
     protected abstract val setupFlow: SetupFlowOwner?
     protected abstract val setupBeginPending: Boolean
-    protected abstract val credentialFlutterEngine: FlutterEngine?
     protected abstract val credentialOperations: CredentialOperationRegistry?
     protected abstract val credentialOperationChannel: CredentialOperationChannel?
     protected abstract val launchDrawHold: LaunchDrawHold?
-    protected abstract var launchInventoryObserved: Boolean
     protected abstract val appPrivacyCover: AppPrivacyCover
-    protected abstract val walletSettings: WalletSettingsChannel
     protected abstract fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean): Unit
     protected abstract fun coverReviewDisplay(): Unit
     protected abstract fun cancelBiometricConfigurationForLifecycle(): Unit
-    protected abstract fun randomPrivateId(): String
 
     private var lifecycleFenceAfterTaskPending = false
     // Exact executor reply fan-out only; Rust still owns admission and success.
@@ -517,368 +506,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         }
     }
 
-    fun presentWalletAction(kind: Int, id: String = randomPrivateId(),
-        admission: CredentialOperationAdmission? = null, completion: (Result<Unit>) -> Unit) {
-        if (!isForeground || custodyFault || admission == null) {
-            completion(Result.failure(VaultFailure(if (custodyFault) VaultFailureCode.STORAGE else VaultFailureCode.INACTIVE)))
-            return
-        }
-        val previous = walletFlow
-        val engine = credentialFlutterEngine
-        val retained = nativeScope?.takeIf { it.kind == ScopeKind.WALLET && it.id == id }
-        fun finish(flow: AndroidWalletFlow, scope: NativeScope, outcome: Result<Unit>) {
-            if (walletFlow === flow) {
-                walletFlow = null; walletFlowId = null; walletFlowKind = null
-                if (kind == 3) retiredPasscodeChangeId = id
-            }
-            finishScope(scope, verifiedCustodyCleanup(outcome, activity.nativeVault.hasCleanupFault)) { completion(outcome) }
-        }
-        if (previous != null) {
-            if (kind != 3 || walletFlowKind != 3 || walletFlowId != id || retained == null) {
-                completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
-            }
-            try {
-                val child = admission.admit(
-                    { nativeScope === retained && retained.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine },
-                    { if (walletFlow === previous) previous.close() })
-                retained.credential = child
-                previous.resume(child) { finish(previous, retained, it) }
-            } catch (error: Exception) { completion(Result.failure(error)) }
-            return
-        }
-        if (custodyBusy || kind == 3 && retiredPasscodeChangeId == id) {
-            completion(Result.failure(VaultFailure(if (custodyBusy) VaultFailureCode.BUSY else VaultFailureCode.EXPIRED)))
-            return
-        }
-        val scope = try { reserveScope(ScopeKind.WALLET, id) }
-            catch (error: Exception) { completion(Result.failure(error)); return }
-        lateinit var flow: AndroidWalletFlow
-        val child = try { admission.admit(
-            { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine },
-            { if (walletFlowId == id && walletFlowKind == kind) walletFlow?.close() })
-        } catch (error: Exception) { finishScope(scope, true) { completion(Result.failure(error)) }; return }
-        scope.credential = child
-        flow = AndroidWalletFlow(activity, activity.nativeVault, probeExecutor, kind, id, child,
-            ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine }) {
-            finish(flow, scope, it)
-        }
-        walletFlow = flow; walletFlowId = id; walletFlowKind = kind
-        scope.committed = true
-        flow.present()
-    }
-    fun revealAccount(
-        id: String,
-        result: MethodChannel.Result,
-        export: ((Result<ByteArray?>) -> Unit) -> Unit,
-    ) {
-        val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
-            catch (error: Exception) {
-                result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
-                return
-            }
-        val admission = result as? CredentialOperationAdmission
-        val engine = credentialFlutterEngine
-        if (admission == null || engine == null) {
-            finishScope(scope, true) { result.error("vault_unavailable", null, null) }
-            return
-        }
-        scope.credential = try { admission.admit(
-            { nativeScope === scope && scope.owner.isCurrent && credentialFlutterEngine === engine },
-            {
-                if (nativeScope === scope) {
-                    accountObservation?.close()
-                    accountRevealId = null
-                    activity.nativeVault.cancel { cleanup ->
-                        finishScope(scope, cleanup.isSuccess) {
-                            result.error(if (cleanup.isSuccess) "vault_cancelled" else "vault_storage", null, null)
-                        }
-                    }
-                }
-            })
-        } catch (failure: Exception) {
-            finishScope(scope, true) { result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null) }
-            return
-        }
-        accountObservation?.close()
-        val observation = AccountRevealObservationOwner(id, engine, {
-            nativeScope === scope && scope.owner.isCurrent && scope.owner.privateWork?.live == true &&
-                accountDisplayId == id && !custodyFault
-        })
-        accountObservation = observation
-        scope.committed = true
-        accountRevealId = id
-        fun failed(code: VaultFailureCode) {
-            observation.close()
-            if (accountRevealId == id) accountRevealId = null
-            finishScope(scope, code != VaultFailureCode.STORAGE && !activity.nativeVault.hasCleanupFault) {
-                result.error(androidVaultChannelCode(code), "Account reveal did not complete.", null)
-            }
-        }
-        val admitted = runCatching { activity.rustAdmission.transition {
-            activity.cameraAdmissions.invalidate()?.invoke()
-            nativeScope === scope && scope.owner.isCurrent
-        } }.getOrElse {
-            recoveryFault = true
-            failed(VaultFailureCode.STORAGE)
-            return
-        }
-        if (!admitted) {
-            failed(VaultFailureCode.CANCELLED)
-            return
-        }
-        export { completion ->
-            val failure = completion.exceptionOrNull()
-            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@export }
-            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@export }
-            val accepted = completion.getOrThrow()
-            val display = runCatching {
-                if (scope.owner.privateWork?.phase(PrivateWorkPhase.PRIVATE) != true)
-                    throw VaultFailure(VaultFailureCode.CANCELLED)
-                if (!isForeground) throw VaultFailure(VaultFailureCode.CANCELLED)
-                accepted ?: throw VaultFailure(VaultFailureCode.NATIVE)
-            }
-            if (display.isFailure) {
-                activity.nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
-                return@export
-            }
-            publishAccountDisplayAfterRetirement(
-                nativeDisplay = display.getOrThrow(),
-                id = id,
-                discardResponse = activity.nativeVault::discardResponse,
-                deliveryFailure = {
-                    when {
-                        accountRevealId != id || !isForeground -> VaultFailureCode.CANCELLED
-                        else -> null
-                    }
-                },
-                result = object : MethodChannel.Result {
-                    override fun success(value: Any?) {
-                        observation.completed(value as? Map<*, *> ?: throw VaultFailure(VaultFailureCode.NATIVE))
-                        result.success(null)
-                    }
-                    override fun error(code: String, message: String?, details: Any?) = result.error(code, message, details)
-                    override fun notImplemented() = result.notImplemented()
-                },
-                beforePublish = {
-                    accountRevealId = null
-                    accountDisplayId = id
-                },
-                channelFailure = {
-                    scope.owner.block()
-                    coverAccountDisplay()
-                },
-                failed = ::failed,
-            )
-        }
-    }
-
     fun coverAccountDisplay() {
         accountObservation?.close()
         coverReviewDisplay()
-    }
-
-    fun configureVaultBiometrics(
-        result: MethodChannel.Result,
-        signingPolicy: WalletSigningPolicy? = null,
-    ) {
-        if (custodyFault) {
-            result.error("vault_storage", "Biometric configuration cleanup was not confirmed.", null)
-            return
-        }
-        if (!isForeground || custodyBusy) {
-            result.error("vault_busy", "Biometric configuration is unavailable now.", null)
-            return
-        }
-        val prepared = walletSettings.prepare(result, signingPolicy, activity::vaultBiometricsConfigured) ?: return
-        val binding = prepared.binding
-        val scope = try { reserveScope(ScopeKind.WALLET, randomPrivateId()) }
-        catch (_: Exception) {
-            binding.close()
-            result.error("vault_busy", "Biometric configuration is unavailable now.", null)
-            return
-        }
-        val owner = BiometricConfigurationOwner<NativeScope>(result, binding, prepared.configured, signingPolicy).apply {
-            this.scope = scope
-        }
-        biometricConfiguration = owner
-        val admission = result as? CredentialOperationAdmission
-        if (admission == null) {
-            biometricConfiguration = null
-            binding.close()
-            finishScope(scope, true) { result.error("vault_unavailable", null, null) }
-            return
-        }
-        owner.operation = try { admission.admit(
-            { biometricConfiguration === owner && nativeScope === scope && scope.owner.isCurrent },
-            { if (biometricConfiguration === owner) cancelBiometricConfigurationForLifecycle() })
-        } catch (failure: Exception) {
-            biometricConfiguration = null
-            binding.close()
-            finishScope(scope, true) { result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null) }
-            return
-        }
-        scope.credential = owner.operation
-        scope.committed = true
-        biometricFlow.start(owner)
-    }
-
-    fun writeSlotPresentation(
-        name: String,
-        avatar: Int,
-        expectedSession: ByteArray,
-        result: MethodChannel.Result,
-        completed: (Throwable?) -> Unit,
-    ) {
-        val scope = try { reserveScope(ScopeKind.WALLET, randomPrivateId()) }
-        catch (_: Exception) {
-            expectedSession.fill(0)
-            result.error("vault_busy", "Account name is unavailable now.", null)
-            return
-        }
-        val bytes = name.toByteArray(Charsets.UTF_8)
-        scope.committed = true
-        try {
-            activity.nativeVault.writeWalletPresentation(bytes, avatar, expectedSession) { outcome ->
-                outcome.getOrNull()?.fill(0)
-                finishScope(scope, verifiedCustodyCleanup(outcome, activity.nativeVault.hasCleanupFault)) {
-                    completed(outcome.exceptionOrNull())
-                }
-            }
-        } finally {
-            bytes.fill(0)
-            expectedSession.fill(0)
-        }
-    }
-
-    fun inspectVaultWithViewing(result: MethodChannel.Result) {
-        if (custodyFault) {
-            appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
-            result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            return
-        }
-        if (!isForeground || custodyBusy) {
-            result.error("vault_busy", "Vault inspection is unavailable now.", null)
-            return
-        }
-        val requestEpoch = ++vaultInspectEpoch
-        val ticket = activity.rustAdmission.ticket()
-        val storageTicket = AndroidVaultStorageGate.process.observationTicket()
-        probeExecutor.execute {
-            val inventory = activity.inspectNativeInventory()
-            val readiness = if (inventory.state == VaultInventoryState.LOCKED) {
-                inspectVaultNativeEntry()
-            } else null
-            activity.runOnUiThread {
-                if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy ||
-                    !activity.rustAdmission.isCurrent(ticket) || storageTicket == null ||
-                    !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) {
-                    result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                    return@runOnUiThread
-                }
-                if (inventory.state != VaultInventoryState.LOCKED) {
-                    launchInventoryObserved = true
-                    appPrivacyCover.observeInventory(if (inventory.state == VaultInventoryState.EMPTY)
-                        PrivacyInventory.EMPTY else PrivacyInventory.UNAVAILABLE)
-                    result.success(VaultInspectContract.observed(inventory))
-                    return@runOnUiThread
-                }
-                val nativeEntry = checkNotNull(readiness)
-                launchInventoryObserved = true
-                when (nativeEntry.first) {
-                    VaultInspectContract.NativeEntry.OPENED -> {
-                        appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
-                        result.success(VaultInspectContract.opened(inventory))
-                        return@runOnUiThread
-                    }
-                    VaultInspectContract.NativeEntry.UNAVAILABLE -> {
-                        appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
-                        result.error(androidVaultChannelCode(checkNotNull(nativeEntry.second)),
-                            "Vault inspection did not complete.", null)
-                        return@runOnUiThread
-                    }
-                    VaultInspectContract.NativeEntry.LOCK_THEN_UNLOCK -> {
-                        lockVaultInspectSelection(requestEpoch, result) {
-                            presentVaultInspectUnlock(requestEpoch, result)
-                        }
-                        return@runOnUiThread
-                    }
-                    VaultInspectContract.NativeEntry.UNLOCK -> Unit
-                }
-                appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                presentVaultInspectUnlock(requestEpoch, result)
-            }
-        }
-    }
-
-    private fun inspectVaultNativeEntry(): Pair<VaultInspectContract.NativeEntry, VaultFailureCode?> {
-        val viewingFailure = activity.nativeVault.viewingInventoryFailure()
-        val selectedWalletReady = runCatching {
-            WalletPresentation.binding().also { it.fill(0) }
-        }.isSuccess
-        return VaultInspectContract.nativeEntry(
-            viewingFailure,
-            selectedWalletReady,
-            activity.sessionSelection.isDraining(),
-        ) to viewingFailure
-    }
-
-    private fun lockVaultInspectSelection(
-        requestEpoch: Long,
-        result: MethodChannel.Result,
-        completion: () -> Unit,
-    ) {
-        probeExecutor.execute {
-            val locked = releaseWalletFlowNative(ByteArray(0), lockSelectedWallet = true)
-            activity.runOnUiThread {
-                if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy) {
-                    result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                } else if (locked.isFailure) {
-                    result.error("vault_storage", "Vault inspection did not complete.", null)
-                } else completion()
-            }
-        }
-    }
-
-    private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
-        presentVaultInspectUnlockNow(requestEpoch, result)
-    }
-
-    private fun presentVaultInspectUnlockNow(requestEpoch: Long, result: MethodChannel.Result) {
-        appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-        presentWalletAction(1, admission = result as? CredentialOperationAdmission) { outcome ->
-            if (requestEpoch != vaultInspectEpoch) {
-                result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                return@presentWalletAction
-            }
-            val failure = outcome.exceptionOrNull() as? VaultFailure
-            if (outcome.isFailure) {
-                if (failure?.code == VaultFailureCode.CANCELLED && isForeground) {
-                    result.success(VaultInspectContract.cancelled())
-                } else result.error(androidVaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                    "Vault inspection did not complete.", failure?.diagnostic?.wire())
-            } else {
-                val refreshedTicket = activity.rustAdmission.ticket()
-                val refreshedStorageTicket = AndroidVaultStorageGate.process.observationTicket()
-                probeExecutor.execute {
-                    val refreshed = activity.inspectNativeInventory()
-                    val refreshedEntry = if (refreshed.state == VaultInventoryState.LOCKED) {
-                        inspectVaultNativeEntry().first
-                    } else null
-                    activity.runOnUiThread {
-                        if (requestEpoch != vaultInspectEpoch || custodyBusy ||
-                            !activity.rustAdmission.isCurrent(refreshedTicket) || refreshedStorageTicket == null ||
-                            !AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket)) {
-                            result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                        } else if (refreshed.state != VaultInventoryState.LOCKED ||
-                            refreshedEntry != VaultInspectContract.NativeEntry.OPENED) {
-                            result.error("vault_unavailable", "Vault inspection did not complete.", null)
-                        } else {
-                            appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                            result.success(VaultInspectContract.opened(refreshed))
-                        }
-                    }
-                }
-            }
-        }
     }
 }
