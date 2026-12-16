@@ -149,17 +149,15 @@ class MainActivityQuizHandoffTest {
         fun wire(method: String, request: WordDisplayRequest): Map<*, *> {
             var response: Map<*, *>? = null
             val reply: (WordDisplayReply) -> Unit = { response = decode(it) }
-            MainActivity::class.java.getDeclaredMethod("receiveSetupDisplay", Any::class.java, String::class.java,
-                WordDisplayRequest::class.java, kotlin.jvm.functions.Function1::class.java).apply { isAccessible = true }
-                .invoke(activity, engine, method, request, reply)
+            activity.setupSession.receiveDisplay(engine, method, request, reply)
             return checkNotNull(response)
         }
         fun awake() = activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
         fun settle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600)) }
         private fun install(snapshot: Map<String, Any>) {
-            MainActivity::class.java.getDeclaredMethod("installSetupWordDisplay", Map::class.java, scope.javaClass,
+            AndroidSetupSession::class.java.getDeclaredMethod("installSetupWordDisplay", Map::class.java, scope.javaClass,
                 AndroidRecoveryOwner::class.java, SetupFlowOwner::class.java).apply { isAccessible = true }
-                .invoke(activity, snapshot, scope, overlay, parent)
+                .invoke(activity.setupSession, snapshot, scope, overlay, parent)
         }
         private fun decode(reply: WordDisplayReply): Map<*, *> {
             val packet = WordDisplayPacket.encode(reply)
