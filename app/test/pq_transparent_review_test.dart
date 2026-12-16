@@ -930,8 +930,15 @@ void main() {
       expect(service.approvals, hasLength(1));
       expect(controller.response, isNotNull);
       expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
-      if (name == 'a payment') {
-        expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOneWidget);
+      for (final reviewNote in [
+        ScreenCopy.quantumStoragePaymentNote,
+        ScreenCopy.quantumStorageShieldNote,
+        ScreenCopy.quantumStorageMoveInNote,
+        ScreenCopy.quantumStorageMoveOutNote,
+        ScreenCopy.saplingResponseViewingWarning,
+        ScreenCopy.publicOnChain,
+      ]) {
+        expect(find.textContaining(reviewNote), findsNothing);
       }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

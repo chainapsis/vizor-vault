@@ -15,7 +15,7 @@ import 'package:vizor_vault/features/signing/review/payment_details_screen.dart'
 
 void main() {
   setUpAll(loadCaptureFonts);
-  testWidgets('pool disclosure counts positive owned transparent output', (
+  testWidgets('pool disclosure excludes change from the recipient count', (
     tester,
   ) async {
     final facts = spendReviewFields('three-mixed-recipients');
@@ -48,7 +48,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('1 output is transparent'), findsOneWidget);
+    expect(
+      find.textContaining('transparent addresses and amounts'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('recipient'), findsNothing);
     expect(find.text('Stays shielded'), findsNothing);
     expect(find.byType(EditableText), findsNothing);
   });

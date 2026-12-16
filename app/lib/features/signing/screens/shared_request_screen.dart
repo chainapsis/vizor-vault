@@ -1,4 +1,3 @@
-import '../review/review_exposure.dart';
 import '../../../core/design/widgets/review_currency.dart';
 
 import 'dart:async';
@@ -653,9 +652,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
-      final responseWarning = showingResponse && roundReview != null
-          ? responseExposures(roundReview).join('\n')
-          : '';
+      final disclosesSaplingViewing =
+          showingResponse && roundReview?.disclosesSaplingViewing == true;
       if (!showingResponse) {
         _responseHelpDisplayId = null;
       }
@@ -1053,12 +1051,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               children: [
                                                 const SizedBox(height: 8),
                                                 responseInstructionLabel(),
-
-                                                if (responseWarning
-                                                    .isNotEmpty) ...[
+                                                if (disclosesSaplingViewing) ...[
                                                   const SizedBox(height: 12),
-                                                  Note(
-                                                    responseWarning,
+                                                  const Note(
+                                                    ScreenCopy
+                                                        .saplingResponseViewingWarning,
                                                     tone: NoteTone.warn,
                                                   ),
                                                 ],

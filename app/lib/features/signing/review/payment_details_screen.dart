@@ -54,14 +54,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     final move = moveZat;
     final owned = reviewProvesOwnedDestinations([review]);
     final amount = review.network.amount;
-    final publicOutputs = review.outputs
-        .where(
-          (output) =>
-              output.pool == SpendPool.transparent && output.amountZat > 0,
-        )
-        .length;
-    final warnings = reviewExposures([review]);
-    final hasExposure = warnings.isNotEmpty || publicOutputs > 0;
+    final exposure = reviewExposure([review]);
     final page = StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
@@ -106,7 +99,7 @@ class PaymentDetailsScreen extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(top: 1),
-                          child: hasExposure
+                          child: exposure != null
                               ? const SizedBox.square(
                                   dimension: 20,
                                   child: Center(child: WarnMark(size: 17)),
@@ -115,23 +108,12 @@ class PaymentDetailsScreen extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (final line in [
-                                if (!hasExposure) 'Stays shielded',
-                                if (publicOutputs > 0)
-                                  '$publicOutputs ${publicOutputs == 1 ? 'output is' : 'outputs are'} transparent',
-                                ...warnings,
-                              ])
-                                Text(
-                                  line,
-                                  style: t.callout.copyWith(
-                                    color: hasExposure ? c.warnInk : c.ok,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                            ],
+                          child: Text(
+                            exposure ?? 'Stays shielded',
+                            style: t.callout.copyWith(
+                              color: exposure != null ? c.warnInk : c.ok,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ],

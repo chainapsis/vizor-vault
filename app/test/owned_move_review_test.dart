@@ -443,7 +443,10 @@ void main() {
       );
       expect(find.text('Stays in'), owned ? findsOneWidget : findsNothing);
       expect(find.byType(PayeeCard), owned ? findsNothing : findsOneWidget);
-      expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
+      expect(
+        find.textContaining(ScreenCopy.publicRecipients(1)),
+        findsOneWidget,
+      );
       if (owned) {
         expect(find.text(ScreenCopy.transparent), findsWidgets);
       }
@@ -546,7 +549,7 @@ void main() {
         ),
       );
       expect(find.text('Stays in'), findsOneWidget);
-      expect(find.text(ScreenCopy.saplingToIronwoodPrivacy), findsOneWidget);
+      expect(find.textContaining(ScreenCopy.saplingOutflow), findsOneWidget);
       expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
       expect(find.text('Public fixture message'), findsWidgets);
       expect(find.text('Memo'), findsWidgets);
