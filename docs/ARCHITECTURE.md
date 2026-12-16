@@ -788,6 +788,16 @@ concealment and hidden-frame ACK remain. The former purpose-5 read ABI and
 signing setting are removed; raw status 32 is unknown. See the
 [viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
 
+[Rust native statuses](../crates/vault-mobile/src/native_api.rs) define request
+refusal membership through `refusal_name`. Run
+`python3 scripts/generate-native-status.py` after a reviewed status change,
+then run it with `--check` and run `python3 scripts/check-native-refusal-names.py`.
+The generator owns the Dart enum and the marked Kotlin and Swift numeric
+groups. Review changes to the independent expected sets explicitly.
+Stage-specific rollback, viewing invalidation, local errors and display
+remain with their callers. Status 33 is a signing refusal and stays outside
+the unified scan failure vocabulary.
+
 On both networks, Connect preserves both Quantum-storage and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
 purpose 6 on every reveal and emits keys 0/1 with their [binding](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys). Ordinary

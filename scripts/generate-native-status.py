@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Dart native-status enum from Rust's explicit wire contract."""
+"""Generate Dart statuses and native request-refusal membership from Rust's explicit wire contract."""
 
 from __future__ import annotations
 
@@ -11,6 +11,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 RUST = Path('crates/vault-mobile/src/native_api.rs')
 DART = Path('app/lib/core/native/generated/vault_native_status.dart')
+KOTLIN = Path('app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningRoundAdapter.kt')
+SWIFT = Path('app/ios/Runner/VaultFailure.swift')
+BEGIN = '// BEGIN generated request refusals (scripts/generate-native-status.py)'
+END = '// END generated request refusals'
 
 
 def body(text: str, marker: str) -> str:
@@ -68,7 +72,10 @@ def statuses(text: str) -> list[tuple[str, int, str | None]]:
 
 
 def render(text: str) -> str:
-    rows = statuses(text)
+    return render_dart(statuses(text))
+
+
+def render_dart(rows: list[tuple[str, int, str | None]]) -> str:
     cases = []
     for index, (name, value, refusal) in enumerate(rows):
         name = name[0].lower() + name[1:]
@@ -104,12 +111,61 @@ enum VaultNativeStatus {{
 '''
 
 
+def native_output(root: Path, path: Path, template: str, numbers: str) -> bytes:
+    # Retain every byte outside the generated block. Reject displaced markers
+    # rather than deleting unrelated code between them during regeneration.
+    source = (root / path).read_bytes().decode()
+    indent = '  ' if path == SWIFT else ''
+    start = indent + BEGIN + '\n'
+    stop = indent + END + '\n'
+    if source.count(BEGIN) != 1 or source.count(END) != 1:
+        raise ValueError(f'{path}: expected exactly one refusal block')
+    lines = source.splitlines(keepends=True)
+    first, last = lines.index(start) + 1, lines.index(stop)
+    shape = re.escape(template).replace('NUMBERS', r'[0-9, ]+')
+    if not re.fullmatch(shape, ''.join(lines[first:last])):
+        raise ValueError(f'{path}: unexpected refusal block structure')
+    lines[first:last] = [template.replace('NUMBERS', numbers)]
+    return ''.join(lines).encode()
+
+
+def outputs(root: Path) -> dict[Path, bytes]:
+    rows = statuses((root / RUST).read_text())
+    values = sorted(value for _, value, name in rows if name is not None)
+    if not values or values[-1] > 0x7fff_ffff:
+        raise ValueError('Expected nonempty refusal group representable by Kotlin Int')
+    numbers = ', '.join(map(str, values))
+    kotlin = 'internal val vaultRequestRefusalStatuses = setOf(NUMBERS)\n'
+    swift = """  static func requestRefusal(_ status: UInt32) -> Self? {
+    switch status {
+    case NUMBERS:
+      return .rustStatus(status)
+    default: return nil
+    }
+  }
+"""
+    return {
+        DART: render_dart(rows).encode(),
+        KOTLIN: native_output(root, KOTLIN, kotlin, numbers),
+        SWIFT: native_output(root, SWIFT, swift, numbers),
+    }
+
+
 def check(root: Path) -> list[str]:
-    expected = render((root / RUST).read_text())
-    output = root / DART
-    if not output.is_file() or output.read_bytes() != expected.encode():
-        return [f'{DART} is stale; run python3 scripts/generate-native-status.py']
-    return []
+    return [
+        f'{path} is stale; run python3 scripts/generate-native-status.py'
+        for path, expected in outputs(root).items()
+        if not (root / path).is_file() or (root / path).read_bytes() != expected
+    ]
+
+
+def generate(root: Path) -> None:
+    # Validate both native regions before writing any output.
+    for path, expected in outputs(root).items():
+        output = root / path
+        if not output.is_file() or output.read_bytes() != expected:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(expected)
 
 
 def main() -> int:
@@ -125,10 +181,7 @@ def main() -> int:
                 print('\n'.join(errors), file=sys.stderr)
                 return 1
         else:
-            output = root / DART
-            generated = render((root / RUST).read_text())
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(generated)
+            generate(root)
     except (ValueError, OSError) as error:
         print(f'FAIL: {error}', file=sys.stderr)
         return 1
