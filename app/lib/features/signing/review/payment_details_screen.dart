@@ -172,7 +172,7 @@ class PaymentDetailsScreen extends StatelessWidget {
           label: ScreenCopy.expiry,
           footer: review.scope is DependentSpendScope
               ? '${ScreenCopy.offlineChainLimit} ${ScreenCopy.scheduleDetail}'
-              : "Vizor Vault can't see the current block height.",
+              : null,
           children: [
             if (review.expiryHeight == 0)
               const DetailRow(

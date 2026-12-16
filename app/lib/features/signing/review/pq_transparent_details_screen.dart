@@ -84,7 +84,6 @@ class PqTransparentDetailsScreen extends StatelessWidget {
         sectionGap,
         Section(
           label: ScreenCopy.expiry,
-          footer: "Vizor Vault can't see the current block height.",
           children: [
             DetailRow(
               label: 'Expires at block',

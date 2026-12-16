@@ -1969,6 +1969,7 @@ void main() {
         ScreenCopy.outputs,
         ScreenCopy.expiry,
       ]);
+      expect(tester.widget<Section>(sections.last).footer, isNull);
       for (var i = 1; i < sections.evaluate().length; i++) {
         final previous = tester.getRect(sections.at(i - 1));
         final current = tester.getRect(sections.at(i));
