@@ -518,6 +518,9 @@ pub(crate) fn verify_spend_response(
     };
     let mut signer =
         Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+    if signer.shielded_sighash() != *validated.shielded_sighash() {
+        return Err(SpendError::ReviewBinding);
+    }
     for (signature, required) in response
         .signatures
         .iter()
@@ -2792,6 +2795,39 @@ mod tests {
             ),
             Err(SpendError::UnsupportedTransactionVersion)
         ));
+    }
+
+    #[test]
+    fn payment_response_checks_the_reviewed_sighash_before_applying_signatures() {
+        let mut validated = fixture("v6-both-input-pools");
+        let signatures = validated
+            .required_signatures()
+            .iter()
+            .map(|location| vault_protocol::ActionSignature {
+                pool: location.pool.signature_pool().unwrap(),
+                action_index: location.action_index,
+                signature: [0; 64],
+            })
+            .collect();
+        let response = SigningResponse::new(
+            validated.request_id,
+            validated.account_commitment,
+            validated.request_digest,
+            validated.review_hash,
+            signatures,
+        )
+        .unwrap();
+        // The coordinates match. With intact facts the placeholder signatures
+        // reach signature verification, but a changed review must fail sooner.
+        assert!(matches!(
+            verify_spend_response(&validated, &response),
+            Err(SpendError::Signing(_))
+        ));
+        validated.review.shielded_sighash[0] ^= 1;
+        assert_eq!(
+            verify_spend_response(&validated, &response),
+            Err(SpendError::ReviewBinding)
+        );
     }
 
     #[test]

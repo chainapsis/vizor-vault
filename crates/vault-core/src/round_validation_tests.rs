@@ -58,6 +58,38 @@ fn voting(f: &fixtures::Fixture) -> SigningRoundRequest {
     )
     .unwrap()
 }
+
+#[test]
+fn voting_response_checks_the_reviewed_sighash_with_a_valid_signature() {
+    use crate::governance::{GovernanceValidationError, validate_delegation};
+    use vault_protocol::{ActionSignature, PoolId, SigningResponse};
+
+    let fixture = &fixtures::FIXTURES[0];
+    let context = fixtures::account(fixture);
+    let round = voting(fixture);
+    let request = round.children()[0].request();
+    let mut validated =
+        validate_delegation(&context, SpendPolicy::provisional(round.network()), request).unwrap();
+    let response = SigningResponse::new(
+        request.request_id,
+        request.account_commitment,
+        request.request_digest,
+        *validated.review_hash(),
+        vec![ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: 0,
+            signature: fixture.signatures[0].try_into().unwrap(),
+        }],
+    )
+    .unwrap();
+    validated.verify_response(&response).unwrap();
+    validated.invalidate_sighash_for_test();
+    assert_eq!(
+        validated.verify_response(&response),
+        Err(GovernanceValidationError::Verification)
+    );
+}
+
 #[test]
 fn every_voting_member_rejects_a_changed_review_before_native_signing() {
     for f in &fixtures::FIXTURES {
