@@ -1123,10 +1123,11 @@ and sign the same immutable request. Before approval, validate request,
 network and account binding, outputs and commitments, amount, fee, supported
 pool policy and all resource bounds. Verify input and change ownership at
 this stage except for post-quantum claims that require the seed. For those
-claims, run every seed-independent check and show claimed returns with their
-full addresses and a notice that ownership will be checked at signing.
+claims, run every seed-independent check and show the full address and a
+notice that ownership will be checked at signing. Apply the
+[own-address payment rules](#experimental-post-quantum-transparent-signing).
 After authorization, recheck the approved review and prove all claimed
-post-quantum inputs and returns before the first signature. Unknown or
+post-quantum input and output keys before the first signature. Unknown or
 unsupported transactions fail closed. Never expose generic blind/hash signing.
 
 Real shielded spends, including the account-bound governance authorization,
