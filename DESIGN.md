@@ -505,8 +505,12 @@ radius and a 3-point stroke.
   caption. Batch Transaction rows open the shared single-payment review with
   that member's immutable facts and native terminal-change warning flag, then
   its own Transaction details. These pages are read-only and return to the
-  summary; only the batch summary has a signing slider. Recipient pages retain
-  Recipient i of N and their existing output-only facts.
+  summary. Only the batch summary has a signing slider. Show **No expiry**
+  on the summary only when every transaction has no expiry. Keep individual
+  expiry heights and output memos in each transaction's details. A payment
+  review shows the recipient memo once. Change memos stay in the output
+  list in Details. Recipient pages retain Recipient i of N and their existing
+  output-only facts.
   Transaction details is a clear, centered text-and-chevron target of at least
   44 points, including batch reviews, with the shared 24-point gap above it.
   ReviewDetailsEntry.transaction centers “Pools, inputs, outputs, expiry”
@@ -537,11 +541,12 @@ radius and a 3-point stroke.
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
   show any owned transparent destination. Type, mainnet Network, full addresses
   and per-transaction amounts move into the one-tap Transaction details page;
-  testnet Network remains on the review. Omit empty Memo rows. Preserve
-  non-empty memos, linked-request context, connection
-  status, public/cross-pool warnings, high-fee, no-expiry and unusual-change
-  warnings, and the existing approval control. Any external or unverified output,
-  and voting, keeps its existing presentation. Privacy warnings take precedence
+  testnet Network remains on the review. Omit empty Memo rows. Show identical
+  memo bytes once on a move summary and separately for each output in
+  Transaction details. Preserve non-empty memos, linked-request context,
+  connection status, public/cross-pool warnings, high-fee, no-expiry and
+  unusual-change warnings, and the existing approval control. Any external or
+  unverified output, and voting, keeps its existing presentation. Privacy warnings take precedence
   over a generic within-vault reassurance. Keep arbitrary memo
   data as a data marker, with exact bytes in plain Transaction details rows.
   Keep hidden-vault badges in Details under Signing with, not on review pages.
