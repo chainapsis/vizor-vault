@@ -9,11 +9,11 @@ use pczt::{
 use serde_json::{Value, json};
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_request},
+    signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError, prepare_request},
     spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
-    NetworkId, RequestId, SigningRequest,
+    NetworkId, PoolId, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -217,6 +217,21 @@ fn sapling_parent_to_owned_ephemeral_then_tex_is_a_verified_graph() {
 #[test]
 fn sapling_linked_tex_rejects_wrong_edge_even_when_members_are_individually_valid() {
     let (parent, child, _) = pair();
+    let policy = SpendPolicy::provisional(NetworkId::Testnet);
+    let linked = prepare_request(
+        &context(),
+        policy,
+        round(requests(parent.clone(), child.clone())),
+        limits(),
+    )
+    .unwrap();
+    let [edge] = linked.review().verified_intermediates() else {
+        panic!("expected one verified parent output");
+    };
+    assert_eq!(edge.pool(), PoolId::Transparent);
+    assert_eq!(edge.parent_ordinal(), 0);
+    assert_eq!(edge.action_index(), 0);
+    assert!(edge.value_zat() > 0);
     for field in ["prevout_txid", "prevout_index", "value"] {
         let mut mutated = wire(Pczt::parse(&child).unwrap());
         let input = &mut mutated["transparent"]["inputs"][0];
@@ -240,16 +255,32 @@ fn sapling_linked_tex_rejects_wrong_edge_even_when_members_are_individually_vali
                 )
                 .expect("negative must reach graph verification, not fail member admission");
         }
-        assert!(
-            prepare_request(
-                &context(),
-                SpendPolicy::provisional(NetworkId::Testnet),
-                round(members),
-                limits(),
-            )
-            .is_err(),
-            "mismatched edge {field}"
-        );
+        let result = prepare_request(&context(), policy, round(members), limits());
+        if field == "value" {
+            // An exact outpoint with inconsistent facts is an invalid dependency.
+            assert!(matches!(result, Err(SigningRoundPrepareError::Graph)));
+        } else {
+            // Independent requests carry no claimed edge. The parent
+            // has its own ownership derivation even without consumption.
+            let independent = result.expect("two independently valid members");
+            assert_eq!(independent.member_reviews().count(), 2);
+            assert!(independent.review().verified_intermediates().is_empty());
+            assert_ne!(independent.review().binding(), linked.review().binding());
+            assert_eq!(independent.review().pools(), linked.review().pools());
+            let transparent = independent
+                .review()
+                .pools()
+                .iter()
+                .find(|p| p.pool() == PoolId::Transparent)
+                .unwrap();
+            assert_eq!(transparent.owned_output_zat(), edge.value_zat());
+            assert_eq!(independent.review().fee_zat(), linked.review().fee_zat());
+            assert_eq!(
+                independent.review().total_leaving_zat(),
+                linked.review().total_leaving_zat(),
+                "unmatched {field}"
+            );
+        }
     }
 }
 

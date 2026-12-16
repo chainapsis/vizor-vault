@@ -258,10 +258,11 @@ fn build_scenario(
                 .unwrap();
         }
     }
+    let recipient = transparent::address::TransparentAddress::PublicKeyHash([0x95; 20]);
     if dummy_padding {
         builder
             .add_transparent_output(
-                &transparent::address::TransparentAddress::PublicKeyHash([0x95; 20]),
+                &recipient,
                 Zatoshis::from_u64(total - if with_sapling { 0 } else { fee }).unwrap(),
             )
             .unwrap();
@@ -315,6 +316,9 @@ fn build_scenario(
         parse(w)
     } else if dummy_padding {
         let mut w = wire(&created);
+        w["transparent"]["outputs"][0]["user_address"] = json!(
+            zcash_keys::address::Address::Transparent(recipient).encode(&Network::TestNetwork)
+        );
         for action in w["orchard"]["actions"].as_array_mut().unwrap() {
             if action["spend"]["value"] == INPUT {
                 action["output"]["enc_ciphertext"] = json!({"MemoPlaintext": [246]});
