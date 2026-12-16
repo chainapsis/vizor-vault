@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Required-check execution evidence, independent of baseline equivalence.
 
-verify.sh retains its original lane exit and writes report.json/report.md under
-artifacts/required-checks/. Set VAULT_REQUIRED_CHECK_BASE to an exact review base.
+verify.sh preserves a failing lane exit and otherwise returns the status of
+`finish`. See report.json and report.md under artifacts/required-checks/.
+Set VAULT_REQUIRED_CHECK_BASE to an exact review base.
 For separately scheduled lanes, initialize one run with --lane all, then pass
 that directory as VAULT_REQUIRED_CHECK_RUN to each existing verify.sh invocation.
-Run `finish` to validate completeness (nonzero for FAILED or required NOT_RUN).
+A shared run returns nonzero while required lanes remain outstanding. Check
+parentExitCode for the individual lane and run `finish` for final completeness.
 
 `collect` imports explicitly attributed historical artifacts into a new baseline
 bundle; it never executes a platform gate. Preserve the original receipt via
 --provenance, label full versus selected scope honestly, and supply actual and
 requested source SHAs. Set VAULT_REQUIRED_CHECK_BASELINE to this bundle to compare
-individual framework outcomes. Missing or mismatched baseline evidence stays
-NOT_RUN. Baseline equivalence never changes the original execution exit/status.
+individual framework outcomes. Without a bundle, comparison is optional and
+reported as NOT_RUN. Once requested, comparison must pass. Baseline equivalence
+never changes the original execution exit/status.
 """
 
 from datetime import datetime, timezone
@@ -809,9 +812,9 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
             receipts[collector_id] = {"status": "FAILED", "reason": str(error)}
             if has_coverage:
                 receipts[coverage_id] = {"status": "NOT_RUN", "reason": "unusable_evidence"}
-    expected["comparison.failure-names"] = {}
+    expected["comparison.failure-names"] = {"required": baseline is not None}
     receipts["comparison.failure-names"] = {"status": "NOT_RUN", "reason": "baseline_not_imported"}
-    if baseline and source_matches:
+    if baseline is not None and source_matches:
         try:
             receipts["comparison.failure-names"] = compare_baseline(Path(manifest["root"]), baseline, manifest, inventories)
         except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
@@ -880,6 +883,9 @@ def main():
         manifest = json.loads((directory / "run.json").read_text())
         report = finish_run(directory, manifest, args.parent_exit, source_identity(ROOT), args.baseline)
         print("Required-check report: " + str(directory / "report.md"))
+        for key, status in (("failedChecks", "FAILED"), ("notRunChecks", "NOT_RUN")):
+            if report[key]:
+                print(f"Required checks {status}: " + ", ".join(report[key]), file=sys.stderr)
         return 0 if report["complete"] else 1
     return 0
 
