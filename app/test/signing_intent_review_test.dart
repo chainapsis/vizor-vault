@@ -1005,7 +1005,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          'transparent addresses and amounts (1 public recipient)',
+          'transparent addresses and amounts, including those for 1 recipient',
         ),
         findsOneWidget,
       );

@@ -149,15 +149,15 @@ abstract final class ScreenCopy {
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
-  static const publicOnChain = 'Public on chain';
+  static const publicOnChain = 'The blockchain shows';
   static const transparentAmounts = 'transparent addresses and amounts';
-  static const crossPoolAmounts = 'cross-pool amounts';
-  static const saplingOutflow = 'amount leaving Sapling';
+  static const crossPoolAmounts = 'how much moves between pools';
+  static const saplingOutflow = 'how much leaves Sapling';
   static const saplingReviewWarning =
-      "The signed QR reveals this vault's Sapling activity.";
+      "Anyone who scans the signed QR can see this vault's Sapling activity.";
   static String publicRecipients(int count) => count == 1
-      ? '1 recipient address and amount'
-      : '$count recipient addresses and amounts';
+      ? 'the address and amount for 1 recipient'
+      : 'the addresses and amounts for $count recipients';
 
   static String? reviewDisclosure({
     required int publicCount,
@@ -166,22 +166,26 @@ abstract final class ScreenCopy {
     required bool otherPoolTransfers,
     required bool saplingViewing,
   }) {
-    final facts = [
-      if (transparentFunds && publicCount > 0)
-        '$transparentAmounts ($publicCount public ${publicCount == 1 ? 'recipient' : 'recipients'})'
-      else if (transparentFunds)
-        transparentAmounts
-      else if (publicCount > 0)
-        publicRecipients(publicCount),
-      if (saplingToIronwood && otherPoolTransfers)
-        '$crossPoolAmounts including funds leaving Sapling'
-      else if (saplingToIronwood)
-        saplingOutflow
-      else if (otherPoolTransfers)
-        crossPoolAmounts,
-    ];
-    if (facts.isEmpty) return saplingViewing ? saplingReviewWarning : null;
-    final chain = '$publicOnChain · ${facts.join(', ')}';
+    final addresses = switch ((transparentFunds, publicCount)) {
+      (true, 1) => '$transparentAmounts, including those for 1 recipient',
+      (true, > 1) =>
+        '$transparentAmounts, including those for $publicCount recipients',
+      (true, _) => transparentAmounts,
+      (false, > 0) => publicRecipients(publicCount),
+      _ => null,
+    };
+    final transfers = switch ((saplingToIronwood, otherPoolTransfers)) {
+      (true, true) => '$crossPoolAmounts, including the amount leaving Sapling',
+      (true, false) => saplingOutflow,
+      (false, true) => crossPoolAmounts,
+      (false, false) => null,
+    };
+    final chain = [
+      if (addresses != null) '$publicOnChain $addresses.',
+      if (transfers != null)
+        '${addresses == null ? publicOnChain : 'It also shows'} $transfers.',
+    ].join(' ');
+    if (chain.isEmpty) return saplingViewing ? saplingReviewWarning : null;
     return saplingViewing ? '$chain\n$saplingReviewWarning' : chain;
   }
 

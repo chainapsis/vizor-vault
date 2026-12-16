@@ -1619,7 +1619,8 @@ void main() {
           if (scenario == 'shield') {
             expect(
               find.text(
-                'Public on chain · transparent addresses and amounts, cross-pool amounts',
+                'The blockchain shows transparent addresses and amounts. '
+                'It also shows how much moves between pools.',
               ),
               findsOneWidget,
             );
@@ -2650,8 +2651,9 @@ void main() {
             expect(find.text(title), findsOneWidget);
             expect(
               find.text(
-                'Public on chain · ${ScreenCopy.publicRecipients(transactions ? 1 : 2)}, '
-                'cross-pool amounts including funds leaving Sapling\n${ScreenCopy.saplingReviewWarning}',
+                'The blockchain shows ${ScreenCopy.publicRecipients(transactions ? 1 : 2)}. '
+                'It also shows how much moves between pools, including the amount leaving Sapling.\n'
+                "Anyone who scans the signed QR can see this vault's Sapling activity.",
               ),
               findsOneWidget,
             );
@@ -2866,8 +2868,8 @@ void main() {
             if (output.pool == SpendPool.ironwood) {
               expect(
                 find.text(
-                  "Public on chain · amount leaving Sapling\n"
-                  "The signed QR reveals this vault's Sapling activity.",
+                  "The blockchain shows how much leaves Sapling.\n"
+                  "Anyone who scans the signed QR can see this vault's Sapling activity.",
                 ),
                 findsOneWidget,
               );
