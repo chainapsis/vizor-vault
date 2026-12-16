@@ -6,6 +6,14 @@
 ))]
 compile_error!("native-test-isolation is restricted to the iOS Simulator test host");
 
+// A combined release build can unify features through the fixture host
+// even when the isolated mobile dependency graph is clean.
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !vault_store::TEST_AUTHORIZATION_ENABLED,
+    "vault-mobile cannot ship with test-authorization"
+);
+
 #[cfg(test)]
 mod adapter_contracts;
 mod address_api;
