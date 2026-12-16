@@ -136,12 +136,16 @@ impl Selection {
     /// Model an independently authorized first pairing only. Recovery has
     /// no path from a body or a user-provided boolean to this constructor.
     pub fn fresh_fixture(network: NetworkId, minimum: Mode) -> Result<(Self, Snapshot)> {
+        Self::for_epoch(network, minimum, rand::random())
+    }
+
+    fn for_epoch(network: NetworkId, minimum: Mode, epoch: [u8; 32]) -> Result<(Self, Snapshot)> {
         let source = fixture(network)?
             .account_export()
             .map_err(|_| Failure::Source)?;
         let local = Projection::from_local(&source).map_err(|_| Failure::Source)?;
         let initial = Snapshot {
-            epoch: rand::random(),
+            epoch,
             network,
             id: local.profile().commitment().map_err(|_| Failure::Source)?,
             fingerprint: *source.seed_fingerprint.as_bytes(),
@@ -337,3 +341,6 @@ impl<'a> Authority<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(crate) mod persistent;
