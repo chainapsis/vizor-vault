@@ -83,6 +83,75 @@ void main() {
 
   tearDown(() => rig.dispose());
 
+  test(
+    'refreshes around a queued inspection retain one authenticated read',
+    () async {
+      final inventory = rig.app.inventory!;
+      final observation = Completer<VaultInventory>();
+      final inspection = Completer<VaultInventory>();
+      rig.vault.onInventory = () => observation.future;
+      rig.vault.onInspect = () => inspection.future;
+
+      final running = rig.app.refreshInventory();
+      await _settle();
+      await rig.app.refreshInventory();
+      await rig.app.inspectStorage();
+      await rig.app.refreshInventory();
+      expect(rig.vault.inspections, 2);
+      expect(rig.vault.authenticatedInspections, 1);
+
+      observation.complete(inventory);
+      await _settle();
+      expect(rig.app.inventoryBusy, isTrue);
+      expect(rig.vault.authenticatedInspections, 2);
+      inspection.complete(inventory);
+      await running;
+      await _settle();
+
+      expect(rig.vault.inspections, 2);
+      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.app.inventoryBusy, isFalse);
+      expect(rig.app.stage, AppStage.shell);
+    },
+  );
+
+  test(
+    'a suspended observation retries once without replaying entry',
+    () async {
+      final inventory = rig.app.inventory!;
+      final stale = Completer<VaultInventory>();
+      final fresh = Completer<VaultInventory>();
+      rig.vault.onInventory = () => stale.future;
+      final running = rig.app.refreshInventory();
+      await _settle();
+      rig.app.setActive(false);
+      rig.vault.onInventory = () => fresh.future;
+      rig.app.setActive(true);
+      rig.app.setActive(true);
+      expect(rig.vault.inspections, 2);
+
+      stale.complete(
+        VaultInventory.fromNative({
+          'version': 1,
+          'state': 'empty',
+          'recoveryEligible': false,
+        }),
+      );
+      await _settle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.inventory?.state, VaultState.locked);
+      expect(rig.vault.inspections, 3);
+      fresh.complete(inventory);
+      await running;
+      await _settle();
+
+      expect(rig.app.inventoryBusy, isFalse);
+      expect(rig.vault.inspections, 3);
+      expect(rig.vault.authenticatedInspections, 1);
+      expect(rig.app.stage, AppStage.shell);
+    },
+  );
+
   testWidgets(
     'background busy retires Home and the next foreground coalesces one observation',
     (tester) async {

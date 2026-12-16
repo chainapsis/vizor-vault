@@ -69,6 +69,7 @@ import '../features/scanning/state/unified_scan_controller.dart';
 import '../features/scanning/state/scan_handoff_owner.dart';
 import '../core/design/theme/design_tokens.dart';
 
+part 'wallet_inventory.dart';
 part 'wallet_retirement.dart';
 
 const _recoveryPresentationFailureCodes = {
@@ -122,30 +123,6 @@ final class _PreparationSettingsVisit {
   final AppRouteStamp route;
   bool returned = false;
   bool selectionRetired = false;
-}
-
-enum _InventoryReadOutcome { completed, deferred, stale }
-
-enum _InventoryReason {
-  coldEntry,
-  protectedReadReturn,
-  foreground,
-  manualRetry,
-}
-
-typedef _InventoryRequest = ({_InventoryReason reason, bool authenticate});
-
-final class _InventoryFlight {
-  _InventoryFlight(this.request);
-  final _InventoryRequest request;
-  final presentation = Completer<void>();
-  Timer? presentationDeadline;
-
-  void presented() {
-    presentationDeadline?.cancel();
-    presentationDeadline = null;
-    if (!presentation.isCompleted) presentation.complete();
-  }
 }
 
 typedef _SettingsPresentationKey = ({
@@ -274,10 +251,7 @@ class AppController extends ChangeNotifier {
       camera: unifiedCameraService,
     )..addListener(_forwardUnifiedChange);
     if (initialStage == AppStage.loading) {
-      _pendingInventory = (
-        reason: _InventoryReason.coldEntry,
-        authenticate: false,
-      );
+      _inventoryReads.queueColdEntry();
     }
     displayOwner = WalletDisplayOwner(
       observeContext: () => WalletDisplayInputs(
@@ -288,7 +262,7 @@ class AppController extends ChangeNotifier {
         locked: hasLockedVault,
         shell: stage == AppStage.shell,
         disposed: _disposed,
-        backgrounded: _foregroundReadPending,
+        backgrounded: _inventoryReads.foregroundPending,
         settingsPaintBlocked:
             inventoryBusy ||
             networkBusy ||
@@ -595,8 +569,10 @@ class AppController extends ChangeNotifier {
   CredentialContext credentialContext(CredentialFlow flow) {
     final route = _state.stamp;
     final walletEpoch = _walletEntryEpoch;
-    final inventoryEpoch = _inventoryEpoch;
-    final entry = flow == CredentialFlow.unlock ? _inventoryFlight : null;
+    final inventoryEpoch = sessionProjection.inventoryEpoch;
+    final entry = flow == CredentialFlow.unlock
+        ? _inventoryReads.entryPresentation
+        : null;
     final lease = _privateOwner.current;
     final selection = WalletSelectionController.latest;
     final number = selectedWalletNumber;
@@ -617,7 +593,7 @@ class AppController extends ChangeNotifier {
           : CredentialVaultLabel(homeWalletName, number),
       signing: flow == CredentialFlow.signing ? header : null,
       resultPresentation: switch (flow) {
-        CredentialFlow.unlock => entry?.presentation.future,
+        CredentialFlow.unlock => entry?.ready,
         CredentialFlow.account => _accountRead?.presentation.future,
         CredentialFlow.phrase => _phraseRead?.presentation.future,
         CredentialFlow.signing => requests.resultPresentation,
@@ -634,7 +610,7 @@ class AppController extends ChangeNotifier {
             route != _state.stamp ||
             walletEpoch != _walletEntryEpoch ||
             (flow == CredentialFlow.unlock
-                ? inventoryEpoch != _inventoryEpoch
+                ? inventoryEpoch != sessionProjection.inventoryEpoch
                 : lease == null || !_operationIsCurrent(lease)) ||
             (WalletSelectionController.latest != selection &&
                 WalletSelectionController.latest != result.selectionSession)) {
@@ -649,40 +625,11 @@ class AppController extends ChangeNotifier {
           if (result.biometricEnrollmentRetired) {
             walletSecurityMessage = AppMessage.biometricPolicyChangedBiometrics;
           }
-          if (entry != null && identical(_inventoryFlight, entry)) {
-            // Input and native checking retain their existing native lifetime.
-            // Bound only the cleared public paint after a successful result.
-            entry.presentationDeadline ??= Timer(
-              const Duration(seconds: 15),
-              () => _expireEntryPresentation(entry),
-            );
-          }
+          entry?.retain();
         }
         return true;
       },
     );
-  }
-
-  void _expireEntryPresentation(_InventoryFlight entry) {
-    if (_disposed || !identical(_inventoryFlight, entry)) {
-      entry.presented();
-      return;
-    }
-    sessionProjection.invalidateObservation();
-    _additionPresentationCovered = false;
-    _inventoryFlight = null;
-    _pendingInventory = null;
-    _inventoryAuthenticationEpoch = null;
-    sessionProjection.finishObservationBusy();
-    sessionProjection.requireAuthentication();
-    sessionProjection.recordEntryClosed();
-    sessionProjection.recordEntryInspectionFailure(
-      const NativeFailure('vault_expired'),
-    );
-    _dispatch(AppEvent.storageFault);
-    sessionProjection.markObservationCompleted();
-    notifyListeners();
-    entry.presented();
   }
 
   bool get _selectionDraining => sessionProjection.selectionDraining;
@@ -703,7 +650,7 @@ class AppController extends ChangeNotifier {
       !privacyLockFailure;
 
   void _showSessionFault() {
-    _pendingInventory = null;
+    _inventoryReads.clearPending();
     _dispatch(AppEvent.storageFault);
     recoveryMessage = AppMessage.custodyCleanupUncertain;
   }
@@ -730,7 +677,7 @@ class AppController extends ChangeNotifier {
     // reply. Preserve that read's route/diagnostic owner, while native context
     // admission remains unavailable. A real selection/hidden change still retires it.
     final inventoryContextObservation =
-        _inventoryFlight != null &&
+        _inventoryReads.inFlight &&
         previous != null &&
         previous.selection == state.selection &&
         previous.hidden == state.hidden &&
@@ -785,7 +732,7 @@ class AppController extends ChangeNotifier {
         }
         // Establishing the first context belongs to its in-flight entry read;
         // it must not queue a second inventory read over Settings readback.
-        if (previous.context.available) _foregroundReadPending = true;
+        if (previous.context.available) _inventoryReads.requestOnResume();
       }
     }
     if (state.storageFault || state.lockFailed) {
@@ -842,10 +789,7 @@ class AppController extends ChangeNotifier {
           _dispatch(AppEvent.storageFault);
         } else {
           _dispatch(AppEvent.walletEntryClosed);
-          _pendingInventory = (
-            reason: _InventoryReason.coldEntry,
-            authenticate: false,
-          );
+          _inventoryReads.queueColdEntry();
         }
       }
     }
@@ -853,11 +797,11 @@ class AppController extends ChangeNotifier {
     _discardClosedSessionRequestNotice();
     notifyListeners();
     if (_active &&
-        _pendingInventory != null &&
+        _inventoryReads.hasPending &&
         !_selectionDraining &&
         !privacyLockFailure) {
       scheduleMicrotask(() {
-        if (!_disposed && _active) unawaited(_drainInventory());
+        if (!_disposed && _active) unawaited(_inventoryReads.drain());
       });
     }
   }
@@ -951,7 +895,7 @@ class AppController extends ChangeNotifier {
       // An OS sheet can return before its shell operation settles.
       if (_active &&
           (stage == AppStage.loading || stage == AppStage.shell) &&
-          _pendingInventory != null) {
+          _inventoryReads.hasPending) {
         // Settings owns its authoritative readback before the public result
         // settles. An inventory read must not make that readback unavailable.
         unawaited(
@@ -959,7 +903,7 @@ class AppController extends ChangeNotifier {
             if (!_disposed &&
                 _active &&
                 (stage == AppStage.loading || stage == AppStage.shell)) {
-              return _drainInventory();
+              return _inventoryReads.drain();
             }
           }),
         );
@@ -974,15 +918,8 @@ class AppController extends ChangeNotifier {
   WalletEntryInspectionFailure? get _entryInspectionFailure =>
       sessionProjection.entryInspectionFailure;
 
-  bool get _inventoryRequiresAuthentication =>
+  bool get requiresInventoryAuthentication =>
       sessionProjection.requiresAuthentication;
-  bool get requiresInventoryAuthentication => _inventoryRequiresAuthentication;
-  int? _inventoryAuthenticationEpoch;
-  bool get _inventoryAuthenticating => _inventoryAuthenticationEpoch != null;
-  // Controls the initial UI attempt only. Native process state decides whether
-  // viewing is ready; this flag grants no signing or key-access authority.
-  bool _coldEntryAttempted = false;
-
   bool _operationIsCurrent(PrivateOperationLease lease) =>
       _privateOwner.owns(lease) && !_sessionRetiredOwners.contains(lease);
 
@@ -1060,7 +997,7 @@ class AppController extends ChangeNotifier {
       recoveryMessage = null;
       phraseMessage = null;
       passphraseMessage = null;
-      _coldEntryAttempted = false;
+      _inventoryReads.resetColdEntry();
       _networkVerified = true;
       // The network owner still fences actions. Keep this same vault's public
       // presentation until the target inventory/context is observed atomically.
@@ -1243,10 +1180,8 @@ class AppController extends ChangeNotifier {
   UnifiedScanFailureNotice? get unifiedScanFailureNotice =>
       _unifiedScanFailureNotice;
   bool get inventoryBusy => sessionProjection.inventoryBusy;
-  _InventoryRequest? _pendingInventory;
-  _InventoryFlight? _inventoryFlight;
-  bool get preparingWalletEntry =>
-      _inventoryFlight?.presentationDeadline != null;
+  late final _inventoryReads = _WalletInventory(this, notifyListeners);
+  bool get preparingWalletEntry => _inventoryReads.preparingEntry;
   bool get recoveryBusy => _privateOwner.isKind(PrivateOperationKind.recovery);
   // Native dismissal must uncover ground, not the obsolete protection page,
   // while the completed setup's existing inventory proof is still in flight.
@@ -1289,17 +1224,11 @@ class AppController extends ChangeNotifier {
       _privateOwner.current!.phase == PrivateOperationPhase.closing;
   var _navigationEpoch = 0;
   var _privateRouteEpoch = 0;
-  int get _inventoryEpoch => sessionProjection.inventoryEpoch;
-  int? _emptyEntryInspectionEpoch;
   int get _completedInventorySerial =>
       sessionProjection.completedObservationSerial;
   bool connectionIntroductionPending = false;
   var _disposed = false;
   var _active = true;
-  bool _foregroundReadPending = false;
-  // A real foreground whose route could not refresh. Only that route's exit
-  // drains it; a later transient resume never replays it.
-  bool _foregroundReadDeferred = false;
   int _seenSigningReadSerial = 0;
   int _seenBiometricPolicyChangeSerial = 0;
   Completer<void>? _resume;
@@ -1393,7 +1322,7 @@ class AppController extends ChangeNotifier {
   }
 
   bool get _privateWork =>
-      _inventoryAuthenticating ||
+      _inventoryReads.authenticating ||
       !_privateOwner.isIdle ||
       _retirement.pending ||
       (requests.hasOwner && !requests.canStart) ||
@@ -1470,7 +1399,7 @@ class AppController extends ChangeNotifier {
       oneTimeAddressVerification.changing ||
       signer.busy ||
       inventoryBusy ||
-      _inventoryAuthenticating ||
+      _inventoryReads.authenticating ||
       recoveryBusy ||
       phraseBusy ||
       passphraseBusy ||
@@ -1562,19 +1491,7 @@ class AppController extends ChangeNotifier {
     _active = active;
     if (!active) {
       ++_capacityEpoch;
-      if (!_inventoryAuthenticating) {
-        final flight = _inventoryFlight;
-        if (flight != null) {
-          // Retain only the public observation trigger. An admitted protected
-          // read is never replayed after a lifecycle interruption.
-          _pendingInventory ??= (
-            reason: flight.request.reason,
-            authenticate: false,
-          );
-        }
-        sessionProjection.invalidateObservation();
-        sessionProjection.finishObservationBusy();
-      }
+      _inventoryReads.pause();
       // A native full-screen intent also hides the Flutter host view. Native
       // scene/Activity callbacks own cancellation before irreversible commit.
       if (stage == AppStage.accountReveal && !accountBusy) {
@@ -1587,42 +1504,12 @@ class AppController extends ChangeNotifier {
       _resume?.complete();
       _resume = null;
       _discardClosedSessionRequestNotice();
-      // This foreground owns the background observation, even when its route
-      // cannot refresh. Do not replay it after a later native prompt resumes.
-      final foregroundReadPending = _foregroundReadPending;
-      _foregroundReadPending = false;
-      if (!networkBusy &&
-          !recoveryBusy &&
-          !_inventoryAuthenticating &&
-          !phraseBusy &&
-          !passphraseBusy &&
-          !accountBusy &&
-          !_retirement.pending &&
-          stage != AppStage.requestReview &&
-          stage != AppStage.unifiedScan &&
-          stage != AppStage.addressCheck &&
-          stage != AppStage.phraseView &&
-          stage != AppStage.accountReveal &&
-          stage != AppStage.recoveryGuide &&
-          stage != AppStage.retirement) {
-        if (foregroundReadPending) {
-          _foregroundReadDeferred = false;
-          unawaited(_refreshSessionInventory());
-        } else {
-          unawaited(_drainInventory());
-        }
-      } else if (foregroundReadPending) {
-        _foregroundReadDeferred = true;
-      }
+      _inventoryReads.resume();
     }
     notifyListeners();
   }
 
-  Future<void> refreshInventory() => _requestInventory(
-    stage == AppStage.loading
-        ? _InventoryReason.coldEntry
-        : _InventoryReason.manualRetry,
-  );
+  Future<void> refreshInventory() => _inventoryReads.refresh();
 
   Future<void> refreshAccountName() async {
     if (_disposed || !_active || stage != AppStage.shell || !hasLockedVault) {
@@ -1633,12 +1520,9 @@ class AppController extends ChangeNotifier {
     await _loadPresentationForVerifiedVault();
   }
 
-  Future<void> _refreshSessionInventory() =>
-      _requestInventory(_InventoryReason.foreground);
-
   Future<void> inspectStorage() => _selectionDraining || privacyLockFailure
       ? _lockAndEnterWallet()
-      : _requestInventory(_InventoryReason.manualRetry, authenticate: true);
+      : _inventoryReads.inspect();
 
   bool _failureRetryInFlight = false;
   bool _failureRetryFailed = false;
@@ -1646,7 +1530,7 @@ class AppController extends ChangeNotifier {
   // After confirmed Lock, the existing native-admitted fresh entry owns input.
   // Keep the public checking frame until that entry starts, never over it.
   bool get failureRetryChecking =>
-      _failureRetryInFlight && !_inventoryAuthenticating;
+      _failureRetryInFlight && !_inventoryReads.authenticating;
   bool get canRetryFailure =>
       !_disposed &&
       _active &&
@@ -1990,11 +1874,8 @@ class AppController extends ChangeNotifier {
     }
     sessionProjection.recordEntryClosed();
     _dispatch(AppEvent.walletEntryClosed);
-    _pendingInventory = (
-      reason: _InventoryReason.coldEntry,
-      authenticate: false,
-    );
-    await _drainInventory();
+    _inventoryReads.queueColdEntry();
+    await _inventoryReads.drain();
   }
 
   /// Drops display caches and publication epochs, without editing stored metadata
@@ -2015,15 +1896,12 @@ class AppController extends ChangeNotifier {
       _additionCancelRequested = false;
     }
     sessionProjection.recordEntryClosed();
-    _emptyEntryInspectionEpoch = null;
+    _inventoryReads.clearEmptyInspection();
     sessionProjection.retireEntry();
     sessionProjection.invalidateObservation();
     ++_navigationEpoch;
     ++_privateRouteEpoch;
-    _pendingInventory = null;
-    _inventoryAuthenticationEpoch = null;
-    sessionProjection.finishObservationBusy();
-    _coldEntryAttempted = false;
+    _inventoryReads.retireObservation();
     sessionProjection.clearEstablishedObservation();
     _expectedCreatedProfile = null;
     sessionProjection.clearEstablishedMismatch();
@@ -2106,23 +1984,20 @@ class AppController extends ChangeNotifier {
       }
       locked = true;
       if (_disposed || epoch != _walletEntryEpoch) return;
-      _emptyEntryInspectionEpoch = epoch;
+      _inventoryReads.expectEmptyInspection(epoch);
       if (!_active) return;
       requests.acceptVerifiedWalletLock();
       await _vault.verifyNetwork();
       if (_disposed || !_active || epoch != _walletEntryEpoch) return;
       sessionProjection.clearInventory();
       _dispatch(AppEvent.walletEntryClosed);
-      _pendingInventory = (
-        reason: _InventoryReason.coldEntry,
-        authenticate: false,
-      );
+      _inventoryReads.queueColdEntry();
     } catch (_) {
       if (!_disposed && epoch == _walletEntryEpoch) {
         // This is failed command presentation. Rust's snapshot still owns
         // whether a fence/fault exists; Retry sends a fresh native command.
         if (!locked) {
-          _pendingInventory = null;
+          _inventoryReads.clearPending();
         }
         sessionProjection.requireAuthentication();
         _dispatch(AppEvent.storageFault);
@@ -2132,7 +2007,7 @@ class AppController extends ChangeNotifier {
       _settleOperation(lease, PrivateCloseOutcome.released);
       if (!_disposed) {
         notifyListeners();
-        await _drainInventory();
+        await _inventoryReads.drain();
       }
     }
   }
@@ -2253,354 +2128,13 @@ class AppController extends ChangeNotifier {
     recoveryMessage = AppMessage.custodyCleanupUncertain;
     _dispatch(AppEvent.storageFault);
     if (!_active) {
-      _pendingInventory = (
-        reason: _InventoryReason.coldEntry,
-        authenticate: false,
-      );
+      _inventoryReads.queueColdEntry();
     }
   }
 
   void _setupAdditionRouteReady() {
     _additionTransferInFlight = false;
     _additionPresentationCovered = false;
-  }
-
-  Future<void> _requestInventory(
-    _InventoryReason reason, {
-    bool authenticate = false,
-  }) async {
-    final pending = _pendingInventory;
-    _pendingInventory = (
-      reason: reason,
-      authenticate: authenticate || (pending?.authenticate ?? false),
-    );
-    await _drainInventory();
-  }
-
-  bool get _inventoryDrainReady =>
-      !(_disposed ||
-          !_active ||
-          inventoryBusy ||
-          _inventoryFlight != null ||
-          _inventoryAuthenticating ||
-          !_privateOwner.isIdle ||
-          _retirement.pending ||
-          stage == AppStage.retirement ||
-          stage == AppStage.walletRemoved ||
-          stage == AppStage.walletFull ||
-          stage == AppStage.requestReview ||
-          requests.hasOwner ||
-          requests.hasCleanupFault ||
-          stage == AppStage.addressCheck ||
-          stage == AppStage.recoveryGuide ||
-          addresses.hasOwner ||
-          addresses.hasCleanupFault) &&
-      !(_selectionDraining || _privacyUnavailable || _sessionLockFailed);
-
-  Future<void> _drainInventory({bool routeExit = false}) async {
-    // A deferred foreground read starts only from a restored Home/Settings
-    // surface; from another origin it would replace that origin.
-    if (routeExit &&
-        _foregroundReadDeferred &&
-        stage == AppStage.shell &&
-        _inventoryDrainReady) {
-      _pendingInventory ??= (
-        reason: _InventoryReason.foreground,
-        authenticate: false,
-      );
-    }
-    if (_pendingInventory == null || !_inventoryDrainReady) return;
-    final request = _pendingInventory!;
-    _pendingInventory = null;
-    final flight = _InventoryFlight(request);
-    _inventoryFlight = flight;
-    late final _InventoryReadOutcome outcome;
-    try {
-      outcome = await _readInventory(authenticate: request.authenticate);
-    } finally {
-      final retained =
-          identical(_inventoryFlight, flight) &&
-          flight.presentationDeadline != null;
-      if (identical(_inventoryFlight, flight)) _inventoryFlight = null;
-      flight.presented();
-      if (retained && !_disposed) notifyListeners();
-    }
-    if (outcome == _InventoryReadOutcome.deferred) {
-      _pendingInventory ??= (reason: request.reason, authenticate: false);
-    } else if (_pendingInventory != null) {
-      // Another real trigger arrived while this observation was in flight.
-      await _drainInventory();
-    }
-  }
-
-  Future<_InventoryReadOutcome> _readInventory({
-    bool authenticate = false,
-  }) async {
-    final route = _state.stamp;
-    displayOwner.discardSettingsName();
-    final epoch = sessionProjection.beginObservation();
-    final routeOnLoad =
-        stage == AppStage.loading || stage == AppStage.storageBlocked;
-    var entryRequested = authenticate;
-    if (entryRequested) {
-      sessionProjection.clearEntryInspectionDiagnostics();
-      _coldEntryAttempted = true;
-      _inventoryAuthenticationEpoch = epoch;
-    }
-    notifyListeners();
-    VaultInventory? observed;
-    VaultInspectionCode? failureCode;
-    NativeSupportDiagnostic? failureDiagnostic;
-    NativeFailure? caughtFailure;
-    var openedProof = false;
-    VaultEntryOpened? openedEntry;
-    Future<void> enter() async {
-      entryRequested = true;
-      _coldEntryAttempted = true;
-      _inventoryAuthenticationEpoch = epoch;
-      sessionProjection.clearEntryInspectionFailure();
-      notifyListeners();
-      switch (await _vault.inspect()) {
-        case final VaultEntryOpened result:
-          observed = result.inventory;
-          openedProof = true;
-          openedEntry = result;
-        case VaultEntryObserved(:final inventory):
-          observed = inventory;
-        case VaultEntryCancelled():
-          caughtFailure = const NativeFailure('vault_cancelled');
-          failureCode = VaultInspectionCode.inspectionCancelled;
-      }
-    }
-
-    try {
-      if (!_networkVerified) {
-        await _vault.verifyNetwork();
-        _networkVerified = true;
-      }
-      if (authenticate) {
-        await enter();
-      } else {
-        observed = await _vault.inventory();
-        // A storage hint may finish after departure. It cannot admit a new
-        // native keypad/protected read in the retired lifecycle generation.
-        if (_disposed || !_active || epoch != _inventoryEpoch) {
-          return _InventoryReadOutcome.stale;
-        }
-        if (observed?.state == VaultState.empty &&
-            _emptyEntryInspectionEpoch == _walletEntryEpoch) {
-          // A completed Lock may retain its native cover after an interrupted
-          // release. EMPTY still needs an exact native inspect/Welcome handoff.
-          await enter();
-        } else if (observed?.state == VaultState.locked &&
-            custodyFault == null &&
-            (_walletEntryState != WalletEntryState.opened ||
-                _expectedCreatedProfile != null) &&
-            (_walletEntryState != WalletEntryState.adding ||
-                _expectedCreatedProfile != null)) {
-          if (!_coldEntryAttempted || _expectedCreatedProfile != null) {
-            await enter();
-          } else {
-            caughtFailure = const NativeFailure('vault_cancelled');
-            failureCode = VaultInspectionCode.inspectionCancelled;
-          }
-        }
-      }
-    } on NativeFailure catch (failure) {
-      caughtFailure = failure;
-      if (failure is! CustodyFault) {
-        failureCode = VaultInspectionCode.fromFailure(failure.code);
-      }
-      failureDiagnostic = failure.diagnostic;
-    } catch (_) {
-      caughtFailure = const NativeFailure('vault_inventory_unavailable');
-      failureCode = VaultInspectionCode.channelUnavailable;
-    }
-    final settledFailure = caughtFailure;
-    final settledInventory = observed;
-    if (entryRequested && !_disposed && !_active) {
-      _resume ??= Completer<void>();
-      await _resume!.future;
-    }
-    if (entryRequested && _inventoryAuthenticationEpoch == epoch) {
-      _inventoryAuthenticationEpoch = null;
-    }
-    if (_disposed || !_active || epoch != _inventoryEpoch) {
-      if (entryRequested && !_disposed && _active && !inventoryBusy) {
-        unawaited(refreshInventory());
-      }
-      return _InventoryReadOutcome.stale;
-    }
-    sessionProjection.finishObservationBusy();
-    // A saved setup must not remain under its ground cover after a deferred
-    // proof. Use the existing storage problem and deliberate retry below;
-    // other deferred observations still wait for a real owner/lifecycle event.
-    final setupProofPending =
-        _expectedCreatedProfile != null &&
-        const {AppStage.checklist, AppStage.protection}.contains(route.stage);
-    // A completed PIN presentation refusal has an actionable entry result,
-    // even if there is no new foreground event to trigger an observation.
-    final inactivePasscodeRefusal =
-        entryRequested &&
-        settledFailure?.code == 'vault_inactive' &&
-        failureDiagnostic?.phase == 'inventory' &&
-        failureDiagnostic?.reason == 'inactive';
-    if (settledFailure != null &&
-        NativeFailureInfo(settledFailure).deferred &&
-        !setupProofPending &&
-        !inactivePasscodeRefusal) {
-      if (entryRequested && route.stage == AppStage.loading) {
-        _pendingInventory = (
-          reason: _InventoryReason.coldEntry,
-          authenticate: true,
-        );
-      }
-      // Observation or proven non-admission only; never replay a protected
-      // action here. A real foreground/owner-settled event drains this request.
-      notifyListeners();
-      return _InventoryReadOutcome.deferred;
-    }
-    if (route != _state.stamp) {
-      notifyListeners();
-      return _InventoryReadOutcome.stale;
-    }
-    if (_privacyUnavailable) {
-      // A completed read cannot publish Welcome/Home while native still
-      // reports unavailable. The initial unknown has now become a real fault.
-      if (settledFailure case final CustodyFault fault) {
-        _ownCustodyFault ??= fault;
-      }
-      _showSessionFault();
-      sessionProjection.markObservationCompleted();
-      notifyListeners();
-      return _InventoryReadOutcome.completed;
-    }
-    if (entryRequested && settledFailure == null) {
-      _emptyEntryInspectionEpoch = null;
-    }
-    if (openedProof && settledFailure == null) {
-      sessionProjection.recordOpenedEntry(openedEntry!);
-      passphraseMessage = null;
-      accountMessage = null;
-      phraseMessage = null;
-    } else if (entryRequested) {
-      sessionProjection.retireEntry();
-      displayOwner.retire();
-    }
-    sessionProjection.recordInventoryObservation(settledInventory);
-    if (settledInventory?.state == VaultState.empty) _clearUnifiedScanFailure();
-    if (settledFailure case final CustodyFault fault) {
-      _ownCustodyFault ??= fault;
-    }
-    sessionProjection.recordObservationDiagnostics(
-      entryRequested: entryRequested,
-      settledFailure: settledFailure,
-      settledInventory: settledInventory,
-      failureCode: failureCode,
-      failureDiagnostic: failureDiagnostic,
-    );
-    if (_setupCleanupFault || custodyFault != null) {
-      _dispatch(AppEvent.storageFault);
-    } else if (_expectedCreatedProfile != null) {
-      if (openedProof &&
-          settledInventory?.state == VaultState.locked &&
-          settledInventory?.profile == _expectedCreatedProfile!.wireId) {
-        _expectedCreatedProfile = null;
-        ++_setupCompletionSerial;
-        _homeIntroductionPending = _setupCompletedFirstWallet;
-        connectionIntroductionPending = true;
-        section = AppSection.home;
-        _dispatch(AppEvent.inventoryReady);
-        recoveryMessage = null;
-      } else {
-        _dispatch(AppEvent.storageFault);
-        recoveryMessage = _inventoryRequiresAuthentication
-            ? null
-            : AppMessage.setupUnverified;
-      }
-    } else if (_walletEntryState == WalletEntryState.adding &&
-        settledFailure == null &&
-        const {
-          VaultState.empty,
-          VaultState.locked,
-        }.contains(settledInventory?.state)) {
-      // Setup cancellation must not reopen a former wallet or start its PIN
-      // prompt. The public storage hint only keeps this setup route usable.
-    } else if (_establishedProfile != null &&
-        (settledInventory?.state != VaultState.locked ||
-            settledInventory?.profile != _establishedProfile)) {
-      sessionProjection.recordEstablishedMismatch();
-      _dispatch(AppEvent.storageFault);
-      recoveryMessage = switch (settledInventory?.state) {
-        VaultState.empty => AppMessage.establishedWalletMissing,
-        VaultState.locked => AppMessage.establishedProfileChanged,
-        _ => null,
-      };
-    } else if (settledInventory == null ||
-        (settledInventory.state == VaultState.locked &&
-            _walletEntryState != WalletEntryState.opened) ||
-        !const {
-          VaultState.empty,
-          VaultState.locked,
-        }.contains(settledInventory.state)) {
-      _dispatch(AppEvent.storageFault);
-    } else if (routeOnLoad) {
-      _dispatch(
-        settledInventory.state == VaultState.locked
-            ? AppEvent.inventoryReady
-            : AppEvent.inventoryEmpty,
-      );
-    } else if (settledInventory.state == VaultState.locked &&
-        stage != AppStage.requestReview &&
-        stage != AppStage.accountReveal &&
-        stage != AppStage.phraseView) {
-      _dispatch(AppEvent.inventoryReady);
-    }
-    if (!_setupCleanupFault &&
-        custodyFault == null &&
-        _expectedCreatedProfile == null &&
-        _walletEntryState == WalletEntryState.opened &&
-        settledInventory?.state == VaultState.locked &&
-        (_establishedProfile == null ||
-            settledInventory?.profile == _establishedProfile)) {
-      if (stage != AppStage.phraseView) _phraseAttemptFailure = null;
-      sessionProjection.clearEntryInspectionFailure();
-      sessionProjection.recordEstablishedProfile(settledInventory!.profile);
-      if (_establishedInventoryFault) recoveryMessage = null;
-      sessionProjection.clearEstablishedMismatch();
-    }
-    if (_disposed || !_active || epoch != _inventoryEpoch) {
-      return _InventoryReadOutcome.stale;
-    }
-    var presentationLoaded = true;
-    if (hasLockedVault && stage == AppStage.shell) {
-      presentationLoaded = await _loadPresentationForVerifiedVault();
-    }
-    if (_disposed || !_active || epoch != _inventoryEpoch) {
-      return _InventoryReadOutcome.stale;
-    }
-    if (displayOwner.foregroundPresentationRefresh) {
-      if (settledFailure == null &&
-          settledInventory?.state == VaultState.locked &&
-          hasViewingContext &&
-          presentationLoaded) {
-        displayOwner.completeHomePresentationRefresh();
-      } else {
-        displayOwner.failHomePresentationRefresh();
-      }
-    }
-    if (settledInventory?.setupInterrupted == true &&
-        (stage == AppStage.welcome ||
-            recoveryMessage == AppMessage.recoveryInterrupted)) {
-      recoveryMessage = AppMessage.recoveryInterrupted;
-      _setupInterruptionReceipt = Object();
-    }
-    // Any successful authoritative read after the deferral has observed the
-    // post-background state; no later route exit may repeat it.
-    if (settledFailure == null) _foregroundReadDeferred = false;
-    sessionProjection.markObservationCompleted();
-    notifyListeners();
-    return _InventoryReadOutcome.completed;
   }
 
   Future<bool> _loadPresentationForVerifiedVault() async {
@@ -2645,9 +2179,7 @@ class AppController extends ChangeNotifier {
     // successor; a late status/name/inventory read cannot publish over Retry.
     ++_passphraseEpoch;
     _passphraseId = null;
-    final flight = _inventoryFlight;
-    _inventoryFlight = null;
-    flight?.presented();
+    _inventoryReads.releaseFlight();
     _retireWalletPresentation();
     _settleOperation(lease, PrivateCloseOutcome.released);
     sessionProjection.requireAuthentication();
@@ -2822,7 +2354,7 @@ class AppController extends ChangeNotifier {
                 () => _expirePassphrasePresentation(epoch, lease),
               );
             }
-            await _requestInventory(_InventoryReason.protectedReadReturn);
+            await _inventoryReads.afterProtectedRead();
           }
           _closingPassphrasePresentation = false;
           extraWords.release();
@@ -2968,7 +2500,7 @@ class AppController extends ChangeNotifier {
         _additionWelcome = true;
         _additionIntroduction = false;
         sessionProjection.requireAuthentication();
-        _pendingInventory = null;
+        _inventoryReads.clearPending();
         recoveryMessage = null;
         _dispatch(
           stage == AppStage.protection
@@ -2983,10 +2515,10 @@ class AppController extends ChangeNotifier {
             _privacyUnavailable) {
           // An unconfirmed owner may still hold native storage. Keep custody
           // blocked without queuing another read behind that same owner.
-          _pendingInventory = null;
+          _inventoryReads.clearPending();
           _dispatch(AppEvent.storageFault);
         } else {
-          await _requestInventory(_InventoryReason.protectedReadReturn);
+          await _inventoryReads.afterProtectedRead();
         }
         if (!_active && !setupFlow.cleanupUncertain) {
           final waiting = _beginOperation(PrivateOperationKind.recovery);
@@ -2994,7 +2526,7 @@ class AppController extends ChangeNotifier {
           await _resume!.future;
           _settleOperation(waiting, PrivateCloseOutcome.released);
           if (!_disposed) {
-            await _requestInventory(_InventoryReason.protectedReadReturn);
+            await _inventoryReads.afterProtectedRead();
           }
         }
       }
@@ -3270,7 +2802,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     read.inventoryObservationRequested = true;
-    await _requestInventory(_InventoryReason.protectedReadReturn);
+    await _inventoryReads.afterProtectedRead();
   }
 
   Future<void> closePhraseView() {
@@ -3333,8 +2865,10 @@ class AppController extends ChangeNotifier {
       if (!_disposed && epoch == _phraseEpoch && read != null) {
         await _observePhraseRead(read);
       }
-      if (!_disposed && epoch == _phraseEpoch && _foregroundReadDeferred) {
-        await _drainInventory(routeExit: true);
+      if (!_disposed &&
+          epoch == _phraseEpoch &&
+          _inventoryReads.foregroundDeferred) {
+        await _inventoryReads.drain(routeExit: true);
       }
       read?.presented();
       done.complete();
@@ -3514,7 +3048,7 @@ class AppController extends ChangeNotifier {
         preserveAvatarPresentation: true,
       );
       displayOwner.discardIdentity();
-      _foregroundReadPending = true;
+      _inventoryReads.requestOnResume();
     }
     setActive(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed && _preservesPreparationSettings) {
@@ -3637,7 +3171,9 @@ class AppController extends ChangeNotifier {
           closeRoute: () => _dispatch(AppEvent.closeUnifiedScan, from: route),
           publish: notifyListeners,
           drain: () async {
-            if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
+            if (_inventoryReads.foregroundDeferred) {
+              await _inventoryReads.drain(routeExit: true);
+            }
           },
         );
       },
@@ -3688,7 +3224,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
-    await _drainInventory(routeExit: true);
+    await _inventoryReads.drain(routeExit: true);
   }
 
   Future<void> completeRequestResponse({
@@ -3748,7 +3284,7 @@ class AppController extends ChangeNotifier {
           },
           closeRoute: () => _dispatch(AppEvent.closeAddress, from: route),
           publish: notifyListeners,
-          drain: () => _drainInventory(routeExit: true),
+          drain: () => _inventoryReads.drain(routeExit: true),
         );
       },
     );
@@ -3778,7 +3314,7 @@ class AppController extends ChangeNotifier {
           },
           closeRoute: () => _dispatch(AppEvent.closeRequest, from: route),
           publish: notifyListeners,
-          drain: () => _drainInventory(routeExit: true),
+          drain: () => _inventoryReads.drain(routeExit: true),
         );
       },
     );
@@ -4003,7 +3539,9 @@ class AppController extends ChangeNotifier {
           recoveryMessage = AppMessage.custodyCleanupUncertain;
         }
         notifyListeners();
-        if (_foregroundReadDeferred) await _drainInventory(routeExit: true);
+        if (_inventoryReads.foregroundDeferred) {
+          await _inventoryReads.drain(routeExit: true);
+        }
       }
       read?.presented();
       done.complete();
@@ -4087,7 +3625,7 @@ class AppController extends ChangeNotifier {
         _state.stamp != route) {
       return;
     }
-    await _drainInventory();
+    await _inventoryReads.drain();
     continuation();
   }
 
@@ -4114,8 +3652,8 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
     if (stage == AppStage.shell && hasLockedVault) {
-      if (_pendingInventory != null || _foregroundReadDeferred) {
-        await _drainInventory(routeExit: true);
+      if (_inventoryReads.hasPending || _inventoryReads.foregroundDeferred) {
+        await _inventoryReads.drain(routeExit: true);
       } else {
         await _loadPresentationForVerifiedVault();
       }
@@ -4468,10 +4006,7 @@ class AppController extends ChangeNotifier {
     }
     if (_seenSigningReadSerial != requests.protectedReadSerial) {
       _seenSigningReadSerial = requests.protectedReadSerial;
-      _pendingInventory ??= (
-        reason: _InventoryReason.protectedReadReturn,
-        authenticate: false,
-      );
+      _inventoryReads.queueProtectedReadReturn();
     }
     final lease = _privateOwner.current;
     final outcome = switch (lease?.kind) {
@@ -4545,7 +4080,7 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
-    _inventoryFlight?.presented();
+    _inventoryReads.dispose();
     _phraseRead?.presented();
     _accountRead?.presented();
     for (final presentation in _operationPresentations.values) {

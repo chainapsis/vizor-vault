@@ -230,10 +230,7 @@ final class _WalletRetirement {
           // Keep the public cancellation result until Keep. Native context stays
           // retired, and only leaving this result may begin a fresh entry.
           _app._retireWalletPresentation();
-          _app._pendingInventory = (
-            reason: _InventoryReason.coldEntry,
-            authenticate: false,
-          );
+          _app._inventoryReads.queueColdEntry();
         }
         message = AppMessage.removalCancelled;
       } else {
@@ -257,7 +254,7 @@ final class _WalletRetirement {
           PrivateCloseOutcome.released,
         );
         _notify();
-        if (_app.stage == AppStage.loading) await _app._drainInventory();
+        if (_app.stage == AppStage.loading) await _app._inventoryReads.drain();
       }
     }
   }
@@ -286,10 +283,7 @@ final class _WalletRetirement {
     _app.guideProblem = null;
     if (attempt.selectionRetired) {
       _app._dispatch(AppEvent.walletEntryClosed);
-      _app._pendingInventory = (
-        reason: _InventoryReason.coldEntry,
-        authenticate: false,
-      );
+      _app._inventoryReads.queueColdEntry();
     } else {
       _app._dispatch(AppEvent.retirementVerified);
     }
@@ -325,8 +319,9 @@ final class _WalletRetirement {
     _app._blockAfterCleanup();
     _notify();
     if (_app.stage == AppStage.shell &&
-        (_app._pendingInventory != null || _app._foregroundReadDeferred)) {
-      await _app._drainInventory(routeExit: true);
+        (_app._inventoryReads.hasPending ||
+            _app._inventoryReads.foregroundDeferred)) {
+      await _app._inventoryReads.drain(routeExit: true);
     } else if (_app.stage == AppStage.shell && _app.hasLockedVault) {
       await _app._loadPresentationForVerifiedVault();
     }
