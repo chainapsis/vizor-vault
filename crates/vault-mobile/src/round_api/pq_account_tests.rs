@@ -202,7 +202,7 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
     let bytes = shown_bytes(&shown, &shielded, derived(None));
     let account = decoded(&bytes);
     // The same account as the account QR without keys, which keeps its bytes.
-    assert_eq!(account, decoded(&shielded));
+    assert!(account.same_account_and_fingerprint(&decoded(&shielded)));
     assert_eq!(
         Message::AccountExport(account.clone().with_pq_keys(None))
             .encode()
@@ -302,7 +302,7 @@ fn selected_account_exports_keys_zero_and_one_on_both_networks() {
             let plain = shielded_export();
             let account = decoded(&plain);
             assert!(account.pq_keys.is_none());
-            assert!(account == identity.account_export().unwrap());
+            assert!(account.same_account_and_fingerprint(&identity.account_export().unwrap()));
             assert_eq!(account.network, network);
             assert_eq!(
                 account.account_commitment == selection.account_commitment,
@@ -394,7 +394,7 @@ fn a_hidden_vault_carries_its_own_account_and_keys() {
     let shielded = shielded_export();
     let bytes = shown_bytes(&shown, &shielded, derived(Some(HIDDEN)));
     let hidden = decoded(&bytes);
-    assert_eq!(hidden, decoded(&shielded));
+    assert!(hidden.same_account_and_fingerprint(&decoded(&shielded)));
     assert_eq!(
         hidden.account_commitment,
         pq_tests::testnet_account(Some(HIDDEN))

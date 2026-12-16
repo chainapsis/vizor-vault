@@ -124,6 +124,15 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
 | 24 | PQ key binding signature `b64` | required exactly when key 23 is present |
 
+Key 4 is required for derivation checks but excluded from the account ID and
+semantic account equality. A rescan of the same account does not authorize
+replacing its stored fingerprint. Check the fingerprint separately when
+matching derivation information. Verify the seed before signing.
+
+The codec checks bounded ASCII and recomputes key 6. Before using the account,
+the receiver must also decode key 5 for key 2's network and require an exact
+revision-0 re-encoding with only Orchard, Sapling and P2PKH components.
+
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
 preimage. The DFVK grants viewing authority only. Ordinary receive addresses

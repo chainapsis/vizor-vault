@@ -24,6 +24,27 @@ fn decode(bytes: &[u8]) -> Result<Message, Error> {
 }
 
 #[test]
+fn fingerprint_round_trips_outside_account_identity() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let body = account_body(network, false);
+        let original = account(decode(&body).unwrap());
+        let mut changed = original.clone();
+        changed.seed_fingerprint = SeedFingerprint([0x52; 32]);
+        let encoded = Message::AccountExport(changed).encode().unwrap();
+        assert_ne!(body, encoded);
+        let decoded = account(decode(&encoded).unwrap());
+        assert_eq!(original, decoded);
+        assert_eq!(decoded.seed_fingerprint, SeedFingerprint([0x52; 32]));
+        assert!(!original.same_account_and_fingerprint(&decoded));
+        assert!(original.same_account_and_fingerprint(&original));
+        let mut different = original.clone();
+        different.account_commitment.0[0] ^= 1;
+        assert_ne!(original, different);
+        assert!(!original.same_account_and_fingerprint(&different));
+    }
+}
+
+#[test]
 fn account_index_is_checked_on_import_and_reencoding() {
     let mut bytes = account_body(NetworkId::Testnet, false);
     let Message::AccountExport(mut export) = decode(&bytes).unwrap() else {

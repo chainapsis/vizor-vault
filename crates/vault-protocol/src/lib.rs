@@ -457,15 +457,13 @@ impl std::fmt::Debug for AccountExport {
     }
 }
 
-/// Equality is semantic account identity: network, account index, seed
-/// fingerprint, UFVK and account commitment. The display name and the
-/// post-quantum public keys are non-authority information and are deliberately
-/// ignored. Compare encoded bytes when wire equality matters.
+/// Equality compares network, index, UFVK and account commitment. It ignores
+/// the derivation fingerprint, display name and signed PQ key extension.
+/// Compare encoded bytes for wire equality and verify PQ keys separately.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
             && self.account_index == other.account_index
-            && self.seed_fingerprint == other.seed_fingerprint
             && self.canonical_ufvk == other.canonical_ufvk
             && self.account_commitment == other.account_commitment
     }
@@ -473,6 +471,12 @@ impl PartialEq for AccountExport {
 impl Eq for AccountExport {}
 
 impl AccountExport {
+    /// Compare the account and the claimed ZIP 32 origin. This does not
+    /// authenticate that origin or replace fresh seed verification.
+    pub fn same_account_and_fingerprint(&self, other: &Self) -> bool {
+        self == other && self.seed_fingerprint == other.seed_fingerprint
+    }
+
     /// Recheck the public wire field on every admission.
     pub fn checked_index(&self) -> Result<VaultAccountIndex, Error> {
         self.account_index.try_into()
@@ -863,6 +867,9 @@ pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Resu
     Ok(())
 }
 
+/// Hashes the bounded ASCII representation supplied by the caller. Before
+/// trusting an account, the recipient must independently decode and check
+/// the exact network and canonical UFVK profile (see PROTOCOL.md).
 pub fn compute_account_commitment(
     network: NetworkId,
     account_index: u32,

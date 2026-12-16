@@ -41,7 +41,7 @@ pub enum VaultPqError {
 
 impl VaultProcessViewingIdentity {
     pub(super) fn pq_receive_address_from_seed(&self, seed: &[u8]) -> Result<String, PqError> {
-        vault_pq::receive_address(seed, &self.pq_account())
+        vault_pq::receive_address(seed, &self.pq_account()?)
     }
 
     /// Prepares the immutable request without secret material or signing authority.
@@ -57,18 +57,26 @@ impl VaultProcessViewingIdentity {
         &self,
         request: &PqTransparentRequest,
     ) -> Result<PqReview, PqError> {
-        vault_pq::review(self.pq_account(), request)
+        vault_pq::review(self.pq_account()?, request)
     }
 
-    fn pq_account(&self) -> vault_pq::PqAccount {
-        vault_pq::PqAccount {
+    fn pq_account(&self) -> Result<vault_pq::PqAccount, PqError> {
+        // The PQ projection omits Sapling, so it cannot recompute the UFVK
+        // commitment itself. Check the full selected context before projecting.
+        let selected = self.signing_account();
+        if !self.binding.matches_account(selected.account_context())
+            || self.binding.seed_fingerprint != selected.transparent_context().seed_fingerprint()
+        {
+            return Err(PqError::WrongAccount);
+        }
+        Ok(vault_pq::PqAccount {
             account_index: self.binding.account_index,
             network: self.binding.network,
             commitment: self.binding.account_commitment,
             seed_fingerprint: self.binding.seed_fingerprint,
             transparent_account: self.binding.transparent_account_pubkey,
             orchard_viewing_key: self.binding.orchard_fvk,
-        }
+        })
     }
 }
 
@@ -164,14 +172,17 @@ impl VaultMaterial {
         if !authorized_identity.matches(&identity) {
             return Err(VaultPqError::IdentityMismatch);
         }
-        run(seed.as_slice(), identity.pq_account()).map_err(VaultPqError::Request)
+        let account = identity.pq_account().map_err(VaultPqError::Request)?;
+        run(seed.as_slice(), account).map_err(VaultPqError::Request)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_vault::{VaultDraft, seed_derivations_on_this_thread};
+    use crate::native_vault::{
+        VaultDraft, VaultViewingIdentityBinding, seed_derivations_on_this_thread,
+    };
     use vault_protocol::{AccountCommitment, NetworkId, RequestId};
     use zeroize::Zeroizing;
 
@@ -252,6 +263,51 @@ mod tests {
             );
             assert_eq!(seed_derivations_on_this_thread(), before);
         }
+    }
+
+    #[test]
+    fn pq_review_requires_the_selected_viewing_material_before_approval() {
+        let request = PqTransparentRequest::decode(include_bytes!(
+            "../../../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/send.request.cbor"
+        ))
+        .unwrap();
+        let network = NetworkId::Testnet;
+        let mut identity = material(network).into_process_viewing_identity().unwrap();
+        let passphrase = NativePassphrase::from_utf8(Zeroizing::new(b"TREZOR".to_vec())).unwrap();
+        let other = material(network)
+            .into_process_viewing_identity_with_passphrase(&passphrase)
+            .unwrap();
+        let selected = identity.binding();
+        let before = seed_derivations_on_this_thread();
+        identity.prepare_pq_transparent(request.clone()).unwrap();
+        let foreign = other.binding();
+        for changed in [
+            VaultViewingIdentityBinding {
+                orchard_fvk: foreign.orchard_fvk,
+                ..selected.clone()
+            },
+            VaultViewingIdentityBinding {
+                transparent_account_pubkey: foreign.transparent_account_pubkey,
+                ..selected.clone()
+            },
+            VaultViewingIdentityBinding {
+                sapling_dfvk: foreign.sapling_dfvk,
+                ..selected.clone()
+            },
+            VaultViewingIdentityBinding {
+                seed_fingerprint: foreign.seed_fingerprint,
+                ..selected.clone()
+            },
+        ] {
+            identity.binding = changed;
+            assert!(matches!(
+                identity.prepare_pq_transparent(request.clone()),
+                Err(PqError::WrongAccount)
+            ));
+            identity.binding = selected.clone();
+        }
+        identity.prepare_pq_transparent(request).unwrap();
+        assert_eq!(seed_derivations_on_this_thread(), before);
     }
 
     #[test]
