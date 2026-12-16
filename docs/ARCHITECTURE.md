@@ -101,10 +101,12 @@ file names below omit `.kt`.
   for authentication, retries and result delivery. Its base `VaultOperationLifecycle`
   owns reservations, retirement and cleanup. `VaultNativeSessions` wraps native
   session calls and `SessionTransitions` drives Rust session commands.
-- `AndroidMultiWalletStore` in `MultiWalletStore` owns creation and inventory.
+- `AndroidMultiWalletStore` in `MultiWalletStore` owns creation and restore.
   Its sealed base `MultiWalletOperations` handles existing-wallet reads and
-  credential actions. Both use the same storage owner, root access and
-  mutation settlement on one store instance.
+  credential actions on the same store instance. `MultiWalletInventory` reads
+  inventory and capacity with a fresh observation or the current owner's use
+  lease. Addition recovery renewal always uses the current owner.
+  `WalletRootEnvelope` defines the root record shared by inspection and creation.
 - `WalletAuthorizationPresenters` adapts passcode and biometric prompts.
   `BiometricConfigurationFlow` coordinates enrollment changes and
   `BiometricConfigurationAttempt` tracks each attempt.
