@@ -91,6 +91,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final frozen = controller.review;
+        expect(find.text(ScreenCopy.transactionDetailsContents), findsNothing);
         final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
         await tester.ensureVisible(link);
         await tester.pumpAndSettle();

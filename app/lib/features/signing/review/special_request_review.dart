@@ -311,13 +311,7 @@ class SpecialRequestReview extends StatelessWidget {
         ],
       ],
       keyRows: [Section(children: facts)],
-      details: ReviewDetailsEntry(
-        child: DetailsLink(
-          label: ScreenCopy.transactionDetails,
-          identifier: VaultSemanticIds.reviewTransactionDetails,
-          onPressed: openDetails,
-        ),
-      ),
+      details: ReviewDetailsEntry.transaction(onPressed: openDetails),
     );
   }
 }

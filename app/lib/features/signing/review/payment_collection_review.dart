@@ -333,13 +333,7 @@ class PaymentCollectionReview extends StatelessWidget {
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
       ],
-      details: ReviewDetailsEntry(
-        child: DetailsLink(
-          label: ScreenCopy.transactionDetails,
-          identifier: VaultSemanticIds.reviewTransactionDetails,
-          onPressed: openDetails,
-        ),
-      ),
+      details: ReviewDetailsEntry.transaction(onPressed: openDetails),
     );
   }
 }

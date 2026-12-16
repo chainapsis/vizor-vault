@@ -185,7 +185,10 @@ void main() {
               ? ScreenCopy.delegationDetails
               : ScreenCopy.transactionDetails,
         );
-        expect(details.subtitle, isNull);
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          scenario == 'voting' ? findsNothing : findsOneWidget,
+        );
         expect(tester.getSize(link).height, greaterThanOrEqualTo(44));
         if (scenario == 'voting') {
           expect(find.text('Signing with'), findsNothing);

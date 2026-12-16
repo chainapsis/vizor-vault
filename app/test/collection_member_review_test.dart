@@ -241,6 +241,10 @@ void main() {
           );
         }
 
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          findsOneWidget,
+        );
         await shot('summary');
         if (mixed) {
           final rows = tester.widgetList<NavRow>(find.byType(NavRow)).toList();
@@ -337,6 +341,10 @@ void main() {
               );
             }
           }
+          expect(
+            find.text(ScreenCopy.transactionDetailsContents),
+            batch ? findsOneWidget : findsNothing,
+          );
           await shot('item-${index + 1}-top');
           if (batch) {
             final member = round.members[index];

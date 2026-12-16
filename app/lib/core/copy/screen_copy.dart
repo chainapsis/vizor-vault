@@ -456,6 +456,7 @@ abstract final class ScreenCopy {
   static String backToYouOf(int index, int count) =>
       'Back to you $index of $count';
   static const transactionDetails = 'Transaction details';
+  static const transactionDetailsContents = 'Pools, inputs, outputs, expiry';
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
   static String fullAddress(String address) =>

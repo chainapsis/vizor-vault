@@ -2146,7 +2146,10 @@ void main() {
         }
         final link = tester.widget<DetailsLink>(find.byType(DetailsLink));
         expect(link.label, ScreenCopy.transactionDetails);
-        expect(link.subtitle, isNull);
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          findsOneWidget,
+        );
         if (board != 'R2') expect(find.text(heading), findsOneWidget);
         expect(find.text('Review swap deposit'), findsNothing);
         expect(find.text('Fund gift cards'), findsNothing);
@@ -2647,7 +2650,10 @@ void main() {
             );
             final link = tester.widget<DetailsLink>(find.byType(DetailsLink));
             expect(link.label, ScreenCopy.transactionDetails);
-            expect(link.subtitle, isNull);
+            expect(
+              find.text(ScreenCopy.transactionDetailsContents),
+              findsOneWidget,
+            );
             await captureDesignSurface(
               tester,
               boundaryKey: boundary,
@@ -3605,6 +3611,7 @@ void main() {
 
       expect(round.allMembersShielding, isTrue);
       expect(round.shieldedValueIncreaseZat, count * 90000);
+      expect(find.text(ScreenCopy.transactionDetailsContents), findsOneWidget);
       expect(
         tester
             .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
@@ -3760,6 +3767,10 @@ void main() {
             : 'Slide to send 0.001 TAZ';
 
         expect(rawMemberPaymentZat, internalDestination ? 110000 : 210000);
+        expect(
+          find.text(ScreenCopy.transactionDetailsContents),
+          findsOneWidget,
+        );
         expect(round.intermediates, hasLength(1));
         expect(round.intermediates.single.parentOrdinal, 0);
         expect(round.intermediates.single.pool, SpendPool.transparent);

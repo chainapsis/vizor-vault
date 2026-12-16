@@ -498,6 +498,10 @@ radius and a 3-point stroke.
   Recipient i of N and their existing output-only facts.
   Transaction details is a clear, centered text-and-chevron target of at least
   44 points, including batch reviews, with the shared 24-point gap above it.
+  ReviewDetailsEntry.transaction centers “Pools, inputs, outputs, expiry”
+  below the label and chevron in the same tap target. Use it for payments,
+  transfers, collections, batch members and linked transactions. Delegation
+  and Quantum storage details omit this subtitle because they do not show pools.
   SigningReviewLayout shares the value, tags, warnings, key rows
   and Details regions across payment, collection, special and embedded round
   reviews. ReviewDetailsEntry supplies one 24-point gap after the kind's last
