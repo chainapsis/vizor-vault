@@ -123,7 +123,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
         Message::AccountExport(a) => {
             start(
                 e,
-                5 + u64::from(a.display_name.is_some()) + u64::from(a.pq_keys.is_some()),
+                5 + u64::from(a.display_name.is_some()) + 2 * u64::from(a.pq_keys.is_some()),
             )?;
             uint(e, 2, a.network as u64)?;
             uint(e, 3, a.account_index.into())?;
@@ -138,6 +138,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             if let Some(keys) = &a.pq_keys {
                 key(e, 23)?;
                 keys.encode_value(e)?;
+                digest(e, 24, keys.binding_signature().ok_or(Error::CborShape)?)?;
             }
         }
         Message::SigningRoundRequest(r) => crate::signing_round::encode_request_body(e, r)?,
@@ -185,7 +186,12 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                     a.display_name = Some(name.to_owned());
                 }
                 if let Some(value) = f.get(23) {
-                    a.pq_keys = Some(crate::pq_keys::AccountPqKeys::decode_value(value)?);
+                    a.pq_keys = Some(
+                        crate::pq_keys::AccountPqKeys::decode_value(value)?
+                            .with_binding_signature(fixed(&f, 24)?),
+                    );
+                } else if f.get(24).is_some() {
+                    return Err(Error::CborShape);
                 }
                 Ok(())
             })();

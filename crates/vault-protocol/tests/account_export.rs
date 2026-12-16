@@ -46,9 +46,9 @@ fn account_index_is_checked_on_import_and_reencoding() {
 
 #[test]
 fn single_account_producers_match_the_receiver_data_limit() {
-    // The review's structural fixture: a 961-byte UFVK, 64-byte name and ten
+    // The review's structural fixture: an 893-byte UFVK, 64-byte name and ten
     // synthetic keys encode to 1,537 bytes. This is not a real viewing account.
-    for ufvk_bytes in [960usize, 961] {
+    for ufvk_bytes in [892usize, 893] {
         let message = Message::AccountExport(
             AccountExport::new(
                 NetworkId::Testnet,
@@ -62,7 +62,7 @@ fn single_account_producers_match_the_receiver_data_limit() {
             .with_pq_keys(Some(keys(10))),
         );
         let body = message.encode().unwrap();
-        assert_eq!(body.len(), ufvk_bytes + 576);
+        assert_eq!(body.len(), ufvk_bytes + 644);
         assert_eq!(decode(&body).unwrap().encode().unwrap(), body);
         for producer in [
             UrFragmentEncoder::for_account(&message),
@@ -173,12 +173,62 @@ fn keys(count: usize) -> AccountPqKeys {
             .collect(),
     )
     .unwrap()
+    .with_binding_signature([0x42; 64])
+}
+
+// Structural parser vector only. The hand-written key-23 fixture remains
+// an independent negative control for a missing signature.
+fn paired_fixture() -> Vec<u8> {
+    let mut body = fixture("testnet-quantum-storage");
+    assert_eq!(decode(&body), Err(Error::CborShape));
+    body[0] += 1;
+    body.extend([0x18, 24, 0x58, 64]);
+    body.extend([0x42; 64]);
+    body
+}
+
+#[test]
+fn binding_is_required_in_both_directions_and_has_exact_width() {
+    let base = account(decode(&fixture("testnet")).unwrap());
+    let unsigned = AccountPqKeys::new(vec![[1; 40]]).unwrap();
+    assert!(unsigned.binding_signature().is_none());
+    assert_eq!(
+        Message::AccountExport(base.with_pq_keys(Some(unsigned))).encode(),
+        Err(Error::CborShape)
+    );
+    let mut orphan = fixture("testnet");
+    orphan[0] += 1;
+    orphan.extend([0x18, 24, 0x58, 64]);
+    orphan.extend([0x42; 64]);
+    assert_eq!(decode(&orphan), Err(Error::CborShape));
+    for len in [63, 65] {
+        let mut body = fixture("testnet-quantum-storage");
+        body[0] += 1;
+        body.extend([0x18, 24, 0x58, len]);
+        body.extend(vec![0x42; usize::from(len)]);
+        assert_eq!(
+            decode(&body),
+            Err(Error::InvalidFixedLength { expected: 64 })
+        );
+    }
+}
+
+#[test]
+fn binding_digest_covers_the_canonical_value_without_either_field_tag() {
+    use sha2::{Digest, Sha256};
+    let base = account(decode(&fixture("testnet")).unwrap());
+    let mut hash = Sha256::new();
+    hash.update(b"VizorVault/PQKeys/v1");
+    hash.update(base.account_commitment.as_bytes());
+    hash.update(value(&[(1, 1), (2, 0), (3, 0)], &[&[1; 40], &[2; 40]]));
+    let expected: [u8; 32] = hash.finalize().into();
+    assert!(keys(2).binding_digest(&base.account_commitment).unwrap() == expected);
 }
 
 /// An account QR with public keys for Quantum storage.
 #[test]
 fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
-    let with_keys = fixture("testnet-quantum-storage");
+    let with_keys = paired_fixture();
     let current = fixture("testnet");
     let frame = ur::encode(&with_keys, UrMessageType::Account.as_str());
     let mut receiver = UrReassembler::new_for(UrMessageType::Account);
@@ -193,6 +243,7 @@ fn an_account_qr_with_quantum_storage_keys_is_the_same_account() {
     assert_eq!(received.account_commitment, expected.account_commitment);
     assert_eq!(received.display_name, expected.display_name);
     let keys = received.pq_keys.as_ref().unwrap();
+    assert!(keys.binding_signature() == Some(&[0x42; 64]));
     assert_eq!(keys.public_keys(), [[0x5a; 40], [0xa5; 40]]);
     assert_eq!(
         (keys.scheme(), keys.profile(), keys.start_index()),
@@ -230,8 +281,8 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
             let with = named.clone().with_pq_keys(Some(keys(count)));
             let bytes = Message::AccountExport(with.clone()).encode().unwrap();
             // Key 23 and its map header, then a 2-byte header for each key.
-            assert_eq!(bytes.len(), without.len() + 10 + 42 * count);
-            assert_eq!(bytes[0], without[0] + 1);
+            assert_eq!(bytes.len(), without.len() + 10 + 42 * count + 68);
+            assert_eq!(bytes[0], without[0] + 2);
             assert_eq!(&bytes[1..without.len()], &without[1..]);
             assert_eq!(bytes[without.len()], 23);
             let decoded = account(decode(&bytes).unwrap());
@@ -264,9 +315,11 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
 /// The testnet account with `value` written as its key 23.
 fn with_key_23(value: &[u8]) -> Vec<u8> {
     let mut body = fixture("testnet");
-    body[0] += 1;
+    body[0] += 2;
     body.push(23);
     body.extend_from_slice(value);
+    body.extend([0x18, 24, 0x58, 64]);
+    body.extend([0x42; 64]);
     body
 }
 
@@ -369,13 +422,12 @@ fn quantum_storage_keys_are_validated_strictly() {
 
 #[test]
 fn all_account_densities_carry_the_same_canonical_body() {
-    for name in ["mainnet-named", "testnet-quantum-storage"] {
-        densities_carry_the_same_canonical_body(name);
+    for bytes in [fixture("mainnet-named"), paired_fixture()] {
+        densities_carry_the_same_canonical_body(bytes);
     }
 }
 
-fn densities_carry_the_same_canonical_body(name: &str) {
-    let bytes = fixture(name);
+fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
     let message = decode(&bytes).unwrap();
     let mut default = UrFragmentEncoder::for_account(&message).unwrap();
     let single = default.next_fragment().unwrap();

@@ -204,3 +204,45 @@ fn the_account_qr_keys_and_receive_address_follow_the_selected_network() {
         assert!(a != b);
     }
 }
+
+#[test]
+fn exported_binding_verifies_only_for_the_selected_account_and_ordered_keys() {
+    use secp256k1::{Message, ecdsa};
+    use transparent::keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope};
+    use vault_protocol::{AccountCommitment, pq_keys::AccountPqKeys};
+
+    for network in NETWORKS {
+        let (wallet, account) = selected(network);
+        let keys = account_keys(wallet.seed(), &account).unwrap();
+        let encoded = keys.binding_signature().unwrap();
+        let mut signature = ecdsa::Signature::from_compact(encoded).unwrap();
+        signature.normalize_s();
+        assert!(&signature.serialize_compact() == encoded);
+        let public = AccountPubKey::deserialize(&account.transparent_account).unwrap();
+        let child = |index| {
+            public
+                .derive_address_pubkey(
+                    TransparentKeyScope::EXTERNAL,
+                    NonHardenedChildIndex::from_index(index).unwrap(),
+                )
+                .unwrap()
+        };
+        let verifies = |keys: &AccountPqKeys, commitment: &AccountCommitment, index| {
+            let message = Message::from_digest(keys.binding_digest(commitment).unwrap());
+            ecdsa::verify(&signature, message, &child(index)).is_ok()
+        };
+        assert!(verifies(&keys, &account.commitment, 0));
+        assert!(!verifies(&keys, &account.commitment, 1));
+        assert!(!verifies(&keys, &COMMITMENT, 0));
+        let mut changed = keys.public_keys().to_vec();
+        changed.reverse();
+        assert!(!verifies(
+            &AccountPqKeys::new(changed).unwrap(),
+            &account.commitment,
+            0
+        ));
+        let other = vault_test_host::pq_wallet::PqWallet::public_on(network, "other").unwrap();
+        let replacement = AccountPqKeys::new(other.public_keys(0, 2).unwrap()).unwrap();
+        assert!(!verifies(&replacement, &account.commitment, 0));
+    }
+}

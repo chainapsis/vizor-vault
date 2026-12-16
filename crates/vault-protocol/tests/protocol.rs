@@ -502,7 +502,10 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
         )
         .unwrap(),
     );
-    let account_original = with_information(account.encode().unwrap(), 24);
+    // Account field 24 now carries the binding, so an unpaired value fails.
+    let orphan = with_information(account.encode().unwrap(), 24);
+    assert!(UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &orphan, 32).is_err());
+    let account_original = with_information(account.encode().unwrap(), 25);
     let mut encoder =
         UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)
             .unwrap();

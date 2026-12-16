@@ -209,9 +209,10 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
             .unwrap(),
         shielded
     );
-    assert_eq!(bytes.len(), shielded.len() + 10 + 42 * 2);
+    assert_eq!(bytes.len(), shielded.len() + 10 + 42 * 2 + 68);
     let keys = account.pq_keys.as_ref().unwrap();
     assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    assert!(keys.binding_signature().is_some());
     assert_eq!(keys.public_keys(), wallet().public_keys(0, 2).unwrap());
     // Every call derives again and gives the same QR.
     assert_eq!(account_qr(&selection.payload).unwrap(), shown);

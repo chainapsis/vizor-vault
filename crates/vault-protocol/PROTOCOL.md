@@ -33,10 +33,10 @@ Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
 information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
 Check the complete original message for canonical encoding and resource limits
 before skipping unknown information. On an account body, validate the display
-name (key `21`) and [Quantum storage keys](#quantum-storage-keys) (key `23`)
+name (key `21`) and [Quantum storage keys](#quantum-storage-keys) (keys `23` and `24`)
 when present. A malformed value rejects the message. After decoding,
-information fields confer no authority over review, policy, binding,
-signatures or hashes.
+information fields confer no transaction or account identity authority.
+Account fields 23 and 24 authenticate only the PQ receiving keys as described below.
 
 Software-version metadata is never emitted. Its former key `20` is reserved
 and invalid on account and round-response bodies. Round children and
@@ -117,6 +117,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 6 | account ID `b32` | required and recomputed by the receiver |
 | 21 | text | account name, at most 64 bytes; the Vault always sends it, an importer accepts its absence |
 | 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
+| 24 | PQ key binding signature `b64` | required exactly when key 23 is present |
 
 The current Vault export profile includes the complete 128-byte Sapling DFVK.
 Its inclusion changes the account ID because the canonical UFVK is in that
@@ -155,9 +156,23 @@ a list of 1 to 10 keys of 40 bytes each. Vault derives the keys for account 0 an
 exports them in index order. Decoding alone cannot establish which account
 or index a key belongs to. Signing independently derives each claimed key.
 
+Field 24 is a compact secp256k1 ECDSA signature (32-byte big-endian r
+followed by 32-byte big-endian low S) by the account's transparent external
+child 0/0. The digest is a single
+`SHA256(ASCII("VizorVault/PQKeys/v1") || account_commitment[32] || canonical_cbor(value_23))`.
+Use the raw bytes of field 6, no terminator or lengths around the concatenated
+parts, and the complete canonical map including key order and array order.
+Exclude the outer field number 23, display name and signature.
+
+The codec checks pairing, width and canonical encoding. Before accepting any
+PQ key, the wallet must verify the signature using the transparent child of
+the canonical UFVK and the recomputed account ID. For a rescan, require the
+previously trusted account. A signature alone cannot establish initial trust
+in an entirely new account. A plain export supplies no PQ keys.
+
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
-account QR without key 23 keeps its exact bytes. The Vault sends key 23 on either
+account QR without key 23 keeps its exact bytes. The Vault sends keys 23 and 24 on either
 network when the user chooses Quantum storage, and then sends keys 0 and 1
 under fresh purpose-6 authorization. The plain choice remains available on
 Testnet and Mainnet with verification-only account authorization (kind 8).

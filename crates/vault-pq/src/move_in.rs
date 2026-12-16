@@ -180,14 +180,28 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
 const _: () = assert!(!needs_drop::<AccountPrivKey>());
 
 /// Holds the account's private key in place and erases its storage on every exit.
-/// Only the borrow that `hold` returns reaches the key, so no unsafe read is needed.
-struct AccountKeySlot(MaybeUninit<AccountPrivKey>);
+/// Only the borrow that `derive` returns reaches the key, so no unsafe read is needed.
+pub(super) struct AccountKeySlot(MaybeUninit<AccountPrivKey>);
 
 impl AccountKeySlot {
-    fn hold(&mut self, key: AccountPrivKey) -> &AccountPrivKey {
+    pub(super) fn new() -> Self {
+        Self(MaybeUninit::uninit())
+    }
+
+    pub(super) fn derive(
+        &mut self,
+        seed: &[u8],
+        selected: &PqAccount,
+    ) -> Result<&AccountPrivKey, PqError> {
+        let key = AccountPrivKey::from_seed(
+            &selected.params(),
+            seed,
+            vault_core::zip32_account(selected.account_index),
+        )
+        .map_err(|_| PqError::Signing)?;
         #[cfg(test)]
         tests::HELD.set(tests::HELD.get() + 1);
-        self.0.write(key)
+        Ok(self.0.write(key))
     }
 }
 
@@ -206,15 +220,8 @@ pub(crate) fn sign(
     request: &PqTransparentRequest,
     inputs: &[Input],
 ) -> Result<PqTransparentResponse, PqError> {
-    let mut slot = AccountKeySlot(MaybeUninit::uninit());
-    let account = slot.hold(
-        AccountPrivKey::from_seed(
-            &selected.params(),
-            seed,
-            vault_core::zip32_account(selected.account_index),
-        )
-        .map_err(|_| PqError::Signing)?,
-    );
+    let mut slot = AccountKeySlot::new();
+    let account = slot.derive(seed, selected)?;
     // Growing the vector would leave copies of its signatures behind.
     let mut signatures = Vec::with_capacity(inputs.len());
     for (action_index, Input { key, digest }) in (0..).zip(inputs) {
@@ -294,6 +301,20 @@ mod tests {
         ERASED.set(0);
         let result = run();
         (result, HELD.get(), ERASED.get())
+    }
+
+    #[test]
+    fn account_binding_erases_the_slot_even_when_the_viewing_key_disagrees() {
+        let wallet = PqWallet::public("").unwrap();
+        let mut selected = account(&wallet);
+        let export = |selected: &PqAccount| slots(|| crate::account_keys(wallet.seed(), selected));
+        let (keys, held, erased) = export(&selected);
+        assert!(keys.unwrap().binding_signature().is_some());
+        assert_eq!((held, erased), (1, 1));
+        selected.transparent_account[0] ^= 1;
+        let (keys, held, erased) = export(&selected);
+        assert_eq!(keys.unwrap_err(), PqError::WrongAccount);
+        assert_eq!((held, erased), (1, 1));
     }
 
     #[test]

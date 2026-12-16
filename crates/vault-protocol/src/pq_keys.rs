@@ -4,7 +4,8 @@
 //! the first ones for it to receive at.
 
 use minicbor::Decoder;
-use zeroize::Zeroize;
+use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     Error,
@@ -40,6 +41,7 @@ fn check_count(count: usize) -> Result<(), Error> {
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccountPqKeys {
     public_keys: Vec<[u8; PQ_PUBLIC_KEY_BYTES]>,
+    binding_signature: Option<Box<Zeroizing<[u8; 64]>>>,
 }
 
 // Keys identify receiving addresses, so they stay out of diagnostic output.
@@ -60,12 +62,47 @@ impl Drop for AccountPqKeys {
 impl AccountPqKeys {
     /// Keys `0..public_keys.len()` in index order, 1 to [`MAX_PQ_KEYS`] of them.
     pub fn new(public_keys: Vec<[u8; PQ_PUBLIC_KEY_BYTES]>) -> Result<Self, Error> {
-        let mut keys = Self { public_keys };
+        let mut keys = Self {
+            public_keys,
+            binding_signature: None,
+        };
         if let Err(error) = check_count(keys.public_keys.len()) {
             keys.public_keys.zeroize();
             return Err(error);
         }
         Ok(keys)
+    }
+
+    /// Digest of this exact ordered key list and the selected account. The
+    /// canonical value is streamed directly into SHA-256, excluding field tags.
+    pub fn binding_digest(&self, commitment: &crate::AccountCommitment) -> Result<[u8; 32], Error> {
+        struct Writer(Sha256);
+        impl minicbor::encode::Write for Writer {
+            type Error = core::convert::Infallible;
+            fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+                self.0.update(bytes);
+                Ok(())
+            }
+        }
+        let mut writer = Writer(Sha256::new());
+        writer.0.update(b"VizorVault/PQKeys/v1");
+        writer.0.update(commitment.as_bytes());
+        self.encode_value(&mut minicbor::Encoder::new(&mut writer))?;
+        Ok(writer.0.finalize().into())
+    }
+
+    /// Attaches the compact signature for transport. This does not verify it.
+    pub fn with_binding_signature(mut self, signature: [u8; 64]) -> Self {
+        self.binding_signature = Some(Box::new(Zeroizing::new(signature)));
+        self
+    }
+
+    /// Before admitting keys, verify low-S ECDSA over binding_digest with
+    /// the trusted account's transparent external child 0/0.
+    pub fn binding_signature(&self) -> Option<&[u8; 64]> {
+        self.binding_signature
+            .as_deref()
+            .map(std::ops::Deref::deref)
     }
 
     pub const fn scheme(&self) -> u8 {
@@ -130,6 +167,7 @@ impl AccountPqKeys {
         // One allocation for the bounded count, so no superseded copy is left behind.
         let mut keys = Self {
             public_keys: Vec::with_capacity(count as usize),
+            binding_signature: None,
         };
         for _ in 0..count {
             let key = d

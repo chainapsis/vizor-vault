@@ -633,8 +633,8 @@ before pointer or length checks, so argument refusal uses it up too. The call
 checks that same grant after the network and selection. A copy of the record kept after its reveal, kept
 across Lock, or released for another purpose, reveals nothing. The purpose-6 read
 releases the seed once to derive the selected account's post-quantum
-public keys 0 and 1
-([key 23](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
+public keys 0 and 1 and sign only their locally derived account binding
+([keys 23 and 24](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys)) and
 returns only the account QR of the selected viewing export that carries them,
 which is neither stored nor logged. Ordinary account-disclosure authorization
 permits only the selected viewing export and grants no protected read or
@@ -1100,8 +1100,8 @@ On both networks, [Connect](../app/lib/features/account/screens/connect_wallet_s
 defaults to **Shielded + Quantum-Safe keys** for base and hidden accounts.
 Changing the selection alone discloses nothing. **Show QR** starts fresh
 authorization for the selected export. Including keys requires a purpose-6
-read and adds key 23. **Shielded only** uses verification-only kind 8 and
-omits key 23. Both [account displays](../crates/vault-mobile/src/display.rs#L243-L253)
+read and adds keys 23 and 24. **Shielded only** uses verification-only kind 8 and
+omits both. Both [account displays](../crates/vault-mobile/src/display.rs#L243-L253)
 use local `protocolVersion` 1. This field is outside the account QR wire format.
 
 Showing the prepared Quantum-Safe receive address requires
@@ -1273,7 +1273,7 @@ for custody and signing.
 The account QR with Quantum storage keys spends nothing. It carries the selected
 account export's network, account index 0, ZIP 32 seed fingerprint, canonical
 Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
-information key 23 ([account encoder](../crates/vault-protocol/src/map_codec.rs#L138-L141)).
+field 23 and their [binding signature](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys) in field 24.
 The keys let the wallet construct and watch addresses for those two keys;
 the UFVK still discloses the account's viewing authority. A hidden account uses
 its native session's extra word for both the account export and these public

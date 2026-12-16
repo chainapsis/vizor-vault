@@ -155,7 +155,24 @@ fn export_hash_domain_captures() {
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
                 .collect::<Vec<_>>();
-            let bytes = current_account(&source, &mut accounts);
+            let bytes = if name == "testnet-quantum-storage.hex" {
+                // Preserve the unsigned negative vector. Exercise the normal
+                // parser and round trip with a structural field 24 first.
+                let mut paired = source.clone();
+                paired[0] += 1;
+                paired.extend([0x18, 24, 0x58, 64]);
+                paired.extend([0x42; 64]);
+                let mut unsigned = current_account(&paired, &mut accounts);
+                unsigned.truncate(source.len());
+                unsigned[0] = source[0];
+                assert_eq!(
+                    Message::decode_for_ur_type(UrMessageType::Account.as_str(), &unsigned),
+                    Err(vault_protocol::Error::CborShape)
+                );
+                unsigned
+            } else {
+                current_account(&source, &mut accounts)
+            };
             save(
                 &output.join("account-export").join(name),
                 format!("{}\n", hex(&bytes)).as_bytes(),

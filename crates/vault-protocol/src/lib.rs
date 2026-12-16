@@ -417,7 +417,7 @@ pub struct AccountExport {
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
-    /// Information key 23: public keys for the wallet's Quantum storage.
+    /// Fields 23 and 24 carry the public keys and their unverified signature.
     pub pq_keys: Option<pq_keys::AccountPqKeys>,
 }
 
@@ -518,7 +518,7 @@ impl AccountExport {
         Ok(self)
     }
 
-    /// Adds the post-quantum public keys as information key 23. They are not part
+    /// Adds the post-quantum keys and their binding signature. They are not part
     /// of the account ID.
     pub fn with_pq_keys(mut self, keys: Option<pq_keys::AccountPqKeys>) -> Self {
         self.pq_keys = keys;
