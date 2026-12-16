@@ -13,10 +13,9 @@ import 'review_route.dart';
 import 'review_layout.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/review/review_memo.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
-import 'signing_intent_review.dart' show ReviewMessageRow;
+import 'signing_intent_review.dart' show reviewMemoRows, reviewExpiryFacts;
 
 enum SpecialRequestKind {
   vote,
@@ -193,8 +192,15 @@ class SpecialRequestReview extends StatelessWidget {
     final amount = shielding
         ? round.shieldedValueIncreaseZat
         : round.internalOutputZat;
-    final compact = reviewProvesOwnedDestinations(
-      round.members.map((member) => member.review.review),
+    final spends = round.members.map((m) => m.review.review).toList();
+    final compact = reviewProvesOwnedDestinations(spends);
+    final stays = DetailRow(
+      label: 'Stays in',
+      crossAxisAlignment: WrapCrossAlignment.center,
+      valueContent: VaultIdentityValue(
+        inheritNameStyle: true,
+        fallbackName: walletName,
+      ),
     );
     final facts = <Widget>[
       ReviewFactWithWarning(
@@ -203,61 +209,26 @@ class SpecialRequestReview extends StatelessWidget {
           mergeSemantics: false,
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
-          valueContent: ReviewPoolFlow(
-            reviews: round.members
-                .map((member) => member.review.review)
-                .toList(),
-          ),
+          valueContent: ReviewPoolFlow(reviews: spends),
         ),
         warning: round.changeIndexUnusual
             ? const ChangeIndexUnusualWarning()
             : null,
       ),
-      if (compact) ...[
-        DetailRow(
-          label: 'Stays in',
-          crossAxisAlignment: WrapCrossAlignment.center,
-          valueContent: VaultIdentityValue(
-            inheritNameStyle: true,
-            fallbackName: walletName,
-          ),
+      if (compact) stays,
+      if (round.network == SpendNetwork.testnet)
+        const DetailRow(
+          label: ScreenCopy.networkLabel,
+          value: ScreenCopy.zcashTestnet,
         ),
-        if (round.network == SpendNetwork.testnet)
-          const DetailRow(
-            label: ScreenCopy.networkLabel,
-            value: ScreenCopy.zcashTestnet,
-          ),
-        for (final member in round.members)
-          for (final output in member.review.review.outputs)
-            if (output.memo case final memo?
-                when memo.kind != ReviewMemoKind.empty)
-              if (memo.kind == ReviewMemoKind.arbitrary ||
-                  (memo.decodedText?.isNotEmpty ?? false))
-                ReviewMessageRow(
-                  value: memo.kind == ReviewMemoKind.arbitrary
-                      ? ScreenCopy.memoDataDetails
-                      : memo.decodedText!,
-                ),
-        ReviewFactWithWarning(
-          fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-          warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
-        ),
-      ] else ...[
-        ReviewFactWithWarning(
-          fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-          warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
-        ),
-        DetailRow(
-          label: 'Stays in',
-          crossAxisAlignment: WrapCrossAlignment.center,
-          valueContent: VaultIdentityValue(
-            inheritNameStyle: true,
-            fallbackName: walletName,
-          ),
-        ),
-      ],
-      if (round.members.any((member) => member.review.review.expiryHeight == 0))
-        DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+      ...reviewMemoRows(spends),
+      ReviewFactWithWarning(
+        fact: DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+        warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
+      ),
+      if (!compact) stays,
+      for (final fact in reviewExpiryFacts(spends))
+        DetailRow(label: fact.label, value: fact.value),
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewTotalDebit,
         child: DetailRow(

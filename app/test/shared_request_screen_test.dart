@@ -1051,6 +1051,69 @@ Future<void> _captureFinancialShieldingSegments(
   }
 }
 
+Map<String, dynamic> _paymentFactsRound(
+  String scenario,
+  Map<String, dynamic> source,
+) {
+  Map<String, dynamic> member(Map<String, dynamic> r) =>
+      r['content']['members'][0]['review'] as Map<String, dynamic>;
+  void memo(dynamic output) {
+    output['memo_kind'] = 'text';
+    output['memo_hex'] = utf8
+        .encode('Internal record')
+        .map((n) => n.toRadixString(16).padLeft(2, '0'))
+        .join()
+        .padRight(1024, '0');
+  }
+
+  if (scenario == 'shield') {
+    return shieldingRoundMembersForDisplay(source, count: 2);
+  }
+  if (scenario == 'tex') {
+    final r =
+        _sameRoundLinkedTexReview(source)['content']['members'][1]['review']
+            as Map<String, dynamic>;
+    r['transparent_inputs'][0]['scope'] = 'ephemeral';
+    return signingRoundReviewFixture(sharedSpendFixtureHandle, r);
+  }
+  if (scenario == 'opaque') {
+    final r = shieldingRoundForDisplay(source);
+    member(r)['opaque_zero_outputs'] = [
+      {'count': 1, 'pool': 'ironwood'},
+    ];
+    memo(member(r)['outputs'][0]);
+    return r;
+  }
+  if (scenario == 'owned' || scenario == 'recipients') {
+    final r = _nativeMigrationReview('three-mixed-recipients');
+    if (scenario == 'owned') {
+      for (final o in r['outputs']) {
+        o['role'] = o['pool'] == 'transparent' || o['role'] == 'owned_internal'
+            ? 'owned_internal'
+            : 'owned_external_payment';
+      }
+      r['external_payment_zat'] = 350000;
+      r['external_debit_zat'] = 10000;
+    } else {
+      r['outputs'][2]['address_kind'] = 'tex';
+      r['outputs'][2]['address'] = 'textest1${'q' * 32}';
+    }
+    return signingRoundReviewFixture(sharedSpendFixtureHandle, r);
+  }
+  memo(member(source)['outputs'][1]);
+  if (scenario == 'single') return source;
+  final r = jsonDecode(
+    jsonEncode(repeatIndependentRoundMembers(source, count: 2)),
+  ) as Map<String, dynamic>;
+  member(r)['expiry_height'] = 0;
+  if (scenario == 'unbounded') {
+    r['content']['members'][1]['review']['expiry_height'] = 0;
+  } else if (scenario == 'bounded') {
+    member(r)['expiry_height'] = 4134059;
+  }
+  return r;
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
@@ -1370,6 +1433,136 @@ void main() {
     );
   }
 
+  for (final viewport in captureViewports.where(
+    (v) => v.name == '390-light' || v.name == '320-200-light',
+  )) {
+    for (final scenario in [
+      'batch',
+      'unbounded',
+      'bounded',
+      'single',
+      'owned',
+      'shield',
+      'opaque',
+      'tex',
+      'recipients',
+    ]) {
+      testWidgets('payment facts $scenario at ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) => {
+            ..._paymentFactsRound(scenario, service.defaultRoundReview(id)),
+            'operation_id': id,
+            'review_binding': sharedSpendFixtureHandle,
+          },
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+          expectedNetwork: SpendNetwork.testnet,
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: SharedRequestScreen(
+              controller: controller,
+              walletName: 'Vault 1',
+              onExit: controller.close,
+              cameraBuilder: _CameraPreview().build,
+              presentationService: _PresentationService(),
+            ),
+          ),
+        );
+        service.emitScanReady(controller.operationId!);
+        await _pumpFrames(tester);
+        await _finishScanCompletion(tester);
+        expect(controller.phase, RequestPhase.reviewing);
+        Future<void> open(Finder target) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        final memos = tester
+            .widgetList<ReviewMessageRow>(find.byType(ReviewMessageRow))
+            .map((m) => m.value);
+        switch (scenario) {
+          case 'batch':
+            expect(find.text(ScreenCopy.expiry), findsNothing);
+            expect(find.text('Transaction 1 · Expiry'), findsOneWidget);
+            expect(find.text('Transaction 2 · Expiry'), findsOneWidget);
+            expect(find.text(ScreenCopy.noExpiry), findsOneWidget);
+            expect(find.text('Block 4,134,060'), findsOneWidget);
+            expect(memos.where((m) => m == 'Internal record'), hasLength(2));
+            for (final index in [0, 1]) {
+              expect(
+                find.descendant(
+                  of: vaultControl(VaultSemanticIds.reviewOutputSummary(index)),
+                  matching: find.text('Ironwood'),
+                ),
+                findsOneWidget,
+              );
+            }
+          case 'bounded':
+            expect(find.text('Block 4,134,059'), findsOneWidget);
+            expect(find.text('Block 4,134,060'), findsOneWidget);
+            expect(find.text(ScreenCopy.noExpiry), findsNothing);
+          case 'unbounded':
+            expect(find.text(ScreenCopy.expiry), findsOneWidget);
+            expect(find.text(ScreenCopy.noExpiry), findsOneWidget);
+          case 'single':
+            expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
+            expect(
+              memos,
+              orderedEquals([
+                'Seal G1 synthetic external memo',
+                'Internal record',
+              ]),
+            );
+          case 'owned':
+            expect(find.text('Moves'), findsOneWidget);
+            expect(find.text('Mixed'), findsOneWidget);
+          case 'opaque':
+            expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
+            expect(memos, ['Internal record']);
+          case 'tex':
+          case 'recipients':
+            if (scenario == 'recipients') {
+              await open(vaultControl(VaultSemanticIds.reviewOutputSummary(2)));
+            }
+            final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
+            expect(card.kind, ScreenCopy.texAddress);
+            expect(card.transparent, isTrue);
+        }
+        if (scenario == 'shield' || scenario == 'tex') {
+          await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+          if (scenario == 'shield') {
+            expect(find.text('Shielded value increase'), findsOneWidget);
+            expect(find.text('0.0018 TAZ'), findsOneWidget);
+          } else {
+            expect(find.text('Shielded value increase'), findsNothing);
+            expect(find.text(ScreenCopy.oneTimeAddress), findsNothing);
+            expect(find.text(ScreenCopy.transparentAddress), findsOneWidget);
+          }
+          await open(find.text('Back to review'));
+          expect(find.byType(SlideToApprove), findsOneWidget);
+        }
+        expect(service.approvals, isEmpty);
+      });
+    }
+  }
   for (final viewport in captureViewports) {
     for (final (scenario, code, tone, title, settings) in [
       (

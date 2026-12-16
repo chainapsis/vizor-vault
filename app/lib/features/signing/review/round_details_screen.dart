@@ -1,3 +1,4 @@
+import 'review_presentation.dart' show formatReviewZecAmount;
 import '../../../core/design/theme/theme.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -37,6 +38,7 @@ class RoundDetailsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vote = round.voting;
+    final unit = round.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     final paymentMembers = round.isPayment
         ? round.members
         : const <NativeSigningRoundMember>[];
@@ -167,6 +169,12 @@ class RoundDetailsScreen extends StatelessWidget {
                   child: ReviewPoolFlow(reviews: spends.toList()),
                 ),
               ),
+              if (round.shieldedValueIncreaseZat > 0)
+                DetailRow(
+                  label: 'Shielded value increase',
+                  value:
+                      '${formatReviewZecAmount(round.shieldedValueIncreaseZat)} $unit',
+                ),
             ],
           ),
           sectionGap,

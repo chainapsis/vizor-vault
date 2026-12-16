@@ -99,7 +99,9 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
         value: formatZat(input.valueZat),
         below: const Align(
           alignment: Alignment.centerLeft,
-          child: ReviewInputAddressBadge(kind: ReviewInputAddressKind.oneTime),
+          child: ReviewInputAddressBadge(
+            kind: ReviewInputAddressKind.transparent,
+          ),
         ),
       ),
 ];

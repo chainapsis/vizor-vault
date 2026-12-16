@@ -39,12 +39,68 @@ Iterable<SpendOutput> _primaryOutputs(SpendReview review) =>
     ? review.outputs.where((output) => output.amountZat > 0)
     : review.paymentDestinations;
 
+Iterable<({String label, String value})> reviewExpiryFacts(
+  List<SpendReview> spends,
+) sync* {
+  if (spends.isEmpty) return;
+  // A common positive height is available in transaction details.
+  if (spends.first.expiryHeight > 0 &&
+      spends.every((s) => s.expiryHeight == spends.first.expiryHeight)) {
+    return;
+  }
+  if (spends.every((s) => s.expiryHeight == 0)) {
+    yield (label: ScreenCopy.expiry, value: ScreenCopy.noExpiry);
+    return;
+  }
+  for (final (index, spend) in spends.indexed) {
+    yield (
+      label: 'Transaction ${index + 1} · ${ScreenCopy.expiry}',
+      value: spend.expiryHeight == 0
+          ? ScreenCopy.noExpiry
+          : 'Block ${formatBlockHeight(spend.expiryHeight)}',
+    );
+  }
+}
+
+Iterable<Widget> reviewMemoRows(
+  List<SpendReview> spends, {
+  List<SpendOutput> displayed = const [],
+  bool identify = false,
+}) sync* {
+  // Suppress only the exact output already presented with its recipient.
+  final shown = Set<SpendOutput>.identity()..addAll(displayed);
+  for (final (tx, spend) in spends.indexed) {
+    for (final (index, output) in spend.outputs.indexed) {
+      final memo = output.memo;
+      if (shown.contains(output) ||
+          memo == null ||
+          memo.kind == ReviewMemoKind.empty) {
+        continue;
+      }
+      final text = memo.kind == ReviewMemoKind.arbitrary
+          ? ScreenCopy.memoDataDetails
+          : memo.decodedText;
+      if (text == null || text.isEmpty) continue;
+      yield ReviewMessageRow(
+        label: identify
+            ? [
+                ScreenCopy.memo,
+                if (spends.length > 1) 'Transaction ${tx + 1}',
+                ScreenCopy.outputOrdinal(index + 1),
+              ].join(' · ')
+            : ScreenCopy.memo,
+        value: text,
+      );
+    }
+  }
+}
+
 List<Widget> _expiryAndTotalRows({
-  required bool noExpiry,
+  required List<SpendReview> spends,
   required int debitZat,
 }) => [
-  if (noExpiry)
-    const DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+  for (final fact in reviewExpiryFacts(spends))
+    DetailRow(label: fact.label, value: fact.value),
   VaultIdentifiedSemantics(
     identifier: VaultSemanticIds.reviewTotalDebit,
     child: DetailRow(
@@ -160,8 +216,6 @@ class SigningIntentReview extends StatelessWidget {
             : terminalChangeIndexUnusual ??
                   review?.changeIndexUnusual ??
                   false);
-    final noExpiry =
-        voting == null && spends.any((spend) => spend.expiryHeight == 0);
     final debit = voting != null
         ? null
         : round?.isPayment == true
@@ -252,8 +306,9 @@ class SigningIntentReview extends StatelessWidget {
             if (pool.inputZat > 0) pool.pool,
       };
       final destinationPools = {
-        for (final output in outputs)
-          if (output.amountZat > 0) output.pool,
+        for (final spend in spends)
+          for (final pool in spend.poolBalances)
+            if (pool.outputZat > 0) pool.pool,
       };
       final showMoves =
           destinationPools.contains(SpendPool.transparent) ||
@@ -310,22 +365,12 @@ class SigningIntentReview extends StatelessWidget {
                   label: ScreenCopy.networkLabel,
                   value: ScreenCopy.zcashTestnet,
                 ),
-              for (final spend in spends)
-                for (final output in spend.outputs)
-                  if (output.memo case final memo?
-                      when memo.kind != ReviewMemoKind.empty)
-                    if (memo.kind == ReviewMemoKind.arbitrary ||
-                        (memo.decodedText?.isNotEmpty ?? false))
-                      ReviewMessageRow(
-                        value: memo.kind == ReviewMemoKind.arbitrary
-                            ? ScreenCopy.memoDataDetails
-                            : memo.decodedText!,
-                      ),
+              ...reviewMemoRows(spends),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
-              ..._expiryAndTotalRows(noExpiry: noExpiry, debitZat: debit!),
+              ..._expiryAndTotalRows(spends: spends, debitZat: debit!),
             ],
           ),
         ],
@@ -373,6 +418,8 @@ class SigningIntentReview extends StatelessWidget {
             child: PayeeCard(
               kind: recipient.owned
                   ? ScreenCopy.verifiedThisAccount
+                  : recipient.addressKind == SpendAddressKind.tex
+                  ? ScreenCopy.texAddress
                   : recipient.public
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
@@ -390,6 +437,12 @@ class SigningIntentReview extends StatelessWidget {
                     ? ScreenCopy.memoDataDetails
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
+              ...reviewMemoRows(spends, displayed: outputs, identify: true),
+              if ((round?.network ?? review!.network) == SpendNetwork.testnet)
+                const DetailRow(
+                  label: ScreenCopy.networkLabel,
+                  value: ScreenCopy.zcashTestnet,
+                ),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
@@ -403,7 +456,7 @@ class SigningIntentReview extends StatelessWidget {
                     ? const ChangeIndexUnusualWarning()
                     : null,
               ),
-              ..._expiryAndTotalRows(noExpiry: noExpiry, debitZat: debit!),
+              ..._expiryAndTotalRows(spends: spends, debitZat: debit!),
             ],
           ),
         ],
@@ -456,6 +509,8 @@ class SigningIntentReview extends StatelessWidget {
               child: PayeeCard(
                 kind: recipient.owned
                     ? ScreenCopy.verifiedThisAccount
+                    : recipient.addressKind == SpendAddressKind.tex
+                    ? ScreenCopy.texAddress
                     : recipient.public
                     ? ScreenCopy.transparentAddress
                     : ScreenCopy.shieldedAddress,
@@ -485,6 +540,7 @@ class SigningIntentReview extends StatelessWidget {
           ],
           Section(
             children: [
+              ...reviewMemoRows(spends, displayed: outputs, identify: true),
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.signingWith,
@@ -509,7 +565,7 @@ class SigningIntentReview extends StatelessWidget {
                 fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
-              ..._expiryAndTotalRows(noExpiry: noExpiry, debitZat: debit!),
+              ..._expiryAndTotalRows(spends: spends, debitZat: debit!),
             ],
           ),
         ],
@@ -1048,11 +1104,11 @@ class SigningIntentReview extends StatelessWidget {
                   ),
                 ],
                 const Divider(),
-                if (noExpiry) ...[
+                for (final fact in reviewExpiryFacts(spends)) ...[
                   IntentSummaryRow(
                     dense: singlePayment,
-                    label: ScreenCopy.expiry,
-                    value: ScreenCopy.noExpiry,
+                    label: fact.label,
+                    value: fact.value,
                   ),
                   const Divider(),
                 ],
@@ -1285,18 +1341,23 @@ class _VotingFactRow extends StatelessWidget {
 /// A shared review/response card row with a stable right edge and exact value.
 /// The memo row with the existing full-text disclosure boundary.
 class ReviewMessageRow extends StatelessWidget {
-  const ReviewMessageRow({super.key, required this.value});
+  const ReviewMessageRow({
+    super.key,
+    required this.value,
+    this.label = ScreenCopy.memo,
+  });
+  final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) => reviewMemoDisclosure(
     text: value,
-    label: ScreenCopy.memo,
+    label: label,
     summaryRow: true,
     disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
     style: context.type.body,
     shortContent: DetailRow(
-      label: ScreenCopy.memo,
+      label: label,
       valueContent: Text(
         memoDirectionalText(value),
         semanticsLabel: value,

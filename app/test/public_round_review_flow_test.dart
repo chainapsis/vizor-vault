@@ -777,6 +777,10 @@ void main() {
       expect(rig.controller.presentationPending, isFalse);
       expect(rig.controller.canApprove, isTrue);
       expect(rig.controller.review, same(ready));
+      if (path == 'owned-transparent.json') {
+        expect(find.text(ScreenCopy.texAddress), findsOneWidget);
+        expect(find.text(ScreenCopy.networkLabel), findsNothing);
+      }
       final unit = capture.network == 'mainnet' ? 'ZEC' : 'TAZ';
       final amount = formatReviewZecAmount(ready.review.paymentOutputZat);
       expect(
@@ -815,6 +819,10 @@ void main() {
         findsOneWidget,
       );
       expect(rig.controller.review, same(ready));
+      if (path == 'owned-transparent.json') {
+        expect(find.text(ScreenCopy.transparentAddress), findsOneWidget);
+        expect(find.text(ScreenCopy.oneTimeAddress), findsNothing);
+      }
       _expectCaptureFacts(capture, ready.review);
       final back = find.text('Back to review');
       await tester.ensureVisible(back);

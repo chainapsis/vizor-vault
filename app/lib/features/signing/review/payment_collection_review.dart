@@ -18,7 +18,12 @@ import 'payment_details_screen.dart';
 import 'review_route.dart';
 import 'review_layout.dart';
 import 'sapling_payment_chip.dart';
-import 'signing_intent_review.dart' show SigningIntentReview, ReviewMessageRow;
+import 'signing_intent_review.dart'
+    show
+        SigningIntentReview,
+        ReviewMessageRow,
+        reviewMemoRows,
+        reviewExpiryFacts;
 import '../../../core/design/widgets/vault_components.dart'
     show VaultCautionCard;
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
@@ -101,6 +106,8 @@ class PaymentCollectionReview extends StatelessWidget {
         ? '${destinations.length} owned outputs'
         : ScreenCopy.recipients(destinations.length);
     final fee = formatReviewZecAmount(spend.feeZat);
+    final pools = destinations.map((o) => o.pool).toSet();
+    final transparent = pools.contains(SpendPool.transparent);
     final alsoOwned = !move && payments.length > external.length;
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
@@ -111,6 +118,16 @@ class PaymentCollectionReview extends StatelessWidget {
           ? 'Fee $fee · $destination · ${payments.length - external.length} to this vault'
           : 'Fee $fee · $destination',
       trailing: formatZat(amount),
+      trailingBelow: pools.isEmpty
+          ? null
+          : PoolBadge(
+              shielded: !transparent,
+              label: pools.length == 1
+                  ? _poolName(pools.single)
+                  : transparent
+                  ? 'Mixed'
+                  : 'Shielded',
+            ),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
           title: 'Transaction ${index + 1} of ${round.members.length}',
@@ -166,6 +183,8 @@ class PaymentCollectionReview extends StatelessWidget {
             PayeeCard(
               kind: owned
                   ? ScreenCopy.verifiedThisAccount
+                  : output.addressKind == SpendAddressKind.tex
+                  ? ScreenCopy.texAddress
                   : output.pool == SpendPool.transparent
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
@@ -307,11 +326,9 @@ class PaymentCollectionReview extends StatelessWidget {
                     ? const ChangeIndexUnusualWarning()
                     : null,
               ),
-            if (members.any((member) => member.expiryHeight == 0))
-              const DetailRow(
-                label: ScreenCopy.expiry,
-                value: ScreenCopy.noExpiry,
-              ),
+            ...reviewMemoRows(members, identify: true),
+            for (final fact in reviewExpiryFacts(members))
+              DetailRow(label: fact.label, value: fact.value),
             ReviewFactWithWarning(
               fact: VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.reviewTotalDebit,
