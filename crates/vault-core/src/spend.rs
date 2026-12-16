@@ -1427,7 +1427,9 @@ fn analyze_pool(
 
                 // Governance metadata is outside the sighash. Reserve the
                 // delegation shape regardless of who controls the hotkey.
-                if pool == ReviewPool::Ironwood && spend_value == 1 && output_value == 0 {
+                if pool == ReviewPool::Ironwood
+                    && crate::governance::tx1_balance(spend_value, output_value).is_some()
+                {
                     has_delegation_action = true;
                 }
 

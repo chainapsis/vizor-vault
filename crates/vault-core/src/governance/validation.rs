@@ -30,9 +30,9 @@ use crate::{
     transaction_effect_hash,
 };
 
-// TX1 effects v1 fixes this signature domain because vote-chain verifiers
+// Both TX1 effects versions fix this signature domain because vote-chain verifiers
 // reconstruct the V6 sighash from effects without a snapshot branch ID.
-const TX1_EFFECTS_V1_BRANCH: BranchId = BranchId::Nu6_3;
+const TX1_BRANCH: BranchId = BranchId::Nu6_3;
 static SIGNATURES: [SignatureLocation; 1] = [SignatureLocation {
     pool: ReviewPool::Ironwood,
     action_index: 0,
@@ -249,7 +249,7 @@ pub fn validate_delegation(
     let context_bytes = value.len();
     let global = pczt.global();
     let wire = decode_global(global).map_err(|_| GovernanceValidationError::Structure)?;
-    let branch = TX1_EFFECTS_V1_BRANCH;
+    let branch = TX1_BRANCH;
     if !network_params(policy.network).is_nu_active(
         NetworkUpgrade::Nu6_3,
         BlockHeight::from_u32(witness.snapshot_height),
@@ -342,8 +342,6 @@ pub fn validate_delegation(
                 || spend.spend_auth_sig().is_some()
                 || *spend.note_version() != NoteVersion::V3
                 || *output.note_version() != NoteVersion::V3
-                || spend.value().map(|v| v.inner()) != Some(1)
-                || output.value().map(|v| v.inner()) != Some(0)
                 || spend.recipient().map(|r| r.to_raw_address_bytes())
                     != Some(fvk.address_at(0u32, Scope::External).to_raw_address_bytes())
                 || spend.rho().map(|r| r.to_bytes()) != Some(bindings.rho)
@@ -365,7 +363,15 @@ pub fn validate_delegation(
                 return Err(custom("governance derivation"));
             }
             let (magnitude, sign) = bundle.value_sum().magnitude_sign();
-            if magnitude != 1 || matches!(sign, Sign::Negative) {
+            let input = spend
+                .value()
+                .ok_or_else(|| custom("missing TX1 input value"))?;
+            let output_value = output
+                .value()
+                .ok_or_else(|| custom("missing TX1 output value"))?;
+            if super::tx1_balance(input.inner(), output_value.inner()) != Some(magnitude)
+                || matches!(sign, Sign::Negative)
+            {
                 return Err(custom("governance balance"));
             }
             action
@@ -398,9 +404,7 @@ pub fn validate_delegation(
                 spend
                     .recipient()
                     .ok_or_else(|| custom("governance input recipient"))?,
-                spend
-                    .value()
-                    .ok_or_else(|| custom("governance input value"))?,
+                input,
                 spend.rho().ok_or_else(|| custom("governance input rho"))?,
                 spend
                     .rseed()

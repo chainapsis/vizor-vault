@@ -34,27 +34,43 @@ fn root() -> PathBuf {
 
 /// Checks the fresh SDK original and its reference signature before Vault sees it.
 pub fn load(height: u32) -> Fixture {
+    load_profile(height, 1)
+}
+
+pub fn load_v2(network: NetworkId) -> Fixture {
+    let height = match network {
+        NetworkId::Mainnet => 3_685_001,
+        NetworkId::Testnet => 4_726_001,
+    };
+    load_profile(height, 2)
+}
+
+fn load_profile(height: u32, version: u8) -> Fixture {
     let testnet = [
         4_465_025, 4_465_026, 4_465_027, 4_725_999, 4_726_000, 4_726_001,
     ]
     .contains(&height);
     assert!(HEIGHTS.contains(&height) || testnet);
-    let directory = if testnet {
-        root().join("testnet")
-    } else {
-        root()
+    let (mut directory, revision) = match version {
+        1 => (root(), "d09147a20ff07b6dfbc21be63403558d67a0675a"),
+        2 => (
+            root().with_file_name("governance-tx1-profile-v2"),
+            "678f140c40890c89cdf5f3cea4285eba5e4c766e",
+        ),
+        _ => unreachable!(),
+    };
+    if testnet {
+        directory.push("testnet");
     }
-    .join(height.to_string());
+    directory.push(height.to_string());
     let manifest: Value =
         serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
     let original = fs::read(directory.join("original.pczt")).unwrap();
     let effects = fs::read(directory.join("tx1-effects.bin")).unwrap();
     assert_eq!(manifest["synthetic_only"], true);
     assert_eq!(manifest["snapshot_height"], height);
-    assert_eq!(
-        manifest["sdk_revision"],
-        "d09147a20ff07b6dfbc21be63403558d67a0675a"
-    );
+    assert_eq!(manifest["sdk_revision"], revision);
+    assert_eq!(manifest["effects_version"], version);
     assert_eq!(manifest["repeat_request_exact"], true);
     assert_eq!(
         format!("{:x}", Sha256::digest(&original)),
@@ -65,7 +81,7 @@ pub fn load(height: u32) -> Fixture {
         manifest["tx1_effects_sha256"]
     );
     assert_eq!(effects.len(), 821);
-    assert_eq!(effects[0], 1);
+    assert_eq!(effects[0], version);
     let pczt = Pczt::parse(&original).unwrap();
     assert_eq!(*pczt.global().tx_version(), 6);
     assert_eq!(*pczt.global().consensus_branch_id(), 0x37a5_165b);

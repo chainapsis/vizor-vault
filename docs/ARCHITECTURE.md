@@ -634,8 +634,13 @@ decrypted. Refuse formats whose ordinary memo cannot be verified/displayed.
 Signing API success alone is not semantic validation.
 
 Admission selects exactly NU6.3, NU7 or NU8 from bounded PCZT data. Unknown or
-mixed round branches fail closed. Governance uses the fixed V6/NU6.3 TX1 effects-v1
-profile; its snapshot must be at or after the selected network's NU6.3 activation.
+mixed round branches fail closed. Both TX1 profiles use V6/NU6.3 and require a
+snapshot at or after the selected network's NU6.3 activation. The sole Ironwood
+action spends one zatoshi and sends zero (effects v1, balance +1) or one
+(effects v2, balance 0) to a hotkey outside the funds account. These synthetic
+values do not determine voting weight. Payment review reserves either pair
+per Ironwood action even in a larger transaction, since governance metadata
+can be removed. This also refuses ordinary payments with identical pairs.
 The snapshot remains bound to the request and review, not the TX1 signature domain.
 Nonzero NU7 expiry before that network's activation is
 invalid; zero keeps its consensus no-expiry meaning. NU8 expiry must be at least
