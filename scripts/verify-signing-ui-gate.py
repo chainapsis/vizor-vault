@@ -16,7 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "scripts/signing-ui-cases.json"
 CASE_IDS = {f"{platform}-{flow}-completion" for platform in ("android", "ios")
-            for flow in ("ordinary", "batch", "voting")}
+            for flow in ("ordinary", "batch", "voting", "pq16")}
 PREFLIGHT_TARGETS = {
     "android": [":app:assembleE2e", ":app:assembleE2eAndroidTest"],
     "RunnerTests": ["RunnerTests"],
@@ -93,8 +93,8 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
     if not isinstance(catalog, dict) or catalog.get("count") != 450 or catalog.get("kind") != "RunnerTests":
         raise GateError("the separate RunnerTests 450 reference changed")
     cases = value["cases"]
-    if not isinstance(cases, list) or len(cases) != 6:
-        raise GateError("the signing UI manifest must contain exactly six semantic cases")
+    if not isinstance(cases, list) or len(cases) != len(CASE_IDS):
+        raise GateError("the signing UI manifest must contain exactly eight semantic cases")
     by_id = {}
     required = {"id", "platform", "flow", "implemented", "buildRequiredArguments",
                 "invocations", "requiresOriginalPcztVerification"}
@@ -139,6 +139,8 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
                 raise GateError(f"missing terminal UI contract: {case_id}")
         if flow == "voting" and invocation_ids != {"voting-single", "voting-multi"}:
             raise GateError(f"voting case must include single and multi: {case_id}")
+        if flow == "pq16" and invocation_ids != {"pq16"}:
+            raise GateError(f"missing PQ16 invocation: {case_id}")
         by_id[case_id] = case
     if set(by_id) != CASE_IDS:
         raise GateError("signing UI semantic case completeness changed")
@@ -241,7 +243,7 @@ def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
         raise GateError("invalid signing UI run configuration")
     configured = config.get("cases")
     if not isinstance(configured, list) or len(configured) != len(CASE_IDS):
-        raise GateError("run configuration must contain exactly six cases")
+        raise GateError("run configuration must contain exactly eight cases")
     seen_ids: set[str] = set()
     seen_outputs: set[Path] = set()
     for entry in configured:
@@ -642,7 +644,7 @@ def evaluate(args: argparse.Namespace, cases: dict[str, dict]) -> None:
     prepared, built_before = validate_preflight(directory, identity)
     present = {path.stem for path in args.receipts.glob("*.json") if path.is_file()}
     if present != CASE_IDS:
-        raise GateError("receipt set must contain exactly the six required semantic case IDs")
+        raise GateError("receipt set must contain exactly the eight required semantic case IDs")
     manifest_sha = digest(args.manifest)
     for case_id in sorted(CASE_IDS):
         case = cases[case_id]
@@ -652,7 +654,7 @@ def evaluate(args: argparse.Namespace, cases: dict[str, dict]) -> None:
         adapter = receipt["adapter"]
         if adapter["startedNs"] < built_before or adapter["receipt"]["build"] != prepared[name]:
             raise GateError(f"case did not run after the required preflight builds: {case_id}")
-    print("PASS: six semantic signing UI cases, eight exact UI invocations")
+    print("PASS: eight semantic signing UI cases, ten exact UI invocations")
 
 
 def main() -> int:
@@ -677,7 +679,7 @@ def main() -> int:
             blocked = sorted(case_id for case_id, case in cases.items() if not case["implemented"])
             if blocked:
                 raise GateError("required signing UI cases are NOT_IMPLEMENTED: " + ", ".join(blocked))
-            print("PASS: complete six-case/eight-invocation signing UI manifest")
+            print("PASS: complete eight-case/ten-invocation signing UI manifest")
         elif args.action == "run-case":
             if args.case not in cases:
                 raise GateError("unknown signing UI case")

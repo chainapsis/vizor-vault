@@ -297,6 +297,34 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             )?,
         );
     }
+    let (request, response, _) = vault_test_host::pq_wallet::pq16_fixture()?;
+    let rounds = output.join("pq16/rounds");
+    fs::create_dir_all(&rounds)?;
+    let mut encoder = UrFragmentEncoder::for_pq_transparent_request(&request, FRAGMENT_BYTES)?;
+    let frames = (0..encoder.fragment_count())
+        .map(|_| encoder.next_fragment())
+        .collect::<Result<Vec<_>, _>>()?;
+    let manifest = serde_json::to_vec(&json!({
+        "schema":"vault.signing-round-app-e2e-frames.v1", "message":"PqTransparentRequest",
+        "urType":UrMessageType::PqRequest.as_str(),"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
+    }))?;
+    let request_bytes = request.encode()?;
+    let response_bytes = response.encode()?;
+    for (name, bytes) in [
+        ("request.cbor", request_bytes.as_slice()),
+        ("response.cbor", response_bytes.as_slice()),
+        ("request-frames.json", manifest.as_slice()),
+    ] {
+        let path = rounds.join(format!("000-{name}"));
+        fs::write(&path, bytes)?;
+        descriptors.push(descriptor(output, &path)?);
+    }
+    let account_path = output.join("pq16/account-export.cbor");
+    fs::copy(
+        output.join("base-ordinary-ironwood/account-export.cbor"),
+        &account_path,
+    )?;
+    descriptors.push(descriptor(output, &account_path)?);
     annotate_native_account_exports(output, &mut descriptors)?;
     descriptors.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
     let index = output.join("index.json");
@@ -314,6 +342,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds}))
                     .chain(vault_test_host::governance_app_fixture::CASES.iter().map(|(name, _)| json!({"case": name, "roundCount": 1})))
                     .chain(vault_test_host::sapling_signing_measurement::APP_CASES.iter().map(|(case, _)| json!({"case": case, "roundCount": 1})))
+                    .chain(std::iter::once(json!({"case":"pq16", "roundCount":1})))
                     .collect::<Vec<_>>(),
                 "files": descriptors,
             }))?
@@ -342,6 +371,7 @@ fn annotate_native_account_exports(
                 .iter()
                 .map(|(case, _)| format!("{case}/account-export.cbor")),
         )
+        .chain(std::iter::once(String::from("pq16/account-export.cbor")))
         .collect::<std::collections::BTreeSet<_>>();
     let mut annotated_paths = std::collections::BTreeSet::new();
 
@@ -466,7 +496,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             account_paths.len(),
-            CASES.len() + vault_test_host::governance_app_fixture::CASES.len() + 2
+            CASES.len() + vault_test_host::governance_app_fixture::CASES.len() + 3
         );
         let ordinary_account = fs::read(
             output
@@ -475,6 +505,7 @@ mod tests {
         )
         .unwrap();
         for relative in [
+            "pq16/account-export.cbor",
             "base-owned-sapling-ironwood/account-export.cbor",
             "base-external-sapling-ironwood/account-export.cbor",
         ] {

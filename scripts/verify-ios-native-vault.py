@@ -11,8 +11,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Current round-only native ownership/parser/store coverage. Original-PCZT
-# signatures are independently verified by the six signing-UI cases, which
-# run eight exact UI invocations.
+# signatures are independently verified by the eight signing-UI cases, which
+# run ten exact UI invocations.
 # Require all current MultiWalletTests and all non-catalog RecoveryTests.
 # Credential rendering is shared; native cover tests retain opacity/ordering
 # and exact opaque handoffs, while credential suites retain protocol and
@@ -676,7 +676,7 @@ def main():
         "allowed_capture_only_skips": allowed_capture_skips,
         "recovery_design_attachment_count": recovery_design_attachment_count,
         "devices": [item["device"] for item in devices],
-        "original_pczt_verification": "separate mandatory signing-UI gate, eight exact executions",
+        "original_pczt_verification": "separate mandatory signing-UI gate, ten exact executions",
         "test_substitutions": ["per-test synthetic Keychain and presentation adapters",
                                "Simulator file-protection observations where explicitly substituted"],
         "not_established": ["physical custody", "hardware camera acquisition", "device capture resistance"],

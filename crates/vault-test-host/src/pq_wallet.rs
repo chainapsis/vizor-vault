@@ -756,6 +756,14 @@ impl PqWallet {
 
     /// Signs with this wallet's own seed, without any signer.
     pub fn sign_itself(&self, unsigned: &Unsigned) -> Result<Vec<u8>> {
+        self.sign_with_observer(unsigned, |_, _| Ok(()))
+    }
+
+    fn sign_with_observer(
+        &self,
+        unsigned: &Unsigned,
+        mut observe: impl FnMut(usize, &[u8]) -> Result<(), &'static str>,
+    ) -> Result<Vec<u8>> {
         ensure!(unsigned.network == self.network, "wrong wallet network");
         let mut signer = self.signer()?;
         let keys = unsigned.parse()?;
@@ -791,6 +799,7 @@ impl PqWallet {
                     ctx: request.signing_context().to_vec(),
                 }])
                 .map_err(|_| "signing")?;
+            observe(request.pq_input(), &signatures[0].0)?;
             Ok(Some(signatures[0].0.clone()))
         })
     }
@@ -1105,4 +1114,50 @@ fn transaction_bytes(transaction: &Transaction) -> Result<Vec<u8>> {
     transaction.write(&mut bytes)?;
     ensure!(!bytes.is_empty(), "empty transaction");
     Ok(bytes)
+}
+
+/// Rebuild the public testnet vector used by the mobile 16-coin boundary test.
+pub fn pq16_fixture() -> Result<(
+    vault_protocol::pq_transparent::PqTransparentRequest,
+    vault_protocol::pq_transparent::PqTransparentResponse,
+    Unsigned,
+)> {
+    use vault_protocol::{
+        NetworkId, RequestId,
+        pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
+    };
+    use vault_store::native_vault::VaultDraft;
+    let mut words = [0u16; 24];
+    words[23] = 102;
+    let account = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+        .and_then(|draft| draft.complete_restore())
+        .and_then(|material| material.account_export())
+        .map_err(|_| anyhow!("restore public test account"))?
+        .account_commitment;
+    let wallet = PqWallet::public("")?;
+    let mut payment = wallet.payment()?;
+    payment.inputs = vec![wallet.input(0)?; 16];
+    let unsigned = wallet.build(&payment)?;
+    let funding = unsigned
+        .funding
+        .iter()
+        .map(Vec::as_slice)
+        .collect::<Vec<_>>();
+    let request = PqTransparentRequest::new(
+        RequestId::new([0x51; 32]),
+        NetworkId::Testnet,
+        account,
+        &unsigned.pczt,
+        &funding,
+    )?;
+    let mut signatures = Vec::new();
+    wallet.sign_with_observer(&unsigned, |index, bytes| {
+        signatures.push(
+            PqInputSignature::new(u32::try_from(index).map_err(|_| "index")?, bytes)
+                .map_err(|_| "signature")?,
+        );
+        Ok(())
+    })?;
+    let response = PqTransparentResponse::new(&request, signatures)?;
+    Ok((request, response, unsigned))
 }

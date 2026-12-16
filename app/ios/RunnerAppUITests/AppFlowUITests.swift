@@ -351,6 +351,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var signingRoundProfile: String? {
+    if name.contains("testCanonicalSigningRoundPq16Done") { return "pq16" }
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
     if name.contains("testCanonicalSigningRoundOrdinaryDone") ||
@@ -1612,6 +1613,23 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.request.cancel")
     waitForLockedHome()
     observeUnifiedExit()
+  }
+
+  func testCanonicalSigningRoundPq16Done() throws {
+    prepareCanonicalSigningRoundWallet()
+    tap(identifier: "vault.action.scan_request")
+    allowCameraIfPrompted()
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from Quantum storage")
+    reveal("Your recipient and amount are public.")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
+    enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 1_295_000, fee: 795_000))
+    XCTAssertEqual(captureCanonicalSigningRoundResponse(profile: "pq16", suffix: "signed-response"), 209)
+    tap(identifier: "vault.response.done")
+    assertCleanUsableHomeAfterDone()
+    waitForLockedHome()
+    assertFinalSigningHomeHasNoResponseCard()
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundVotingSingle() throws {
@@ -3429,14 +3447,15 @@ final class AppFlowUITests: XCTestCase {
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(pattern:
         "^" + NSRegularExpression.escapedPattern(for: label) +
-        #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with Vizor Wallet\.$"#)
+        #" frame ([1-9][0-9]{0,2}) of ([1-9][0-9]{0,2})\. Scan with Vizor Wallet\.$"#)
       let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
             let first = Range(match.range(at: 1), in: text),
             let second = Range(match.range(at: 2), in: text) else { return nil }
       return (Int(text[first])!, Int(text[second])!)
     }
-    guard let initial = position(), (1...12).contains(initial.1) else {
+    guard let initial = position(),
+          (profile == "pq16" ? initial.1 == 209 : (1...12).contains(initial.1)) else {
       XCTFail("Missing bounded native-producer QR frame position")
       return 0
     }
