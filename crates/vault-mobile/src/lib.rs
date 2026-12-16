@@ -137,6 +137,20 @@ fn protected_action_deadline() -> Result<Instant, VaultNativeStatus> {
         .ok_or(VaultNativeStatus::Internal)
 }
 
+fn release_expired(deadline: Instant) -> bool {
+    #[cfg(test)]
+    if let Some(now) = RELEASE_TIME.get() {
+        return now >= deadline;
+    }
+    Instant::now() >= deadline
+}
+
+#[cfg(test)]
+thread_local! {
+    // Advance only the final publication check, without sleeping or changing other workers.
+    static RELEASE_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
 #[cfg(test)]
 static PROTECTED_ACTION_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(120_000);
