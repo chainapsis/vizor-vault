@@ -74,9 +74,13 @@ class NameBoundary(unittest.TestCase):
         self.assertIn("final name = value?['name'];",dart)
         self.assertNotIn('save(',dart)
         self.assertNotIn('log(',dart)
-        for path in ('app/ios/Runner/NativeBridge.swift',
-                     'app/android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt'):
-            self.assertIn('display.name' if path.endswith('.swift') else '"name" to name',(ROOT/path).read_text())
+        self.assertIn('display.name', (ROOT/'app/ios/Runner/NativeBridge.swift').read_text())
+        android = ROOT/'app/android/app/src/main/kotlin/com/keplr/vizor/vault'
+        self.assertIn('walletPresentation.handleSelection(call, result)', (android/'MainActivity.kt').read_text())
+        channel = (android/'WalletPresentationChannel.kt').read_text()
+        identity = channel.split('"selectedWalletDisplayIdentity" ->', 1)[1].split('"selectedWalletSummary" ->', 1)[0]
+        self.assertIn('WalletPresentation.selectedDisplayIdentity(', identity)
+        self.assertIn('"name" to name', identity)
 
     def test_native_origin_selects_stored_base_before_any_prf_call(self):
         source=production('crates/vault-mobile/src/viewing_api.rs')
