@@ -26,12 +26,17 @@ fn derived_publication_does_not_require_a_retired_native_dto_exporter() {
     let native = stage.path().join(NATIVE_VAULT);
     fs::create_dir_all(&native).unwrap();
     for name in ["account-export.cbor", "review.json"] {
-        fs::copy(workspace.join(NATIVE_VAULT).join(name), native.join(name)).unwrap();
+        fs::copy(
+            workspace
+                .join("fixtures/hash-domains-v1/native-vault")
+                .join(name),
+            native.join(name),
+        )
+        .unwrap();
     }
     fs::create_dir_all(stage.path().join("runtime-inputs/request-qr")).unwrap();
-    fs::copy(
-        workspace.join(NATIVE_VAULT).join("request-frames.json"),
-        stage.path().join("runtime-inputs/request-qr/frames.json"),
+    vault_test_host::qr_fixture::write_vault_request_fixture(
+        &stage.path().join("runtime-inputs/request-qr"),
     )
     .unwrap();
     fs::write(
