@@ -1,3 +1,6 @@
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, PlatformException;
+import 'package:vizor_vault/features/settings/state/app_appearance_controller.dart';
 import 'package:vizor_vault/features/settings/state/pin_shuffle_controller.dart';
 
 import 'dart:async';
@@ -74,6 +77,9 @@ void main() {
     CredentialPurpose purpose = CredentialPurpose.unlock,
     CredentialFeedback? initialFeedback,
     bool shuffle = false,
+    PinShuffleController? pin,
+    GlobalKey? boundary,
+    CaptureViewport? viewport,
     PasswordKeyboardPreference? keyboard,
     int delay = 0,
     Duration Function()? now,
@@ -113,20 +119,27 @@ void main() {
       controller.dispose();
       await native.dispose();
     });
-    final preference = PinShuffleController()..enabled = shuffle;
+    final preference = pin ?? (PinShuffleController()..enabled = shuffle);
+    if (viewport != null) {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+    }
     addTearDown(preference.dispose);
     await tester.pumpWidget(
-      PinShuffleScope(
-        controller: preference,
-        child: MaterialApp(
-          theme: buildAppTheme(brightness),
-          builder: (_, child) => VaultKeyboardToolbar(
-            child: CredentialRoutePresenter(
-              credentials: controller,
-              child: child!,
+      RepaintBoundary(
+        key: boundary,
+        child: PinShuffleScope(
+          controller: preference,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport?.brightness ?? brightness),
+            builder: (_, child) => VaultKeyboardToolbar(
+              child: CredentialRoutePresenter(
+                credentials: controller,
+                child: child!,
+              ),
             ),
+            home: const Scaffold(body: Text('Public route')),
           ),
-          home: const Scaffold(body: Text('Public route')),
         ),
       ),
     );
@@ -145,6 +158,110 @@ void main() {
     );
     await _paint(tester);
     return (native, controller);
+  }
+
+  for (final timeout in [false, true]) {
+    testWidgets(
+      'PIN preference blocks entry until retry after ${timeout ? "timeout" : "error"}',
+      (tester) async {
+        final first = Completer<Object?>();
+        final retry = Completer<Object?>();
+        var reads = 0;
+        final methods = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformAppAppearanceClient.channel,
+          (call) async {
+            methods.add(call.method);
+            if (call.method == 'pinShuffleSetupRead') {
+              return {'version': 1, 'enabled': true};
+            }
+            if (++reads == 1) {
+              if (timeout) return first.future;
+              throw PlatformException(code: 'read_failed');
+            }
+            return retry.future;
+          },
+        );
+        final pin = PinShuffleController();
+        final load = pin.load();
+        await tester.pump();
+        if (timeout) await tester.pump(AppAppearanceController.requestTimeout);
+        expect(await load, isFalse);
+        final boundary = GlobalKey();
+        final viewport = timeout ? captureViewports.last : captureViewports[1];
+        final (native, _) = await mount(
+          tester,
+          platform: TargetPlatform.android,
+          pin: pin,
+          boundary: boundary,
+          viewport: viewport,
+        );
+        await tester.pumpAndSettle();
+        Future<void> capture(String state) async {
+          boundary.currentContext!.findRenderObject()!.markNeedsPaint();
+          await tester.pump();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'pin-$state',
+            viewport: viewport,
+            primaryControls: const [],
+          );
+        }
+
+        await capture('error');
+        Future<void> checkBlocked() async {
+          for (var i = 0; i < 10; i++) {
+            expect(vaultControl('vault.credential.pin.key.$i'), findsNothing);
+          }
+          expect(vaultControl('vault.credential.pin.delete'), findsNothing);
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+          await tester.sendKeyEvent(LogicalKeyboardKey.numpad2);
+          await tester.pump();
+          expect(
+            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+            0,
+          );
+          expect(native.submissions, isEmpty);
+        }
+
+        await checkBlocked();
+        expect(find.text('Use a password'), findsOneWidget);
+        expect(find.text('Couldn’t load keypad.'), findsOneWidget);
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        expect(find.text('Loading PIN keypad…'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+        expect(await pin.load(), isFalse);
+        await checkBlocked();
+        await capture('loading');
+        retry.complete({'version': 1, 'enabled': !timeout});
+        await tester.pumpAndSettle();
+        if (timeout) {
+          first.complete({'version': 1, 'enabled': true});
+          await tester.pumpAndSettle();
+        }
+        expect(reads, 2);
+        expect(
+          methods,
+          everyElement(isIn(['pinShuffleRead', 'pinShuffleSetupRead'])),
+        );
+        expect(pin.enabled, !timeout);
+        expect(
+          find.bySemanticsLabel('PIN keypad, digits shuffled.'),
+          timeout ? findsNothing : findsOneWidget,
+        );
+        await capture('ready');
+        await tester.ensureVisible(vaultControl('vault.credential.pin.key.1'));
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl('vault.credential.pin.key.1'));
+        await tester.pump();
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          1,
+        );
+      },
+    );
   }
 
   Future<void> digit(WidgetTester tester) async {

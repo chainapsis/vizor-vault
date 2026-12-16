@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 
@@ -94,6 +95,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
   void _admit() {
     if (!widget.enabled || _digits != null) return;
     final preference = PinShuffleScope.of(context);
+    if (preference != null && preference.confirmed == null) return;
     if (preference == null || !preference.enabled) {
       _digits = _standard;
       return;
@@ -131,7 +133,41 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
   }
 
   @override
-  Widget build(BuildContext context) => Focus(
+  Widget build(BuildContext context) {
+    final preference = PinShuffleScope.of(context);
+    // Keep both touch targets and hardware key handlers out of an unconfirmed prompt.
+    if (_digits == null && preference != null && preference.confirmed == null) {
+      if (!enabled) return const SizedBox.shrink();
+      final loading = preference.busy || !preference.ready;
+      return Center(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  loading ? 'Loading PIN keypad…' : 'Couldn’t load keypad.',
+                  textAlign: TextAlign.center,
+                  style: context.type.footnote,
+                ),
+              ),
+              if (!loading) ...[
+                const SizedBox(height: 16),
+                VaultButton.secondary(
+                  label: 'Retry',
+                  onPressed: preference.load,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+    return _keypad();
+  }
+
+  Widget _keypad() => Focus(
     focusNode: widget.focusNode,
     autofocus: widget.autofocus && enabled,
     canRequestFocus: enabled,

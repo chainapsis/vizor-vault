@@ -38,6 +38,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
           final saved = {'pinShuffle': false, 'passwordKeyboard': false};
+          var failRead = false;
           final writes = <String>[];
           final messenger = tester.binding.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(channel, (call) async {
@@ -46,6 +47,9 @@ void main() {
             }
             if (call.method == 'pinShuffleSetupRead') {
               return {'version': 1, 'enabled': true};
+            }
+            if (failRead && call.method == 'pinShuffleRead') {
+              throw PlatformException(code: 'read_failed');
             }
             final key = saved.keys.singleWhere(call.method.startsWith);
             if (call.method.endsWith('Write')) {
@@ -156,6 +160,21 @@ void main() {
           check(first, false);
           await tap(first);
           check(first, true);
+          if (!password) {
+            failRead = true;
+            expect(await rig.app.pinShuffle.load(), isFalse);
+            await tester.pumpAndSettle();
+            await show(pin);
+            expect(
+              find.text('Last confirmed: On. Tap to retry.'),
+              findsOneWidget,
+            );
+            await capture('refresh', pin);
+            failRead = false;
+            await tap(pin);
+            check(pin, true);
+            expect(writes, ['pinShuffle']);
+          }
           await tap(option(other));
           check(other, false);
           await tap(other);

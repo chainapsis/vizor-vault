@@ -58,7 +58,69 @@ void main() {
     expect(restart.ready, isTrue);
     expect(restart.enabled, isTrue);
     expect(restart.error, PinShuffleCopy.readError);
+    expect(restart.confirmed, isTrue);
+    expect(await restart.set(false), isFalse);
+    expect(restart.confirmed, isNull);
+    expect(writes, 3);
+    fail = false;
+    expect(await restart.load(), isTrue);
+    expect(restart.confirmed, isTrue);
+    expect(writes, 3);
   });
+
+  testWidgets(
+    'inert prompts cannot retry and refresh retains confirmed shuffle',
+    (tester) async {
+      var malformed = true;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (call) async => {
+          'version': 1,
+          'enabled': call.method == 'pinShuffleRead' && malformed ? 1 : true,
+        },
+      );
+      final pin = PinShuffleController();
+      addTearDown(pin.dispose);
+      Future<void> mount(bool enabled) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: PinShuffleScope(
+              controller: pin,
+              child: Scaffold(
+                body: VaultPinKeypad(
+                  enabled: enabled,
+                  autofocus: true,
+                  onDigit: (_) => fail('Unexpected PIN input'),
+                  onDelete: () => fail('Unexpected deletion'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(await pin.load(), isFalse);
+      await mount(false);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('1'), findsNothing);
+      await mount(true);
+      expect(find.text('Retry'), findsOneWidget);
+      malformed = false;
+      expect(await pin.load(), isTrue);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      malformed = true;
+      expect(await pin.load(), isFalse);
+      await mount(true);
+      expect(
+        find.bySemanticsLabel('PIN keypad, digits shuffled.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
 
   testWidgets(
     'slots settle on first touch and actions keep their digit identity',

@@ -130,13 +130,18 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
         ? keyboard.enabled
         : !pin.ready || pin.error == PinShuffleCopy.readError
         ? null
-        : pin.enabled;
+        : pin.confirmed;
     if (value == null) {
+      final last = _password ? null : pin.confirmed;
       return _Row(
         title: title,
         icon: icon,
         identifier: id,
-        value: busy ? ShellCopy.loading : ShellCopy.couldnTLoadTapToRetry,
+        value: busy
+            ? ShellCopy.loading
+            : last == null
+            ? ShellCopy.couldnTLoadTapToRetry
+            : "Last confirmed: ${last ? 'On' : 'Off'}. Tap to retry.",
         onPressed: enabled ? (_password ? keyboard.load : pin.load) : null,
       );
     }

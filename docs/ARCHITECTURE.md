@@ -225,6 +225,14 @@ W exception below. Recovery input has a separate one-way index submission;
 extra-word input has its bounded transient exception. Roots, seed bytes
 and Rust read grants never cross this boundary.
 
+App startup settling does not confirm the [PIN shuffle preference](../DESIGN.md#unlock-method-and-optional-vault-keyboard).
+Until a valid reply arrives, an active PIN prompt offers loading or read retry
+without digit targets or a hardware input handler. Password entry stays available.
+Retry reads the public preference only and never submits a credential or repeats
+a write. A failed refresh retains the last confirmed layout choice in memory.
+If both a write and its readback fail, the next prompt needs a fresh read.
+An admitted prompt keeps its layout through edits and rebuilds.
+
 Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
 Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
 unknown fields/types/enums. Do not decode native error-envelope details or echo
