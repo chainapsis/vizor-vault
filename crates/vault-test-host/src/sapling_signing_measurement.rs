@@ -1193,7 +1193,11 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
+    fn mixed_builder(
+        network: NetworkId,
+        target: u32,
+        new_sapling_funds: bool,
+    ) -> Builder<crate::fixture::SyntheticNu8Schedule, ()> {
         let params = crate::fixture::synthetic_schedule(network);
         let coin = params.network_type().coin_type();
         let s = zcash_keys::keys::sapling::spending_key(
@@ -1306,10 +1310,43 @@ mod tests {
                 )
                 .unwrap();
         }
-        let built = builder
-            .build_for_pczt(StdRng::from_seed([0x94; 32]), &StandardFeeRule::Zip317)
-            .unwrap();
-        IoFinalizer::new(Creator::build_from_parts(built.pczt_parts).unwrap())
+        builder
+    }
+
+    fn mixed_original(network: NetworkId, target: u32, new_sapling_funds: bool) -> Pczt {
+        use zcash_protocol::consensus::BranchId;
+        let build = |height, deposit| {
+            mixed_builder(network, height, deposit)
+                .build_for_pczt(StdRng::from_seed([0x94; 32]), &StandardFeeRule::Zip317)
+        };
+        let branch =
+            BranchId::for_height(&crate::fixture::synthetic_schedule(network), target.into());
+        let parts = if new_sapling_funds && branch == BranchId::Nu8 {
+            // ZIP 219 stops the normal producer before Vault sees the request.
+            // Also exercise untrusted intake with genuine mixed bundles. Keep
+            // the NU8 envelope and fee, replacing both sides of the transfer
+            // before IO finalization, while no signatures exist.
+            assert!(matches!(
+                build(target, true),
+                Err(zcash_primitives::transaction::builder::Error::SaplingDeposit)
+            ));
+            let mut envelope = build(target, false).unwrap().pczt_parts;
+            let deposit = build(
+                crate::fixture::synthetic_nu7_target_height(network).unwrap(),
+                true,
+            )
+            .unwrap()
+            .pczt_parts;
+            assert_eq!(deposit.consensus_branch_id, BranchId::Nu7);
+            assert_eq!(envelope.fee, deposit.fee);
+            envelope.sapling = deposit.sapling;
+            envelope.ironwood = deposit.ironwood;
+            envelope
+        } else {
+            build(target, new_sapling_funds).unwrap().pczt_parts
+        };
+        assert_eq!(parts.consensus_branch_id, branch);
+        IoFinalizer::new(Creator::build_from_parts(parts).unwrap())
             .finalize_io()
             .unwrap()
     }
@@ -1366,8 +1403,11 @@ mod tests {
                     "mixed positive validation: {:?}",
                     validate(original.clone()).err()
                 );
+                let deposit = mixed_original(network, target, true);
+                assert_eq!(*deposit.global().consensus_branch_id(), u32::from(branch));
+                assert_eq!(*deposit.sapling().value_sum(), -500_000);
                 assert!(matches!(
-                    validate(mixed_original(network, target, true)),
+                    validate(deposit.clone()),
                     Err(vault_core::spend::SpendError::SaplingNewFunds)
                 ));
                 let params =
@@ -1387,15 +1427,9 @@ mod tests {
                 }
                 assert_eq!(result["admitted"], true, "{result}");
                 assert_eq!(result["scopes"], 1);
-                let refused = measure_original(
-                    network,
-                    1,
-                    Destination::Ironwood,
-                    mixed_original(network, target, true),
-                    None,
-                    None,
-                )
-                .unwrap();
+                let refused =
+                    measure_original(network, 1, Destination::Ironwood, deposit, None, None)
+                        .unwrap();
                 assert_eq!(refused["admitted"], false, "{refused}");
                 assert_eq!(refused["stage"], "review");
                 assert_eq!(refused["cause"], "SaplingNewFunds");

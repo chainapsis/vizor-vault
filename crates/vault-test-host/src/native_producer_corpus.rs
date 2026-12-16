@@ -356,8 +356,8 @@ pub(crate) fn validate_captured_account_identity(
     authenticated: &AccountExport,
 ) -> Result<()> {
     ensure!(
-        captured == authenticated,
-        "{label} account identity differs"
+        captured.same_account_and_fingerprint(authenticated),
+        "{label} account identity or derivation origin differs"
     );
     Ok(())
 }

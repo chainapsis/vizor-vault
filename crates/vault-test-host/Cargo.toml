@@ -93,6 +93,8 @@ zip32 = "0.2"
 zcash_proofs = { package = "zakura-proofs", version = "=7.0.0", default-features = false }
 
 [dev-dependencies]
+# File-backed admission and restart tests using the host wallet's SQLite version. MIT.
+rusqlite = { version = "=0.37.0", default-features = false }
 # Allocation bound of the post-quantum funding parser. This workspace.
 vault-pq = { path = "../vault-pq" }
 # Temporary output directories for fixture tests. MIT OR Apache-2.0.

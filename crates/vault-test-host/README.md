@@ -2,6 +2,8 @@
 
 Host-only crate for the Vault workspace. It builds public synthetic fixtures and runs end-to-end checks against `vault-core`, `vault-store` and `vault-protocol`. It is not part of the app and is not a default workspace member.
 
+See the [scoped Sapling pairing contract](SAPLING_PAIRING.md) for the synthetic host encoder, admission and storage checks.
+
 ## Public fixture publication
 
 Every public fixture lives under the root `fixtures/` directory, in one folder per family. The crates and the app read them from there: `fixtures/app/` holds the Flutter test inputs, and `fixtures/mobile/` holds mobile-specific inputs.

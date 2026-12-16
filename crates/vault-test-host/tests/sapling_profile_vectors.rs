@@ -169,3 +169,12 @@ fn candidate_size_with_maximum_name_and_optional_pq_keys() {
         assert_eq!(sizes, [513, 675]);
     }
 }
+
+#[path = "sapling_profile_vectors/commitment.rs"]
+mod commitment;
+
+#[path = "sapling_profile_vectors/admission.rs"]
+mod admission;
+
+#[path = "sapling_profile_vectors/storage.rs"]
+mod storage;
