@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +19,7 @@ import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/design_capture.dart';
 import 'support/sapling_payment_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -56,14 +56,12 @@ Map<String, dynamic> _review(String scenario) {
     return value;
   }
 
-  final base = jsonDecode(
-    File('../fixtures/app/signing_round_schema2_review.json')
-        .readAsStringSync(),
-  ) as Map;
   return {
     for (final e in spendReviewFields(scenario).entries) e.key: native(e.value),
     'scope': {'kind': 'single'},
-    'review_hash': base['content']['members'][0]['review']['review_hash'],
+    'review_hash': firstPaymentMember(
+      'ordinary-send-review.json',
+    )['review_hash'],
   };
 }
 

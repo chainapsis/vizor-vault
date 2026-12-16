@@ -74,7 +74,7 @@ enum IOSSigningRoundRequest {
   }
 }
 
-/// The schema-2 spend path is native-owned from camera admission through
+/// The signing request lifecycle is native-owned from camera admission through
 /// response concealment. Flutter receives review facts and one QR matrix at a
 /// time; it never receives protected custody bytes or canonical response CBOR.
 enum IOSSharedSpendBytes {
@@ -276,7 +276,7 @@ final class IOSSharedSpendFrame {
   }
 }
 
-/// Native lifecycle owner for one schema-2 transaction. Protected reads are
+/// Native lifecycle owner for one signing request. Protected reads are
 /// injected by IOSVaultCoordinator so this type cannot become a plaintext
 /// custody getter.
 final class IOSSigningRoundReviewBuffer {

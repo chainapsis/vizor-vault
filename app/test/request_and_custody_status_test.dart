@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +20,7 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/custody_fakes.dart';
 
 import 'support/visual_capture_helpers.dart';
@@ -33,16 +31,6 @@ import 'support/vault_semantic_finders.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
-
-Map<String, dynamic> _mainnetMemberReview() {
-  final round = jsonDecode(
-    File('../fixtures/app/signing_round_schema2_review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
-  return Map<String, dynamic>.from(
-    ((round['content'] as Map)['members'] as List).first['review'] as Map,
-  );
-}
 
 const _phoneViewports = <CaptureViewport>[
   (
@@ -170,7 +158,7 @@ Future<Widget> _remainingRequestsFrame(
   await _selectCatalogNetwork(1);
   late final RecordingSharedSpendService service;
   service = RecordingSharedSpendService(
-    review: _mainnetMemberReview(),
+    review: firstPaymentMember('ordinary-send-review.json'),
     canonicalRound: true,
     roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
   )..installChannel();

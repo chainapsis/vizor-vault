@@ -4,7 +4,7 @@ Host-only crate for the Vault workspace. It builds public synthetic fixtures and
 
 ## Public fixture publication
 
-Every public fixture lives under the root `fixtures/` directory, in one folder per family. The crates and the app read them from there: `fixtures/app/` holds the Flutter test inputs, `fixtures/mobile/` and `fixtures/test-host/` the few single files that only one crate reads.
+Every public fixture lives under the root `fixtures/` directory, in one folder per family. The crates and the app read them from there: `fixtures/app/` holds the Flutter test inputs, and `fixtures/mobile/` holds mobile-specific inputs.
 
 One coordinated host pass publishes all public protocol fixtures:
 

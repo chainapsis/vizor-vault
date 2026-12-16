@@ -28,3 +28,10 @@ Map<String, dynamic> independentReviewCapture(
       )['review']
       as Map<String, dynamic>;
 }
+
+/// Fresh public payment facts for display tests that do not need the envelope.
+Map<String, dynamic> firstPaymentMember(String name) {
+  final review = independentReviewCapture(name);
+  final members = review['content']['members'] as List;
+  return members.first['review'] as Map<String, dynamic>;
+}
