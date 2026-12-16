@@ -21,24 +21,23 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
   late bool _password = widget.initialPassword;
 
   @override
-  Widget build(BuildContext context) => _Section(
-    label: 'On this device',
-    children: [
-      LayoutBuilder(
-        builder: (context, constraints) {
-          // Fit the longer label plus padding, radio and gap in either half.
-          final label = TextPainter(
-            text: TextSpan(
-              text: 'Password',
-              style: context.type.body.copyWith(fontWeight: FontWeight.w500),
-            ),
-            textScaler: MediaQuery.textScalerOf(context),
-            textDirection: Directionality.of(context),
-          )..layout();
-          final vertical =
-              label.width + 32 + 22 + 10 > constraints.maxWidth / 2;
-          label.dispose();
-          return Flex(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      // Fit the longer label plus padding, radio and gap in either half.
+      final label = TextPainter(
+        text: TextSpan(
+          text: 'Password',
+          style: context.type.body.copyWith(fontWeight: FontWeight.w500),
+        ),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+      )..layout();
+      final vertical = label.width + 32 + 22 + 10 > constraints.maxWidth / 2;
+      label.dispose();
+      return _Section(
+        label: 'On this device',
+        children: [
+          Flex(
             direction: vertical ? Axis.vertical : Axis.horizontal,
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -48,16 +47,16 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
                 else
                   Expanded(child: _choice(context, password)),
             ],
-          );
-        },
-      ),
-      ListenableBuilder(
-        listenable: _password
-            ? widget.controller.passwordKeyboard
-            : widget.controller.pinShuffle,
-        builder: (context, _) => _option(),
-      ),
-    ],
+          ),
+          ListenableBuilder(
+            listenable: _password
+                ? widget.controller.passwordKeyboard
+                : widget.controller.pinShuffle,
+            builder: (context, _) => _option(stackControl: vertical),
+          ),
+        ],
+      );
+    },
   );
 
   Widget _choice(BuildContext context, bool password) {
@@ -115,7 +114,7 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
     );
   }
 
-  Widget _option() {
+  Widget _option({required bool stackControl}) {
     final pin = widget.controller.pinShuffle;
     final keyboard = widget.controller.passwordKeyboard;
     final title = _password
@@ -142,6 +141,7 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
       );
     }
     return _BoolRow(
+      stackControl: stackControl,
       icon: icon,
       title: title,
       identifier: id,
