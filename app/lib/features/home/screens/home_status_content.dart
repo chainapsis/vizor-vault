@@ -11,10 +11,10 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/motion/reveal.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../widgets/home_shortcut_cards.dart';
 
 /// The current Home surface while a Vault-only status or notice is shown.
 /// Native admission, privacy and closing remain owned by the caller.
@@ -225,7 +225,7 @@ class HomeStatusContent extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
-                                  child: _ActionCard(
+                                  child: HomeStatusShortcutCard(
                                     icon: VaultIcons.qrCode,
                                     label: 'Connect Vizor Wallet',
                                     identifier:
@@ -235,7 +235,7 @@ class HomeStatusContent extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 11),
                                 Expanded(
-                                  child: _ActionCard(
+                                  child: HomeStatusShortcutCard(
                                     icon: VaultIcons.download,
                                     label: 'My address',
                                     identifier:
@@ -255,70 +255,6 @@ class HomeStatusContent extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ActionCard extends StatelessWidget {
-  const _ActionCard({
-    required this.icon,
-    required this.label,
-    required this.identifier,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final String identifier;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final enabled = onPressed != null;
-    final foreground = c.ink;
-    return Opacity(
-      opacity: enabled ? 1 : .4,
-      child: Pressable(
-        identifier: identifier,
-        semanticLabel: label,
-        onPressed: onPressed,
-        builder: (context, pressed) => AnimatedContainer(
-          duration: VaultMotion.press,
-          curve: VaultMotion.easeOut,
-          constraints: const BoxConstraints(minHeight: 134),
-          decoration: ShapeDecoration(
-            color: pressed ? c.surfacePressed : c.surface,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            shadows: VaultShadows.raised(c),
-          ),
-          child: Stack(
-            children: [
-              Align(
-                heightFactor: 1,
-                alignment: AlignmentDirectional.bottomStart,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 58, 16, 17),
-                  child: Text(
-                    label,
-                    style: context.type.body.copyWith(
-                      color: foreground,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-              PositionedDirectional(
-                top: 14,
-                end: 14,
-                child: Icon(icon, size: 24, color: foreground),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
