@@ -298,7 +298,8 @@ class SigningRoundAdapterTest {
     // The fake sees JNI packets, not copies made after JNI returns. Check the
     // compiled ownership/copy boundary too; inspecting only packets misses leaks.
     private fun adapterClasses(): List<ClassNode> {
-        val prefix = AndroidSigningRoundAdapter::class.java.name.replace('.', '/')
+        val owners = listOf(AndroidSigningRoundAdapter::class.java, SigningRoundLifecycle::class.java)
+        val prefixes = owners.map { it.name.replace('.', '/') }
         val seen = mutableMapOf<String, ClassNode>()
         fun read(name: String) {
             if (name in seen) return
@@ -307,9 +308,11 @@ class SigningRoundAdapterTest {
             val node = ClassNode()
             stream.use { ClassReader(it).accept(node, 0) }
             seen[name] = node
-            node.innerClasses.filter { it.name.startsWith("$prefix\$") }.forEach { read(it.name) }
+            node.innerClasses.filter { inner ->
+                prefixes.any { inner.name.startsWith("$it\$") }
+            }.forEach { read(it.name) }
         }
-        read(prefix)
+        prefixes.forEach(::read)
         return seen.values.toList()
     }
 
@@ -366,7 +369,7 @@ class SigningRoundAdapterTest {
 
     @Test fun rejectedResponsePairHasCleanupOnNormalAndExceptionalExits() {
         val parser = adapterClasses().flatMap { it.methods }.single { method -> method.calls().any {
-            it.owner.endsWith("AndroidSigningRoundAdapter\$Response") && it.name == "<init>"
+            it.owner.endsWith("SigningRoundLifecycle\$Response") && it.name == "<init>"
         } }
         val instructions = parser.instructions.toArray().filter { it.opcode >= 0 }
         val pairAllocation = instructions.indices.singleOrNull { index ->
@@ -547,11 +550,12 @@ class SigningRoundAdapterTest {
         val owner = gate.reserveOwner()
         var foreground = true
         var cameraRegistrations = 0
+        var onRegistration: () -> Unit = {}
         var presentationClear = true
         var awake = false
         val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler)
         val keepAwake = AndroidRequestKeepAwakeController(idle)
-        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { cameraRegistrations++; true }, {}, events::add, native::decode,
+        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { cameraRegistrations++; onRegistration(); true }, {}, events::add, native::decode,
             approvalPresentationClear = { presentationClear }, beginKeepAwake = keepAwake::begin,
             endKeepAwake = { keepAwake.end(it) })
         val id = "ab".repeat(32)
@@ -589,6 +593,25 @@ class SigningRoundAdapterTest {
             coordinator.finish(id, review["reviewId"] as String, review["binding"] as String) { response = it }
             return response!!.getOrThrow()
         }
+    }
+
+    @Test fun scanRegistrationAndApprovalHoldTheSameAdapterMonitor() {
+        val f = Fixture()
+        val callbacks = mutableListOf<String>()
+        f.onRegistration = {
+            assertTrue(Thread.holdsLock(f.coordinator))
+            callbacks.add("registration")
+        }
+        val review = f.reviewed()
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String, {
+            assertTrue(Thread.holdsLock(f.coordinator))
+            callbacks.add("approval")
+        }) { result ->
+            assertTrue(Thread.holdsLock(f.coordinator))
+            result.getOrThrow()
+            callbacks.add("response")
+        }
+        assertEquals(listOf("registration", "approval", "response"), callbacks)
     }
 
     private fun cancelOutcome(f: Fixture, alias: String, ownerCurrent: () -> Boolean = { true }): SigningScanCancelOutcome {
