@@ -2413,64 +2413,7 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (handleNetworkChannelCall(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleAvatar(call, result)) return@setMethodCallHandler
-                if (call.method == "readVaultUnlockSettings") {
-                    if (call.arguments != null || !isForeground || custodyUnavailable) {
-                        result.error("vault_busy", "Unlock settings are unavailable now.", null)
-                    } else try {
-                        readSelectedCredentialBinding().use { binding ->
-                            val biometricEnabled = AndroidVaultBiometrics.configuredForSettings(this, binding.walletId)
-                            readSelectedCredentialBinding().use { current ->
-                                check(current.method == binding.method && current.walletId.contentEquals(binding.walletId))
-                            }
-                            result.success(mapOf(
-                                "version" to 1,
-                                "method" to if (binding.method == WalletCredentialMethod.PIN) "pin" else "password",
-                                "biometricName" to AndroidVaultBiometrics.displayName(this),
-                                "biometricEnabled" to biometricEnabled,
-                                "biometricAvailable" to AndroidVaultBiometrics.isAvailable(this),
-                            ))
-                        }
-                    } catch (_: Exception) {
-                        result.error("vault_unavailable", "The selected vault is unavailable.", null)
-                    }
-                    return@setMethodCallHandler
-                }
-                if (call.method == "readVaultSigningSettings") {
-                    if (call.arguments != null || !isForeground || custodyUnavailable) {
-                        result.error("vault_busy", "Signing settings are unavailable now.", null)
-                    } else try {
-                        readSelectedCredentialBinding().use { binding ->
-                            val settings = AndroidVaultBiometrics.signingSettings(this, binding.walletId)
-                            readSelectedCredentialBinding().use { current ->
-                                if (current.method != binding.method || !current.walletId.contentEquals(binding.walletId))
-                                    throw VaultFailure(VaultFailureCode.CANCELLED)
-                            }
-                            result.success(mapOf(
-                                "version" to 1,
-                                "method" to if (binding.method == WalletCredentialMethod.PIN) "pin" else "password",
-                                "biometricName" to AndroidVaultBiometrics.displayName(this),
-                                "biometricEnabled" to settings.second,
-                                "biometricAvailable" to AndroidVaultBiometrics.isAvailable(this),
-                                "policy" to settings.first.channelValue,
-                            ))
-                        }
-                    } catch (_: Exception) {
-                        result.error("vault_storage", "Signing settings could not be read.", null)
-                    }
-                    return@setMethodCallHandler
-                }
-                if (call.method == "configureVaultSigningSettings") {
-                    val policy = WalletSigningPolicy.fromRequest(call.arguments)
-                    if (policy == null) result.error("invalid_argument", "Invalid signing settings.", null)
-                    else configureVaultBiometrics(result, signingPolicy = policy)
-                    return@setMethodCallHandler
-                }
-                if (call.method == "configureVaultBiometrics") {
-                    if (call.arguments != emptyMap<String, Any?>() && call.arguments != mapOf("version" to 1)) {
-                        result.error("invalid_argument", "Biometric configuration takes no arguments.", null)
-                    } else configureVaultBiometrics(result)
-                    return@setMethodCallHandler
-                }
+                if (walletSettings.handle(call, result)) return@setMethodCallHandler
                 if (call.method == "appVersion") {
                     if (call.arguments != null) result.error("invalid_argument", "App version takes no arguments.", null)
                     else {
@@ -3296,6 +3239,15 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
+    private val walletSettings = WalletSettingsChannel(
+        readable = { isForeground && !custodyUnavailable },
+        enabled = { AndroidVaultBiometrics.configuredForSettings(this, it) },
+        signing = { AndroidVaultBiometrics.signingSettings(this, it) },
+        biometricName = { AndroidVaultBiometrics.displayName(this) },
+        biometricAvailable = { AndroidVaultBiometrics.isAvailable(this) },
+        configure = ::configureVaultBiometrics,
+    )
+
     private fun configureVaultBiometrics(
         result: MethodChannel.Result,
         signingPolicy: WalletSigningPolicy? = null,
@@ -3308,31 +3260,15 @@ open class MainActivity : FlutterActivity() {
             result.error("vault_busy", "Biometric configuration is unavailable now.", null)
             return
         }
-        val binding = try { readSelectedCredentialBinding() }
-        catch (_: Exception) {
-            result.error("vault_unavailable", "The selected vault is unavailable.", null)
-            return
-        }
-        val configured = try {
-            if (signingPolicy == null) vaultBiometricsConfigured(binding.walletId)
-            else AndroidVaultBiometrics.signingSettings(this, binding.walletId).second
-        } catch (_: Exception) {
-            binding.close()
-            result.error("vault_storage", "Signing settings could not be read.", null)
-            return
-        }
-        if (signingPolicy == WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS && !configured) {
-            binding.close()
-            result.error("vault_unavailable", "Extra security is off for this vault.", null)
-            return
-        }
+        val prepared = walletSettings.prepare(result, signingPolicy, ::vaultBiometricsConfigured) ?: return
+        val binding = prepared.binding
         val scope = try { reserveScope(ScopeKind.WALLET, randomPrivateId()) }
         catch (_: Exception) {
             binding.close()
             result.error("vault_busy", "Biometric configuration is unavailable now.", null)
             return
         }
-        val owner = BiometricConfigurationOwner<NativeScope>(result, binding, configured, signingPolicy).apply {
+        val owner = BiometricConfigurationOwner<NativeScope>(result, binding, prepared.configured, signingPolicy).apply {
             this.scope = scope
         }
         biometricConfiguration = owner
