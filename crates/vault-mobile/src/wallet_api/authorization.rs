@@ -1,0 +1,327 @@
+use super::*;
+use vault_store::multi_wallet::AttemptKind;
+
+pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    // Read purposes: 1 ordinary signing, 2 shared spend, 3 signing round, 4 recovery
+    // phrase, 6 account QR with post-quantum keys. Purpose 5 is not accepted.
+    // Each one-use grant is bound to its intent.
+    let read_intent = if f[7] == [7] {
+        let intent: [u8; 33] = f[4]
+            .try_into()
+            .map_err(|_| MultiWalletError::InvalidInput)?;
+        if !matches!(intent[0], 1 | 2 | 3 | 4 | 6) || intent[1..] == EMPTY_TOKEN {
+            return Err(MultiWalletError::InvalidInput);
+        }
+        Some(intent)
+    } else {
+        None
+    };
+    let root = RootRecord::from_protected_record(f[0])?;
+    let document = VaultDocument::open(&root, f[1])?;
+    let now = clock(f[5])?;
+    let mut budget = AttemptBudget::restore(
+        &root,
+        (!f[2].is_empty()).then_some(f[2]),
+        document.occupied() != 0,
+        now,
+    )?;
+    if f[2].is_empty() && document.occupied() != 0 {
+        // Persist loss recovery before showing the delay. Recreating this checkpoint on
+        // every retry would restart the maximum wait forever, even without a reboot.
+        return Ok(response(
+            DELAYED,
+            vault_store::multi_wallet::FAILURE_DECAY_MS,
+            &EMPTY_TOKEN,
+            &budget.seal(&root)?,
+            &[],
+            &[],
+        ));
+    }
+    let kind = match f[7] {
+        [1] => AttemptKind::Unlock,
+        [6] | [6, 1] | [4] => AttemptKind::Duplicate,
+        [3] => AttemptKind::Change,
+        [5] => AttemptKind::Delete,
+        [7] | [8] | [9] => AttemptKind::Reauthorize,
+        _ => return Err(MultiWalletError::InvalidInput),
+    };
+    let mut gate = gate()?;
+    if gate.busy
+        || gate.entry.is_some()
+        || gate.addition.is_some()
+        || gate.read.is_some()
+        || workers_pending()
+    {
+        return Err(MultiWalletError::AttemptInProgress);
+    }
+    let reservation = match budget.begin(kind, now, &root) {
+        Ok(reservation) => reservation,
+        Err(MultiWalletError::Delayed(remaining)) => {
+            // restore/begin may have rebased this wait after reboot or clock rollback.
+            // Native must durably publish the new clock before reporting the delay;
+            // otherwise every retry restores the old boot and restarts the wait.
+            return Ok(response(
+                DELAYED,
+                remaining,
+                &EMPTY_TOKEN,
+                &budget.seal(&root)?,
+                &[],
+                &[],
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let operation = match f[7] {
+        [1] => {
+            Operation::Open(selection::begin_setup().map_err(|_| MultiWalletError::StaleSelection)?)
+        }
+        [6] | [6, 1] => {
+            let ticket = if document.occupied() == 0 {
+                selection::begin_setup()
+            } else {
+                selection::take_addition_setup()
+            }
+            .map_err(|_| MultiWalletError::StaleSelection)?;
+            let lifetime = if f[7] == [6, 1] {
+                AdditionLifetime::RecoveryOwner
+            } else {
+                AdditionLifetime::Immediate
+            };
+            Operation::Add(ticket, lifetime)
+        }
+        [3] => {
+            let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::BeginChange(action)
+        }
+        [4] => {
+            let (handle, auth) = gate
+                .change
+                .as_ref()
+                .ok_or(MultiWalletError::StaleSelection)?;
+            if f[6] != handle.bytes || !selection::document_is_current(&auth.action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            let (_, auth) = gate.change.take().ok_or(MultiWalletError::StaleSelection)?;
+            Operation::Change(auth)
+        }
+        [5] => {
+            let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::Remove(action)
+        }
+        [7] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::Reauthorize(ReadAuthorization {
+                action,
+                intent: read_intent.ok_or(MultiWalletError::InvalidInput)?,
+                deadline: Instant::now() + SESSION_TIMEOUT,
+            })
+        }
+        [8] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            let export = crate::export_api::capture_account_authorization(f[4])
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::action_is_current(&action) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::VerifyAccountReveal(action, export)
+        }
+        [9] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            let authorization = crate::network_api::capture_switch_authorization(f[4])
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::action_is_current(&action) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::VerifyNetworkSwitch(action, authorization)
+        }
+        _ => return Err(MultiWalletError::InvalidDocument),
+    };
+    let handle = token()?;
+    let result = response(OK, 0, &handle.bytes, reservation.checkpoint(), &[], &[]);
+    gate.entry_deadline = Some(match &operation {
+        Operation::Change(auth) => auth.deadline,
+        Operation::Reauthorize(auth) => auth.deadline,
+        Operation::VerifyAccountReveal(_, export) => export.deadline(),
+        Operation::VerifyNetworkSwitch(_, authorization) => authorization.deadline(),
+        _ => Instant::now() + SESSION_TIMEOUT,
+    });
+    gate.entry = Some((
+        handle,
+        Entry::Reserved(Reserved {
+            snapshot: f[1].to_vec(),
+            budget,
+            reservation,
+            operation,
+        }),
+    ));
+    Ok(result)
+}
+
+pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
+    let Entry::Reserved(mut reserved) = entry else {
+        if retire_claim(epoch, handle, entry, None)? {
+            return pending_reply(f[6]);
+        }
+        return Err(MultiWalletError::InvalidAttempt);
+    };
+    let result = (|| {
+        if reserved.snapshot != f[1] {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let root = RootRecord::from_protected_record(f[0])?;
+        let (mut document, committed) = VaultDocument::open_committed(&root, f[1])?;
+        let mut attempt = reserved
+            .budget
+            .acknowledge_reserved(reserved.reservation, f[2])?;
+        let pin = Passcode::from_bytes(f[3])?;
+        let publication = match reserved.operation {
+            Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
+                Ok(opened) => Publication::Open(
+                    ticket,
+                    opened,
+                    Proof {
+                        draft: None,
+                        pending: None,
+                        committed: Some(committed),
+                    },
+                ),
+                Err(error) => Publication::Failure(error, None),
+            },
+            Operation::Add(ticket, lifetime) => match document.prepare_add(&pin, &mut attempt) {
+                Ok(prepared) if selection::setup_is_current(&ticket) => {
+                    Publication::AdditionAuthorization(ticket, prepared, lifetime)
+                }
+                Ok(_) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                Err(MultiWalletError::DuplicatePasscode) if document.occupied() != 0 => {
+                    Publication::AdditionRetry(MultiWalletError::DuplicatePasscode, ticket)
+                }
+                Err(error) => Publication::Failure(error, None),
+            },
+            Operation::BeginChange(action) => {
+                match document.begin_passcode_change(action.selection(), &pin, &mut attempt) {
+                    Ok(change) => Publication::ChangeAuthorization(Authorization {
+                        action,
+                        change,
+                        deadline: Instant::now() + SESSION_TIMEOUT,
+                    }),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::Change(mut auth) => match selection::finish_passcode_change(
+                &auth.action,
+                &mut document,
+                &mut auth.change,
+                &pin,
+                &mut attempt,
+            ) {
+                Ok(replacement) => Publication::Changed(
+                    auth.action,
+                    replacement,
+                    Proof {
+                        draft: None,
+                        pending: Some(document.prepare_write(&root)?),
+                        committed: None,
+                    },
+                ),
+                Err(error) => Publication::Failure(error, Some(auth)),
+            },
+            Operation::Remove(action) => {
+                match selection::prepare_remove(action, &mut document, &root, &pin, &mut attempt) {
+                    Ok(removal) => Publication::Removal(removal),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::Reauthorize(auth) => {
+                match document.verify_selected_passcode(auth.action.selection(), &pin, &mut attempt)
+                {
+                    Ok(()) if selection::document_is_current(&auth.action, &document) => {
+                        Publication::ReadAuthorization(auth)
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::VerifyAccountReveal(action, export) => {
+                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
+                    Ok(()) if selection::document_is_current(&action, &document) => {
+                        Publication::AccountRevealVerified(action, export)
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::VerifyNetworkSwitch(action, authorization) => {
+                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
+                    Ok(()) if selection::document_is_current(&action, &document) => {
+                        Publication::NetworkSwitchVerified(action, authorization)
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+        };
+        let cleared_failures = match reserved.budget.complete(attempt, clock(f[5])?) {
+            Ok(cleared) => reported_failures(cleared),
+            Err(MultiWalletError::InvalidAttempt) => {
+                reserved.budget.abandon()?;
+                0
+            }
+            Err(error) => return Err(error),
+        };
+        let counter = reserved.budget.seal(&root)?;
+        let original_document = reserved.snapshot.clone();
+        let staged = match &publication {
+            Publication::Open(
+                _,
+                _,
+                Proof {
+                    pending: Some(write),
+                    ..
+                },
+            )
+            | Publication::Changed(
+                _,
+                _,
+                Proof {
+                    pending: Some(write),
+                    ..
+                },
+            ) => write.bytes().to_vec(),
+            Publication::Removal(removal) => removal.bytes().to_vec(),
+            _ => reserved.snapshot,
+        };
+        let remaining_delay_ms = reserved.budget.remaining_delay_ms();
+        publish_prepared(
+            epoch,
+            handle,
+            Prepared {
+                remaining_delay_ms,
+                cleared_failures,
+                original_document,
+                document: staged,
+                counter,
+                publication,
+            },
+        )
+    })();
+    if result.is_err() {
+        clear_claim(epoch);
+    }
+    result
+}
