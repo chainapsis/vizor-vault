@@ -1,4 +1,6 @@
 //! Current single-member round adapter for public synthetic host fixtures.
+#[path = "../../test-support/linked_parent.rs"]
+pub mod linked_parent;
 use anyhow::Result;
 use vault_core::signing_round_verification::SigningRoundLimits;
 use vault_protocol::SigningRequest;

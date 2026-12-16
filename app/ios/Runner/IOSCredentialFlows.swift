@@ -35,7 +35,7 @@ final class IOSWalletPINAttemptFlow {
   private let worker: DispatchQueue
   private let presenter: Presenter
   private let attempt: Attempt
-  private let revokedSuccessCleanup: (() throws -> Void)?
+  private let revokedSuccessCleanup: ((Data) throws -> Void)?
   private let lock = NSLock()
   private var generation: UInt64 = 0
   private var running = false
@@ -52,7 +52,7 @@ final class IOSWalletPINAttemptFlow {
     worker: DispatchQueue,
     presenter: @escaping Presenter,
     attempt: @escaping Attempt,
-    revokedSuccessCleanup: (() throws -> Void)? = nil
+    revokedSuccessCleanup: ((Data) throws -> Void)? = nil
   ) {
     self.purpose = purpose
     self.credentialMethod = credentialMethod
@@ -245,7 +245,7 @@ final class IOSWalletPINAttemptFlow {
       worker.async { [weak self] in
         guard let self else { return }
         var cleanupFailed = false
-        do { try revokedSuccessCleanup() }
+        do { try revokedSuccessCleanup(value.continuation) }
         catch { cleanupFailed = true }
         DispatchQueue.main.async {
           self.lock.lock(); self.running = false; self.lock.unlock()

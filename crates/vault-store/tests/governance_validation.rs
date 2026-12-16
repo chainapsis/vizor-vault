@@ -337,6 +337,55 @@ fn current_member_policy_rejects_context_free_delegations_at_the_exact_branch() 
 }
 
 #[test]
+fn owned_hotkey_does_not_turn_a_delegation_into_a_payment() {
+    let f = &FIXTURES[0];
+    let context = account(f);
+    let policy = SpendPolicy::provisional(context.account_export().network);
+    let mut wire = json_pczt(f.pczts[0]);
+    let action = &mut wire["ironwood"]["actions"][0];
+    action["output"]["recipient"] = action["spend"]["recipient"].clone();
+    action["output"]["cmx"] = Value::Null;
+    action["output"]["user_address"] =
+        Value::String(context.account_context().orchard_receive_address([0; 11]));
+    action["output"]["enc_ciphertext"] = serde_json::json!({"MemoPlaintext": []});
+    use orchard::{
+        Note, NoteVersion,
+        note::{RandomSeed, Rho},
+        value::NoteValue,
+    };
+    use zcash_note_encryption::Domain;
+    let rho =
+        Rho::from_bytes(&serde_json::from_value(action["spend"]["nullifier"].clone()).unwrap())
+            .unwrap();
+    let seed = RandomSeed::from_bytes(
+        serde_json::from_value(action["output"]["rseed"].clone()).unwrap(),
+        &rho,
+    )
+    .unwrap();
+    let fvk =
+        orchard::keys::FullViewingKey::from_bytes(&context.account_context().orchard_fvk_bytes())
+            .unwrap();
+    let note = Note::from_parts(
+        fvk.address_at(0u32, orchard::keys::Scope::External),
+        NoteValue::from_raw(0),
+        rho,
+        seed,
+        NoteVersion::V3,
+    )
+    .unwrap();
+    let encryptor = orchard::note_encryption::OrchardNoteEncryption::new(None, note, [0; 512]);
+    action["output"]["ephemeral_key"] =
+        serde_json::json!(orchard::note_encryption::OrchardDomain::epk_bytes(encryptor.epk()).0);
+    let member = request(&context, raw_pczt(wire));
+    assert!(matches!(
+        context.validate_member(policy, &member, SpendScope::Single),
+        Err(vault_core::spend::SpendError::UnsupportedShape(
+            "delegation-shaped payment"
+        ))
+    ));
+}
+
+#[test]
 fn plaintext_and_reencoded_delegations_are_not_payments() {
     use vault_core::spend::SpendError;
 

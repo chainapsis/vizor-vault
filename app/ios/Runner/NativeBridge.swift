@@ -1856,9 +1856,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       use.close(); owner.close()
       completion(.failure((error as? IOSVaultFailure) ?? .storage), nil, nil); return
     }
-    let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
-      ? { try store.lock() }
-      : nil
+    let revokedSuccessCleanup: ((Data) throws -> Void)?
+    switch kind {
+    case .unlock: revokedSuccessCleanup = { _ in try store.lock() }
+    case .oldPasscode: revokedSuccessCleanup = { try store.releasePending($0) }
+    case .add, .newPasscode, .delete: revokedSuccessCleanup = nil
+    }
     let flow = IOSWalletPINAttemptFlow(
       purpose: purpose,
       credentialMethod: selectedMethod,
@@ -3935,6 +3938,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
       }
       let mutation = selectedAuthorizationMutationTicket()
+      let backgroundEpoch = credentialBackgroundEpoch
       let provider = biometricSettingsProvider
       let startSettings: (IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use, Data?, TimeInterval) -> Void = {
         settingsOwner, settingsUse, authorization, deadline in
@@ -3951,7 +3955,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           presenter: presenter, worker: self.rustQueue, provider: provider,
           selectionIsCurrent: { [weak self] in
             guard let self else { return false }
-            return self.selectedAuthorizationIsCurrent(mutation, selectedSession: selectedSession) &&
+            self.multiWalletMutationLock.lock()
+            let sameEpoch = self.credentialBackgroundEpoch == backgroundEpoch
+            self.multiWalletMutationLock.unlock()
+            return sameEpoch && self.selectedAuthorizationIsCurrent(mutation, selectedSession: selectedSession) &&
               (try? self.multiWallet.selectedCredentialIdentity()) == identity
           },
           foregroundAdmission: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
@@ -3996,6 +4003,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           guard case .success(let attempt) = outcome, attempt.outcome == .ok,
                 attempt.continuation.count == 32,
                 let settingsOwner, let settingsUse else {
+            authorizationLifetime.close()
             switch outcome {
             case .failure(let failure): result(Self.biometricSettingsResponse(.failure(failure)))
             default: result(["version": 1, "status": "cancelled"])
@@ -4005,6 +4013,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           guard let deadline = authorizationLifetime.successfulAttemptDeadline else {
             authorizationLifetime.close(); settingsUse.close(); settingsOwner.close()
             result(["version": 1, "status": "cancelled"]); return
+          }
+          // Even a revoked token must drain through the settings owner.
+          // Closing the lifetime prevents preparation from publishing policy.
+          if self.credentialOperations.isRevoked || self.credentialBackgroundEpoch != backgroundEpoch {
+            authorizationLifetime.close()
           }
           startSettings(settingsOwner, settingsUse, attempt.continuation, deadline)
         }

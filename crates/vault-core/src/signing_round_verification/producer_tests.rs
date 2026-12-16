@@ -1,4 +1,6 @@
 //! Public synthetic producer facts, never production custody material.
+#[path = "../../../test-support/linked_parent.rs"]
+mod linked_parent;
 use crate::current_account;
 #[path = "../../../test-support/domain_vector.rs"]
 mod domain_vector;
@@ -138,6 +140,8 @@ fn linked_producers_derive_current_edges_and_reject_signature_or_review_rebindin
             [0x91; 32],
         );
         let policy = SpendPolicy::provisional(req.network());
+        assert!(prepare_request(&c, policy, req.clone(), limits()).is_err());
+        let req = linked_parent::declare_parent(req);
         let p = prepare_request(&c, policy, req.clone(), limits()).unwrap();
         assert_eq!(p.review().verified_intermediates().len(), 1);
         let response = rebind(&p, &req, &path.join("response.cbor"));
@@ -512,6 +516,7 @@ fn migration_and_tex_linked_and_split_expected_review_comparison() {
             &std::fs::read(path.join("request.cbor")).unwrap(),
             [0xa1; 32],
         );
+        let request = linked_parent::declare_parent(request);
         let combined = prepare_request(
             &context,
             SpendPolicy::provisional(request.network()),

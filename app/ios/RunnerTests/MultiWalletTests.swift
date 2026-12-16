@@ -1424,7 +1424,7 @@ final class MultiWalletTests: XCTestCase {
         XCTAssertFalse(current())
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       },
-      revokedSuccessCleanup: {
+      revokedSuccessCleanup: { _ in
         cleanupCalls += 1
         locked.fulfill()
       })

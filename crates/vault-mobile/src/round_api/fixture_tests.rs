@@ -496,6 +496,7 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
         &manifest,
         "request.cbor",
     ));
+    let request = vault_test_host::round_fixture::linked_parent::declare_parent(request);
     assert_eq!(request.children().len(), 2);
     assert_eq!(request.network(), network);
     assert_eq!(request.account_commitment(), account.account_commitment);
