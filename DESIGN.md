@@ -397,6 +397,17 @@ radius and a 3-point stroke.
   scan flashlight. Store the vectors in `design/icons/` and declare their
   Flutter and native targets in `icons.json`. Give icon-only actions a
   spoken label.
+- **Review currency.** Wrap each amount-bearing review in `ReviewCurrency`
+  using the verified review or round's frozen network (ZEC on mainnet, TAZ on
+  testnet). Provide the same scope on any details route or sheet that opens
+  outside that subtree. Only the display unit is inherited.
+  `VaultAmountText` and `vaultAmountSpans` read the nearest scope. Pass a
+  descendant context when building spans. The default spoken amount keeps
+  the unit even when the visible text omits it. Use the same frozen network
+  for custom accessibility labels and approval text built outside the scope.
+  Without a scope, `ReviewCurrency.of` falls back to `reviewAmountUnit` from
+  the app's current signer network. Reserve that default for non-review
+  amounts. It cannot establish the network of a verified request.
 - **Result and review.** Result badges distinguish positive, caution, danger
   and neutral outcomes. Pair the icon ink and fill from the same status role.
   A caller may supply an outcome glyph while retaining that role's palette;
