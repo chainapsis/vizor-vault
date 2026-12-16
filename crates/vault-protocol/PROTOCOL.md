@@ -513,8 +513,7 @@ the upstream form after IO finalization and before proving.
 - The bundle has two actions, flags `7`, note version 3, an anchor and a
   binding key. It carries no proof, address text or derivation.
 - Each action includes a 64-byte dummy spend signature and no dummy key.
-  Vault checks signature presence and size. The network checks the validity
-  of these wallet-supplied signatures as described in the
+  Vault verifies each dummy's identity and authorization under the
   [shielding policy](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 - Every spent note has zero value. The commitments must match the stated values.
 - At least one output has value. The account's external or internal Orchard

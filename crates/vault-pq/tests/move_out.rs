@@ -357,7 +357,14 @@ fn shielding_beside_other_outputs_is_reviewed_in_full() {
     let of = |value| [varint(value), vec![25, 0x76, 0xa9, 20]].concat();
     let pczt = replace_once(&unsigned.pczt, &of(SEND_VALUE), &of(SEND_VALUE - 1));
     let pczt = with_fee_plus_one(&pczt, unsigned.fee);
-    let shown = accept(&request(&pczt, &unsigned.funding));
+    // The original dummy signatures no longer authorize the changed effects.
+    assert_eq!(
+        refusal_for(&request(&pczt, &unsigned.funding)),
+        PqError::Malformed
+    );
+    payment.outputs[0].value = Some(SEND_VALUE - 1);
+    let revised = wallet.build_with_fee(&payment, unsigned.fee + 1).unwrap();
+    let shown = accept(&export(&revised));
     assert_eq!(shown.fee(), unsigned.fee + 1);
     assert!(shown.fee_above_standard());
 }
@@ -432,6 +439,36 @@ fn a_bundle_that_does_not_only_shield_is_refused() {
     accept(&export(&wallet.build(&payment).unwrap()));
     payment.outputs.push(small);
     assert_eq!(refusal(&payment), PqError::ResourceLimit);
+}
+
+#[test]
+fn each_shielding_dummy_requires_its_own_identity_and_authorization() {
+    let (unsigned, _) = shielding();
+    let params = vault_core::consensus_parameters::network_parameters(NetworkId::Testnet);
+    let pczt = pczt::v3::Pczt::parse(&unsigned.pczt, &params, TESTNET_NU8.into()).unwrap();
+    let bundle = pczt.ironwood_bundle().unwrap().unwrap();
+    assert_eq!(bundle.actions().len(), 2);
+    let approved = accept(&export(&unsigned)).hash();
+    for action in bundle.actions() {
+        let spend = action.spend();
+        let signature: [u8; 64] = spend.spend_auth_sig().as_ref().unwrap().into();
+        let alpha = spend.alpha().as_ref().unwrap().to_bytes();
+        let rseed = spend.rseed().as_ref().unwrap().as_bytes();
+        for (field, error) in [
+            (signature.as_slice(), PqError::Malformed),
+            (alpha.as_slice(), PqError::Unsupported),
+            (rseed.as_slice(), PqError::Unsupported),
+        ] {
+            let mut changed = unsigned.pczt.clone();
+            changed[find(&unsigned.pczt, field)] ^= 1;
+            let changed = request(&changed, &unsigned.funding);
+            assert_eq!(review(account(), &changed).err(), Some(error));
+            assert_eq!(
+                sign(wallet().seed(), account(), &changed, approved).err(),
+                Some(error)
+            );
+        }
+    }
 }
 
 #[test]
