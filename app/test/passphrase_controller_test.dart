@@ -45,6 +45,17 @@ void main() {
         .setMockMethodCallHandler(
           const MethodChannel('com.keplr.vizor.vault/native'),
           (call) async => switch (call.method) {
+            'appVersion' => {
+              'version': 1,
+              'name': 'Fixture',
+              'build': '1',
+              'supportedNetworkUpgrade': 'Test',
+            },
+            'securityLogRead' => {
+              'version': 1,
+              'session': '0100000000000000',
+              'events': [],
+            },
             'walletSelectionSession' => {
               'version': 1,
               'session': '0100000000000000',
@@ -79,6 +90,60 @@ void main() {
           const MethodChannel('com.keplr.vizor.vault/native'),
           null,
         );
+  });
+
+  for (final hidden in [false, true]) {
+    test('Settings prepares independent reads for hidden=$hidden', () async {
+      await app.refreshInventory();
+      if (hidden) await app.openPassphraseWallet();
+      expect(app.hasPassphraseWallet, hidden);
+      final session = app.securityLogSession;
+      final unlock = Completer<VaultUnlockSettings>();
+      vault.onReadUnlockSettings = () => unlock.future;
+      final opening = app.openSettings();
+      expect(vault.unlockSettingsReads, 1);
+      expect(vault.signingSettingsReads, hidden ? 0 : 1);
+      expect(app.settingsPresentation, isNull);
+      unlock.complete(vault.unlockSettings);
+      await opening;
+
+      final presentation = app.settingsPresentation!;
+      expect(presentation.unlock, same(vault.unlockSettings));
+      expect(
+        presentation.signing,
+        hidden ? isNull : same(vault.signingSettings),
+      );
+      expect(presentation.version?.name, 'Fixture');
+      expect(presentation.securityLogSession, session);
+      expect(presentation.securityEvents, isEmpty);
+    });
+  }
+
+  test('closing a hidden vault discards its pending Settings entry', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    expect(app.hasPassphraseWallet, isTrue);
+    final unlock = Completer<VaultUnlockSettings>();
+    vault.onReadUnlockSettings = () => unlock.future;
+    final opening = app.openSettings();
+    expect(vault.unlockSettingsReads, 1);
+    await app.closePassphraseWallet();
+    expect(app.hasPassphraseWallet, isFalse);
+    unlock.complete(vault.unlockSettings);
+    await opening;
+    expect(app.section, AppSection.home);
+    expect(app.settingsPresentation, isNull);
+    expect(vault.signingSettingsReads, 0);
+  });
+
+  test('failed unlock metadata leaves signing settings available', () async {
+    await app.refreshInventory();
+    vault.onReadUnlockSettings = () async =>
+        throw const NativeFailure('vault_unavailable');
+    await app.openSettings();
+    final presentation = app.settingsPresentation!;
+    expect(presentation.unlock, isNull);
+    expect(presentation.signing, same(vault.signingSettings));
   });
 
   test('opening and closing preserve account zero and require no Dart credential read', () async {
