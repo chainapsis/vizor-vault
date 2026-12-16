@@ -17,6 +17,12 @@ pub(crate) struct Key {
     pub(crate) public_key: PublicKey,
 }
 
+impl Key {
+    pub(crate) fn unusual_index(&self) -> bool {
+        self.child.index() > vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD
+    }
+}
+
 /// Proves a coin or an output ours: the account's key at its path owns its script.
 pub(crate) fn prove(
     account: &PqAccount,
