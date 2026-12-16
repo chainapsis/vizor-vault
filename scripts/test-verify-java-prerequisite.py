@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import subprocess
@@ -157,6 +158,35 @@ class JavaPrerequisiteTests(unittest.TestCase):
                 result = self.run_lane(lane)
                 self.assertEqual(result.returncode, 42)
                 self.assertTrue(self.marker.exists())
+
+
+class AndroidJvmInventoryTests(unittest.TestCase):
+    def test_e2e_lane_keeps_shared_anchors_and_requires_variant_tests(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = json.loads((root / "scripts/required-checks.json").read_text())
+        checks = {row["id"]: row for row in registry["checks"]}
+        shared = set(checks["android.jvm.debug"]["anchorSuffixes"])
+        anchors = checks["android.jvm.e2e"]["anchorSuffixes"]
+        self.assertEqual(len(anchors), len(set(anchors)))
+        self.assertTrue(shared <= set(anchors))
+
+        # Compare the registry with the current Kotlin declarations. Only
+        # JUnit XML from the executed Gradle task can establish a pass.
+        expected = set()
+        for path in sorted((root / "app/android/app/src/testE2e/kotlin").rglob("*.kt")):
+            source = path.read_text()
+            annotations = re.findall(r"(?m)^\s*@Test\b", source)
+            if not annotations:
+                continue
+            package = re.search(r"(?m)^package ([\w.]+)", source)
+            self.assertIsNotNone(package, path)
+            self.assertRegex(source, rf"(?m)^class {re.escape(path.stem)}\b")
+            methods = re.findall(r"(?m)^\s*@Test\s+fun\s+(`[^`]+`|\w+)\s*\(\s*\)", source)
+            self.assertEqual(len(methods), len(annotations), path)
+            for method in methods:
+                expected.add(f"e2e:{package[1]}.{path.stem}/" + method.strip("`"))
+        self.assertTrue(expected)
+        self.assertEqual(set(anchors) - shared, expected)
 
 
 if __name__ == "__main__":
