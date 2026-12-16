@@ -1333,11 +1333,8 @@ internal fun validSigningRoundReview(
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
     val content = obj(root["content"]) ?: return false
     if (root["purpose"] == "pq_transparent") {
-        return count == 1L && content["network"] == network && content["account_commitment"] == root["account_commitment"] && content.keys == setOf(
-            "network", "account_commitment", "expiry_height", "input_kind", "input_zat",
-            "action", "headline_zat", "recipient_count", "fee_zat", "fee_above_standard",
-            "change_index_unusual", "total_leaving_zat", "kept_zat", "outputs",
-        )
+        return count == 1L && content["network"] == network && content["account_commitment"] == root["account_commitment"] &&
+            content.keys == pqReviewContentKeys
     }
     val members = objects(content["members"], ResponseLimits.maximumMembers) ?: return false
     if (members.size.toLong() != count) return false

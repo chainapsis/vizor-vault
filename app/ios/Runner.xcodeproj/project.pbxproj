@@ -70,6 +70,7 @@
 		7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000042 /* PresentationPreferencesTests.swift */; };
 		7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000043 /* SharedSpendCoordinator.swift */; };
 		79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */; };
+		3BF8AB075FAB4FD1B3C1AC8C /* PqReviewKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */; };
 		7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000044 /* SharedSpendTests.swift */; };
 		F10000000000000100000001 /* UnifiedScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000001 /* UnifiedScanTests.swift */; };
 		F10000000000000100000002 /* UnifiedScanCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000002 /* UnifiedScanCoordinator.swift */; };
@@ -105,6 +106,7 @@
 		3119BCDBB3BD3C60EBF7D6DE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 296FE114B6694136E308B737 /* Foundation.framework */; };
 		88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */; };
 		1D786E826EDCA11AE4DA2370 /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */; };
+		53750E8B8899419291FDA5FF /* PqReviewKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */; };
 		F822E40A280C87C415E05493 /* review.json in Resources */ = {isa = PBXBuildFile; fileRef = 01FFDF511171A56F4325DDBC /* review.json */; };
 		7D5345414C00000100000022 /* receive-addresses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000021 /* receive-addresses.json */; };
 		7D5345414C00000100000023 /* VaultPhrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000023 /* VaultPhrase.swift */; };
@@ -228,6 +230,7 @@
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
 		EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseLimits.swift; sourceTree = "<group>"; };
+		7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PqReviewKeys.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000044 /* SharedSpendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000001 /* UnifiedScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000002 /* UnifiedScanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanCoordinator.swift; sourceTree = "<group>"; };
@@ -453,6 +456,7 @@
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
 				EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */,
+				7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
 				7D5345414C00000200000026 /* VaultStorageGate.swift */,
 				7D5345414C00000200000028 /* NativeWork.swift */,
@@ -801,6 +805,7 @@
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
 				79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */,
+				3BF8AB075FAB4FD1B3C1AC8C /* PqReviewKeys.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
 				7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */,
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
@@ -830,6 +835,7 @@
 			files = (
 				88BD74AF2A7A04B158B9E05E /* AppFlowUITests.swift in Sources */,
 				1D786E826EDCA11AE4DA2370 /* ResponseLimits.swift in Sources */,
+				53750E8B8899419291FDA5FF /* PqReviewKeys.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
