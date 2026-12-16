@@ -33,6 +33,8 @@ mod fixtures;
 mod recoverable;
 #[path = "../../test-support/governance/governance.rs"]
 mod support;
+#[path = "../../test-support/governance/tx1_profile_fixture.rs"]
+pub mod tx1_profile;
 
 pub const CASES: [(&str, usize); 2] = [("voting-single", 4), ("voting-multi", 6)];
 fn limits() -> SigningRoundLimits {

@@ -87,6 +87,48 @@ fn facts<'a>(
 }
 
 #[test]
+fn both_tx1_effects_profiles_project_integer_voting_schema_one() {
+    use vault_test_host::governance_app_fixture::tx1_profile;
+
+    for (network, height) in [
+        (NetworkId::Mainnet, 3_685_001),
+        (NetworkId::Testnet, 4_726_001),
+    ] {
+        let account = tx1_profile::account(network);
+        for fixture in [tx1_profile::load(height), tx1_profile::load_v2(network)] {
+            let request = tx1_profile::round(&fixture);
+            let id = request.operation_id();
+            let digest = request.round_digest();
+            let prepared = rounds::prepare_request(
+                &account,
+                SpendPolicy::provisional(network),
+                request,
+                SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 64).unwrap(),
+            )
+            .unwrap();
+            let binding = prepared.review().binding();
+            let mut projection = facts(&prepared, digest.as_bytes(), binding.as_bytes());
+            projection.operation_id = id.as_bytes();
+            let bytes = encode_round_review_json(
+                projection,
+                prepared
+                    .member_reviews()
+                    .zip(prepared.member_review_hashes())
+                    .map(|((ordinal, review), (_, hash))| (ordinal, review, hash)),
+            )
+            .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["purpose"], "voting_delegation");
+            assert_eq!(value["schema_version"].as_u64(), Some(1));
+            assert_eq!(
+                value["content"]["members"][0]["review"]["schema_version"].as_u64(),
+                Some(1)
+            );
+        }
+    }
+}
+
+#[test]
 fn voting_projection_uses_verified_originals_without_openings_or_payment_facts() {
     for f in &fixtures::FIXTURES {
         assert_eq!(f.signatures.len(), f.pczts.len());
