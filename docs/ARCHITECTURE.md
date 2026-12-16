@@ -39,7 +39,9 @@ even when the Dart lease has been released.
 
 Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
 
-- `NativeBridge` dispatches calls. `NativeBridge+Camera` handles camera admission
+- `NativeBridge` wires channels and owns live state. `NativeBridge+Purpose` checks
+  session context, routes requests and coordinates cancellation and account
+  disclosure. `NativeBridge+Camera` handles camera admission
   and capture. `NativeBridge+ScanSession` wires scan owners and handoffs.
   `NativeBridge+Setup` handles setup, recovery input, word display and wallet addition.
   `NativeBridge+Session` coordinates wallet credential attempts, lock scheduling,
