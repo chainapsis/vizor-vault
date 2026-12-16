@@ -75,7 +75,7 @@ class NameBoundary(unittest.TestCase):
         self.assertNotIn('save(',dart)
         self.assertNotIn('log(',dart)
         ios = ROOT/'app/ios/Runner'
-        self.assertIn('IOSWalletPresentationMethod(rawValue: call.method)', (ios/'NativeBridge.swift').read_text())
+        self.assertIn('IOSWalletPresentationMethod(rawValue: call.method)', (ios/'NativeBridge+Purpose.swift').read_text())
         swift = (ios/'WalletPresentationChannel.swift').read_text()
         projection = swift.split('case .selectedWalletDisplayIdentity:', 1)[1].split('case .selectedWalletSummary:', 1)[0]
         self.assertIn('store.selectedDisplayIdentity(', projection)
