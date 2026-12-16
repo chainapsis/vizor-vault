@@ -231,13 +231,7 @@ class MainActivitySecretLockTest {
             }
             override fun notImplemented() = fail("Biometric configuration channel must exist")
         }
-        val ownerType = Class.forName("com.keplr.vizor.vault.MainActivity\$BiometricConfigurationOwner")
-        val owner = ownerType.getDeclaredConstructor(
-            io.flutter.plugin.common.MethodChannel.Result::class.java,
-            WalletCredentialBinding::class.java,
-            Boolean::class.javaPrimitiveType,
-            WalletSigningPolicy::class.java,
-        ).apply { isAccessible = true }.newInstance(result, binding, true, null)
+        val owner = BiometricConfigurationOwner<Any>(result, binding, true)
         set(f.activity, "isForeground", true)
         set(f.activity, "biometricConfiguration", owner)
 
