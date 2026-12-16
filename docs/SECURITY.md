@@ -1381,18 +1381,18 @@ custody.
 
 After approval and fresh account validation, emit only the required Sapling
 entries and reject missing, extra or mismatched entries as specified in the
-[response contract](../crates/vault-protocol/PROTOCOL.md#scoped-sapling-proof-key-responses).
+[wire contract](../crates/vault-protocol/PROTOCOL.md#scoped-sapling-proof-key-responses).
 Treat disclosure of even one entry to a holder of the paired account's full
 Sapling DFVK as a durable release of **both scopes' proving capability**.
 The scope check enforces request integrity. It cannot confine the recipient
 to the approved scope or transaction. Spend authorization still requires
 a separate signature.
 
-A response also exposes viewing authority for the included scopes to anyone
-who scans it. The account QR warns about viewing access. Signing review,
-details and the response screen give no separate disclosure warning.
-Concealment and cleanup protect local copies only. They cannot revoke a
-recipient's retained capability.
+Anyone who scans a response receives proving and viewing authority for
+the included scopes, even without pairing. Only the account QR displays the viewing
+warning. Signing review, details and the signed response omit it.
+Preserve ordinary response ownership and concealment. Cleanup protects
+local copies only. It cannot revoke a recipient's retained capability.
 
 Keep expanded keys and response fields in fixed-size zeroizing owners. Response
 models cannot clone raw key bytes or bulk-encode them. CBOR/UR buffers use

@@ -2302,7 +2302,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     val coordinator = delegate.value ?: return@runCatching null
                     val rounds = coordinator.javaClass.getDeclaredField("rounds")
                         .apply { isAccessible = true }.get(coordinator) ?: return@runCatching null
-                    val operation = rounds.javaClass.getDeclaredField("operation")
+                    val operation = SigningRoundLifecycle::class.java.getDeclaredField("operation")
                         .apply { isAccessible = true }.get(rounds) ?: return@runCatching null
                     !operation.javaClass.getDeclaredField("frameRunning")
                         .apply { isAccessible = true }.getBoolean(operation)
@@ -2556,7 +2556,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val coordinator = checkNotNull(delegate.value)
             val rounds = coordinator.javaClass.getDeclaredField("rounds")
                 .apply { isAccessible = true }.get(coordinator)
-            val operation = rounds.javaClass.getDeclaredField("operation")
+            val operation = SigningRoundLifecycle::class.java.getDeclaredField("operation")
                 .apply { isAccessible = true }.get(rounds) ?: return false
             return !operation.javaClass.getDeclaredField("frameRunning")
                 .apply { isAccessible = true }.getBoolean(operation)
