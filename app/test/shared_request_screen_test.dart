@@ -4418,9 +4418,15 @@ void main() {
     expect(service.approvals.length, approvalsBeforeRefusal);
   });
 
-  testWidgets(
-    'mixed-purpose continuation refusal preserves prior signature truth',
-    (tester) async {
+  for (final code in [
+    'mixed_purpose',
+    'invalid_input',
+    'resource_limit',
+    'unsupported_version',
+  ]) {
+    testWidgets('$code continuation refusal preserves prior signature truth', (
+      tester,
+    ) async {
       late RecordingSharedSpendService service;
       service = RecordingSharedSpendService(
         canonicalRound: true,
@@ -4444,7 +4450,7 @@ void main() {
       expect(service.approvals, hasLength(1));
       service.transformReply = (method, reply) {
         if (method == 'acknowledgeSigningScanHidden') {
-          throw PlatformException(code: 'vault_mixed_purpose');
+          throw PlatformException(code: 'vault_$code');
         }
         if (method == 'cancelSigningScan') {
           return {...reply as Map, 'retained': true};
@@ -4454,7 +4460,7 @@ void main() {
       await controller.start();
       service.emitScanReady(controller.operationId!);
       await _pumpFrames(tester);
-      expect(controller.message, SharedRequestController.mixedPurposeMessage);
+      expect(controller.message, isNotNull);
 
       expect(controller.hasCleanupFault, isFalse);
       expect(controller.canRedisplayResponse, isTrue);
@@ -4471,14 +4477,25 @@ void main() {
       );
       await _pumpFrames(tester);
       expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
-      expect(find.text(ScreenCopy.requestUnavailable), findsOneWidget);
-      final result = tester.widget<VaultResult>(find.byType(VaultResult));
-      expect(result.detail, ScreenCopy.requestVerificationFailed);
-      expect(result.secondaryActions, isEmpty);
+      if (code == 'mixed_purpose') {
+        expect(controller.message, SharedRequestController.mixedPurposeMessage);
+        expect(find.text(ScreenCopy.requestUnavailable), findsOneWidget);
+        final result = tester.widget<VaultResult>(find.byType(VaultResult));
+        expect(result.detail, ScreenCopy.requestVerificationFailed);
+        expect(result.secondaryActions, isEmpty);
+      } else {
+        expect(find.text(ScreenCopy.thisRequestWasNotSigned), findsOneWidget);
+        if (code == 'unsupported_version') {
+          expect(find.text(ScreenCopy.howToUpdate), findsOneWidget);
+        }
+        if (code == 'invalid_input') {
+          expect(find.text(ScreenCopy.scanAgain), findsOneWidget);
+        }
+      }
       expect(service.approvals, hasLength(1));
       expect(find.byType(SlideToApprove), findsNothing);
-    },
-  );
+    });
+  }
 
   testWidgets('a new scan after concealment owns the sole cancel action', (
     tester,
@@ -4844,7 +4861,28 @@ void main() {
     },
   );
 
-  testWidgets('pending signing does not ask for the completed PIN again', (
+  testWidgets('privacy revocation removes the frozen review and open details', (
+    tester,
+  ) async {
+    final value = rig();
+    await _reachReview(tester, value, walletName: 'Vault 1');
+    final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+    await tester.ensureVisible(details);
+    await tester.pumpAndSettle();
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+
+    await value.emit(_event(value.id!, 'revoked', {}));
+    await tester.pumpAndSettle();
+    expect(find.byType(PaymentDetailsScreen), findsNothing);
+    expect(find.byType(SlideToApprove), findsNothing);
+    expect(find.text(ScreenCopy.requestClosed), findsOneWidget);
+    expect(value.controller.review, isNull);
+    expect(value.finishCalls, 0);
+  });
+
+  testWidgets('pending signing does not for the completed PIN again', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();

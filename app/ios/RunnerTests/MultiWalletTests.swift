@@ -5140,7 +5140,7 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(try biometrics.signingPolicy(identity), .credentialThenBiometrics)
   }
 
-  func testSigningPolicyUpdateFencesStaleReadAndDetectsPostwriteCancellation() throws {
+  func testSigningPolicyUpdateFencesStaleReadAndAcknowledgesVerifiedWrite() throws {
     let identity = try signingPolicyTestIdentity()
     var stored = try IOSVaultBiometrics.BindingRecord(domainState: Data([7]), signingPolicy: .credential).encoded()
     var current = false
@@ -5167,12 +5167,11 @@ final class MultiWalletTests: XCTestCase {
     }
     XCTAssertEqual(updates, 0)
     current = true; cancelDuringRead = false
-    XCTAssertThrowsError(try biometrics.setSigningPolicy(.credentialThenBiometrics, identity: identity, current: { current })) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
-    }
+    try biometrics.setSigningPolicy(.credentialThenBiometrics, identity: identity, current: { current })
+    XCTAssertFalse(current)
     XCTAssertEqual(updates, 1)
     XCTAssertEqual(try IOSVaultBiometrics.BindingRecord.decode(stored).signingPolicy, .credentialThenBiometrics,
-      "A cancelled acknowledgement must not invent rollback of a completed Keychain update")
+      "The acknowledgement must match the completed Keychain update")
   }
 
   func testBiometricRetirementRequiresVerifiedMarkerAbsence() throws {

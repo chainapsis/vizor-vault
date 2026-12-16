@@ -169,7 +169,7 @@ void main() {
   }
   for (final password in [false, true]) {
     testWidgets(
-      'A and B share row structure and actual unlock icon password=$password',
+      'A and B share the unlock icon but only A displays its value password=$password',
       (tester) async {
         final rig = await mountSettings(
           tester,
@@ -214,9 +214,19 @@ void main() {
           (before[VaultSemanticIds.settingsUnlockMethod]!.first as List),
           contains(expected),
         );
+        final unlock = before[VaultSemanticIds.settingsUnlockMethod]!;
+        expect(unlock[1], ['Unlock method', password ? 'Password' : 'PIN']);
         await tapHiddenVault(tester);
         for (final id in rows) {
-          expect(structure(id), before[id], reason: id);
+          final expectedRow = [...before[id]!];
+          if (id == VaultSemanticIds.settingsUnlockMethod) {
+            expectedRow[1] = ['Unlock method'];
+            expect(
+              tester.getSemantics(vaultControl(id)).label,
+              'Unlock method',
+            );
+          }
+          expect(structure(id), expectedRow, reason: id);
         }
         expect(rig.app.canManageWalletSecurity, isFalse);
         expect(rig.vault.unlockSettingsReads, greaterThan(1));

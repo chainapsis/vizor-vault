@@ -594,9 +594,11 @@ internal sealed class MultiWalletOperations(
     final override fun prepareRoundSigning(
         lease: ByteArray,
         terminal: ByteArray,
+        beforeFinish: () -> Unit,
         onPublished: () -> Unit
     ) = selectedAuthorizedRead(3, lease) { payload, _ ->
         direct(payload) {
+            beforeFinish()
             val packet =
                 native.roundFinish(lease, terminal, it)
             try {

@@ -642,7 +642,13 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           biometricAvailability: frame.biometricAvailability!,
           onMethodChanged: flow.selectMethod,
           onUseBiometricsChanged: flow.selectBiometrics,
-          onContinue: () => unawaited(flow.continueFlow()),
+          shuffle: controller.offersPinShuffle
+              ? flow.shuffleChoice ?? controller.pinShuffle.enabled
+              : null,
+          onShuffleChanged: flow.selectShuffle,
+          shuffleError: controller.pinShuffle.error,
+          onShuffleRetry: () => unawaited(controller.pinShuffle.load()),
+          onContinue: () => unawaited(controller.continueSetupLock()),
           onBack: () => unawaited(_goBack()),
         ),
       ),

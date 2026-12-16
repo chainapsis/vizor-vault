@@ -31,14 +31,18 @@ class SigningCredentialCancellationTest {
         var foreground = true
         var child = newChild("1")
         var comparisons = 0
+        var finishes = 0
+        var duringFinish: () -> Unit = {}
         var releases = 0
         val deadlines = mutableListOf<Long>()
         val outcomes = mutableListOf<Result<Map<String, Any?>>>()
         val id = "ab".repeat(32)
         val coordinator = AndroidVaultCoordinator({
             Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
-                arrayOf(VaultProtectedStore::class.java)) { _, called, _ ->
+                arrayOf(VaultProtectedStore::class.java)) { _, called, arguments ->
                 check(called.name == "prepareRoundSigning")
+                val beforeFinish = arguments[2] as Function0<*>
+                val published = arguments[3] as Function0<*>
                 object : VaultSelectedRead {
                     override val cipher: Cipher get() = error("No OS cipher before credential")
                     override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
@@ -47,7 +51,20 @@ class SigningCredentialCancellationTest {
                         ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No legacy credential path")
                     override fun prepareWithCredential(credential: ByteArray, lifetime: AndroidVaultLifetime,
                         ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
-                        comparisons++; error("These cases cancel before submission")
+                        comparisons++
+                        return object : VaultCredentialAttempt {
+                            override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })
+                            override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                                try {
+                                    beforeFinish()
+                                    finishes++
+                                    duringFinish()
+                                    published()
+                                    return round.pair.copyOf()
+                                } finally { close() }
+                            }
+                            override fun close() = binding.close()
+                        }
                     }
                     override fun close() { releases++ }
                 }
@@ -67,7 +84,7 @@ class SigningCredentialCancellationTest {
         val adapter = AndroidSigningRoundAdapter(scheduler, object : SigningRoundNative by round {
             override fun rollback(lease: ByteArray): ByteArray {
                 // Rust rollback_authorization accepts only the still-Authorizing lease.
-                if (native.roundConceals.isNotEmpty()) return ByteBuffer.allocate(12).putInt(14).array()
+                if (native.roundConceals.isNotEmpty() || native.roundTerminations.isNotEmpty()) return ByteBuffer.allocate(12).putInt(14).array()
                 return round.rollback(lease)
             }
         }, object : SharedSpendProtectedAccess by coordinator {
@@ -94,10 +111,18 @@ class SigningCredentialCancellationTest {
         fun finish() {
             adapter.finish(id, review["reviewId"] as String, review["binding"] as String) { result ->
                 outcomes += result
-                child.completed("cancelled")
+                child.completed(if (result.isSuccess) "completed" else "cancelled")
             }
             drain()
             assertTrue(steps.last() is CredentialOperationStep.Need)
+        }
+
+        fun submitToWorker() {
+            val need = steps.last() as CredentialOperationStep.Need
+            child.submit(CredentialOperationCommand.Submit(need.operation, need.fields()["token"] as ByteArray,
+                need.method, byteArrayOf(49, 50, 51, 52, 53, 54), null, false), steps::add)
+            scheduler.workers.removeFirst()()
+            scheduler.mains.removeFirst()()
         }
 
         fun drain() {
@@ -132,6 +157,51 @@ class SigningCredentialCancellationTest {
         f.retry()
         assertEquals(2, f.round.approvals)
         assertEquals(f.deadlines.first(), f.deadlines.last())
+    }
+
+    @Test fun revokeBeforeFinishPreventsPublication() = Fixture().use { f ->
+        f.finish()
+        f.submitToWorker()
+        f.child.revoke(f.steps::add)
+        f.drain()
+        assertEquals(0, f.finishes)
+        assertEquals(1, f.round.rollbacks)
+        assertEquals(0, f.round.terminals)
+        assertEquals("cancelled", (f.steps.last() as CredentialOperationStep.Done).outcome)
+    }
+
+    @Test fun revokeDuringFinishWaitsForTheSameDurableReceipt() = checkCommittedRevoke(true)
+    @Test fun revokeBetweenPublicationAndMainDeliveryKeepsResponse() = checkCommittedRevoke(false)
+
+    private fun checkCommittedRevoke(during: Boolean) = Fixture().use { f ->
+        f.finish()
+        f.submitToWorker()
+        if (during) f.duringFinish = { f.child.revoke(f.steps::add) }
+        f.scheduler.workers.removeFirst()()
+        if (!during) f.child.revoke(f.steps::add)
+        assertEquals(1, f.steps.size)
+        f.drain()
+        assertEquals(1, f.finishes)
+        assertEquals(1, f.releases)
+        assertEquals("response", f.outcomes.single().getOrThrow()["phase"])
+        assertEquals(3, f.steps.size)
+        assertSame(f.steps[1], f.steps[2])
+        assertEquals("completed", (f.steps.last() as CredentialOperationStep.Done).outcome)
+        assertEquals(0, f.round.rollbacks)
+        assertEquals(0, f.round.terminals)
+        assertTrue(f.adapter.hasOwner)
+    }
+
+    @Test fun captureStillTerminatesWhileExplicitRevokeWaitsOnFinish() = Fixture().use { f ->
+        f.finish()
+        f.submitToWorker()
+        f.scheduler.workers.removeFirst()()
+        f.child.revoke(f.steps::add)
+        f.child.retire("capture")
+        f.drain()
+        assertEquals(1, f.native.roundTerminations.size)
+        assertTrue(f.outcomes.single().isFailure)
+        assertFalse(f.adapter.hasOwner)
     }
 
     @Test fun nativeRevocationCannotBorrowTheExplicitCancelRollbackException() {

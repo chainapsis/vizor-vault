@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../settings/state/password_keyboard_preference.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -28,6 +30,7 @@ final class CredentialRouteController extends ChangeNotifier
     implements CredentialOperationRunner {
   CredentialRouteController(
     this.client, {
+    this.passwordKeyboard,
     bool initiallyActive = true,
     CredentialContext Function(CredentialFlow)? contextFor,
     Duration Function()? now,
@@ -41,6 +44,7 @@ final class CredentialRouteController extends ChangeNotifier
     });
   }
   static final _clock = Stopwatch()..start();
+  final PasswordKeyboardPreference Function()? passwordKeyboard;
   final CredentialOperationClient client;
   final CredentialContext Function(CredentialFlow) _contextFor;
   final Duration Function() _now;

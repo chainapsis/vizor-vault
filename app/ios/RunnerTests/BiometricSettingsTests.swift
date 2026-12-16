@@ -553,7 +553,7 @@ final class BiometricSettingsTests: XCTestCase {
     successor.close()
   }
 
-  func testHeldSigningPolicyLateCompletionCannotAcknowledgeAfterInterruptionOrRetireEnrollment() throws {
+  func testHeldSigningPolicyAcknowledgesVerifiedWriteAfterInterruptionWithoutRetiringEnrollment() throws {
     for interruption in Interruption.allCases {
       let entered = expectation(description: "policy write held \(interruption)")
       let completed = expectation(description: "late policy completion drained \(interruption)")
@@ -565,7 +565,7 @@ final class BiometricSettingsTests: XCTestCase {
         entered.fulfill()
         guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
         // Model an already accepted noninteractive publication returning late.
-        // The operation must check authority again after the writer returns.
+        // The writer has already verified the stored choice.
         writes += 1
       }) }
       defer { onMain { harness.closeWindow() } }
@@ -596,7 +596,7 @@ final class BiometricSettingsTests: XCTestCase {
         else { harness.operation.revoke() }
       }
       wait(for: [completed], timeout: 8)
-      assertCancelled(result)
+      guard case .success? = result else { return XCTFail("Verified policy write was lost") }
       XCTAssertEqual(writes, 1)
       XCTAssertTrue(harness.enabled)
       XCTAssertTrue(harness.retiredIdentities.isEmpty)
@@ -759,6 +759,23 @@ final class BiometricSettingsTests: XCTestCase {
     XCTAssertEqual(harness.fallbackCalls, 0)
     XCTAssertTrue(harness.releasedAuthorizations.isEmpty)
     XCTAssertNil(harness.presenter.presentedViewController)
+  }
+
+  func testVerifiedDisableSurvivesDeadlinePassingDuringRemoval() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.retireStarted = { [unowned harness] _ in harness.clock.now = harness.deadline }
+    let completed = expectation(description: "verified removal acknowledged")
+    onMain {
+      harness.operation.start { result in
+        defer { completed.fulfill() }
+        guard case .success = result else { return XCTFail("Verified removal was lost") }
+      }
+    }
+    wait(for: [completed], timeout: 8)
+    XCTAssertFalse(harness.enabled)
+    XCTAssertEqual(harness.retiredIdentities, [harness.identity])
   }
 
   func testRemovalCancellationNeverFallsBackToCredentialsOrChangesEnrollment() throws {

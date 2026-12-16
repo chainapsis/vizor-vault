@@ -411,7 +411,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         controller.phase == RequestPhase.idle &&
         controller.approvalAttempt == 0 &&
         !controller.hasUnconfirmedResponse &&
-        !(controller.canRedisplayResponse &&
+        !(controller.hasRetainedResponse &&
             controller.message == SharedRequestController.mixedPurposeMessage);
     final refusalPresentation = beforeApproval
         ? requestRefusalPresentation(
@@ -433,6 +433,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: controller.phase,
         child: RequestRefusalPage(
           presentation: refusalPresentation,
+          hasRetainedResponse: controller.hasRetainedResponse,
           detail:
               refusalPresentation.detail ?? _requestStatusMessage(controller),
           close: widget.onExit,

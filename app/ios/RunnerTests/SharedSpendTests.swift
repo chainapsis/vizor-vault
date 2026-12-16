@@ -2856,6 +2856,12 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testPrivacyRevocationRetiresTheVisibleReviewAndNotifiesItsExactOwnerOnce() {
+    for screenshot in [false, true] {
+      checkSigningRoundFinishFailure(.cancelled, hasPrior: false, privacyScreenshot: screenshot)
+    }
+  }
+
   func testSigningRoundCancellationRetainsFrozenReviewForFreshRetry() {
     checkSigningRoundFinishFailure(.cancelled, hasPrior: true)
   }
@@ -2885,7 +2891,8 @@ final class SharedSpendTests: XCTestCase {
   }
 
   private func checkSigningRoundFinishFailure(_ failure: IOSVaultFailure, hasPrior: Bool,
-                                            approvalStatus: UInt32? = nil) {
+                                            approvalStatus: UInt32? = nil,
+                                            privacyScreenshot: Bool? = nil) {
     onMain {
       let id = String(repeating: "a", count: 64)
       let operationId = String(repeating: "ab", count: 32)
@@ -2973,6 +2980,23 @@ final class SharedSpendTests: XCTestCase {
       reviewCompletion?(.success(roundReview(operationId: operationId)))
 
       XCTAssertEqual(reviewed?["ownerId"] as? String, id)
+      if let screenshot = privacyScreenshot {
+        let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id, storageGate: gate)
+        events.removeAll()
+        if screenshot { bridge.revokePrivatePresentation(cause: .screenshot) }
+        else { bridge.captureProtectionChanged() }
+        bridge.captureProtectionChanged()
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?["id"] as? String, id)
+        XCTAssertEqual(events.first?["version"] as? Int, 1)
+        XCTAssertEqual(events.first?["kind"] as? String, "sharedSpend")
+        XCTAssertEqual(events.first?["phase"] as? String, "revoked")
+        XCTAssertEqual((events.first?["result"] as? [String: Any])?.count, 0)
+        XCTAssertFalse(coordinator.hasOwner)
+        XCTAssertEqual(terminalCount, 1)
+        XCTAssertEqual(finishAttempts, 0)
+        return
+      }
       if let status = approvalStatus {
         let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id)
         let peer = NativeBridgeTestMessenger()

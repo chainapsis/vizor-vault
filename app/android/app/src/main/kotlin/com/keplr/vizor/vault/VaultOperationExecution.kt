@@ -149,9 +149,12 @@ internal sealed class VaultOperationExecution(
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
                     is Intent.NetworkAuthorization -> store.prepareNetworkSwitchAuthorization(intent.token)
-                    is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal) {
-                        intent.published.set(true)
-                    }
+                    is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal,
+                        beforeFinish = {
+                            lifetime.requireActive(ticket)
+                            reservation.credential?.beginRoundFinish()
+                        },
+                        onPublished = { intent.published.set(true) })
                     is Intent.AccountExport -> store.prepareAccountDisclosureAuthorization(intent.token)
                     is Intent.PqReveal -> when (intent.kind) {
                         AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)

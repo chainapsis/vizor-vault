@@ -117,6 +117,30 @@ class VaultPasswordController extends ChangeNotifier {
     );
   }
 
+  /// Edits only the active password, at the existing caret, without an IME.
+  /// Null means delete the preceding ASCII byte.
+  bool editPassword(int? code) {
+    if (_disposed || _sealed || _extraWord || _recoveryWord || isComposing) {
+      return false;
+    }
+    final selection = _value.selection;
+    if (!selection.isValid || !selection.isCollapsed) return false;
+    final end = selection.extentOffset;
+    if (end > length) return false;
+    if (code == null ? end == 0 : code < 0x21 || code > 0x7e || length >= 64) {
+      return false;
+    }
+    final start = code == null ? end - 1 : end;
+    final insert = code == null ? '' : String.fromCharCode(code);
+    _replace(
+      TextEditingValue(
+        text: _value.text.replaceRange(start, end, insert),
+        selection: TextSelection.collapsed(offset: start + insert.length),
+      ),
+    );
+    return true;
+  }
+
   /// Nonempty equality for live guidance, never native credential validation.
   bool matches(VaultPasswordController other) =>
       !_disposed &&
@@ -220,6 +244,7 @@ class VaultSecretTextField extends StatefulWidget {
     this.onSubmitted,
     this.onEmptyBackspace,
     this.recoveryPosition,
+    this.useVaultKeyboard = false,
     this.showPasswordSuggestions = true,
     this.showKeyboardDismissAction = true,
     this.textInputAction = TextInputAction.done,
@@ -236,6 +261,7 @@ class VaultSecretTextField extends StatefulWidget {
 
   /// The floating keyboard-dismiss control, independent of suggestions.
   final bool showKeyboardDismissAction;
+  final bool useVaultKeyboard;
 
   /// A static public control role, never an input or operation identity.
   final String? identifier;
@@ -317,7 +343,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     _stopCaretBlink();
     if (!_enabled ||
         !_focusNode.hasFocus ||
-        !(_connection?.attached ?? false) ||
+        (!widget.useVaultKeyboard && !(_connection?.attached ?? false)) ||
         !_tickersEnabled ||
         !widget.controller._value.selection.isCollapsed) {
       return;
@@ -512,6 +538,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_focusNode.hasFocus && _enabled) {
       _openInput();
     } else {
+      if (widget.useVaultKeyboard) _revealed = false;
       _closeInput();
     }
     if (mounted) setState(() {});
@@ -549,6 +576,10 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   void _openInput() {
     if (!_enabled) return;
+    if (widget.useVaultKeyboard) {
+      _restartCaretBlink();
+      return;
+    }
     if (!(_connection?.attached ?? false)) {
       _connection = TextInput.attach(this, _configuration);
       _lastPlatformValue = null;
@@ -831,13 +862,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void showAutocorrectionPromptRect(int start, int end) {}
 
   void _updateGeometry() {
-    final editor = _editorKey.currentContext?.findRenderObject();
     final viewport = _viewportKey.currentContext?.findRenderObject();
     final caret = _caretKey.currentContext?.findRenderObject();
     if (!mounted ||
         !_enabled ||
-        !(_connection?.attached ?? false) ||
-        editor is! RenderBox ||
+        !_focusNode.hasFocus ||
         viewport is! RenderBox ||
         caret is! RenderBox) {
       return;
@@ -860,14 +889,18 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         return;
       }
     }
-    _connection!.setEditableSizeAndTransform(
+    final connection = _connection;
+    if (connection == null || !connection.attached) return;
+    final editor = _editorKey.currentContext?.findRenderObject();
+    if (editor is! RenderBox) return;
+    connection.setEditableSizeAndTransform(
       editor.size,
       editor.getTransformTo(null),
     );
-    _connection!.setCaretRect(
+    connection.setCaretRect(
       caret.localToGlobal(Offset.zero, ancestor: editor) & caret.size,
     );
-    _connection!.setComposingRect(Rect.zero);
+    connection.setComposingRect(Rect.zero);
   }
 
   @override

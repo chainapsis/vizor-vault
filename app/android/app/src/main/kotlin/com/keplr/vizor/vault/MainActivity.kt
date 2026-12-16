@@ -1176,14 +1176,15 @@ open class MainActivity : FlutterActivity() {
                 latchBiometricCleanupFault()
             val biometricCommit = if (released && owner.signingPolicy == null && effectiveStatus == "configured")
                 runCatching {
-                    if (!biometricFlow.selectionIsCurrent(owner, authorizationDeadline))
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
                     val ticket = owner.publicationTicket ?: throw VaultFailure(VaultFailureCode.CANCELLED)
                     owner.publicationLifetime.commit(ticket) {
+                        if (!biometricFlow.selectionIsCurrent(owner, authorizationDeadline))
+                            throw VaultFailure(VaultFailureCode.CANCELLED)
                         if (owner.wasConfigured) disableVaultBiometrics(owner.binding.walletId)
                         if (vaultBiometricsConfigured(owner.binding.walletId) != !owner.wasConfigured)
                             throw VaultFailure(VaultFailureCode.STORAGE)
-                        if (!biometricFlow.selectionIsCurrent(owner, authorizationDeadline))
+                        // A new enrollment can still be retired. Verified removal is irreversible.
+                        if (!owner.wasConfigured && !biometricFlow.selectionIsCurrent(owner, authorizationDeadline))
                             throw VaultFailure(VaultFailureCode.CANCELLED)
                         owner.biometricCommitted = true
                     }
