@@ -2441,6 +2441,7 @@ open class MainActivity : FlutterActivity() {
                 if (handleRoundCall(call, result)) return@setMethodCallHandler
                 if (handleAddressCloseCall(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleSelection(call, result)) return@setMethodCallHandler
+                if (vaultObservations.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "launchVaultRetirement" -> {
                         val id = VaultReviewScanRequest.parse(call.arguments)
@@ -2652,64 +2653,6 @@ open class MainActivity : FlutterActivity() {
                         if (id == null) result.error("invalid_argument", "Invalid QR presentation closure.", null)
                         else result.success(mapOf("version" to 1, "id" to id, "status" to if (qrPresentation.end(id)) "ended" else "absent"))
                     }
-                    "acknowledgeSetupInterruption" -> {
-                        val response = acknowledgeSetupInterruption(call.arguments)
-                        if (response == null) result.error("invalid_argument", "Invalid setup interruption acknowledgement.", null)
-                        else result.success(response)
-                    }
-                    "vaultInventory" -> {
-                        if (call.arguments != null) result.error("invalid_argument", "Vault inventory takes no arguments.", null)
-                        else if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                        else if (!isForeground || custodyBusy) result.error("vault_busy", "Vault inventory is unavailable now.", null)
-                        else {
-                            val ticket = rustAdmission.ticket()
-                            val storageTicket = AndroidVaultStorageGate.process.observationTicket()
-                            probeExecutor.execute {
-                                val inventory = inspectNativeInventory()
-                                runOnUiThread {
-                                    if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                                    else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
-                                        !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
-                                        result.error("vault_inactive", "Vault inventory was interrupted.", null)
-                                    else {
-                                        // Feed the verified OS observation before Dart can
-                                        // complete cold entry under an unknown privacy fact.
-                                        appPrivacyCover.observeInventory(when (inventory.state) {
-                                            VaultInventoryState.EMPTY -> PrivacyInventory.EMPTY
-                                            VaultInventoryState.LOCKED -> PrivacyInventory.OCCUPIED
-                                            else -> PrivacyInventory.UNAVAILABLE
-                                        })
-                                        if (inventory.state == VaultInventoryState.LOCKED) {
-                                            pendingSetupInterruption = null
-                                            result.success(inventory.wire())
-                                        } else result.success(inventoryWithSetupInterruption(inventory))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    "vaultCapacityReached" -> {
-                        if (call.arguments != null) result.error("invalid_argument", "Vault capacity takes no arguments.", null)
-                        else if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                        else if (!isForeground || custodyBusy) result.error("vault_busy", "Vault capacity is unavailable now.", null)
-                        else {
-                            val ticket = rustAdmission.ticket()
-                            val storageTicket = AndroidVaultStorageGate.process.observationTicket()
-                            probeExecutor.execute {
-                                val capacity = runCatching { inspectNativeCapacityReached() }
-                                runOnUiThread {
-                                    if (custodyFault) result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                                    else if (!isForeground || !rustAdmission.isCurrent(ticket) || custodyBusy || storageTicket == null ||
-                                        !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket))
-                                        result.error("vault_inactive", "Vault capacity was interrupted.", null)
-                                    else capacity.fold(
-                                        onSuccess = { result.success(it) },
-                                        onFailure = { result.error("vault_storage", "Vault capacity is unavailable.", null) },
-                                    )
-                                }
-                            }
-                        }
-                    }
                     "beginWalletAddition" -> {
                         handleBeginWalletAddition(call.arguments, result)
                     }
@@ -2744,20 +2687,6 @@ open class MainActivity : FlutterActivity() {
                     "nativeCall" -> {
                         val payload = call.arguments as? ByteArray
                         result.success(nativeCall(payload))
-                    }
-                    "probeCapabilities" -> {
-                        if (call.arguments != null) {
-                            result.success(unverifiedProbe("Capability probe takes no arguments."))
-                        } else {
-                            probeExecutor.execute {
-                                val response =
-                                    runCatching { inspectCapabilities() }
-                                        .getOrElse {
-                                            unverifiedProbe("Capability probe failed.")
-                                        }
-                                runOnUiThread { result.success(response) }
-                            }
-                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -3677,23 +3606,21 @@ open class MainActivity : FlutterActivity() {
         finishScope(scope, reset)
     }
 
-    private fun unverifiedProbe(reason: String): Map<String, Any> =
-        linkedMapOf(
-            "platform" to "android",
-            "status" to "unverified",
-            "physicalValidation" to false,
-            "details" to listOf(reason),
-            "profiles" to
-                listOf("android-strongbox", "android-tee").map { id ->
-                    ProfileResult(
-                        id = id,
-                        status = ProbeStatus.UNVERIFIED,
-                        securityLevel = SecurityLevel.UNVERIFIED,
-                        hardwareAuthentication = false,
-                        reason = reason,
-                    ).toMap()
-                },
-        )
+    private val vaultObservations = VaultObservationChannel(
+        admission = rustAdmission,
+        storage = AndroidVaultStorageGate.process,
+        worker = probeExecutor,
+        ui = java.util.concurrent.Executor { runOnUiThread(it) },
+        foreground = { isForeground },
+        fault = { custodyFault },
+        busy = { custodyBusy },
+        inventory = ::inspectNativeInventory,
+        capacity = ::inspectNativeCapacityReached,
+        capabilities = ::inspectCapabilities,
+        observePrivacy = { appPrivacyCover.observeInventory(it) },
+        inventoryReply = ::inventoryWithSetupInterruption,
+        acknowledge = ::acknowledgeSetupInterruption,
+    )
 
     private fun inspectVaultWithViewing(result: MethodChannel.Result) {
         if (custodyFault) {
