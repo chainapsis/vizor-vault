@@ -3094,7 +3094,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if IOSApplicationSettingsLauncher.route(call, open: { url, completion in
       UIApplication.shared.open(url, options: [:], completionHandler: completion)
     }, result: result) { return }
-    if handleSelectedWalletAvatar(call, result: result) { return }
+    if let method = IOSWalletPresentationMethod(rawValue: call.method) {
+      method.handle(
+        call.arguments, store: multiWallet, active: { self.lifecycleGate.ticketIfActive() != nil },
+        context: avatarContext, update: updateSelectedWalletPresentation, result: result)
+      return
+    }
     switch call.method {
     case "readScreenLockAdvice":
       guard IOSPresentationRequest.read(call.arguments) else {
@@ -4158,77 +4163,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           }
         }
       }
-    case "vaultPresentationRead":
-      guard IOSPresentationRequest.selectedRead(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation read.")); return
-      }
-      do {
-        let (context, presentation) = try selectedWalletPresentationForRead()
-        let name = IOSAccountNameChannelValue.encode(presentation?.name)
-        let session: Any = presentation.map { $0.session.wire as Any } ?? NSNull()
-        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        IOSAppE2E.recordPresentationName(operation: "read", name: presentation?.name)
-        #endif
-        result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
-                "accountName": name,
-                "session": session])
-      }
-      catch IOSVaultFailure.unavailable {
-        result(Self.flutterError(code: "vault_unavailable", message: "Account name is unavailable now."))
-      }
-      catch { result(Self.flutterError(code: "vault_storage", message: "Account name could not be read.")) }
-    case "vaultPresentationWrite":
-      guard let request = IOSPresentationRequest.selectedWrite(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return
-      }
-      updateSelectedWalletPresentation(
-        name: request.0, avatar: request.2.flatMap { UInt8($0.rawValue) }, expectedSession: request.1
-      ) { outcome in
-        switch outcome {
-        case .success(let saved):
-          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-          IOSAppE2E.recordPresentationName(operation: "write", name: saved.name)
-          #endif
-          var reply: [String: Any] = ["version": 2, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
-                  "accountName": IOSAccountNameChannelValue.encode(saved.name),
-                  "session": saved.session.wire]
-          if request.2 != nil { reply["avatar"] = String(format: "%02d", saved.avatar) }
-          result(reply)
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure, message: "Account name could not be saved."))
-        }
-      }
-    case "selectedWalletDisplayIdentity":
-      guard lifecycleGate.ticketIfActive() != nil,
-            let request = IOSPresentationRequest.selectedDisplayIdentity(call.arguments) else {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now.")); return
-      }
-      do {
-        let display = try multiWallet.selectedDisplayIdentity(session: request.0, generation: request.1)
-        result(["version": 2, "shortId": display.shortId, "avatar": display.avatar, "name": display.name])
-      } catch {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
-      }
-    case "selectedWalletSummary":
-      guard lifecycleGate.ticketIfActive() != nil,
-            let session = IOSPresentationRequest.selectedSummary(call.arguments) else {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now.")); return
-      }
-      do {
-        let facts = try multiWallet.selectedWalletSummary(session: session)
-        result(["version": 2, "number": facts.number, "count": facts.count])
-      } catch {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
-      }
-    case "walletSelectionSession":
-      guard IOSPresentationRequest.read(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet selection session request.")); return
-      }
-      do {
-        result(["version": 1, "session": try multiWallet.selectionSession().wire])
-      } catch {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet selection is unavailable now."))
-      }
     case "beginQrPresentation":
       guard let request = IOSPresentationRequest.beginQR(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
@@ -4631,72 +4565,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           rustAdmission.isCurrent(ticket), lifecycleGate.isCurrent(foreground) else { return nil }
     return IOSAvatarContext(network: network, networkEpoch: selected.epoch, kind: kind,
       foreground: foreground, admission: ticket, session: nil)
-  }
-
-  private func selectedWalletPresentationForRead() throws
-    -> (IOSAvatarContext, IOSWalletPresentation?) {
-    guard let context = avatarContext() else { throw IOSVaultFailure.unavailable }
-    let presentation = try IOSSelectedWalletPresentationRead.resolve(context: context) {
-      try multiWallet.selectedPresentation()
-    }
-    return (context, presentation)
-  }
-
-  private func handleSelectedWalletAvatar(
-    _ call: FlutterMethodCall,
-    result: @escaping FlutterResult
-  ) -> Bool {
-    guard call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite" else { return false }
-    let requested = call.method == "vaultAvatarWrite"
-      ? IOSPresentationRequest.selectedAvatarWrite(call.arguments) : nil
-    guard call.method == "vaultAvatarWrite"
-      ? requested != nil : IOSPresentationRequest.selectedRead(call.arguments) else {
-      result(Self.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
-      return true
-    }
-    guard let context = avatarContext() else {
-      result(Self.flutterError(code: "vault_unavailable", message: "Profile image is unavailable now."))
-      return true
-    }
-    guard context.kind == .base else {
-      if call.method == "vaultAvatarRead" {
-        result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
-                "avatar": NSNull(), "session": NSNull()])
-      } else {
-        result(Self.flutterError(code: "vault_unavailable", message: "Profile image is unavailable now."))
-      }
-      return true
-    }
-    if let requested {
-      guard let avatar = UInt8(requested.0.rawValue) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
-        return true
-      }
-      updateSelectedWalletPresentation(
-        name: nil, avatar: avatar, expectedSession: requested.1
-      ) { outcome in
-        switch outcome {
-        case .success(let presentation):
-          let avatarValue: Any = presentation.avatar == 0
-            ? NSNull() : String(format: "%02d", presentation.avatar)
-          result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
-                  "avatar": avatarValue, "session": presentation.session.wire])
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure, message: "Profile image is unavailable now."))
-        }
-      }
-      return true
-    }
-    do {
-      let presentation = try multiWallet.selectedPresentation()
-      let avatarValue: Any = presentation.avatar == 0
-        ? NSNull() : String(format: "%02d", presentation.avatar)
-      result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
-              "avatar": avatarValue, "session": presentation.session.wire])
-    } catch {
-      result(Self.flutterError(code: "vault_storage", message: "Profile image is unavailable now."))
-    }
-    return true
   }
 
   private func updateSelectedWalletPresentation(

@@ -1496,3 +1496,143 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertNil(IOSSecurityLogSource.request(invalid, signal: false))
   }
 }
+
+private final class SyntheticPresentationSource: IOSWalletPresentationSource {
+  var reads = 0
+  var lookups = 0
+  var generation: UInt64?
+  var requested: String?
+
+  func selectedPresentation() throws -> IOSWalletPresentation {
+    reads += 1
+    var bytes = [UInt8](repeating: 0, count: 149)
+    bytes[131] = 1
+    bytes[141..<149] = [1, 2, 3, 4, 5, 6, 7, 8]
+    return try bytes.withUnsafeBufferPointer(IOSWalletPresentation.init)
+  }
+
+  func selectedDisplayIdentity(session: IOSWalletSelectionSession, generation: UInt64) throws
+    -> (shortId: String, avatar: Int, name: String) {
+    lookups += 1
+    requested = session.wire
+    self.generation = generation
+    return ("ABCD 1234", 3, "Sample")
+  }
+
+  func selectedWalletSummary(session: IOSWalletSelectionSession) throws -> (number: Int, count: Int) {
+    lookups += 1
+    requested = session.wire
+    return (2, 4)
+  }
+
+  func selectionSession() throws -> IOSWalletSelectionSession {
+    try IOSWalletSelectionSession(Data([8, 7, 6, 5, 4, 3, 2, 1]))
+  }
+}
+
+final class WalletPresentationChannelTests: XCTestCase {
+  private let source = SyntheticPresentationSource()
+  private let session = "0807060504030201"
+  private var replies = [Any]()
+  private var submitted: (String?, UInt8?, String)?
+  private var complete: ((Result<IOSWalletPresentation, IOSVaultFailure>) -> Void)?
+
+  private func send(_ name: String, _ arguments: [String: Any], active: Bool = true,
+                    kind: IOSAvatarContext.Kind? = .base) throws {
+    let method = try XCTUnwrap(IOSWalletPresentationMethod(rawValue: name))
+    let lifecycle = IOSLifecycleGate()
+    lifecycle.didBecomeActive()
+    let foreground = try XCTUnwrap(lifecycle.ticketIfActive())
+    let codec = FlutterStandardMessageCodec.sharedInstance()
+    method.handle(codec.decode(codec.encode(arguments)), store: source, active: { active }, context: {
+      kind.map { IOSAvatarContext(network: .mainnet, networkEpoch: 1, kind: $0,
+        foreground: foreground, admission: IOSRustAdmission().ticket(), session: nil) }
+    }, update: { name, avatar, expected, done in
+      self.submitted = (name, avatar, expected.wire)
+      self.complete = done
+    }, result: { [weak self] in self?.replies.append($0 ?? NSNull()) })
+  }
+
+  func testHiddenReadsAndAvatarWriteDoNotAccessBase() throws {
+    try send("vaultPresentationRead", ["version": 2], kind: .hidden)
+    try send("vaultAvatarRead", ["version": 2], kind: .hidden)
+    try send("vaultAvatarWrite", ["version": 2, "avatar": "02", "session": session], kind: .hidden)
+    XCTAssertEqual(replies.count, 3)
+    for (value, field) in zip(replies, ["accountName", "avatar"]) {
+      let response = try XCTUnwrap(value as? [String: Any])
+      XCTAssertTrue(response[field] is NSNull)
+      XCTAssertTrue(response["session"] is NSNull)
+      XCTAssertEqual(response["network"] as? Int, 0)
+    }
+    XCTAssertEqual((replies.last as? FlutterError)?.code, "vault_unavailable")
+    XCTAssertEqual(source.reads, 0)
+    XCTAssertNil(complete)
+  }
+
+  func testBaseDefaultsKeepTheirSessionAndUnavailableContextFails() throws {
+    for method in ["vaultPresentationRead", "vaultAvatarRead"] {
+      try send(method, ["version": 2])
+      let reply = try XCTUnwrap(replies.last as? [String: Any])
+      XCTAssertEqual(reply["session"] as? String, "0102030405060708")
+      XCTAssertTrue(reply[method == "vaultAvatarRead" ? "avatar" : "accountName"] is NSNull)
+      try send(method, ["version": 2], kind: nil)
+      XCTAssertEqual((replies.last as? FlutterError)?.code, "vault_unavailable")
+    }
+    XCTAssertEqual(source.reads, 2)
+  }
+
+  func testDisplayAndSummaryRequireActiveContextAndExactSession() throws {
+    let display: [String: Any] = ["version": 2, "session": session, "viewingGeneration": "42"]
+    let summary: [String: Any] = ["version": 2, "session": session]
+    try send("selectedWalletDisplayIdentity", display, active: false)
+    try send("selectedWalletSummary", summary, active: false)
+    XCTAssertEqual(replies.compactMap { ($0 as? FlutterError)?.code }, ["vault_inactive", "vault_inactive"])
+    XCTAssertEqual(source.lookups, 0)
+    try send("selectedWalletDisplayIdentity", display)
+    XCTAssertEqual(source.generation, 42)
+    XCTAssertEqual(source.requested, session)
+    XCTAssertEqual((replies.last as? [String: Any])?["name"] as? String, "Sample")
+    try send("selectedWalletSummary", summary)
+    XCTAssertEqual((replies.last as? [String: Any])?["count"] as? Int, 4)
+    XCTAssertEqual(source.lookups, 2)
+  }
+
+  func testSelectionVersionAndUnclaimedMethods() throws {
+    XCTAssertNil(IOSWalletPresentationMethod(rawValue: "beginQrPresentation"))
+    try send("walletSelectionSession", ["version": 2])
+    XCTAssertEqual((replies.last as? FlutterError)?.code, "invalid_argument")
+    try send("walletSelectionSession", ["version": 1])
+    XCTAssertEqual((replies.last as? [String: Any])?["session"] as? String, session)
+  }
+
+  func testProfileWaitsForStoredValuesAndPreservesCombinedAvatarEncoding() throws {
+    try send("vaultPresentationWrite", ["version": 2, "name": "Sample", "avatar": "03", "session": session])
+    XCTAssertEqual(submitted?.0, "Sample")
+    XCTAssertEqual(submitted?.1, 3)
+    XCTAssertEqual(submitted?.2, session)
+    XCTAssertTrue(replies.isEmpty)
+    let done = try XCTUnwrap(complete)
+    done(.success(try source.selectedPresentation()))
+    let reply = try XCTUnwrap(replies.last as? [String: Any])
+    XCTAssertEqual(reply["avatar"] as? String, "00")
+    XCTAssertTrue(reply["accountName"] is NSNull)
+    XCTAssertEqual(reply["session"] as? String, "0102030405060708")
+  }
+
+  func testAvatarOnlyAndNameOnlyKeepSeparateReplies() throws {
+    try send("vaultAvatarWrite", ["version": 2, "avatar": "04", "session": session])
+    XCTAssertNil(submitted?.0)
+    XCTAssertEqual(submitted?.1, 4)
+    let saved = try source.selectedPresentation()
+    try XCTUnwrap(complete)(.success(saved))
+    let avatar = try XCTUnwrap(replies.last as? [String: Any])
+    XCTAssertTrue(avatar["avatar"] is NSNull)
+    XCTAssertNil(avatar["accountName"])
+    try send("vaultPresentationWrite", ["version": 2, "name": "Edited", "session": session])
+    XCTAssertNil(submitted?.1)
+    try XCTUnwrap(complete)(.success(saved))
+    let profile = try XCTUnwrap(replies.last as? [String: Any])
+    XCTAssertNil(profile["avatar"])
+    XCTAssertTrue(profile["accountName"] is NSNull)
+  }
+}

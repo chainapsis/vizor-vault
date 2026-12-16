@@ -74,7 +74,12 @@ class NameBoundary(unittest.TestCase):
         self.assertIn("final name = value?['name'];",dart)
         self.assertNotIn('save(',dart)
         self.assertNotIn('log(',dart)
-        self.assertIn('display.name', (ROOT/'app/ios/Runner/NativeBridge.swift').read_text())
+        ios = ROOT/'app/ios/Runner'
+        self.assertIn('IOSWalletPresentationMethod(rawValue: call.method)', (ios/'NativeBridge.swift').read_text())
+        swift = (ios/'WalletPresentationChannel.swift').read_text()
+        projection = swift.split('case .selectedWalletDisplayIdentity:', 1)[1].split('case .selectedWalletSummary:', 1)[0]
+        self.assertIn('store.selectedDisplayIdentity(', projection)
+        self.assertIn('"name": display.name', projection)
         android = ROOT/'app/android/app/src/main/kotlin/com/keplr/vizor/vault'
         self.assertIn('walletPresentation.handleSelection(call, result)', (android/'MainActivity.kt').read_text())
         channel = (android/'WalletPresentationChannel.kt').read_text()
