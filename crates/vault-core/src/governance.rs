@@ -24,6 +24,16 @@ pub const MAX_CONTEXT_BYTES: usize = 1024;
 pub use vault_protocol::signing_limits::{MAX_MONEY, MAX_ROUND_NAME_BYTES};
 pub const NOTE_SLOTS: usize = 5;
 
+/// The two TX1 profiles share a signature domain. The payment path reserves
+/// each amount pair even when other actions change the aggregate balance.
+pub(crate) fn tx1_balance(input: u64, output: u64) -> Option<u64> {
+    match (input, output) {
+        (1, 0) => Some(1), // effects v1
+        (1, 1) => Some(0), // effects v2
+        _ => None,
+    }
+}
+
 /// An original V3 note opening. Values are never trusted ownership assertions.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RealNoteOpening {

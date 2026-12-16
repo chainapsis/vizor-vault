@@ -124,7 +124,7 @@ fn governance_context_free_pczts_are_rejected_as_payments_without_a_fee_floor() 
     );
 }
 
-fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> Vec<u8> {
+fn delegation_with_payment(fixture: &fixture_support::Fixture, input: u64) -> Vec<u8> {
     use orchard::{
         Note,
         keys::{FullViewingKey, SpendAuthorizingKey, SpendingKey},
@@ -135,6 +135,7 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
     use zcash_address::unified::{Address, Encoding, Receiver};
     use zcash_protocol::consensus::NetworkType;
 
+    let dummy = input == 0;
     let mut wire = json_pczt(fixture.pczts[0]);
     let donor = json_pczt(fixture.pczts[1]);
     assert_eq!(wire["ironwood"]["anchor"], donor["ironwood"]["anchor"]);
@@ -163,8 +164,8 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
     action["output"]["value"] = serde_json::json!(if dummy { 0 } else { 1 });
     action["output"]["user_address"] = serde_json::json!(address);
     action["output"]["enc_ciphertext"] = serde_json::json!({"MemoPlaintext": []});
-    if dummy {
-        // A valid zero-valued note, preauthorized for this exact transaction.
+    if input != 1 {
+        // Rebuild both notes when the input changes, including the output rho.
         // The seed and all note material come only from the public SDK fixture.
         fn array<const N: usize>(value: &Value) -> [u8; N] {
             value
@@ -184,20 +185,20 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
             orchard::Address::from_raw_address_bytes(&array(&spend["recipient"])).unwrap();
         let note = Note::from_parts(
             recipient,
-            NoteValue::from_raw(0),
+            NoteValue::from_raw(input),
             rho,
             rseed,
             NoteVersion::V3,
         )
         .unwrap();
-        action["spend"]["value"] = serde_json::json!(0);
+        action["spend"]["value"] = serde_json::json!(input);
         action["spend"]["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
         let output_rho = Rho::from_bytes(&note.nullifier(&fvk).to_bytes()).unwrap();
         let output_seed =
             RandomSeed::from_bytes(array(&action["output"]["rseed"]), &output_rho).unwrap();
         let output_note = Note::from_parts(
             orchard::Address::from_raw_address_bytes(&output).unwrap(),
-            NoteValue::from_raw(0),
+            NoteValue::from_raw(u64::from(!dummy)),
             output_rho,
             output_seed,
             NoteVersion::V3,
@@ -214,6 +215,7 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
         .as_array_mut()
         .unwrap()
         .push(action);
+    wire["ironwood"]["value_sum"] = serde_json::json!([1 + input.saturating_sub(1), false]);
     let raw = raw_pczt(wire);
     if !dummy {
         return raw;
@@ -244,8 +246,20 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
         let context = account(fixture);
         let policy = SpendPolicy::provisional(context.account_export().network);
         for (name, raw) in [
-            ("payment", delegation_with_payment(fixture, false)),
-            ("dummy", delegation_with_payment(fixture, true)),
+            ("payment", delegation_with_payment(fixture, 2)),
+            ("v2 with payment", {
+                // Only the first action is reserved. The second pays one
+                // zatoshi from two, so the bundle balance is nonzero.
+                let mut wire = json_pczt(&delegation_with_payment(fixture, 2));
+                let first = &mut wire["ironwood"]["actions"][0];
+                first["cv_net"] = Value::Null;
+                first["output"]["cmx"] = Value::Null;
+                first["output"]["value"] = serde_json::json!(1);
+                first["output"]["enc_ciphertext"] = serde_json::json!({"MemoPlaintext": []});
+                wire["ironwood"]["value_sum"] = serde_json::json!([1, false]);
+                raw_pczt(wire)
+            }),
+            ("dummy", delegation_with_payment(fixture, 0)),
             ("expiry", {
                 let mut wire = json_pczt(fixture.pczts[0]);
                 wire["global"]["expiry_height"] = serde_json::json!(4_000_000);
@@ -291,12 +305,12 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
 fn ordinary_payment_action_remains_admitted_when_delegation_action_is_removed() {
     for fixture in FIXTURES.iter().filter(|fixture| fixture.pczts.len() == 2) {
         let context = account(fixture);
-        let mut wire = json_pczt(&delegation_with_payment(fixture, false));
+        let mut wire = json_pczt(&delegation_with_payment(fixture, 2));
         wire["ironwood"]["actions"]
             .as_array_mut()
             .unwrap()
             .remove(0);
-        wire["ironwood"]["value_sum"] = serde_json::json!([0, false]);
+        wire["ironwood"]["value_sum"] = serde_json::json!([1, false]);
         let payment = request(&context, raw_pczt(wire));
         let validated = context
             .validate_member(
@@ -305,7 +319,7 @@ fn ordinary_payment_action_remains_admitted_when_delegation_action_is_removed() 
                 SpendScope::Single,
             )
             .unwrap();
-        assert_eq!(validated.review().fee_zat, 0);
+        assert_eq!(validated.review().fee_zat, 1);
         assert_eq!(validated.required_signatures().len(), 1);
         assert_eq!(validated.review().external_payment_zat, 1);
     }
@@ -893,6 +907,134 @@ fn governance_fixed_tx1_profile_is_independent_of_nu8_snapshot_schedules() {
                     &edited
                 ),
                 Err(GovernanceValidationError::Snapshot)
+            ));
+        }
+    }
+}
+
+#[test]
+fn one_to_one_ironwood_action_is_reserved_even_with_an_empty_memo() {
+    for fixture in FIXTURES.iter().filter(|fixture| fixture.pczts.len() == 2) {
+        let context = account(fixture);
+        let mut wire = json_pczt(&delegation_with_payment(fixture, 1));
+        wire["ironwood"]["actions"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        wire["ironwood"]["value_sum"] = serde_json::json!([0, false]);
+        let payment = request(&context, raw_pczt(wire));
+        assert!(matches!(
+            context.validate_member(
+                SpendPolicy::provisional(payment.network),
+                &payment,
+                SpendScope::Single
+            ),
+            Err(vault_core::spend::SpendError::UnsupportedShape(
+                "delegation-shaped payment"
+            ))
+        ));
+    }
+}
+
+#[test]
+fn tx1_profiles_bind_balance_hotkey_and_memo_and_cannot_become_payments() {
+    use serde_json::json;
+    use vault_core::{NetworkId, governance::GovernanceValidationError, spend::SpendError};
+    for (network, height) in [
+        (NetworkId::Mainnet, 3_685_001),
+        (NetworkId::Testnet, 4_726_001),
+    ] {
+        let account = tx1_fixtures::account(network);
+        let policy = SpendPolicy::provisional(network);
+        for (fixture, output, balance) in [
+            (tx1_fixtures::load(height), 0, 1),
+            (tx1_fixtures::load_v2(network), 1, 0),
+        ] {
+            let original = tx1_fixtures::request(&fixture);
+            let validated = validate_delegation(&account, policy, &original).unwrap();
+            let review = validated.review();
+            assert_eq!(review.snapshot_height, height);
+            assert_eq!(
+                fixture.manifest["raw_bundle_weight_zatoshi"],
+                review.raw_amount_zat
+            );
+            assert_eq!(
+                fixture.manifest["delegated_weight_zatoshi"],
+                review.delegated_amount_zat
+            );
+            let wire = json_pczt(original.pczt());
+            let action = &wire["ironwood"]["actions"][0];
+            assert_eq!(action["spend"]["value"], 1);
+            assert_eq!(action["output"]["value"], output);
+            assert_eq!(wire["ironwood"]["value_sum"], json!([balance, false]));
+            for sum in [json!([output, false]), json!([1, true]), json!([2, false])] {
+                let mut changed = wire.clone();
+                changed["ironwood"]["value_sum"] = sum;
+                assert!(
+                    validate_delegation(&account, policy, &request(&account, raw_pczt(changed)))
+                        .is_err()
+                );
+            }
+            let mut owned = wire.clone();
+            let destination = &mut owned["ironwood"]["actions"][0]["output"];
+            destination["recipient"] = action["spend"]["recipient"].clone();
+            destination["user_address"] =
+                json!(account.account_context().orchard_receive_address([0; 11]));
+            assert!(matches!(
+                validate_delegation(&account, policy, &request(&account, raw_pczt(owned))),
+                Err(GovernanceValidationError::Witness)
+            ));
+            let mut exposed = wire.clone();
+            let amount = review.raw_amount_zat;
+            let memo = format!(
+                "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
+                review.round_name,
+                amount / 100_000_000,
+                amount % 100_000_000
+            );
+            for text in [
+                &memo,
+                &memo.replace(&review.round_name, "Different title"),
+                &memo.replace("Amount:", "Value:"),
+            ] {
+                exposed["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
+                    json!({"MemoPlaintext": text.as_bytes()});
+                let result = validate_delegation(
+                    &account,
+                    policy,
+                    &request(&account, raw_pczt(exposed.clone())),
+                );
+                if text == &memo {
+                    result.unwrap();
+                } else {
+                    assert!(matches!(result, Err(GovernanceValidationError::Witness)));
+                }
+            }
+            validated.revalidate_exact(&account).unwrap();
+            // The SDK emits encrypted memos. Payment verification can stop
+            // early on nonzero outputs until the sender supplies the memo.
+            let stripped = request(&account, fixture.original.clone());
+            let rejection = account
+                .validate_member(policy, &stripped, SpendScope::Single)
+                .err()
+                .unwrap();
+            if output == 1 {
+                assert!(
+                    matches!(rejection, SpendError::InvalidCommitment(reason) if reason.contains("missing memo plaintext"))
+                );
+            } else {
+                assert_eq!(
+                    rejection,
+                    SpendError::UnsupportedShape("delegation-shaped payment")
+                );
+            }
+            let mut revealed = json_pczt(&fixture.original);
+            revealed["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
+                json!({"MemoPlaintext": memo.as_bytes()});
+            let stripped = request(&account, raw_pczt(revealed));
+            assert!(matches!(
+                account.validate_member(policy, &stripped, SpendScope::Single),
+                Err(SpendError::UnsupportedShape("delegation-shaped payment"))
             ));
         }
     }
