@@ -111,6 +111,7 @@ internal interface VaultProtectedStore {
     fun prepareRoundSigning(
         lease: ByteArray,
         terminal: ByteArray,
+        beforeFinish: () -> Unit = {},
         onPublished: () -> Unit
     ): VaultProtectedRead
 

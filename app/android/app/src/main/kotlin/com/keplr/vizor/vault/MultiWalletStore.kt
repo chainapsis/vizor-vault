@@ -1133,11 +1133,12 @@ internal class AndroidMultiWalletStore(
     override fun prepareRoundSigning(
         lease: ByteArray,
         terminal: ByteArray,
+        beforeFinish: () -> Unit,
         onPublished: () -> Unit
     ) = selectedAuthorizedRead(3, lease) { payload, _ ->
         direct(payload) {
-            val packet =
-                native.roundFinish(lease, terminal, it)
+            beforeFinish()
+            val packet = native.roundFinish(lease, terminal, it)
             try {
                 val status = if (packet.size >= 4) ByteBuffer.wrap(packet).int else null
                 if (status == 0) onPublished()

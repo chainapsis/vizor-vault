@@ -669,9 +669,11 @@ cannot silently select the credential-only default.
 
 Explicitly disabling Extra security atomically commits the credential-only
 choice for future actions before acknowledging the change. Confirmed biometric
-invalidation retains the retirement rule below. Cancellation, temporary
-lockout and provider errors do not change the persisted choice or downgrade an
-admitted action.
+invalidation retains the retirement rule below. Cancellation before publication,
+temporary lockout and provider refusal do not change the persisted choice.
+After a verified policy write or verified removal, report success even if
+interrupted before delivery. Uncertain storage still blocks. None of these
+transitions may downgrade an admitted action.
 This dependent policy reset belongs to the explicit biometric-removal action
 below. A direct **Ask before signing** policy change still requires the fresh
 vault credential and any enrolled factor.

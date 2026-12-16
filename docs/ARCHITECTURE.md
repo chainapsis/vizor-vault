@@ -254,6 +254,12 @@ token consumption and original deadline. Replies are the same closed step union.
 `revoke` has exactly `{version,operation}` and returns that operation's observable
 terminal step after real settlement. Revocation cannot undo an already durable
 commit and never starts a replacement operation or restores old input.
+Android serializes explicit Back with entry into the final Rust signing call.
+Back before entry cancels the attempt. Once admitted, both observers wait for
+the same finish receipt. Native privacy and lifetime interruption still apply.
+On iOS a capture or terminating screenshot sends one operation-scoped
+`sharedSpendEvent` with phase `revoked` and empty result before the signing
+owner can be retired by its parent.
 Explicit Setup Back cancels only the credential child: native uses its existing
 `returnToSetupChoice` security cleanup, erases the candidate, retains the valid
 setup/restoration parent and returns cancelled with the exact lockChoice snapshot

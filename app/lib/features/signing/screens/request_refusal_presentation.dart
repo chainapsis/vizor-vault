@@ -148,6 +148,7 @@ class RequestRefusalPage extends StatelessWidget {
     this.onPrimary,
     this.onUpdate,
     this.shellHandlesBack = false,
+    this.hasRetainedResponse = false,
   });
 
   final RequestRefusalPresentation presentation;
@@ -158,6 +159,11 @@ class RequestRefusalPage extends StatelessWidget {
   final VoidCallback? onPrimary;
   final VoidCallback? onUpdate;
   final bool shellHandlesBack;
+  final bool hasRetainedResponse;
+
+  String get _assurance => hasRetainedResponse
+      ? ScreenCopy.thisRequestWasNotSigned
+      : ScreenCopy.nothingWasSigned;
 
   @override
   Widget build(BuildContext context) => VaultTaskFrame(
@@ -181,7 +187,7 @@ class RequestRefusalPage extends StatelessWidget {
       variant: VaultResultVariant.preSignRefusal,
       title: presentation.title,
       detail: detail ?? '',
-      assurance: ScreenCopy.nothingWasSigned,
+      assurance: _assurance,
       onClose: close,
       handlesSystemBack: !shellHandlesBack,
       primaryAction: VaultResultAction(
@@ -224,7 +230,7 @@ class RequestRefusalPage extends StatelessWidget {
         ),
         title: presentation.title,
         subtitle: detail,
-        content: const [_UnsignedRequestNote()],
+        content: [_UnsignedRequestNote(_assurance)],
         actions: [
           VaultButton(
             label: ScreenCopy.howToUpdate,
@@ -247,7 +253,7 @@ class RequestRefusalPage extends StatelessWidget {
       hero: const VaultLogoMetal(size: 176),
       title: presentation.title,
       detail: detail ?? '',
-      assurance: ScreenCopy.nothingWasSigned,
+      assurance: _assurance,
       actions: [
         VaultButton(
           label: ScreenCopy.howToUpdate,
@@ -278,7 +284,9 @@ class RequestRefusalPage extends StatelessWidget {
 }
 
 class _UnsignedRequestNote extends StatelessWidget {
-  const _UnsignedRequestNote();
+  const _UnsignedRequestNote(this.assurance);
+
+  final String assurance;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -296,7 +304,7 @@ class _UnsignedRequestNote extends StatelessWidget {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                ScreenCopy.nothingWasSigned,
+                assurance,
                 textAlign: TextAlign.center,
                 style: context.type.callout.copyWith(
                   color: context.colors.ink,

@@ -216,6 +216,64 @@ void main() {
     expect(service.frameRequests, isEmpty);
   });
 
+  test('privacy revocation closes only the matching frozen review', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await _flush();
+    service.emitRevoked(_replacementOwnerId);
+    await _flush();
+    expect(controller.review, isA<SharedRoundReviewReady>());
+    service.emitRevoked(id);
+    await _flush();
+    expect(controller.review, isNull);
+    expect(controller.hasOwner, isFalse);
+    expect(controller.phase, RequestPhase.idle);
+    expect(service.cancelledReviews.single.id, id);
+    expect(service.approvals, isEmpty);
+  });
+
+  test('native revocation cannot leave a concealed owner available', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await _flush();
+    await controller.approve();
+    await controller.hideResponse(completedNormally: true);
+    expect(controller.hasRetainedResponse, isTrue);
+    service.emitRevoked(id);
+    await _flush();
+    expect(controller.hasOwner, isFalse);
+    expect(controller.canRedisplayResponse, isFalse);
+    expect(service.terminated, [id]);
+  });
+
   test('canonical round review approves with app identifiers only', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();

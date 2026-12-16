@@ -323,7 +323,7 @@ final class IOSVaultBiometrics {
     guard status == errSecSuccess, try marker(identity) == next else {
       throw IOSVaultFailure.storage
     }
-    guard current() else { throw IOSVaultFailure.cancelled }
+    // The verified Keychain update is the result even if authority has since ended.
   }
 
   private func marker(_ identity: IOSWalletCredentialIdentity) throws -> BindingRecord? {

@@ -2369,6 +2369,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     wordCoverReason = cause == .screenshot ? "interrupted" : "capture"
     defer { wordCoverReason = nil }
     privacyCover.require(republish: true)
+    signingRounds.notifyPrivacyRevocation()
     extraWordInput?.close()
     credentialOperations.revoke(reason: cause == .screenshot ? "screenshot" : "capture")
     walletPasscodeChange?.cancel()
@@ -2384,8 +2385,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func captureProtectionChanged() {
     wordCoverReason = "capture"
     defer { wordCoverReason = nil }
-    if !accountDisplayIsSafe {
-      privacyCover.require(republish: true)
+    let unsafe = !accountDisplayIsSafe
+    if unsafe { privacyCover.require(republish: true) }
+    signingRounds.notifyPrivacyRevocation()
+    if unsafe {
       extraWordInput?.close()
       credentialOperations.revoke(reason: "capture")
       walletPasscodeChange?.cancel()
