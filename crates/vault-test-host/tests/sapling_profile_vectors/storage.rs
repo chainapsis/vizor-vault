@@ -1,10 +1,10 @@
 //! Synthetic single-account SQLite model. Trust and the minimum permitted
 //! mode are supplied by the caller across restart, never read from this row.
 
-use super::{admission::issue, public_export};
+use super::public_export;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use vault_protocol::NetworkId;
-use vault_test_host::sapling_pairing::{Admission, Mode, Pin, Projection};
+use vault_test_host::sapling_pairing::{Admission, Mode, Pin, Projection, SyntheticExport};
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
@@ -72,8 +72,13 @@ fn reopen_rechecks_binding_and_rescans_preserve_admitted_keys() -> Result<()> {
     let network = NetworkId::Testnet;
     let export = public_export(network, false);
     let local = Projection::from_local(&export)?;
-    let plain = local.encode(None, None)?;
-    let pq = local.encode(None, Some(&issue(&export)))?;
+    let selected = local.pin()?;
+    let plain = SyntheticExport::restore(network, &selected, Mode::Plain, None)?
+        .body()
+        .to_vec();
+    let pq = SyntheticExport::restore(network, &selected, Mode::Quantum, None)?
+        .body()
+        .to_vec();
     let mut corrupt = pq.clone();
     *corrupt.last_mut().unwrap() ^= 1;
     {

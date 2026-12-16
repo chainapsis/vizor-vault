@@ -2,7 +2,10 @@
 //! The source account stays on the producer side. The consumer needs a
 //! separately trusted pin and never constructs a UFVK from the message.
 
+mod export;
 mod wire;
+
+pub use export::{Density, SyntheticExport};
 
 use sapling::keys::FullViewingKey;
 use secp256k1::{Message, ecdsa};
