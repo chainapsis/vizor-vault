@@ -1,6 +1,17 @@
 //! Native custody, storage, authorization and secret signing for Vizor Vault.
 //! The online Companion depends on vault-core without this crate.
 
+// Host fixture binaries use optimized builds. Never expose their software
+// authorization helpers in a mobile target, even through feature unification.
+#[cfg(all(
+    feature = "test-authorization",
+    any(target_os = "ios", target_os = "android")
+))]
+compile_error!("test-authorization is restricted to host fixtures");
+
+/// Resolved feature state for the mobile library's compile-time boundary.
+pub const TEST_AUTHORIZATION_ENABLED: bool = cfg!(feature = "test-authorization");
+
 pub mod multi_wallet;
 pub mod native_operation;
 pub mod native_vault;
