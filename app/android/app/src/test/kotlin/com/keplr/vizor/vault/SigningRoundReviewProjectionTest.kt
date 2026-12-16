@@ -178,6 +178,25 @@ class SigningRoundReviewProjectionTest {
         }
     }
 
+    @Test fun votingMemberRequiresIntegerSchemaOne() {
+        val root = projection()
+        val content = root.getValue("content") as Map<*, *>
+        val members = content["members"] as List<*>
+        val second = members[1] as Map<*, *>
+        val review = second["review"] as Map<*, *>
+        fun accepts(schema: Any?): Boolean {
+            val changed = review.toMutableMap().apply { put("schema_version", schema) }
+            val updated = second.toMutableMap().apply { put("review", changed) }
+            val body = content.toMutableMap().apply { put("members", listOf(members[0], updated)) }
+            return valid(root + ("content" to body))
+        }
+        assertTrue(accepts(1))
+        assertTrue(accepts(1L))
+        for (bad in listOf<Any?>(0, 2, 3, 1.0, 2.0, "1", true, null)) {
+            assertFalse(accepts(bad))
+        }
+    }
+
     @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
         for ((key, value) in listOf("schema_version" to 3, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
             assertFalse(key, valid(projection().also { it[key] = value }))

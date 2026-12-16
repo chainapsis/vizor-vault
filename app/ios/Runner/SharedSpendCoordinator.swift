@@ -510,7 +510,7 @@ final class IOSSigningRoundReview {
     var branch: Int?
     for envelope in members {
       guard let member = envelope["review"] as? [String: Any], Set(member.keys) == memberFields,
-            integer(member["schema_version"]) == 2, member["network"] as? String == IOSVaultNetwork.selected.label,
+            integer(member["schema_version"]) == 1, member["network"] as? String == IOSVaultNetwork.selected.label,
             ["request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest"].allSatisfy({ digest(member[$0]) }),
             let memberBranch = uint(member["consensus_branch_id"], maximum: 0xffff_ffff),
             member["round_id"] as? String == content["round_id"] as? String, member["round_name"] as? String == title,

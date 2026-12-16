@@ -402,6 +402,19 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_signed_ticket_range_does_not_reissue_the_last_ticket() {
+        let _guard = crate::lock_process_owner_for_test();
+        let previous = {
+            let mut viewing = owner().lock().unwrap();
+            std::mem::replace(&mut viewing.private_work.last_ticket, i64::MAX as u64)
+        };
+        let ticket = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
+        owner().lock().unwrap().private_work.last_ticket = previous;
+        assert_eq!(ticket, 0);
+        assert_eq!(vault_work_pending(), 0);
+    }
+
+    #[test]
     fn registers_and_unregisters_exact_tickets_without_fault() {
         let _guard = crate::lock_process_owner_for_test();
         let first = begin();

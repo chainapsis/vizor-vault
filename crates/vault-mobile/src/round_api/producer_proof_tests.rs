@@ -768,8 +768,17 @@ fn matrix(row: u8, voting: bool, value: &Value) -> Vec<Mutation> {
             }
         }
         18 => {
-            for schema in [1, 3] {
-                cases.push(set(&format!("{r}/schema_version"), json!(schema)));
+            for schema in [
+                json!(0),
+                json!(2),
+                json!(3),
+                json!(1.0),
+                json!(2.0),
+                json!("1"),
+                json!(true),
+                Value::Null,
+            ] {
+                cases.push(set(&format!("{r}/schema_version"), schema));
             }
             cases.push(remove(&format!("{r}/context_digest")));
             let mut extra = value.pointer(r).unwrap().clone();

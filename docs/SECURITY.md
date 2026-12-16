@@ -1166,9 +1166,10 @@ uses schema 1 and profile `signing_request`. The envelope carries the
 operation ID, request digest, network, account commitment, member count,
 review binding, projected response geometry, purpose and content. Payment
 and voting members use ordinals local to the request. The
-[payment member review](../crates/vault-core/src/spend.rs#L53) uses schema 1.
-[Voting members](../crates/vault-mobile/src/spend_api/voting.rs#L39) and
-[standalone display-only payment reviews](../app/lib/core/review/spend_review.dart#L4-L5)
+[payment member review](../crates/vault-core/src/spend.rs#L53) and
+[voting member review](../crates/vault-mobile/src/spend_api/voting.rs#L38)
+both require integer schema version 1.
+[Standalone display-only payment reviews](../app/lib/core/review/spend_review.dart#L4-L5)
 use schema 2.
 
 Regenerate the shared [review and response samples](../fixtures/hash-domains-v1/adapter-contracts)

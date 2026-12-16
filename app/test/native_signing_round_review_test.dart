@@ -663,6 +663,25 @@ void main() {
     );
     final member = Map<String, dynamic>.from(envelope['review'] as Map);
 
+    expect(member['schema_version'], isA<int>().having((v) => v, 'version', 1));
+    for (final invalid in <Object?>[0, 2, 3, 1.0, 2.0, '1', true, null]) {
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'content': {
+            ...content,
+            'members': [
+              {
+                ...envelope,
+                'review': {...member, 'schema_version': invalid},
+              },
+            ],
+          },
+        }, expectedBinding: sharedSpendFixtureHandle),
+        throwsFormatException,
+        reason: 'schema_version = $invalid',
+      );
+    }
     expect(
       () => NativeSigningRoundReview.fromNative({
         ...source,

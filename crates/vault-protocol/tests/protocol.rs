@@ -361,6 +361,41 @@ fn same_metadata_cannot_replace_a_primary_fragment() {
 }
 
 #[test]
+fn multipart_headers_and_piece_lengths_are_canonical() {
+    let frame = fountain_fragment(UrMessageType::RoundRequest, 1, 3, 7, 7, &[0xaa; 3]);
+    let mut decoder = UrReassembler::new();
+    assert!(matches!(
+        decoder.receive(&frame, Duration::ZERO),
+        Ok(ReceiveStatus::Incomplete { .. })
+    ));
+    for header in ["+1-3", "+0001-+0003", "1-+3", "01-3", "1-03"] {
+        let changed = frame.replace("/1-3/", &format!("/{header}/"));
+        assert_eq!(
+            UrReassembler::new().receive(&changed, Duration::ZERO),
+            Err(Error::InvalidUrFraming)
+        );
+    }
+    assert!(matches!(
+        decoder.receive(&frame, Duration::ZERO),
+        Ok(ReceiveStatus::Duplicate { .. })
+    ));
+    for (count, length, bytes) in [(1, 3, 4), (3, 9, 4)] {
+        let oversized = fountain_fragment(
+            UrMessageType::RoundRequest,
+            1,
+            count,
+            length,
+            7,
+            &vec![0xaa; bytes],
+        );
+        assert_eq!(
+            UrReassembler::new().receive(&oversized, Duration::ZERO),
+            Err(Error::ClaimedMessageLength(length))
+        );
+    }
+}
+
+#[test]
 fn framing_limits_are_enforced_for_typed_families() {
     let mut decoder = UrReassembler::new();
     assert_eq!(

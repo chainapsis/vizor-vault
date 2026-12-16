@@ -50,7 +50,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -112,7 +112,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 99,
+                    "schema_version": 2,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -174,7 +174,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -268,7 +268,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -330,7 +330,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -392,7 +392,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -454,7 +454,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -516,7 +516,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -578,7 +578,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -640,7 +640,7 @@
                     "review_hash": "ef2a266c3790b5a9d623a8775564917d4993cc2fed27bfc1bcef7cb8c16a97e7",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
                     "snapshot_height": 3428243
                   }
@@ -732,7 +732,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -761,7 +761,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -823,7 +823,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 99,
+                    "schema_version": 2,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -852,7 +852,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -914,7 +914,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -943,7 +943,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1005,7 +1005,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1067,7 +1067,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1096,7 +1096,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1158,7 +1158,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1187,7 +1187,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1249,7 +1249,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1278,7 +1278,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1340,7 +1340,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1369,7 +1369,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1431,7 +1431,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1460,7 +1460,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1522,7 +1522,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1551,7 +1551,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1613,7 +1613,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1642,7 +1642,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }
@@ -1704,7 +1704,7 @@
                     "review_hash": "8aeee467caa144f436fec453e8fcf34097dbf946a0fc4c41d1bdc201e1817489",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "fe4f11846cc410031ab749043b1e26ab7e6ea33293b029c23633e2fb6296eb35",
                     "snapshot_height": 3428243
                   }
@@ -1733,7 +1733,7 @@
                     "review_hash": "881b65f15771414ccd4a5761f02fe5442e50406a9b0d8d0157f119c51c83447f",
                     "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
                     "round_name": "Vault governance producer fixture",
-                    "schema_version": 2,
+                    "schema_version": 1,
                     "shielded_sighash": "3df24b378076f6919b610e43b4d492539d1f6503a4bc8d4455e17a78dd072814",
                     "snapshot_height": 3428243
                   }

@@ -1382,7 +1382,7 @@ internal fun validSigningRoundReview(
             var branch: Long? = null
             for (envelope in members) {
                 val member = obj(envelope["review"]) ?: return false
-                if (member.keys != memberFields || uint(member["schema_version"]) != 2L || member["network"] != network ||
+                if (member.keys != memberFields || uint(member["schema_version"]) != 1L || member["network"] != network ||
                     listOf("request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest").any { !digest(member[it]) } ||
                     member["round_id"] != content["round_id"] || member["round_name"] != title || uint(member["snapshot_height"], 0xffff_ffffL) != snapshot || member["hotkey_address"] != address || member["hotkey_receiver"] != content["hotkey_receiver"]) return false
                 val nextBranch = uint(member["consensus_branch_id"], 0xffff_ffffL) ?: return false
