@@ -4099,6 +4099,69 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertTrue(rounds.hasOwner); XCTAssertTrue(root.isCurrent); XCTAssertFalse(rounds.hasCleanupFault) }
   }
 
+  func testStoragePreparationRequiresExplicitSuccessForEachOperation() {
+    XCTAssertNil(IOSVaultReadStatus.networkEntry(0))
+    XCTAssertNil(IOSVaultReadStatus.viewingInstall(0))
+    XCTAssertNil(IOSVaultReadStatus.passphrase(0))
+    XCTAssertEqual(IOSVaultReadStatus.viewingInstall(nil), .native)
+    XCTAssertEqual(IOSVaultReadStatus.passphrase(nil), .native)
+    XCTAssertEqual(IOSVaultReadStatus.networkEntry(15), .cancelled)
+    XCTAssertEqual(IOSVaultReadStatus.viewingInstall(15), .unavailable)
+    XCTAssertEqual(IOSVaultReadStatus.passphrase(15), .unavailable)
+    XCTAssertEqual(IOSVaultReadStatus.viewingInstall(9), .storage)
+    XCTAssertEqual(IOSVaultReadStatus.passphrase(9), .native)
+    XCTAssertEqual(IOSVaultReadStatus.networkEntry(.max), .native)
+  }
+
+  func testStorageSigningAndAccountDisplayKeepDistinctRefusals() {
+    XCTAssertEqual(IOSVaultReadStatus.signingFailure(3), .custodyCorrupt)
+    XCTAssertEqual(IOSVaultReadStatus.accountDisplayFailure(3), .rustStatus(3))
+    XCTAssertEqual(IOSVaultReadStatus.signingFailure(21), .oneTimeAddressVerificationDisabled)
+    XCTAssertEqual(IOSVaultReadStatus.accountDisplayFailure(21), .rustStatus(21))
+    for failure in [IOSVaultReadStatus.signingFailure, IOSVaultReadStatus.accountDisplayFailure] {
+      XCTAssertEqual(failure(9), .storage)
+      XCTAssertEqual(failure(33), .rustStatus(33))
+      XCTAssertEqual(failure(.max), .native)
+    }
+  }
+
+  func testViewingReviewRejectsStaleAdmissionBeforeSessionAccess() {
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let ticket = admission.ticket()
+    admission.transition {}
+    let result = IOSVaultViewingReads.reviewSigningRound(
+      sessions: sessions, token: VaultNativeToken(), admission: admission,
+      admissionTicket: ticket, isCurrent: { XCTFail("Stale ticket"); return true })
+    XCTAssertEqual(result.failure, .cancelled)
+    XCTAssertEqual(sessions.roundReviews, 0)
+    XCTAssertEqual(sessions.preparedRoundReviews, 0)
+  }
+
+  func testViewingReviewRejectsBindingOnPreparedRefusal() {
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    sessions.roundReviewOverride = { _ in
+      var value = VaultRoundReviewResult()
+      value.status = 33
+      return value
+    }
+    sessions.preparedRoundReviewOverride = { _ in
+      var value = VaultRoundReviewResult()
+      value.status = 33
+      withUnsafeMutableBytes(of: &value.review_binding) { $0[0] = 1 }
+      return value
+    }
+    func review(_ prepared: IOSPreparedRoundSnapshot?) -> IOSVaultFailure? {
+      IOSVaultViewingReads.reviewSigningRound(
+        sessions: sessions, token: VaultNativeToken(), admission: admission,
+        admissionTicket: admission.ticket(), isCurrent: { true }, prepared: prepared).failure
+    }
+    XCTAssertEqual(review(nil), .rustStatus(33))
+    XCTAssertEqual(review(IOSPreparedRoundSnapshot(
+      binding: [UInt8](repeating: 1, count: 32), byteCount: 1)), .storage)
+    XCTAssertEqual(sessions.roundReviews, 1)
+    XCTAssertEqual(sessions.preparedRoundReviews, 1)
+  }
+
   func testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission() throws {
     var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token) { $0[0] = 1 }
