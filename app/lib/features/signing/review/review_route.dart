@@ -1,8 +1,9 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/review/review_format.dart' show formatZat;
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
@@ -150,7 +151,10 @@ class ReviewActionAmount extends StatelessWidget {
       return Semantics(
         key: const ValueKey('review-action-amount'),
         label: [
-          ScreenCopy.actionAmount(action, formatZat(amountZat)),
+          ScreenCopy.actionAmount(
+            action,
+            ReviewCurrency.amount(context, amountZat),
+          ),
           ?caption,
         ].join('\n'),
         excludeSemantics: true,
@@ -158,7 +162,7 @@ class ReviewActionAmount extends StatelessWidget {
           key: const ValueKey('review-headline-number'),
           child: AmountHero(
             amount: formatReviewZecAmount(amountZat),
-            unit: ScreenCopy.zecSuffix.trim(),
+            unit: ReviewCurrency.of(context),
             caption: caption,
             verticalPadding: verticalPadding,
           ),
@@ -167,7 +171,10 @@ class ReviewActionAmount extends StatelessWidget {
     }
     return Semantics(
       key: const ValueKey('review-action-amount'),
-      label: ScreenCopy.actionAmount(action, formatZat(amountZat)),
+      label: ScreenCopy.actionAmount(
+        action,
+        ReviewCurrency.amount(context, amountZat),
+      ),
       excludeSemantics: true,
       child: LayoutBuilder(
         builder: (context, bounds) {
@@ -225,7 +232,7 @@ class ReviewActionAmount extends StatelessWidget {
               TextSpan(text: full),
               if (unit)
                 TextSpan(
-                  text: ScreenCopy.zecSuffix,
+                  text: ' ${ReviewCurrency.of(context)}',
                   style: fittedUnitStyle(size),
                 ),
             ],
@@ -272,7 +279,7 @@ class ReviewActionAmount extends StatelessWidget {
                   children: [
                     exactAmount(false),
                     Text(
-                      ScreenCopy.zecSuffix.trim(),
+                      ReviewCurrency.of(context),
                       style: fittedUnitStyle(size),
                     ),
                   ],
@@ -314,7 +321,10 @@ class CurrentReviewActionAmount extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     key: const ValueKey('review-action-amount'),
-    label: ScreenCopy.actionAmount(action, formatZat(amountZat)),
+    label: ScreenCopy.actionAmount(
+      action,
+      ReviewCurrency.amount(context, amountZat),
+    ),
     excludeSemantics: true,
     child: LayoutBuilder(
       builder: (context, bounds) {
@@ -378,7 +388,7 @@ class CurrentReviewActionAmount extends StatelessWidget {
             TextSpan(text: full),
             if (unit)
               TextSpan(
-                text: ScreenCopy.zecSuffix,
+                text: ' ${ReviewCurrency.of(context)}',
                 style: fittedUnitStyle(size),
               ),
           ],
@@ -427,7 +437,7 @@ class CurrentReviewActionAmount extends StatelessWidget {
                 children: [
                   exactAmount(false),
                   Text(
-                    ScreenCopy.zecSuffix.trim(),
+                    ReviewCurrency.of(context),
                     style: fittedUnitStyle(size),
                   ),
                 ],
@@ -810,7 +820,10 @@ class ReviewValueBar extends StatelessWidget {
         for (final s in segments)
           if (s.showLegend)
             Semantics(
-              label: ScreenCopy.amountSemantics(s.label, formatZat(s.amount)),
+              label: ScreenCopy.amountSemantics(
+                s.label,
+                ReviewCurrency.amount(context, s.amount),
+              ),
               excludeSemantics: true,
               child: VaultFactRow(
                 label: s.label,

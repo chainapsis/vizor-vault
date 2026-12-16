@@ -1,3 +1,7 @@
+import 'support/credential_operation_actor.dart';
+
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -2643,6 +2647,62 @@ void main() {
     );
   });
 
+  for (final (code, expected) in [
+    ('expired', SharedRequestController.expiredMessage),
+    (
+      'denied',
+      const ControllerMessage(ControllerMessageCode.signingNotApproved),
+    ),
+    ('cleanupUncertain', SharedRequestController.cleanupMessage),
+    ('inactive', SharedRequestController.signingFailedMessage),
+    ('busy', SharedRequestController.signingFailedMessage),
+  ]) {
+    test('credential finish $code keeps the approval outcome', () async {
+      final (service, controller) = fixtureController();
+      final credentials = CredentialRouteController(CredentialOperationActor());
+      addTearDown(credentials.dispose);
+      final client = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: credentials,
+      );
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      await service.emitReview(id);
+      var calls = 0;
+      service.onFinish = (id, binding) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(_channel, (call) async {
+          expect(call.method, 'finishSharedSpend');
+          calls++;
+          return {
+            'version': 1,
+            'operation': (call.arguments as Map)['operation'],
+            'next': 'failed',
+            'code': code,
+          };
+        });
+        try {
+          return await client.finish(id, binding);
+        } finally {
+          service.installChannel();
+        }
+      };
+      await controller.approve();
+      await flush();
+      expect(calls, 1);
+      expect(controller.message, expected);
+      expect(controller.hasCleanupFault, code == 'cleanupUncertain');
+      expect(
+        controller.phase,
+        code == 'cleanupUncertain' ? RequestPhase.blocked : RequestPhase.idle,
+      );
+      expect(controller.review, isNull);
+      expect(controller.hasOwner, isFalse);
+    });
+  }
   test('native approval expiry reports expiry and retires the owner', () async {
     final (service, controller) = fixtureController();
     service.onFinish = (_, _) async {

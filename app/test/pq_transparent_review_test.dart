@@ -441,47 +441,71 @@ void main() {
     );
   }
 
-  testWidgets('Mainnet transaction details show the network and ZEC', (
-    tester,
-  ) async {
-    const channel = MethodChannel('com.keplr.vizor.vault/native');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    Future<void> select(int network) async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'networkState');
-        return {
-          'version': 1,
-          'network': network,
-          'epoch': signerNetworkState.epoch + 1,
-        };
-      });
-      await verifyNativeSignerNetwork();
-      messenger.setMockMethodCallHandler(channel, null);
-    }
+  testWidgets(
+    'PQ review and details follow both frozen networks across mirror drift',
+    (tester) async {
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      Future<void> select(int network) async {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'networkState');
+          return {
+            'version': 1,
+            'network': network,
+            'epoch': signerNetworkState.epoch + 1,
+          };
+        });
+        await verifyNativeSignerNetwork();
+        messenger.setMockMethodCallHandler(channel, null);
+      }
 
-    final previous = signerNetworkState.network;
-    addTearDown(() => select(previous));
-    await select(1);
-    final source = _review();
-    source['network'] = 'mainnet';
-    source['content']['network'] = 'mainnet';
-    await pumpReview(tester, source);
-    expect(find.text(ScreenCopy.networkLabel), findsNothing);
-    expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: PqTransparentDetailsScreen(
-          review: _parse(source).pqTransparent!,
-          walletName: 'Public vault',
-          onBack: () {},
+      final previous = signerNetworkState.network;
+      addTearDown(() => select(previous));
+      await select(1);
+      // A stale process mirror must not relabel the already verified testnet facts.
+      final testnet = _review();
+      await pumpReview(tester, testnet);
+      expect(row(tester, 'Tx fee').value, '0.00265 TAZ');
+      expect(
+        row(tester, ScreenCopy.networkLabel).value,
+        ScreenCopy.zcashTestnet,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: PqTransparentDetailsScreen(
+            review: _parse(testnet).pqTransparent!,
+            walletName: 'Public vault',
+            onBack: () {},
+          ),
         ),
-      ),
-    );
-    expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashMainnet);
-    expect(row(tester, 'Fee').value, '0.00265 ZEC');
-    expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
-  });
+      );
+      expect(row(tester, 'Fee').value, '0.00265 TAZ');
+      await select(2);
+      final source = _review();
+      source['network'] = 'mainnet';
+      source['content']['network'] = 'mainnet';
+      await pumpReview(tester, source);
+      expect(find.text(ScreenCopy.networkLabel), findsNothing);
+      expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: PqTransparentDetailsScreen(
+            review: _parse(source).pqTransparent!,
+            walletName: 'Public vault',
+            onBack: () {},
+          ),
+        ),
+      );
+      expect(
+        row(tester, ScreenCopy.networkLabel).value,
+        ScreenCopy.zcashMainnet,
+      );
+      expect(row(tester, 'Fee').value, '0.00265 ZEC');
+      expect(find.text(ScreenCopy.zcashTestnet), findsNothing);
+    },
+  );
 
   for (final (name, source, kinds) in [
     (
@@ -908,6 +932,16 @@ void main() {
       expect(service.approvals, hasLength(1));
       expect(controller.response, isNotNull);
       expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
+      for (final reviewNote in [
+        ScreenCopy.quantumStoragePaymentNote,
+        ScreenCopy.quantumStorageShieldNote,
+        ScreenCopy.quantumStorageMoveInNote,
+        ScreenCopy.quantumStorageMoveOutNote,
+        ScreenCopy.saplingResponseViewingWarning,
+        ScreenCopy.publicOnChain,
+      ]) {
+        expect(find.textContaining(reviewNote), findsNothing);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });

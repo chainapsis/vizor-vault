@@ -397,6 +397,17 @@ radius and a 3-point stroke.
   scan flashlight. Store the vectors in `design/icons/` and declare their
   Flutter and native targets in `icons.json`. Give icon-only actions a
   spoken label.
+- **Review currency.** Wrap each amount-bearing review in `ReviewCurrency`
+  using the verified review or round's frozen network (ZEC on mainnet, TAZ on
+  testnet). Provide the same scope on any details route or sheet that opens
+  outside that subtree. Only the display unit is inherited.
+  `VaultAmountText` and `vaultAmountSpans` read the nearest scope. Pass a
+  descendant context when building spans. The default spoken amount keeps
+  the unit even when the visible text omits it. Use the same frozen network
+  for custom accessibility labels and approval text built outside the scope.
+  Without a scope, `ReviewCurrency.of` falls back to `reviewAmountUnit` from
+  the app's current signer network. Reserve that default for non-review
+  amounts. It cannot establish the network of a verified request.
 - **Result and review.** Result badges distinguish positive, caution, danger
   and neutral outcomes. Pair the icon ink and fill from the same status role.
   A caller may supply an outcome glyph while retaining that role's palette;
@@ -1399,12 +1410,18 @@ design and keep their recovery presentation.
   the voting key and the no-funds notice. Attribute the round name and
   snapshot to Vizor Wallet. A pool move shows the verified source and
   destination before fee and expiry.
-- Show when an address or amount is public. Since protected and transparent
-  outputs can appear together, count the public recipients from verified
-  outputs and name each material exposure. For Sapling to Ironwood, state
-  that the amount moving out of Sapling is visible on the blockchain.
-  Report the verified pool direction and keep the applicable warning with
-  the response QR.
+- Use one exposure notice per review or details page, including batches
+  and owned transfers. Under **Public on chain**, count transparent recipient
+  addresses and amounts from verified final outputs only. Include transparent
+  sources and change, and name the amount leaving Sapling for a transfer to
+  Ironwood. Mention cross-pool amounts once for any other pool transfers.
+  Keep the verified pool direction. If scanning the signed QR reveals Sapling
+  activity, say so on a separate line in the same notice. Keep fee, connection
+  and change-index warnings with their own facts.
+- The response describes what scanning the QR discloses. Show **Anyone who
+  scans this can see this vault's Sapling activity.** only for responses with
+  Sapling viewing disclosure. Leave on-chain visibility and Quantum storage
+  guidance on the review.
 - Pair each typed refusal with its own heading, detail and action. An account
   mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
   and **Check the account in your wallet app.** It offers only normal dismissal

@@ -99,6 +99,29 @@ void main() {
     },
   );
 
+  testWidgets('indexed batch memo keeps the full disclosure at narrow width', (
+    tester,
+  ) async {
+    const label = 'Memo · Transaction 12 · Output 10';
+    final memo = 'Synthetic payment record. ' * 12;
+    await tester.pumpWidget(
+      host(
+        Section(
+          children: [ReviewMessageRow(label: label, value: memo)],
+        ),
+      ),
+    );
+    expect(find.byType(VaultDisclosureRow), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+    final full = find.byWidgetPredicate(
+      (w) => w is Text && w.semanticsLabel == memo && w.maxLines == null,
+    );
+    expect(full, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('two-line card memo keeps its existing disclosure boundary', (
     tester,
   ) async {

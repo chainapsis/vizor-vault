@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../review/review_format.dart' show formatZat;
+import 'review_currency.dart';
 import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
@@ -552,7 +552,8 @@ List<InlineSpan> vaultAmountSpans(
   final parts = splitZat(amount);
   return [
     TextSpan(text: '$sign${parts.significant}'),
-    if (unit) TextSpan(text: ScreenCopy.zecNonBreakingSuffix, style: unitStyle),
+    if (unit)
+      TextSpan(text: '\u00a0${ReviewCurrency.of(context)}', style: unitStyle),
   ];
 }
 
@@ -602,7 +603,8 @@ class VaultAmountText extends StatelessWidget {
       textAlign: textAlign,
       softWrap: false,
       maxLines: 1,
-      semanticsLabel: semanticsLabel ?? '$sign${formatZat(amount)}',
+      semanticsLabel:
+          semanticsLabel ?? '$sign${ReviewCurrency.amount(context, amount)}',
     ),
   );
 }

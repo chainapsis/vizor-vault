@@ -1151,6 +1151,20 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
   }
 
+  func testPinDetailUsesOnlyTheFrozenNetwork() {
+    var review = currentPaymentFixture().review
+    review["network"] = "mainnet"
+    XCTAssertEqual(IOSSigningRoundReview.pinSigningDetail(for: review)?["display"] as? String, "0.0003 ZEC")
+    review["network"] = "testnet"
+    #if DEBUG && VAULT_APP_E2E
+    XCTAssertEqual(IOSSigningRoundReview.pinSigningDetail(for: review)?["display"] as? String, "0.0003 TAZ")
+    #else
+    XCTAssertNil(IOSSigningRoundReview.pinSigningDetail(for: review))
+    #endif
+    review.removeValue(forKey: "network")
+    XCTAssertNil(IOSSigningRoundReview.pinSigningDetail(for: review))
+  }
+
   func testCredentialSummaryUsesTheVerifiedBoundTotalAndNotRecipientArithmetic() throws {
     let fixture = currentPaymentFixture()
     var review = fixture.review

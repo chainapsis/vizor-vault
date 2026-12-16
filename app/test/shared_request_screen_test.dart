@@ -1617,6 +1617,13 @@ void main() {
         if (scenario == 'shield' || scenario == 'tex') {
           await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
           if (scenario == 'shield') {
+            expect(
+              find.text(
+                'Public on chain · transparent addresses and amounts, cross-pool amounts',
+              ),
+              findsOneWidget,
+            );
+            expect(find.byType(BadgeNote), findsOneWidget);
             expect(find.text('Shielded value increase'), findsNothing);
             expect(find.text('0.0018 TAZ'), findsNothing);
             final pools = tester.widget<Section>(
@@ -2031,7 +2038,7 @@ void main() {
       final viewport = tester.getRect(find.byType(Scrollable).first);
       expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
       expect(
-        find.text(ScreenCopy.saplingResponseViewingWarning),
+        find.textContaining(ScreenCopy.saplingResponseViewingWarning),
         findsOneWidget,
       );
       expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
@@ -2120,7 +2127,7 @@ void main() {
         final viewport = tester.getRect(find.byType(Scrollable).first);
         expect(warning.bottom, lessThanOrEqualTo(viewport.bottom + 0.01));
         expect(
-          find.text(ScreenCopy.saplingResponseViewingWarning),
+          find.textContaining(ScreenCopy.saplingResponseViewingWarning),
           findsOneWidget,
         );
         expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
@@ -2382,7 +2389,7 @@ void main() {
         await _reachReview(tester, value, walletName: 'Vault 1');
         if (board == 'R2') {
           expect(
-            find.text(ScreenCopy.retainedCrossPoolPrivacy),
+            find.textContaining(ScreenCopy.crossPoolAmounts),
             findsOneWidget,
           );
           expect(find.text(heading), findsOneWidget);
@@ -2625,8 +2632,11 @@ void main() {
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review! as SharedRoundReviewReady;
           expect(frozen.review.disclosesSaplingViewing, isTrue);
-          const saplingAmountWarning =
-              'The amount moving out of Sapling is visible on the blockchain.';
+          const saplingAmountWarning = ScreenCopy.saplingOutflow;
+          expect(
+            find.textContaining(ScreenCopy.saplingReviewWarning),
+            findsOneWidget,
+          );
           if (collection) {
             final spends = frozen.review.members.map(
               (member) => member.review.review,
@@ -2635,10 +2645,13 @@ void main() {
                 .expand((review) => review.paymentDestinations)
                 .toList();
             expect(destinations, hasLength(transactions ? 2 : 3));
+            expect(find.byType(VaultCautionCard), findsOneWidget);
+            expect(find.byType(BadgeNote), findsNothing);
             expect(find.text(title), findsOneWidget);
             expect(
               find.text(
-                '${transactions ? ScreenCopy.publicRecipientCaution : '2 recipients are public.'}\n$saplingAmountWarning',
+                'Public on chain · ${ScreenCopy.publicRecipients(transactions ? 1 : 2)}, '
+                'cross-pool amounts including funds leaving Sapling\n${ScreenCopy.saplingReviewWarning}',
               ),
               findsOneWidget,
             );
@@ -2841,15 +2854,26 @@ void main() {
               formatZat(spend.externalDebitZat),
             );
             expect(
-              find.text(ScreenCopy.publicRecipientCaution),
+              find.textContaining(ScreenCopy.publicRecipients(1)),
               output.pool == SpendPool.transparent
                   ? findsOneWidget
                   : findsNothing,
             );
             expect(
-              find.text(saplingAmountWarning),
+              find.textContaining(saplingAmountWarning),
               output.pool == SpendPool.ironwood ? findsOneWidget : findsNothing,
             );
+            if (output.pool == SpendPool.ironwood) {
+              expect(
+                find.text(
+                  "Public on chain · amount leaving Sapling\n"
+                  "The signed QR reveals this vault's Sapling activity.",
+                ),
+                findsOneWidget,
+              );
+              expect(find.byType(VaultCautionCard), findsOneWidget);
+              expect(find.byType(BadgeNote), findsNothing);
+            }
             final direction = output.pool == SpendPool.transparent
                 ? 'Transparent'
                 : 'Ironwood';
@@ -2886,12 +2910,7 @@ void main() {
             await tester.tap(details);
             await tester.pumpAndSettle();
             expect(find.text('2 notes · Sapling'), findsOneWidget);
-            expect(
-              find.text('Stays shielded'),
-              output.pool == SpendPool.transparent
-                  ? findsNothing
-                  : findsOneWidget,
-            );
+            expect(find.text('Stays shielded'), findsNothing);
             expect(
               find
                   .byType(DetailRow)
@@ -2935,7 +2954,7 @@ void main() {
             expect(find.byType(AmountHero), findsOneWidget);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
-              find.text(saplingAmountWarning),
+              find.textContaining(saplingAmountWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
@@ -2983,7 +3002,11 @@ void main() {
               findsOneWidget,
             );
             expect(find.text('Type'), findsNothing);
-            expect(find.text('Stays shielded'), findsOneWidget);
+            expect(find.text('Stays shielded'), findsNothing);
+            expect(
+              find.textContaining(saplingAmountWarning),
+              scenario == 'ironwood' ? findsOneWidget : findsNothing,
+            );
             expect(
               find.descendant(
                 of: find.byType(PaymentDetailsScreen),
@@ -3066,8 +3089,11 @@ void main() {
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
           } else {
-            expect(find.text(saplingAmountWarning), findsOneWidget);
-            expect(find.text(ScreenCopy.crossPoolPrivacy), findsNothing);
+            expect(find.textContaining(saplingAmountWarning), findsOneWidget);
+            expect(
+              find.textContaining(ScreenCopy.crossPoolAmounts),
+              findsNothing,
+            );
           }
           await controller.approve();
           await _pumpFrames(tester, count: 12);
@@ -3131,6 +3157,12 @@ void main() {
           }
           final caution = find.text(ScreenCopy.saplingResponseViewingWarning);
           expect(caution, findsOneWidget);
+          expect(find.byType(BadgeNote), findsOneWidget);
+          expect(find.textContaining(ScreenCopy.publicOnChain), findsNothing);
+          expect(
+            find.textContaining(ScreenCopy.saplingReviewWarning),
+            findsNothing,
+          );
           await tester.ensureVisible(caution);
           await tester.pump();
           expect(caution.hitTestable(), findsOneWidget);
@@ -3926,7 +3958,10 @@ void main() {
       );
       expect(tester.widget<AmountHero>(find.byType(AmountHero)).amount, amount);
       expect(find.text(ScreenCopy.transactionCount(count)), findsOneWidget);
-      expect(find.text(ScreenCopy.retainedPublicInputPrivacy), findsOneWidget);
+      expect(
+        find.textContaining(ScreenCopy.transparentAmounts),
+        findsOneWidget,
+      );
       expect(
         tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
         approvalLabel,
@@ -4006,7 +4041,7 @@ void main() {
           expect(round.allMembersShielding, isTrue);
           expect(find.text(ScreenCopy.youShield), findsOneWidget);
           expect(
-            find.text(ScreenCopy.retainedPublicInputPrivacy),
+            find.textContaining(ScreenCopy.transparentAmounts),
             findsOneWidget,
           );
           expect(find.bySemanticsLabel(approvalLabel), findsOneWidget);
@@ -4287,10 +4322,10 @@ void main() {
       tester.widget<AmountHero>(find.byType(AmountHero)).amount,
       formatReviewZecAmount(amount),
     );
-    expect(find.text(ScreenCopy.retainedCrossPoolPrivacy), findsOneWidget);
-    final approvalLabel = ScreenCopy.slideTo(
-      ScreenCopy.sendAmountVerb(formatReviewZecAmount(amount)),
-    );
+    expect(find.textContaining(ScreenCopy.crossPoolAmounts), findsOneWidget);
+    expect(round.network, SpendNetwork.mainnet);
+    final approvalLabel = 'Slide to send 0.0001 ZEC';
+    expect(tester.widget<AmountHero>(find.byType(AmountHero)).unit, 'ZEC');
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
       approvalLabel,
@@ -5487,6 +5522,11 @@ void main() {
       findsNothing,
     );
     expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
+    expect(find.textContaining(ScreenCopy.publicOnChain), findsNothing);
+    expect(
+      find.textContaining(ScreenCopy.saplingResponseViewingWarning),
+      findsNothing,
+    );
     expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
     expect(find.textContaining('Part '), findsNothing);
     await tester.tap(find.text(ScreenCopy.scanNotWorking));
@@ -5951,7 +5991,7 @@ void main() {
       expect(find.byType(PaymentDetailsScreen), findsOneWidget);
       final back = vaultControl(VaultSemanticIds.actionBack);
       final footer = find.text('Back to review');
-      final warning = find.text('1 output is transparent');
+      final warning = find.textContaining(ScreenCopy.publicRecipients(1));
       final expiry = find.text('Expires at block');
       for (final target in [
         back,

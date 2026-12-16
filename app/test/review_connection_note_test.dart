@@ -101,7 +101,7 @@ void main() {
           final amount = find.byKey(const ValueKey('review-action-amount'));
           if (kind == 'shielding') {
             expect(
-              find.text(ScreenCopy.shieldingPublicSourceDetail),
+              find.textContaining(ScreenCopy.transparentAmounts),
               findsOneWidget,
             );
           }

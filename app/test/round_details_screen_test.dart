@@ -141,8 +141,8 @@ void main() {
         await tester.pumpAndSettle();
         final back = find.byType(BackChevron);
         final dock = find.text(voting ? 'Back to review' : 'Back to summary');
-        final note = find.text(
-          voting ? ScreenCopy.snapshotFromWallet : ScreenCopy.crossPoolPrivacy,
+        final note = find.textContaining(
+          voting ? ScreenCopy.snapshotFromWallet : ScreenCopy.crossPoolAmounts,
         );
         final address = find.byType(AddressBlock).last;
         final scroll = find.byType(Scrollable);
@@ -220,14 +220,17 @@ void main() {
         expect(find.text('Hidden vault'), findsNothing);
         expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('3,428,194'), findsNWidgets(2));
-        expect(find.text(ScreenCopy.crossPoolPrivacy), findsOneWidget);
+        expect(
+          find.textContaining(ScreenCopy.crossPoolAmounts),
+          findsOneWidget,
+        );
         expect(
           tester
               .widget<DetailRow>(
                 find.widgetWithText(DetailRow, 'Total leaving'),
               )
               .value,
-          formatZat(round.totalLeavingZat),
+          formatZat(round.totalLeavingZat, denomination: 'ZEC'),
         );
         final addresses = tester.widgetList<AddressBlock>(
           find.byType(AddressBlock),

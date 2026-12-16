@@ -1,10 +1,11 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
 import '../../../core/design/widgets/vault_identity.dart';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
 import '../../../core/review/native_signing_round_review.dart';
-import '../../../core/review/review_format.dart';
 import '../../../core/review/review_memo.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/design/theme/app_theme.dart';
@@ -68,6 +69,7 @@ Iterable<Widget> reviewMoveMemoRows(List<SpendReview> spends) sync* {
 List<Widget> _expiryAndTotalRows({
   required List<SpendReview> spends,
   required int debitZat,
+  required SpendNetwork network,
 }) => [
   if (reviewExpiryWarning(spends) case final expiry?)
     DetailRow(label: ScreenCopy.expiry, value: expiry),
@@ -75,7 +77,7 @@ List<Widget> _expiryAndTotalRows({
     identifier: VaultSemanticIds.reviewTotalDebit,
     child: DetailRow(
       label: 'Total leaving',
-      value: formatZat(debitZat),
+      value: network.amount(debitZat),
       emphasis: true,
     ),
   ),
@@ -119,8 +121,13 @@ class SigningIntentReview extends StatelessWidget {
   final ValueChanged<Widget>? onOpenDetails;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: roundReview?.network ?? review!.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) {
     final round = roundReview;
+    final network = round?.network ?? review!.network;
     final voting = round?.voting;
     final spends = <SpendReview>[
       ?review,
@@ -191,27 +198,10 @@ class SigningIntentReview extends StatelessWidget {
         : round?.isPayment == true
         ? round!.totalLeavingZat
         : review!.externalDebitZat;
-    final publicCount = recipients
-        .where((recipient) => recipient.public)
-        .length;
-    final publicRecipient = publicCount > 0;
-    final recipientPrivacyCaution = ScreenCopy.recipientPrivacyCaution(
-      publicCount,
-      movesSaplingToIronwood: spends.any(
-        (spend) => spend.movesSaplingToIronwood,
-      ),
-    );
-    final publicInput = spends.any(
-      (spend) =>
-          spend.transparentInputs.isNotEmpty ||
-          spend.internalOutputs.any(
-            (output) => output.pool == SpendPool.transparent,
-          ),
-    );
-    final crossPool = spends.any(
-      (spend) =>
-          spend.poolBalances.where((pool) => pool.netZat != 0).length > 1,
-    );
+    final publicRecipient = recipients.any((recipient) => recipient.public);
+    final exposure = voting == null
+        ? reviewExposure(spends, round: round)
+        : null;
     final internalOnly =
         voting == null &&
         ((round?.isPayment == true &&
@@ -248,22 +238,10 @@ class SigningIntentReview extends StatelessWidget {
         : 0;
     final ownedDestinations =
         voting == null && reviewProvesOwnedDestinations(spends);
-    final privacy = voting != null
-        ? ScreenCopy.noFundsSent
-        : internalOnly
-        ? publicInput
-              ? ScreenCopy.retainedPublicInputPrivacy
-              : crossPool
-              ? ScreenCopy.retainedCrossPoolPrivacy
-              : action == ScreenCopy.youMove
-              ? ScreenCopy.movedWithinWallet
-              : ScreenCopy.staysInWallet
-        : publicInput
-        ? ScreenCopy.publicInputPrivacy
-        : crossPool
-        ? ScreenCopy.crossPoolPrivacy
-        : recipients.isNotEmpty &&
-              recipients.every((recipient) => recipient.owned)
+    final privacy = internalOnly && action == ScreenCopy.youMove
+        ? ScreenCopy.movedWithinWallet
+        : internalOnly ||
+              (recipients.isNotEmpty && recipients.every((r) => r.owned))
         ? ScreenCopy.staysInWallet
         : ScreenCopy.privateIntent;
     if (voting == null &&
@@ -300,8 +278,8 @@ class SigningIntentReview extends StatelessWidget {
         ),
         warnings: [
           ?connectionWarning,
-          if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
-            Note(recipientPrivacyCaution ?? privacy, tone: NoteTone.warn),
+          if (exposure != null) ...[
+            Note(exposure, tone: NoteTone.warn),
             sectionGap,
           ] else
             const SizedBox(height: 24),
@@ -337,10 +315,14 @@ class SigningIntentReview extends StatelessWidget {
                 ),
               ...reviewMoveMemoRows(spends),
               ReviewFactWithWarning(
-                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                fact: DetailRow(label: 'Tx fee', value: network.amount(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
-              ..._expiryAndTotalRows(spends: spends, debitZat: debit!),
+              ..._expiryAndTotalRows(
+                network: network,
+                spends: spends,
+                debitZat: debit!,
+              ),
             ],
           ),
         ],
@@ -363,8 +345,9 @@ class SigningIntentReview extends StatelessWidget {
               Semantics(
                 container: true,
                 excludeSemantics: true,
-                label: [ScreenCopy.actionAmount(action, formatZat(amountZat))]
-                    .join('\n'),
+                label: [
+                  ScreenCopy.actionAmount(action, network.amount(amountZat)),
+                ].join('\n'),
                 child: ReviewActionAmount(
                   action: action,
                   amountZat: amountZat,
@@ -377,8 +360,8 @@ class SigningIntentReview extends StatelessWidget {
         warnings: [
           ?connectionWarning,
           if (connectionWarning == null) const SizedBox(height: 24),
-          if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
-            VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
+          if (exposure != null) ...[
+            VaultCautionCard(text: exposure),
             sectionGap,
           ],
         ],
@@ -413,19 +396,23 @@ class SigningIntentReview extends StatelessWidget {
                   value: ScreenCopy.zcashTestnet,
                 ),
               ReviewFactWithWarning(
-                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                fact: DetailRow(label: 'Tx fee', value: network.amount(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.change,
-                  value: formatZat(change),
+                  value: network.amount(change),
                 ),
                 warning: changeIndexUnusual
                     ? const ChangeIndexUnusualWarning()
                     : null,
               ),
-              ..._expiryAndTotalRows(spends: spends, debitZat: debit!),
+              ..._expiryAndTotalRows(
+                network: network,
+                spends: spends,
+                debitZat: debit!,
+              ),
             ],
           ),
         ],
@@ -450,15 +437,10 @@ class SigningIntentReview extends StatelessWidget {
         ),
         warnings: [
           ?connectionWarning,
-          if (recipientPrivacyCaution != null ||
-              internalOnly ||
-              publicInput ||
-              crossPool) ...[
+          if (exposure != null || internalOnly) ...[
             Note(
-              recipientPrivacyCaution ?? privacy,
-              tone: publicRecipient || publicInput || crossPool
-                  ? NoteTone.warn
-                  : NoteTone.info,
+              exposure ?? privacy,
+              tone: exposure != null ? NoteTone.warn : NoteTone.info,
             ),
             sectionGap,
           ],
@@ -496,7 +478,7 @@ class SigningIntentReview extends StatelessWidget {
                     label: recipient.owned
                         ? ScreenCopy.backToYou
                         : ScreenCopy.toRecipient,
-                    value: formatZat(value),
+                    value: network.amount(value),
                   ),
                 ReviewMessageRow(
                   value: recipient.memo?.kind == ReviewMemoKind.arbitrary
@@ -530,10 +512,14 @@ class SigningIntentReview extends StatelessWidget {
                     : ScreenCopy.zcashMainnet,
               ),
               ReviewFactWithWarning(
-                fact: DetailRow(label: 'Tx fee', value: formatZat(fee!)),
+                fact: DetailRow(label: 'Tx fee', value: network.amount(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
-              ..._expiryAndTotalRows(spends: spends, debitZat: debit!),
+              ..._expiryAndTotalRows(
+                network: network,
+                spends: spends,
+                debitZat: debit!,
+              ),
             ],
           ),
         ],
@@ -580,8 +566,7 @@ class SigningIntentReview extends StatelessWidget {
               if (effect != null) ...[
                 Semantics(container: true, child: Align(child: effect)),
                 const SizedBox(height: 4),
-              ] else if (hasOneTimeInput ||
-                  (!publicRecipient && !publicInput && !crossPool)) ...[
+              ] else if (hasOneTimeInput || exposure == null) ...[
                 Semantics(
                   container: true,
                   child: Align(
@@ -888,7 +873,7 @@ class SigningIntentReview extends StatelessWidget {
                                         index + 1,
                                         recipients.length,
                                       ),
-                                formatZat(recipient.amountZat!),
+                                network.amount(recipient.amountZat!),
                               ),
                         excludeSemantics: true,
                         child: Text(
@@ -936,9 +921,9 @@ class SigningIntentReview extends StatelessWidget {
         SizedBox(height: singlePayment ? 4 : 10),
         if (voting != null)
           const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok)
-        else if (recipientPrivacyCaution != null)
+        else if (exposure != null)
           VaultCautionCard(
-            text: recipientPrivacyCaution,
+            text: exposure,
             icon: publicRecipient ? VaultGlyph.eye : VaultGlyph.warning,
           )
         else
@@ -1004,7 +989,7 @@ class SigningIntentReview extends StatelessWidget {
                           identifier: VaultSemanticIds.reviewOutputSummary(0),
                           label: ScreenCopy.amountSemantics(
                             ScreenCopy.toRecipient,
-                            formatZat(recipients.single.amountZat!),
+                            network.amount(recipients.single.amountZat!),
                           ),
                           excludeSemantics: true,
                           child: Text(

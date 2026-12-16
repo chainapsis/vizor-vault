@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -33,7 +35,7 @@ List<Widget> reviewOutputRows(
             : move || output.role == SpendOutputRole.ownedExternalPayment
             ? 'To this vault'
             : ScreenCopy.change,
-        value: formatZat(output.amountZat),
+        value: review.network.amount(output.amountZat),
         below: AddressBlock(output.address),
       ),
     if (output.memo case final memo? when memo.kind == ReviewMemoKind.text)
@@ -81,7 +83,7 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
       DetailRow(
         label:
             '${ScreenCopy.inputOrdinal(index + 1)} · ${reviewPoolName(input.pool)}',
-        value: formatZat(input.valueZat),
+        value: review.network.amount(input.valueZat),
         below: input.addressSource == SpendInputAddressSource.oneTime
             ? const Align(
                 alignment: Alignment.centerLeft,
@@ -96,7 +98,7 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
       DetailRow(
         label:
             '${ScreenCopy.inputOrdinal(index + 1)} · ${ScreenCopy.transparent}',
-        value: formatZat(input.valueZat),
+        value: review.network.amount(input.valueZat),
         below: const Align(
           alignment: Alignment.centerLeft,
           child: ReviewInputAddressBadge(

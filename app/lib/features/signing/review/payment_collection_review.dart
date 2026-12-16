@@ -1,7 +1,9 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/review/native_signing_round_review.dart';
-import '../../../core/review/review_format.dart';
 import '../../../core/review/review_memo.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -113,7 +115,7 @@ class PaymentCollectionReview extends StatelessWidget {
       subtitle: alsoOwned
           ? 'Fee $fee · $destination · ${payments.length - external.length} to this vault'
           : 'Fee $fee · $destination',
-      trailing: formatZat(amount),
+      trailing: round.network.amount(amount),
       trailingBelow: pools.isEmpty
           ? null
           : PoolBadge(
@@ -165,7 +167,7 @@ class PaymentCollectionReview extends StatelessWidget {
         shielded: output.pool != SpendPool.transparent,
         label: _poolName(output.pool),
       ),
-      trailing: formatZat(output.amountZat),
+      trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
           title: '${owned ? 'Payment' : 'Recipient'} ${index + 1} of $count',
@@ -173,7 +175,7 @@ class PaymentCollectionReview extends StatelessWidget {
           content: [
             AmountHero(
               amount: formatReviewZecAmount(output.amountZat),
-              unit: reviewAmountUnit,
+              unit: reviewUnit(round.network),
             ),
             const SizedBox(height: 24),
             PayeeCard(
@@ -207,7 +209,11 @@ class PaymentCollectionReview extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: round.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) {
     final members = round.members
         .map((member) => member.review.review)
         .toList();
@@ -219,32 +225,12 @@ class PaymentCollectionReview extends StatelessWidget {
         (batch && members.any((m) => m.paymentDestinations.isEmpty)) ||
         outputs.any((o) => o.role == SpendOutputRole.ownedExternalPayment);
     final publicCount = outputs
-        .where((output) => output.pool == SpendPool.transparent)
+        .where((o) => o.pool == SpendPool.transparent)
         .length;
-    final recipientPrivacyCaution = ScreenCopy.recipientPrivacyCaution(
-      publicCount,
-      movesSaplingToIronwood: members.any(
-        (member) => member.movesSaplingToIronwood,
-      ),
-    );
-    final publicInputs = members.any(
-      (member) =>
-          member.transparentInputs.isNotEmpty ||
-          member.internalOutputs.any((o) => o.pool == SpendPool.transparent),
-    );
-    final crossPool = members.any(
-      (member) =>
-          member.poolBalances.where((entry) => entry.netZat != 0).length > 1,
-    );
+    final exposure = reviewExposure(members, round: round);
     final change = members
         .expand((member) => member.internalOutputs)
         .fold<int>(0, (sum, output) => sum + output.amountZat);
-    final privacy = switch ((round.hasExternalPayment, publicInputs)) {
-      (true, true) => ScreenCopy.publicInputPrivacy,
-      (true, false) => ScreenCopy.crossPoolPrivacy,
-      (false, true) => ScreenCopy.retainedPublicInputPrivacy,
-      (false, false) => ScreenCopy.retainedCrossPoolPrivacy,
-    };
     final links = <Widget>[
       if (batch)
         for (final (index, member) in round.members.indexed)
@@ -288,10 +274,7 @@ class PaymentCollectionReview extends StatelessWidget {
       warnings: [
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
-        if (recipientPrivacyCaution != null || publicInputs || crossPool) ...[
-          VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
-          sectionGap,
-        ],
+        if (exposure != null) ...[VaultCautionCard(text: exposure), sectionGap],
       ],
       keyRows: [
         Section(children: links),
@@ -306,7 +289,7 @@ class PaymentCollectionReview extends StatelessWidget {
             ReviewFactWithWarning(
               fact: DetailRow(
                 label: batch ? 'Total fees' : 'Tx fee',
-                value: formatZat(round.feeZat),
+                value: round.network.amount(round.feeZat),
               ),
               warning: round.feeAboveStandard
                   ? const NetworkFeeWarning()
@@ -316,7 +299,7 @@ class PaymentCollectionReview extends StatelessWidget {
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.change,
-                  value: formatZat(change),
+                  value: round.network.amount(change),
                 ),
                 warning: round.changeIndexUnusual
                     ? const ChangeIndexUnusualWarning()
@@ -329,7 +312,7 @@ class PaymentCollectionReview extends StatelessWidget {
                 identifier: VaultSemanticIds.reviewTotalDebit,
                 child: DetailRow(
                   label: 'Total leaving',
-                  value: formatZat(round.totalLeavingZat),
+                  value: round.network.amount(round.totalLeavingZat),
                   emphasis: true,
                 ),
               ),

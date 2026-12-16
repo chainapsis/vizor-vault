@@ -1,4 +1,4 @@
-import '../../../core/review/review_format.dart' show formatZat;
+import '../../../core/review/review_format.dart' show formatZatNumber;
 
 /// Formats an unsigned review amount exactly, without a denomination.
 ///
@@ -8,7 +8,7 @@ String formatReviewZecAmount(int zatoshi) {
   if (zatoshi < 0) {
     throw ArgumentError.value(zatoshi, 'zatoshi', 'Must be unsigned');
   }
-  return formatZat(zatoshi).replaceFirst(RegExp(r' (?:ZEC|TAZ)$'), '');
+  return formatZatNumber(zatoshi);
 }
 
 /// Compacts a display address after trimming surrounding whitespace.

@@ -1,3 +1,5 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -650,6 +652,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
+      final disclosesSaplingViewing =
+          showingResponse && roundReview?.disclosesSaplingViewing == true;
       if (!showingResponse) {
         _responseHelpDisplayId = null;
       }
@@ -705,28 +709,31 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               : null) ??
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
+      final unit = roundReview == null ? null : reviewUnit(roundReview.network);
       final approvalAction = votingRound != null
-          ? ScreenCopy.delegateAmountVerb(approvalAmount)
+          ? ScreenCopy.delegateAmountVerb(approvalAmount, unit: unit)
           : shielding
-          ? ScreenCopy.protectAmountVerb(approvalAmount)
+          ? ScreenCopy.protectAmountVerb(approvalAmount, unit: unit)
           : migrationOutput != null
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
+          ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
           : batchRound && !roundReview.hasPaymentRecipient
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
+          ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
           : internalMove ||
                 (presentationReview != null &&
                     presentationReview.paymentDestinations.isEmpty)
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
-          : ScreenCopy.sendAmountVerb(approvalAmount);
+          ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
+          : ScreenCopy.sendAmountVerb(approvalAmount, unit: unit);
       final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
+              unit: unit,
             )
           : shielding || migrationOutput != null || internalMove
           ? ScreenCopy.approvingAmount(
               shielding ? ScreenCopy.shieldVerb : ScreenCopy.moveFundsVerb,
               approvalAmount,
+              unit: unit,
             )
           : batchRound && !roundReview.hasPaymentRecipient
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
@@ -741,6 +748,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   : pqTransparent?.recipientCount ??
                         presentationReview?.paymentDestinations.length ??
                         1),
+              unit: unit,
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
@@ -1043,10 +1051,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               children: [
                                                 const SizedBox(height: 8),
                                                 responseInstructionLabel(),
-
-                                                if (roundReview
-                                                        ?.disclosesSaplingViewing ==
-                                                    true) ...[
+                                                if (disclosesSaplingViewing) ...[
                                                   const SizedBox(height: 12),
                                                   const Note(
                                                     ScreenCopy

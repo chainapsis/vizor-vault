@@ -1,3 +1,5 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
 import '../../../core/design/theme/theme.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -42,49 +44,6 @@ class RoundDetailsScreen extends StatelessWidget {
         : const <NativeSigningRoundMember>[];
     final spends = paymentMembers.map((member) => member.review.review);
     final owned = vote == null && reviewProvesOwnedDestinations(spends);
-    Iterable<SpendOutput> destinations(NativeSigningRoundMember member) {
-      final spend = member.review.review;
-      if (owned) {
-        return spend.outputs.where(
-          (output) =>
-              output.amountZat > 0 &&
-              !round.isIntermediateOutput(member.ordinal, output),
-        );
-      }
-      final payments = spend.paymentDestinations
-          .where(
-            (output) => !round.isIntermediateOutput(member.ordinal, output),
-          )
-          .toList();
-      return payments.isNotEmpty
-          ? payments
-          : spend.internalOutputs.where(
-              (output) => !round.isIntermediateOutput(member.ordinal, output),
-            );
-    }
-
-    final publicRecipients = [
-      for (final member in paymentMembers)
-        for (final output in destinations(member))
-          if (output.pool == SpendPool.transparent) output,
-    ].length;
-    final publicSource = spends.any(
-      (spend) =>
-          spend.transparentInputs.isNotEmpty ||
-          spend.internalOutputs.any(
-            (output) => output.pool == SpendPool.transparent,
-          ),
-    );
-    final crossPool = spends.any(
-      (spend) =>
-          spend.poolBalances.where((pool) => pool.netZat != 0).length > 1,
-    );
-    final privacy = ScreenCopy.recipientPrivacyCaution(
-      publicRecipients,
-      movesSaplingToIronwood: spends.any(
-        (spend) => spend.movesSaplingToIronwood,
-      ),
-    );
     final page = StepScaffold(
       title: vote == null
           ? ScreenCopy.transactionDetails
@@ -117,17 +76,17 @@ class RoundDetailsScreen extends StatelessWidget {
             children: [
               DetailRow(
                 label: ScreenCopy.votingPower,
-                value: formatZat(vote.delegatedAmountZat),
+                value: round.network.amount(vote.delegatedAmountZat),
               ),
               DetailRow(
                 label: ScreenCopy.amountBeforeRounding,
-                value: formatZat(vote.rawAmountZat),
+                value: round.network.amount(vote.rawAmountZat),
               ),
               if (vote.members.length > 1)
                 for (final (index, member) in vote.members.indexed)
                   DetailRow(
                     label: ScreenCopy.qrPart(index + 1, vote.members.length),
-                    value: formatZat(member.delegatedAmountZat),
+                    value: round.network.amount(member.delegatedAmountZat),
                   ),
               DetailRow(
                 label: ScreenCopy.votingRoundLabel,
@@ -170,14 +129,8 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
           sectionGap,
-          if (!owned && (privacy != null || publicSource || crossPool)) ...[
-            Note(
-              privacy ??
-                  (publicSource
-                      ? ScreenCopy.publicInputPrivacy
-                      : ScreenCopy.crossPoolPrivacy),
-              tone: NoteTone.warn,
-            ),
+          if (reviewExposure(spends, round: round) case final message?) ...[
+            Note(message, tone: NoteTone.warn),
             sectionGap,
           ],
           if (!owned)
@@ -186,14 +139,17 @@ class RoundDetailsScreen extends StatelessWidget {
                 if (round.externalOutgoingZat > 0)
                   DetailRow(
                     label: ScreenCopy.toRecipients,
-                    value: formatZat(round.externalOutgoingZat),
+                    value: round.network.amount(round.externalOutgoingZat),
                   ),
-                DetailRow(label: 'Total fees', value: formatZat(round.feeZat)),
+                DetailRow(
+                  label: 'Total fees',
+                  value: round.network.amount(round.feeZat),
+                ),
                 VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.reviewTotalDebit,
                   child: DetailRow(
                     label: 'Total leaving',
-                    value: formatZat(round.totalLeavingZat),
+                    value: round.network.amount(round.totalLeavingZat),
                     emphasis: true,
                   ),
                 ),
@@ -221,7 +177,7 @@ class RoundDetailsScreen extends StatelessWidget {
                 ),
                 DetailRow(
                   label: 'Tx fee',
-                  value: formatZat(member.review.review.feeZat),
+                  value: round.network.amount(member.review.review.feeZat),
                 ),
                 ...reviewNonstandardInputRows(member.review.review),
                 ...reviewScheduleRows(member.review.review),
@@ -245,7 +201,7 @@ class RoundDetailsScreen extends StatelessWidget {
                   DetailRow(
                     label:
                         '${ScreenCopy.fromTransaction(link.parentOrdinal + 1)} · ${reviewPoolName(link.pool)}',
-                    value: formatZat(link.valueZat),
+                    value: round.network.amount(link.valueZat),
                     below: Text(ScreenCopy.outputOrdinal(link.actionIndex + 1)),
                   ),
               ],

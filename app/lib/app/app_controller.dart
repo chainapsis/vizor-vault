@@ -3,7 +3,7 @@ import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
 import '../features/wallet/state/credential_form_state.dart';
-import '../core/review/review_format.dart' show formatZat;
+import '../core/design/widgets/review_currency.dart' show FrozenReviewAmount;
 import '../features/settings/native/security_log_client.dart';
 import '../features/settings/native/security_log_signals.dart';
 import '../features/home/state/home_attention.dart';
@@ -612,7 +612,7 @@ class AppController extends ChangeNotifier {
               ? const CredentialSigningHeader.vote()
               : review.review.totalLeavingZat > 0
               ? CredentialSigningHeader.amount(
-                  formatZat(review.review.totalLeavingZat),
+                  review.review.network.amount(review.review.totalLeavingZat),
                 )
               : const CredentialSigningHeader.request()
         : const CredentialSigningHeader.request();

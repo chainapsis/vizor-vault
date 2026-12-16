@@ -796,7 +796,9 @@ void main() {
         findsNothing,
       );
       expect(
-        find.text(ScreenCopy.publicRecipientCaution),
+        find.textContaining(
+          'transparent addresses and amounts (1 public recipient)',
+        ),
         path == 'mixed.json' ? findsNothing : findsOneWidget,
       );
 
@@ -813,8 +815,10 @@ void main() {
         findsWidgets,
       );
       expect(
-        find.text(
-          path == 'mixed.json' ? 'Stays shielded' : '1 output is transparent',
+        find.textContaining(
+          path == 'mixed.json'
+              ? 'Stays shielded'
+              : 'transparent addresses and amounts (1 public recipient)',
         ),
         findsOneWidget,
       );

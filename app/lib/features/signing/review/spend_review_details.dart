@@ -1,6 +1,7 @@
+import '../../../core/design/widgets/review_currency.dart';
+
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/review/review_format.dart' show formatZat;
 import '../../../core/review/spend_review.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/model_copy.dart';
@@ -35,7 +36,11 @@ class SpendReviewDetails extends StatelessWidget {
   final bool isPassphraseWallet;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: review.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) {
     final signingLabel = walletName ?? singleSendAccountLabel;
     final inputs = review.inputs
         .where((i) => i.authorization == SpendInputAuthorization.required)
@@ -842,7 +847,11 @@ class SpendReviewSummary extends StatelessWidget {
   final int outputIndexOffset;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ReviewCurrency(
+    network: review.network,
+    child: Builder(builder: _build),
+  );
+  Widget _build(BuildContext context) {
     final recipients = outputs
         .where(
           (output) =>
@@ -1038,7 +1047,7 @@ class SpendRecipientSummary extends StatelessWidget {
             identifier: VaultSemanticIds.reviewOutputSummary(semanticIndex),
             label: ScreenCopy.amountSemantics(
               heading,
-              formatZat(output.amountZat),
+              ReviewCurrency.amount(context, output.amountZat),
             ),
             excludeSemantics: true,
             header: true,
