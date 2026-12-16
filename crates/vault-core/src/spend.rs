@@ -1170,7 +1170,7 @@ fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<[u8; 512]>> {
 /// Reads the already commitment-checked note without changing the PCZT. Mirrors
 /// the pinned PCZT memo-recovery construction, using its public read-only API.
 /// Structural failures are errors, never evidence of unrecoverable ciphertext.
-fn recover_zero_output_memo(
+pub(crate) fn recover_zero_output_memo(
     action: &orchard::pczt::Action,
 ) -> Result<Option<Zeroizing<[u8; 512]>>, &'static str> {
     use orchard::{

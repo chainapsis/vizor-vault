@@ -304,11 +304,10 @@ pub fn validate_delegation(
             return Err(GovernanceValidationError::Witness);
         }
     }
-    if let EncCiphertext::MemoPlaintext(memo) = output.enc_ciphertext() {
-        let mut expected = Zeroizing::new([0; 512]);
-        {
-            let mut destination = &mut expected[..];
-            write!(
+    let mut expected = Zeroizing::new([0; 512]);
+    {
+        let mut destination = &mut expected[..];
+        write!(
                 &mut destination,
                 "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
                 witness.round_name,
@@ -316,7 +315,9 @@ pub fn validate_delegation(
                 bindings.raw_value_zat % 100_000_000
             )
             .map_err(|_| GovernanceValidationError::Witness)?;
-        }
+    }
+    let encrypted = matches!(output.enc_ciphertext(), EncCiphertext::Encrypted(_));
+    if let EncCiphertext::MemoPlaintext(memo) = output.enc_ciphertext() {
         let actual = Zeroizing::new(memo.to_memo());
         if *actual != *expected {
             return Err(GovernanceValidationError::Witness);
@@ -379,6 +380,14 @@ pub fn validate_delegation(
             output
                 .verify_note_commitment(spend)
                 .map_err(|_| custom("governance output commitment"))?;
+            if encrypted {
+                let memo = crate::spend::recover_zero_output_memo(action)
+                    .map_err(custom)?
+                    .ok_or_else(|| custom("unrecoverable governance memo"))?;
+                if *memo != *expected {
+                    return Err(custom("governance memo"));
+                }
+            }
             spend
                 .verify_nullifier(Some(fvk))
                 .map_err(|_| custom("governance nullifier"))?;

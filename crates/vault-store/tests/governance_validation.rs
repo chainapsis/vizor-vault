@@ -612,11 +612,7 @@ fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_bin
         .finish()
         .serialize()
         .unwrap();
-    let renamed = validate_delegation(&paired, policy, &request(&paired, raw)).unwrap();
-    assert_eq!(renamed.shielded_sighash(), original.shielded_sighash());
-    assert_eq!(renamed.effect_hash(), original.effect_hash());
-    assert_ne!(renamed.request_digest(), original.request_digest());
-    assert_ne!(renamed.review_hash(), original.review_hash());
+    assert!(validate_delegation(&paired, policy, &request(&paired, raw)).is_err());
 }
 
 #[test]
@@ -728,6 +724,16 @@ fn governance_predicate_binds_exposed_memo_to_exact_round_and_raw_amount() {
         let mut different = matching.clone();
         different["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
             serde_json::json!({"MemoPlaintext": changed.as_bytes()});
+        let mut encrypted = Pczt::parse(&raw_pczt(different.clone())).unwrap();
+        encrypted.resolve_fields().unwrap();
+        assert!(
+            validate_delegation(
+                &paired,
+                policy,
+                &request(&paired, encrypted.serialize().unwrap())
+            )
+            .is_err()
+        );
         assert!(matches!(
             validate_delegation(&paired, policy, &request(&paired, raw_pczt(different))),
             Err(Error::Witness)
@@ -1035,6 +1041,46 @@ fn tx1_profiles_bind_balance_hotkey_and_memo_and_cannot_become_payments() {
             assert!(matches!(
                 account.validate_member(policy, &stripped, SpendScope::Single),
                 Err(SpendError::UnsupportedShape("delegation-shaped payment"))
+            ));
+        }
+    }
+}
+
+#[test]
+fn sdk_encrypted_memo_rejects_renamed_context_on_both_profiles() {
+    use pczt::{orchard::EncCiphertext, roles::signer::Signer};
+    use vault_core::{NetworkId, governance::GovernanceValidationError};
+    for (network, height) in [
+        (NetworkId::Mainnet, 3_685_001),
+        (NetworkId::Testnet, 4_726_001),
+    ] {
+        let account = tx1_fixtures::account(network);
+        let policy = SpendPolicy::provisional(network);
+        for fixture in [tx1_fixtures::load_v2(network), tx1_fixtures::load(height)] {
+            let original = Pczt::parse(&fixture.original).unwrap();
+            assert!(matches!(
+                original.ironwood().actions()[0].output().enc_ciphertext(),
+                EncCiphertext::Encrypted(_)
+            ));
+            let valid = validate_delegation(&account, policy, &tx1_fixtures::request(&fixture))
+                .unwrap()
+                .revalidate_exact(&account)
+                .unwrap();
+            let mut witness = context(&fixture.manifest, &fixture.manifest);
+            witness.round_name.push('!');
+            let raw = Updater::new(original)
+                .update_global_with(|mut g| {
+                    g.set_proprietary(context_key().into(), witness.encode().unwrap());
+                })
+                .finish()
+                .serialize()
+                .unwrap();
+            // Changing only review metadata leaves the transaction signature domain intact.
+            let renamed = Signer::new(Pczt::parse(&raw).unwrap()).unwrap();
+            assert_eq!(&renamed.shielded_sighash(), valid.shielded_sighash());
+            assert!(matches!(
+                validate_delegation(&account, policy, &request(&account, raw)),
+                Err(GovernanceValidationError::Verification)
             ));
         }
     }
