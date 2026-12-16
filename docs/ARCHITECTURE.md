@@ -56,8 +56,9 @@ file names below omit `.kt`.
 - `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
   `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
   `RecoverySession`.
-- `AndroidVaultCoordinator` in `VaultCoordinator` extends `VaultOperationLifecycle`
-  for operation retirement and cleanup. `VaultNativeSessions` wraps native
+- `AndroidVaultCoordinator` in `VaultCoordinator` extends `VaultOperationExecution`
+  for authentication, retries and result delivery. Its base `VaultOperationLifecycle`
+  owns reservations, retirement and cleanup. `VaultNativeSessions` wraps native
   session calls and `SessionTransitions` drives Rust session commands.
 - `WalletAuthorizationPresenters` adapts passcode and biometric prompts.
   `BiometricConfigurationFlow` coordinates enrollment changes and
