@@ -269,7 +269,7 @@ final class _AccountReveal {
         if (failure.code == 'vault_storage') _app._setupCleanupFault = true;
         final policyChange = BiometricPolicyChange.fromCode(failure.code);
         if (policyChange != null) {
-          ++_app._walletSecuritySettingsRevision;
+          _app._walletSettings.advanceSecurityRevision();
         }
         message = policyChange != null
             ? biometricPolicyChangeAppMessage(policyChange)
