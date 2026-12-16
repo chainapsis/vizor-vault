@@ -34,6 +34,7 @@ pub enum Purpose {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Issued {
+    pub generation: u64,
     pub purpose: Purpose,
     pub scope: Scope,
     pub index: DiversifierIndex,
@@ -44,12 +45,39 @@ pub struct Issued {
 /// viewing key. The candidate ID commits to the profile and address policy.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Snapshot {
+    epoch: [u8; 32],
     pub network: NetworkId,
     pub id: AccountCommitment,
     pub fingerprint: [u8; 32],
     pub minimum: Mode,
+    pub quantum_since: Option<u64>,
     pub generation: u64,
     pub issued: Vec<Issued>,
+}
+
+impl Snapshot {
+    /// Local synthetic SQLite comparison image only. Fixed-width entries,
+    /// explicit presence byte and exact length. Never decode an untrusted
+    /// image into authority or use this as an account QR or SDK format.
+    pub fn fixture_record(&self) -> Vec<u8> {
+        let mut out = b"host-recovery-v1".to_vec();
+        out.extend(self.epoch);
+        out.push(self.network as u8);
+        out.extend(self.id.as_bytes());
+        out.extend(self.fingerprint);
+        out.push(u8::from(self.minimum == Mode::Quantum));
+        out.push(u8::from(self.quantum_since.is_some()));
+        out.extend(self.quantum_since.unwrap_or(0).to_le_bytes());
+        out.extend(self.generation.to_le_bytes());
+        for entry in &self.issued {
+            out.extend(entry.generation.to_le_bytes());
+            out.push(u8::from(entry.purpose == Purpose::Change));
+            out.push(u8::from(entry.scope == Scope::Internal));
+            out.extend(entry.index.as_bytes());
+            out.extend(entry.recipient.to_bytes());
+        }
+        out
+    }
 }
 
 /// Only the synthetic Vault side reconstructs the original account.
@@ -62,7 +90,7 @@ fn fixture(network: NetworkId) -> Result<vault_store::native_vault::VaultMateria
         .map_err(|_| Failure::Source)
 }
 
-fn derive(network: NetworkId, request: Issue) -> Result<Issued> {
+fn derive(network: NetworkId, generation: u64, request: Issue) -> Result<Issued> {
     let source = fixture(network)?
         .account_export()
         .map_err(|_| Failure::Source)?;
@@ -84,6 +112,7 @@ fn derive(network: NetworkId, request: Issue) -> Result<Issued> {
         }
     };
     Ok(Issued {
+        generation,
         purpose,
         scope,
         index,
@@ -96,54 +125,82 @@ pub enum Issue {
     DefaultChange,
 }
 
-/// Represents a trusted comparison service, never a Wallet database row.
-/// The service retains the complete latest ordered snapshot. No digest
-/// supplied by the caller can substitute for comparison with that copy.
-pub struct Authority {
+/// Fixture-only comparison transcript. The epoch is supplied separately
+/// from the scanned body. A new comparison never inherits an earlier receipt.
+pub struct Selection {
+    pin: Pin,
+    initial: Snapshot,
+}
+
+impl Selection {
+    /// Model an independently authorized first pairing only. Recovery has
+    /// no path from a body or a user-provided boolean to this constructor.
+    pub fn fresh_fixture(network: NetworkId, minimum: Mode) -> Result<(Self, Snapshot)> {
+        let source = fixture(network)?
+            .account_export()
+            .map_err(|_| Failure::Source)?;
+        let local = Projection::from_local(&source).map_err(|_| Failure::Source)?;
+        let initial = Snapshot {
+            epoch: rand::random(),
+            network,
+            id: local.profile().commitment().map_err(|_| Failure::Source)?,
+            fingerprint: *source.seed_fingerprint.as_bytes(),
+            minimum,
+            quantum_since: (minimum == Mode::Quantum).then_some(0),
+            generation: 0,
+            issued: Vec::new(),
+        };
+        Ok((
+            Self {
+                pin: local.pin().map_err(|_| Failure::Source)?,
+                initial: initial.clone(),
+            },
+            initial,
+        ))
+    }
+
+    /// Consume the independent selection, including the expected operation.
+    /// Missing or replayed comparison data cannot enroll from a plain body.
+    pub fn enroll(self, comparison: Option<&Snapshot>, frame: &[u8]) -> Result<History> {
+        if comparison != Some(&self.initial) {
+            return Err(Failure::Comparison);
+        }
+        let mut history = History {
+            pin: self.pin,
+            latest: self.initial,
+            pending: None,
+        };
+        let mode = history.latest.minimum;
+        Authority::open(Some(&mut history))?.check_frame(frame, mode)?;
+        Ok(history)
+    }
+}
+
+/// Independently retained, single-owner fixture history. It has no decoder,
+/// reset or Clone. Both halves of an interrupted transition survive the
+/// lifetime of an Authority. This is an assumption about the trust service.
+pub struct History {
     pin: Pin,
     latest: Snapshot,
     pending: Option<Snapshot>,
 }
 
-impl Authority {
-    /// Only for a known fresh fixture. Calling this on recovery would reset
-    /// the high-water mark. A missing authority offers no recovery operation.
-    pub fn enroll_fixture(
-        network: NetworkId,
-        requested: Mode,
-        frame: &[u8],
-        comparison_confirmed: bool,
-    ) -> Result<Self> {
-        if !comparison_confirmed {
-            return Err(Failure::Comparison);
-        }
-        let vault = fixture(network)?;
-        let identity = vault
-            .process_viewing_identity()
-            .map_err(|_| Failure::Source)?;
-        let source = identity.account_export().map_err(|_| Failure::Source)?;
-        let local = Projection::from_local(&source).map_err(|_| Failure::Source)?;
-        let pin = local.pin().map_err(|_| Failure::Source)?;
-        let authority = Self {
-            pin,
-            latest: Snapshot {
-                network,
-                id: local.profile().commitment().map_err(|_| Failure::Source)?,
-                fingerprint: *source.seed_fingerprint.as_bytes(),
-                minimum: requested,
-                generation: 0,
-                issued: Vec::new(),
-            },
-            pending: None,
-        };
-        authority.check_frame(frame, requested)?;
-        Ok(authority)
+pub struct Authority<'a> {
+    history: &'a mut History,
+}
+
+impl<'a> Authority<'a> {
+    pub fn open(history: Option<&'a mut History>) -> Result<Self> {
+        Ok(Self {
+            history: history.ok_or(Failure::Stale)?,
+        })
     }
 
     fn check_frame(&self, frame: &[u8], mode: Mode) -> Result<()> {
-        let admitted = Admission::verify(frame, &self.pin, mode).map_err(|_| Failure::Pairing)?;
+        let admitted =
+            Admission::verify(frame, &self.history.pin, mode).map_err(|_| Failure::Pairing)?;
         if let Some(keys) = admitted.pq_keys() {
-            let vault = fixture(self.latest.network)?;
+            let vault = fixture(self.history.latest.network)?;
             let identity = vault
                 .process_viewing_identity()
                 .map_err(|_| Failure::Source)?;
@@ -158,10 +215,10 @@ impl Authority {
     }
 
     pub fn confirmed(&self) -> Result<&Snapshot> {
-        if self.pending.is_some() {
+        if self.history.pending.is_some() {
             return Err(Failure::Stale);
         }
-        Ok(&self.latest)
+        Ok(&self.history.latest)
     }
 
     /// Compare the entire replica and revalidate its independently stored
@@ -193,8 +250,9 @@ impl Authority {
             return Err(Failure::Issuance);
         }
         let mut next = current.clone();
+        next.generation = next.generation.checked_add(1).ok_or(Failure::Issuance)?;
         if let Some(request) = issue {
-            let entry = derive(current.network, request)?;
+            let entry = derive(current.network, next.generation, request)?;
             if next.issued.iter().any(|old| {
                 old.recipient == entry.recipient
                     || (old.scope == entry.scope && old.index == entry.index)
@@ -203,20 +261,33 @@ impl Authority {
             }
             next.issued.push(entry);
         }
+        if next.minimum == Mode::Plain && mode == Mode::Quantum {
+            next.quantum_since = Some(next.generation);
+        }
         next.minimum = mode;
-        next.generation = next.generation.checked_add(1).ok_or(Failure::Issuance)?;
-        self.pending = Some(next.clone());
+        self.history.pending = Some(next.clone());
         Ok(next)
+    }
+
+    /// Match an entire reopened row against the independently retained copy.
+    pub fn recover(&self, record: &[u8], frame: &[u8]) -> Result<&Snapshot> {
+        let latest = self.confirmed()?;
+        if latest.fixture_record() != record {
+            return Err(Failure::Stale);
+        }
+        self.check_frame(frame, latest.minimum)?;
+        Ok(latest)
     }
 
     /// Model readback after a durable write. A failed confirmation leaves
     /// both versions unusable until the exact pending state is reconciled.
-    pub fn confirm(&mut self, saved: &Snapshot, frame: &[u8]) -> Result<()> {
-        if self.pending.as_ref() != Some(saved) {
+    pub fn confirm(&mut self, record: &[u8], frame: &[u8]) -> Result<()> {
+        let saved = self.history.pending.as_ref().ok_or(Failure::Stale)?;
+        if saved.fixture_record() != record {
             return Err(Failure::Stale);
         }
         self.check_frame(frame, saved.minimum)?;
-        self.latest = self.pending.take().ok_or(Failure::Stale)?;
+        self.history.latest = self.history.pending.take().ok_or(Failure::Stale)?;
         Ok(())
     }
 
@@ -231,6 +302,7 @@ impl Authority {
     ) -> Result<Option<DiversifierIndex>> {
         self.resume(Some(saved), frame)?;
         Ok(self
+            .history
             .latest
             .issued
             .iter()
@@ -247,8 +319,19 @@ impl Authority {
         address: &PaymentAddress,
     ) -> Result<()> {
         self.resume(Some(saved), frame)?;
-        let expected = derive(self.latest.network, Issue::DefaultChange)?;
-        if expected.recipient != *address || !self.latest.issued.contains(&expected) {
+        let entry = self
+            .history
+            .latest
+            .issued
+            .iter()
+            .find(|entry| entry.recipient == *address)
+            .ok_or(Failure::Issuance)?;
+        let expected = derive(
+            self.history.latest.network,
+            entry.generation,
+            Issue::DefaultChange,
+        )?;
+        if *entry != expected {
             return Err(Failure::Issuance);
         }
         Ok(())
