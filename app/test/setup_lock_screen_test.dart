@@ -32,6 +32,8 @@ void main() {
     WidgetTester tester, {
     SetupCredentialMethod method = SetupCredentialMethod.pin,
     bool useBiometrics = false,
+    bool? shuffle,
+    GlobalKey? boundary,
     String biometricName = 'Face ID',
     SetupBiometricAvailability availability =
         SetupBiometricAvailability.available,
@@ -49,6 +51,10 @@ void main() {
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    if (boundary != null) {
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+      tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 20);
+    }
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(brightness, platform: platform),
@@ -62,23 +68,66 @@ void main() {
           ),
           child: child!,
         ),
-        home: SetupLockScreen(
-          method: method,
-          useBiometrics: useBiometrics,
-          biometricName: biometricName,
-          biometricAvailability: availability,
-          onMethodChanged: enabled ? onMethodChanged ?? (_) {} : null,
-          onUseBiometricsChanged: enabled
-              ? onUseBiometricsChanged ?? (_) {}
-              : null,
-          onContinue: enabled ? onContinue ?? () {} : null,
-          onBack: enabled ? onBack ?? () {} : null,
+        home: RepaintBoundary(
+          key: boundary,
+          child: SetupLockScreen(
+            shuffle: shuffle,
+            onShuffleChanged: (_) {},
+            method: method,
+            useBiometrics: useBiometrics,
+            biometricName: biometricName,
+            biometricAvailability: availability,
+            onMethodChanged: enabled ? onMethodChanged ?? (_) {} : null,
+            onUseBiometricsChanged: enabled
+                ? onUseBiometricsChanged ?? (_) {}
+                : null,
+            onContinue: enabled ? onContinue ?? () {} : null,
+            onBack: enabled ? onBack ?? () {} : null,
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets('shuffle layout on first creation with PIN only', (tester) async {
+    final boundary = GlobalKey();
+    const size = Size(393, 852);
+    await mount(
+      tester,
+      shuffle: true,
+      boundary: boundary,
+      size: size,
+      platform: TargetPlatform.android,
+      biometricName: 'Fingerprint',
+    );
+    expect(vaultControl(VaultSemanticIds.setupPinShuffle), findsOneWidget);
+    if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty) {
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'lock',
+        viewport: (
+          name: '393',
+          size: size,
+          textScale: 1,
+          brightness: Brightness.light,
+        ),
+        primaryControls: [_continue],
+      );
+    }
+    await mount(
+      tester,
+      shuffle: false,
+      availability: SetupBiometricAvailability.noHardware,
+      scale: 2,
+    );
+    expect(vaultControl(_biometrics), findsNothing);
+    expect(vaultControl(VaultSemanticIds.setupPinShuffle), findsOneWidget);
+    await mount(tester, shuffle: true, method: SetupCredentialMethod.password);
+    expect(vaultControl(VaultSemanticIds.setupPinShuffle), findsNothing);
+  });
 
   Future<void> reveal(WidgetTester tester, Finder finder) async {
     await Scrollable.ensureVisible(tester.element(finder), alignment: .5);

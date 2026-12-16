@@ -1,4 +1,7 @@
+import '../features/setup/model/setup_lock_options.dart';
+import '../features/settings/state/pin_shuffle_controller.dart';
 import '../features/settings/native/app_appearance_client.dart';
+import '../features/settings/state/password_keyboard_preference.dart';
 import '../features/settings/state/app_appearance_controller.dart';
 import '../core/native/credential_operation_client.dart';
 import '../core/native/credential_operation_contract.dart';
@@ -281,9 +284,12 @@ class AppController extends ChangeNotifier {
     addListener(_recordHomeConnectionEvents);
     connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
+    unawaited(passwordKeyboard.load());
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
     unawaited(appearance.load());
+    pinShuffle.addListener(_forwardAppearanceChange);
+    unawaited(pinShuffle.load());
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
@@ -294,6 +300,8 @@ class AppController extends ChangeNotifier {
   }
 
   final VaultController signer;
+  final pinShuffle = PinShuffleController();
+  final passwordKeyboard = PasswordKeyboardPreference();
   final AutoLockController autoLock;
   final AppAppearanceController appearance;
   final ExperimentalSettingController oneTimeAddressVerification;
@@ -511,8 +519,31 @@ class AppController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  bool get setupLockInteractive => _active && setupFlow.canEdit;
-  bool get setupLockCanContinue => _active && setupFlow.canContinue;
+  bool get setupLockInteractive =>
+      _active && setupFlow.canEdit && !pinShuffle.busy;
+  bool get offersPinShuffle =>
+      setupFlow.offersPinShuffle && !hasWalletAdditionRoute;
+
+  Future<void> continueSetupLock() async {
+    final frame = setupFlow.publicFrame;
+    if (!setupLockInteractive || frame == null) return;
+    final choice = setupFlow.shuffleChoice;
+    if (offersPinShuffle &&
+        setupFlow.method == SetupCredentialMethod.pin &&
+        choice != null &&
+        (choice != pinShuffle.enabled || pinShuffle.error != null)) {
+      if (!await pinShuffle.set(choice) ||
+          _disposed ||
+          !setupLockInteractive ||
+          !identical(setupFlow.publicFrame, frame)) {
+        return;
+      }
+    }
+    await setupFlow.continueFlow();
+  }
+
+  bool get setupLockCanContinue =>
+      _active && !pinShuffle.busy && setupFlow.canContinue;
   bool get setupBackupCanAct => _active && setupFlow.canActOnBackup;
   bool get setupFlowCanGoBack => _active && setupFlow.canGoBack;
 
@@ -2165,7 +2196,11 @@ class AppController extends ChangeNotifier {
     NativeFailure? presentationFailure;
     try {
       if (_disposed || !_active) return;
-      outcome = await setupFlow.run(mode, profile);
+      outcome = await setupFlow.run(
+        mode,
+        profile,
+        firstSetup: firstWalletSetup && !pinShuffle.setupComplete,
+      );
       final closedWithoutSaving =
           outcome == RecoveryOutcome.cancelled ||
           outcome == RecoveryOutcome.cancelledAfterBackupExhaustion;
@@ -2181,6 +2216,7 @@ class AppController extends ChangeNotifier {
       if (outcome == RecoveryOutcome.completed) {
         _expectedCreatedProfile = profile;
         _setupCompletedFirstWallet = firstWalletSetup;
+        if (firstWalletSetup) unawaited(pinShuffle.markSetupComplete());
       } else if (outcome == RecoveryOutcome.capacityReached) {
         recoveryMessage = null;
         _dispatch(AppEvent.walletCapacityReached);
@@ -3534,6 +3570,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    passwordKeyboard.dispose();
     displayOwner.discardIdentity();
     _recoveryCloseTimer?.cancel();
     _inventoryReads.dispose();
@@ -3575,6 +3612,8 @@ class AppController extends ChangeNotifier {
     signer.removeListener(_forwardSignerChange);
     appearance.removeListener(_forwardAppearanceChange);
     appearance.dispose();
+    pinShuffle.removeListener(_forwardAppearanceChange);
+    pinShuffle.dispose();
     autoLock.removeListener(_forwardAutoLockChange);
     autoLock.dispose();
     oneTimeAddressVerification.removeListener(_forwardAccountNameChange);

@@ -1,5 +1,7 @@
+import '../state/pin_shuffle_controller.dart';
 import '../native/app_appearance_client.dart';
 import '../state/app_appearance_controller.dart';
+import '../state/password_keyboard_preference.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/task_components.dart'
     show showVaultDetailsSheet, showVaultSheet;
@@ -854,6 +856,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? () => unawaited(_openUnlockMethod())
                         : null,
                   ),
+                  ListenableBuilder(
+                    listenable: controller.pinShuffle,
+                    builder: (context, _) {
+                      final pref = controller.pinShuffle;
+                      if (pref.error == PinShuffleCopy.readError) {
+                        return _Row(
+                          icon: VaultIcons.shuffle,
+                          title: PinShuffleCopy.readError,
+                          value: 'Try again',
+                          identifier: VaultSemanticIds.settingsPinShuffle,
+                          onPressed: pref.busy
+                              ? null
+                              : () => unawaited(pref.load()),
+                        );
+                      }
+                      return _SettingsLayout(
+                        current: false,
+                        child: _BoolRow(
+                          icon: VaultIcons.shuffle,
+                          title: PinShuffleCopy.title,
+                          identifier: VaultSemanticIds.settingsPinShuffle,
+                          detail: pref.error ?? PinShuffleCopy.scope,
+                          value: pref.enabled,
+                          available: true,
+                          changing: pref.busy,
+                          onChanged: pref.busy || controller.busy
+                              ? null
+                              : (value) => unawaited(pref.set(value)),
+                        ),
+                      );
+                    },
+                  ),
                   _SettingsLayout(
                     current: false,
                     child: _Row(
@@ -929,6 +963,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : () => unawaited(
                             _push(_AutoLockSettings(controller: controller)),
                           ),
+                  ),
+                  ListenableBuilder(
+                    listenable: controller.passwordKeyboard,
+                    builder: (context, _) {
+                      final pref = controller.passwordKeyboard;
+                      final value = pref.enabled;
+                      if (value == null) {
+                        return _Row(
+                          icon: VaultIcons.keyboard,
+                          title: PasswordKeyboardPreference.title,
+                          value: pref.busy
+                              ? ShellCopy.loading
+                              : ShellCopy.couldnTLoadTapToRetry,
+                          identifier: VaultSemanticIds.settingsPasswordKeyboard,
+                          onPressed: pref.busy || controller.busy
+                              ? null
+                              : pref.load,
+                        );
+                      }
+                      return _BoolRow(
+                        icon: VaultIcons.keyboard,
+                        title: PasswordKeyboardPreference.title,
+                        detail: pref.saveFailed
+                            ? 'Couldn’t save the setting. Try again.'
+                            : PasswordKeyboardPreference.detail,
+                        identifier: VaultSemanticIds.settingsPasswordKeyboard,
+                        value: value,
+                        available: true,
+                        changing: pref.busy,
+                        onChanged: controller.busy || pref.busy
+                            ? null
+                            : pref.set,
+                      );
+                    },
                   ),
                 ],
               ),
