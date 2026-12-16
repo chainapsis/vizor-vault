@@ -7503,6 +7503,42 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(gate.hasCleanupFault)
   }
 
+  func testScanChannelRejectsMalformedRequestsBeforeTakingOwnership() {
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let keys = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
+      admission: admission, storageGate: gate)
+    let bridge = NativeBridge(
+      testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true },
+      testCameraAuthorized: { true }, testAddressWork: IOSTestPrivateWork(),
+      testSessionSnapshot: Self.syntheticSessionSnapshot())
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    let reads = keys.readPolicies.count
+    for method in [
+      "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState",
+      "acknowledgeUnifiedScanSelection", "acknowledgeScanPresentation", "cancelUnifiedScan",
+      "acknowledgeUnifiedScanCancelledHidden", "startVaultAddressScan", "verifyVaultAddress",
+      "cancelVaultAddressScan", "acknowledgeVaultAddressScanHidden", "startSigningScan",
+      "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame",
+      "cancelSigningScan", "cancelSharedSpendReview", "concealSharedSpendResponse",
+      "redisplaySharedSpendResponse", "terminateSigningOperation",
+    ] {
+      let result = bridgeCall(messenger, method, ["version": -1])
+      XCTAssertEqual((result as? FlutterError)?.code, "invalid_argument", method)
+      XCTAssertFalse(gate.hasForeignOwner(nil), method)
+      XCTAssertFalse(bridge.cameraAdmissions.hasOwner, method)
+      XCTAssertEqual(keys.readPolicies.count, reads, method)
+    }
+    XCTAssertNil(bridgeCall(messenger, "unknownScanMethod", nil))
+  }
+
   func testActualUnifiedCameraTerminationWaitsForMetadataQueueBeforeSelectionAck() throws {
     // Public RoundRequest first-fragment setup, not an optical/sensor test.
     // Cleanup uses the actual platform view, capture record, storage child and

@@ -507,12 +507,12 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_adapter_records_source_part_native_completions_before_emit(self):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
         self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
         self.assertIn("recordSourcePartSigningRoundTermination(value)", bridge)
         handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
-            "var hasPrivateAccountDisplay", 1,
+            "private func completeUnifiedSelectedCleanup", 1,
         )[0]
         self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
 
@@ -579,7 +579,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assert_mutation_rejected(lambda value: value["sharedSpendRenderEvents"].append({"rendered": True}))
 
     def test_test_only_native_observers_preserve_real_value_and_queue(self):
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
         block = bridge.split("adoptRoundNative:", 1)[1].split("prepareRoundHandle:", 1)[0]
         main = block.split("DispatchQueue.main.async {", 1)[1]
         guard = "#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)"
@@ -588,7 +588,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
                         main.index("completion(value ?? nil)"))
         event = bridge.split('event: { [unowned self] value in', 1)[1].split('})', 1)[0]
         self.assertIn(guard, event)
-        self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('invokeMethod("unifiedScanEvent", arguments: value)'))
+        self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('sendScanEvent(.unifiedScanEvent, arguments: value)'))
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
         self.assertIn("sourcePartBoundary.recordNativeAdoption(token: token, result: result)", source)
         self.assertIn('"status": Int(result.status)', source)
@@ -691,7 +691,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
                 self.assert_mutation_rejected(lambda value: value["intakes"][index]["rootReleaseReply"].__setitem__("id", "f" * 64))
 
     def test_over_limit_root_observer_is_inside_native_success_before_flutter_reply(self):
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
         block = bridge.split('case "acknowledgeUnifiedScanCancelledHidden":', 1)[1].split('    case "', 1)[0]
         native = block.index("unifiedScans.acknowledgeCancelledHidden(request)")
         succeeded = block.index("case .success(let value):")
@@ -728,8 +728,8 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_terminal_observer_runs_after_real_cleanup_before_reply_and_flushes_actual_root_ack(self):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
-        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
-        block = bridge.split('case "terminateSigningOperation":', 1)[1].split('case "acknowledgeSharedSpendHidden":', 1)[0]
+        bridge = (ROOT / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
+        block = bridge.split('case "terminateSigningOperation":', 1)[1].split('result(FlutterMethodNotImplemented)', 1)[0]
         block = block.split("signingRounds.terminate(id: id)", 1)[1]
         self.assertLess(block.index("completeUnifiedSelectedCleanup"), block.index("if closed {"))
         self.assertLess(block.index("if closed {"), block.index("recordSourcePartSigningRoundTermination(value)"))
@@ -738,7 +738,8 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         hook = source.split("static func recordSourcePartSigningRoundTermination", 1)[1].split("static func", 1)[0]
         self.assertIn("guard let sourcePartBoundary else { return }", hook)
         self.assertIn("sourcePartBoundary.recordTermination(response)", hook)
-        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge)
+        host = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge + host)
         self.assertIn("sourcePartBoundary.recordTermination(response)", source)
         hook = source.split("static func recordSourcePartRootAcknowledgement", 1)[1].split("static func", 1)[0]
         self.assertLess(hook.index("recordRootAcknowledgement(response)"), hook.index("sourcePartRootAcknowledged()"))
