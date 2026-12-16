@@ -2242,14 +2242,17 @@ final class SharedSpendTests: XCTestCase {
         reviewId: reviewed!["reviewId"] as! String,
         binding: reviewed!["binding"] as! String
       ) { signed = try? $0.get() }
-      XCTAssertEqual(try! coordinator.concealResponse(
-        id: id, displayId: signed!["displayId"] as! String
-      ).get()["status"] as? String, "hidden")
-
+      let predecessor = signed!["displayId"] as! String
       let second = try! coordinator.adopt(
         id: id, begin: roundScan(20, state: 4), storageOwner: owner
       ).get()
       XCTAssertTrue(second.replacementCandidate)
+      var blocked: IOSVaultFailure?
+      coordinator.frame(id: id, displayId: predecessor, index: 0) { blocked = $0.failure }
+      XCTAssertEqual(blocked, .busy)
+      blocked = nil
+      coordinator.redisplayResponse(id: id) { blocked = $0.failure }
+      XCTAssertEqual(blocked, .busy)
       _ = coordinator.acceptFrame(
         roundScan(20, state: 3, unique: 1, expected: 1), handle: second.handle
       )

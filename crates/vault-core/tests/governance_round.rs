@@ -371,7 +371,13 @@ fn governance_request_bound_response_rejects_title_or_snapshot_rebinding_with_sa
             }
         })];
         let request = independent(&changed, 0x57);
-        let changed = rounds::prepare_request(&context, policy, request.clone(), limits()).unwrap();
+        let changed = rounds::prepare_request(&context, policy, request.clone(), limits());
+        if !height {
+            // The encrypted memo commits to the original title.
+            assert!(matches!(changed, Err(Error::Validation)));
+            continue;
+        }
+        let changed = changed.unwrap();
         assert!(matches!(
             changed.verify_response(&old_response),
             Err(rounds::SigningRoundVerificationError::Binding)

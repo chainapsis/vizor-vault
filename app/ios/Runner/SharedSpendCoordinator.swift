@@ -497,8 +497,11 @@ final class IOSSigningRoundReview {
     let fields: Set<String> = ["round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members"]
     guard Set(content.keys) == fields, digest(content["round_id"]),
           let title = content["round_name"] as? String, (1...IOSSigningRoundLimits.maximumRoundNameBytes).contains(title.utf8.count),
+          title.utf8.elementsEqual(title.precomposedStringWithCanonicalMapping.utf8),
           !title.unicodeScalars.contains(where: { scalar in
-            let c = scalar.value; return [0, 10, 11, 12, 13, 0x85, 0x61c, 0x200e, 0x200f, 0x2028, 0x2029].contains(c) || (0x202a...0x202e).contains(c) || (0x2066...0x2069).contains(c)
+            let properties = scalar.properties
+            return properties.isDefaultIgnorableCodePoint || properties.isNoncharacterCodePoint ||
+              [.control, .format, .privateUse, .lineSeparator, .paragraphSeparator].contains(properties.generalCategory)
           }), uint(content["snapshot_height"], maximum: 0xffff_ffff) != nil,
           let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= IOSSigningRoundLimits.maximumRoundAddressBytes,
           let receiver = content["hotkey_receiver"] as? String, receiver.count == 86, receiver.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
@@ -967,6 +970,14 @@ final class IOSSigningRoundCoordinator {
     } else {
       current = Operation(id: id, storageOwner: storageOwner)
       operation = current
+    }
+    // Retain only the native predecessor for explicit rollback or replay.
+    if let response = current.response {
+      response.frameFence.close()
+      if let displayId = response.displayId { concealDisplay(displayId) }
+      response.metadata?.close()
+      response.metadata = nil
+      response.displayId = nil
     }
     current.stage = Stage(
       alias: alias, scan: begin.scan,
@@ -1721,6 +1732,7 @@ final class IOSSigningRoundCoordinator {
   func frame(id: String, displayId: String, index: Int,
              completion reply: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
+    if operation?.id == id, operation?.stage != nil { reply(.failure(.busy)); return }
     guard let current = operation, current.id == id, !current.lifecycleTerminating,
       let response = current.response, response.displayId == displayId,
       let metadata = response.metadata, !metadata.isClosed, !response.framePending,
@@ -1793,13 +1805,20 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id, let response = current.response else {
       completion(.failure(.cancelled)); return
     }
-    guard !response.framePending, response.metadata == nil, foreground(), current.storageOwner.isCurrent,
+    guard current.stage == nil, !response.framePending, response.metadata == nil, foreground(), current.storageOwner.isCurrent,
           let actionDeadline = IOSProtectedAction.deadline(now: now())
     else { completion(.failure(.busy)); return }
+    response.frameFence.close()
+    let presentation = IOSSigningRoundFrameFence()
+    response.frameFence = presentation
     redisplayProtected(response.handle.value, actionDeadline, current.storageOwner, response.diagnostics) { result in
       guard self.operation === current, current.response === response else {
         if case .success(let metadata) = result { metadata.close() }
         return
+      }
+      guard current.stage == nil, response.frameFence === presentation, presentation.isCurrent else {
+        if case .success(let metadata) = result { metadata.close() }
+        completion(.failure(.busy)); return
       }
       switch result {
       case .failure(let failure):
@@ -1817,7 +1836,7 @@ final class IOSSigningRoundCoordinator {
           metadata.close(); completion(.failure(.native)); return
         }
 
-        response.metadata = metadata; response.displayId = displayId; response.frameFence = IOSSigningRoundFrameFence()
+        response.metadata = metadata; response.displayId = displayId
         let descriptor = self.responseDescriptor(
           current, displayId: displayId, metadata: metadata.identity)
         completion(.success(descriptor))

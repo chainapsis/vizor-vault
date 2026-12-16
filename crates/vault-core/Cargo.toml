@@ -7,6 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# NFC checks on user-visible voting titles, using the store's pinned version.
+unicode-normalization = { version = "=0.1.26", default-features = false }
 # BLAKE2b personalized hashes in the governance delegation derivation. MIT.
 blake2b_simd = { version = "=1.0.5", default-features = false }
 # PrfExpand domains for governance note randomness. zcash/zcash_spec; MIT OR Apache-2.0.

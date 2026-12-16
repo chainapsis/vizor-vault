@@ -99,6 +99,12 @@ void main() {
           await tester.pumpAndSettle();
           final note = find.text(ScreenCopy.connectedToNetwork);
           final amount = find.byKey(const ValueKey('review-action-amount'));
+          if (kind == 'shielding') {
+            expect(
+              find.text(ScreenCopy.shieldingPublicSourceDetail),
+              findsOneWidget,
+            );
+          }
           expect(note, findsOneWidget);
           expect(amount, findsOneWidget);
           expect(

@@ -1203,7 +1203,29 @@ fn changed_voting_context(
     let mut context =
         GovernanceContext::decode(source.global().proprietary().get(context_key()).unwrap())
             .unwrap();
+    let title = context.round_name.clone();
     change(&mut context);
+    // A different title needs a matching memo even in synthetic producer tests.
+    let source = if title != context.round_name {
+        let raw: u64 = context.real_notes.iter().map(|note| note.value_zat).sum();
+        let memo = format!(
+            "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
+            context.round_name,
+            raw / 100_000_000,
+            raw % 100_000_000
+        );
+        let mut wire = serde_json::to_value(pczt::v2::Pczt::try_from(source).unwrap()).unwrap();
+        wire["ironwood"]["actions"][0]["output"]["enc_ciphertext"] =
+            serde_json::json!({"MemoPlaintext": memo.as_bytes()});
+        pczt::Pczt::parse(
+            &serde_json::from_value::<pczt::v2::Pczt>(wire)
+                .unwrap()
+                .serialize(),
+        )
+        .unwrap()
+    } else {
+        source
+    };
     let encoded = context.encode().unwrap();
     let updated = pczt::roles::updater::Updater::new(source)
         .update_global_with(|mut global| {

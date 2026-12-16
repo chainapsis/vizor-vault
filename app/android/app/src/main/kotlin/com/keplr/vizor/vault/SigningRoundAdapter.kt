@@ -1360,9 +1360,16 @@ internal fun validSigningRoundReview(
         "voting_delegation" -> {
             if (content.keys != setOf("round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members") || !digest(content["round_id"]) || !digest(content["hotkey_receiver"], 43)) return false
             val title = content["round_name"] as? String ?: return false
-            if (title.toByteArray(Charsets.UTF_8).size !in 1..ResponseLimits.maximumRoundNameBytes || title.any { c ->
-                c in charArrayOf('\u0000', '\n', '\u000b', '\u000c', '\r', '\u0085', '\u061c', '\u200e', '\u200f', '\u2028', '\u2029') || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069'
-            }) return false
+            if (title.toByteArray(Charsets.UTF_8).size !in 1..ResponseLimits.maximumRoundNameBytes ||
+                !java.text.Normalizer.isNormalized(title, java.text.Normalizer.Form.NFC) ||
+                title.codePoints().anyMatch { c ->
+                    Character.isISOControl(c) || Character.isIdentifierIgnorable(c) ||
+                        Character.getType(c) == Character.PRIVATE_USE.toInt() ||
+                        c == 0x034f || c in 0x115f..0x1160 || c in 0x17b4..0x17b5 ||
+                        c in 0x180b..0x180f || c in 0x2028..0x2029 || c in 0x2060..0x206f ||
+                        c == 0x3164 || c in 0xfdd0..0xfdef || c in 0xfe00..0xfe0f || c == 0xffa0 ||
+                        c in 0xfff0..0xfffb || c in 0xe0000..0xe0fff || (c and 0xfffe) == 0xfffe
+                }) return false
             val snapshot = uint(content["snapshot_height"], 0xffff_ffffL) ?: return false
             val address = content["hotkey_address"] as? String ?: return false
             if (address.isEmpty() || address.toByteArray(Charsets.UTF_8).size > ResponseLimits.maximumRoundAddressBytes) return false

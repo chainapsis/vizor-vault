@@ -92,6 +92,9 @@ class PaymentCollectionReview extends StatelessWidget {
     final outputs = [
       for (final member in members) ...member.paymentDestinations,
     ];
+    final hasSelfPayment = outputs.any(
+      (o) => o.role == SpendOutputRole.ownedExternalPayment,
+    );
     final publicCount = outputs
         .where((output) => output.pool == SpendPool.transparent)
         .length;
@@ -115,7 +118,13 @@ class PaymentCollectionReview extends StatelessWidget {
       for (final (index, output) in outputs.indexed)
         NavRow(
           identifier: VaultSemanticIds.reviewOutputSummary(index),
-          title: batch ? 'Transaction ${index + 1}' : 'Recipient ${index + 1}',
+          title: output.role == SpendOutputRole.ownedExternalPayment
+              ? (batch
+                    ? 'Transaction ${index + 1} · To this vault'
+                    : 'To this vault')
+              : batch
+              ? 'Transaction ${index + 1}'
+              : 'Recipient ${index + 1}',
           subtitle: batch
               ? 'Fee ${formatReviewZecAmount(members[index].feeZat)} · ${compactReviewAddress(output.address)}'
               : compactReviewAddress(output.address),
@@ -154,11 +163,19 @@ class PaymentCollectionReview extends StatelessWidget {
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewSource,
             child: ReviewActionAmount(
-              action: ScreenCopy.youSend,
-              amountZat: round.paymentOutputZat,
+              action: round.hasExternalPayment
+                  ? ScreenCopy.youSend
+                  : ScreenCopy.youMove,
+              amountZat: round.hasExternalPayment
+                  ? round.externalOutgoingZat
+                  : round.paymentOutputZat,
               centered: true,
-              caption: batch
+              caption: hasSelfPayment && round.hasExternalPayment
+                  ? 'To other recipients'
+                  : batch
                   ? 'in ${members.length} separate transactions'
+                  : hasSelfPayment
+                  ? '${outputs.length} payments'
                   : 'to ${outputs.length} recipients',
             ),
           ),
@@ -278,13 +295,15 @@ class _PaymentCollectionItem extends StatelessWidget {
   StepScaffold _page() => StepScaffold(
     onBack: onBack,
     title:
-        '${kind == CollectionReviewKind.payments ? 'Recipient' : 'Transaction'} ${index + 1} of $count',
+        '${kind == CollectionReviewKind.payments ? (output.role == SpendOutputRole.ownedExternalPayment ? 'Payment' : 'Recipient') : 'Transaction'} ${index + 1} of $count',
     headingGap: 8,
     content: [
       if (kind == CollectionReviewKind.transactions)
         SigningIntentReview(
           amountZat: output.amountZat,
-          action: ScreenCopy.youSend,
+          action: output.role == SpendOutputRole.ownedExternalPayment
+              ? ScreenCopy.youMove
+              : ScreenCopy.youSend,
           review: member.review.review,
           terminalChangeIndexUnusual: member.changeIndexUnusual,
           showOwnedPaymentRecipient: true,
@@ -308,7 +327,9 @@ class _PaymentCollectionItem extends StatelessWidget {
         ),
         const SizedBox(height: 24),
         PayeeCard(
-          kind: output.pool == SpendPool.transparent
+          kind: output.role == SpendOutputRole.ownedExternalPayment
+              ? ScreenCopy.verifiedThisAccount
+              : output.pool == SpendPool.transparent
               ? ScreenCopy.transparentAddress
               : ScreenCopy.shieldedAddress,
           address: output.address,

@@ -2093,6 +2093,10 @@ void main() {
         final value = rig(nativeReview: _nativeMigrationReview(fixture));
         await _reachReview(tester, value, walletName: 'Vault 1');
         if (board == 'R2') {
+          expect(
+            find.text(ScreenCopy.retainedCrossPoolPrivacy),
+            findsOneWidget,
+          );
           expect(find.text(heading), findsOneWidget);
           expect(find.byType(CurrentAmountHero), findsNothing);
           expect(find.byType(CurrentDetailsLink), findsNothing);
@@ -2352,10 +2356,11 @@ void main() {
               tester
                   .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
                   .amountZat,
-              spends.fold<int>(
-                0,
-                (total, review) => total + review.externalPaymentZat,
-              ),
+              destinations
+                  .where(
+                    (output) => output.role == SpendOutputRole.externalPayment,
+                  )
+                  .fold<int>(0, (total, output) => total + output.amountZat),
             );
             final leaving = tester.widget<DetailRow>(
               find.widgetWithText(DetailRow, 'Total leaving'),
@@ -2425,7 +2430,9 @@ void main() {
               );
               expect(
                 find.text(
-                  output.pool == SpendPool.transparent
+                  output.role == SpendOutputRole.ownedExternalPayment
+                      ? ScreenCopy.verifiedThisAccount
+                      : output.pool == SpendPool.transparent
                       ? ScreenCopy.transparentAddress
                       : ScreenCopy.shieldedAddress,
                 ),

@@ -2326,6 +2326,7 @@ dependencies = [
  "serde_with",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "unicode-normalization",
  "vault-protocol",
  "zakura-address",
  "zakura-halo2-poseidon",

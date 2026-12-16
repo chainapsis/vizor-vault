@@ -208,7 +208,7 @@ class SigningIntentReview extends StatelessWidget {
                   (output) => output.role != SpendOutputRole.externalPayment,
                 )));
     final singlePayment =
-        action == ScreenCopy.youSend &&
+        (action == ScreenCopy.youSend || showOwnedPaymentRecipient) &&
         !cardRecipients &&
         recipients.length == 1 &&
         (!recipients.single.owned ||
@@ -234,9 +234,7 @@ class SigningIntentReview extends StatelessWidget {
     final privacy = voting != null
         ? ScreenCopy.noFundsSent
         : internalOnly
-        ? !ownedDestinations && action == ScreenCopy.youMove
-              ? ScreenCopy.movedWithinWallet
-              : publicInput
+        ? publicInput
               ? ScreenCopy.retainedPublicInputPrivacy
               : crossPool
               ? ScreenCopy.retainedCrossPoolPrivacy
@@ -384,7 +382,9 @@ class SigningIntentReview extends StatelessWidget {
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewOutputSummary(0),
             child: PayeeCard(
-              kind: recipient.public
+              kind: recipient.owned
+                  ? ScreenCopy.verifiedThisAccount
+                  : recipient.public
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: recipient.address,
@@ -457,6 +457,13 @@ class SigningIntentReview extends StatelessWidget {
           ],
         ],
         keyRows: [
+          if (round != null && round.isPayment && round.members.length > 1) ...[
+            _RoundPaymentDetails(
+              key: ValueKey(round.reviewBinding),
+              round: round,
+            ),
+            sectionGap,
+          ],
           for (final (index, recipient) in recipients.indexed) ...[
             VaultIdentifiedSemantics(
               key: ValueKey('verified-value-output-summary-$index'),
@@ -1171,7 +1178,7 @@ class _RoundPaymentDetails extends StatelessWidget {
               for (final output in member.review.review.outputs)
                 if (!round.isIntermediateOutput(member.ordinal, output)) ...[
                   IntentSummaryRow(
-                    label: output.role == SpendOutputRole.ownedInternal
+                    label: output.role != SpendOutputRole.externalPayment
                         ? ScreenCopy.backToYou
                         : ScreenCopy.intentTo(_addressType(output.addressKind)),
                     amountZat: output.amountZat,
