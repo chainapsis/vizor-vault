@@ -126,11 +126,6 @@ class RoundDetailsScreen extends StatelessWidget {
                   child: ReviewPoolFlow(reviews: spends.toList()),
                 ),
               ),
-              if (round.shieldedValueIncreaseZat > 0)
-                DetailRow(
-                  label: 'Shielded value increase',
-                  value: round.network.amount(round.shieldedValueIncreaseZat),
-                ),
             ],
           ),
           sectionGap,

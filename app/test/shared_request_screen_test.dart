@@ -1495,48 +1495,89 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        final memos = tester
-            .widgetList<ReviewMessageRow>(find.byType(ReviewMessageRow))
-            .map((m) => m.value);
+        final frozen = controller.review;
+        const recipientMemo = 'Seal G1 synthetic external memo';
+        void expectRecipientMemoOnly() {
+          expect(
+            tester
+                .widget<ReviewMessageRow>(find.byType(ReviewMessageRow))
+                .value,
+            recipientMemo,
+          );
+          expect(find.text('Internal record'), findsNothing);
+          expect(find.text('Memo · Output 2'), findsNothing);
+        }
+
+        Future<void> checkDetails(String expiry) async {
+          await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+          expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+          expect(find.text('Memo · Output 1'), findsOneWidget);
+          expect(find.text(recipientMemo), findsOneWidget);
+          expect(find.text('Memo · Output 2'), findsOneWidget);
+          expect(find.text('Internal record'), findsOneWidget);
+          expect(find.text(expiry), findsOneWidget);
+          await open(find.text('Back to review'));
+          expect(controller.review, same(frozen));
+        }
+
         switch (scenario) {
           case 'batch':
-            expect(find.text(ScreenCopy.expiry), findsNothing);
-            expect(find.text('Transaction 1 · Expiry'), findsOneWidget);
-            expect(find.text('Transaction 2 · Expiry'), findsOneWidget);
-            expect(find.text(ScreenCopy.noExpiry), findsOneWidget);
-            expect(find.text('Block 4,134,060'), findsOneWidget);
-            expect(memos.where((m) => m == 'Internal record'), hasLength(2));
+          case 'bounded':
+          case 'unbounded':
+            final common = scenario == 'unbounded';
+            expect(find.byType(ReviewMessageRow), findsNothing);
+            expect(find.textContaining(' · Expiry'), findsNothing);
+            expect(find.textContaining('Block 4,134,'), findsNothing);
+            expect(
+              find.text(ScreenCopy.expiry),
+              common ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.text(ScreenCopy.noExpiry),
+              common ? findsOneWidget : findsNothing,
+            );
             for (final index in [0, 1]) {
+              final row = vaultControl(
+                VaultSemanticIds.reviewOutputSummary(index),
+              );
               expect(
-                find.descendant(
-                  of: vaultControl(VaultSemanticIds.reviewOutputSummary(index)),
-                  matching: find.text('Ironwood'),
-                ),
+                find.descendant(of: row, matching: find.text('Ironwood')),
                 findsOneWidget,
               );
+              await open(row);
+              expectRecipientMemoOnly();
+              expect(find.byType(SlideToApprove), findsNothing);
+              final expiry = index == 0
+                  ? (scenario == 'bounded' ? '4,134,059' : ScreenCopy.noExpiry)
+                  : (common ? ScreenCopy.noExpiry : '4,134,060');
+              await checkDetails(expiry);
+              await open(find.text('Back to summary'));
+              expect(find.byType(SlideToApprove), findsOneWidget);
+              expect(controller.review, same(frozen));
             }
-          case 'bounded':
-            expect(find.text('Block 4,134,059'), findsOneWidget);
-            expect(find.text('Block 4,134,060'), findsOneWidget);
-            expect(find.text(ScreenCopy.noExpiry), findsNothing);
-          case 'unbounded':
-            expect(find.text(ScreenCopy.expiry), findsOneWidget);
-            expect(find.text(ScreenCopy.noExpiry), findsOneWidget);
           case 'single':
             expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
-            expect(
-              memos,
-              orderedEquals([
-                'Seal G1 synthetic external memo',
-                'Internal record',
-              ]),
-            );
+            expectRecipientMemoOnly();
+            await checkDetails('4,134,060');
+            expectRecipientMemoOnly();
           case 'owned':
             expect(find.text('Moves'), findsOneWidget);
             expect(find.text('Mixed'), findsOneWidget);
+            expect(find.text(recipientMemo), findsOneWidget);
+            await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+            expect(find.text(recipientMemo), findsNWidgets(2));
+            expect(find.text('Memo · Output 1'), findsOneWidget);
+            expect(find.text('Memo · Output 2'), findsOneWidget);
+            await open(find.text('Back to review'));
+            expect(controller.review, same(frozen));
           case 'opaque':
             expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
-            expect(memos, ['Internal record']);
+            expect(
+              tester
+                  .widget<ReviewMessageRow>(find.byType(ReviewMessageRow))
+                  .value,
+              'Internal record',
+            );
           case 'tex':
           case 'recipients':
             if (scenario == 'recipients') {
@@ -1556,8 +1597,15 @@ void main() {
               findsOneWidget,
             );
             expect(find.byType(BadgeNote), findsOneWidget);
-            expect(find.text('Shielded value increase'), findsOneWidget);
-            expect(find.text('0.0018 TAZ'), findsOneWidget);
+            expect(find.text('Shielded value increase'), findsNothing);
+            expect(find.text('0.0018 TAZ'), findsNothing);
+            final pools = tester.widget<Section>(
+              find.widgetWithText(Section, 'Pools'),
+            );
+            expect(pools.children, hasLength(1));
+            expect(find.text('Mixed'), findsOneWidget);
+            expect(find.text('Ironwood'), findsWidgets);
+            expect(find.text('0.0099 TAZ'), findsNWidgets(2));
           } else {
             expect(find.text('Shielded value increase'), findsNothing);
             expect(find.text(ScreenCopy.oneTimeAddress), findsNothing);
