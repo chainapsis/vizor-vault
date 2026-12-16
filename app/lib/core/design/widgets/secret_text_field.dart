@@ -862,13 +862,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void showAutocorrectionPromptRect(int start, int end) {}
 
   void _updateGeometry() {
-    final editor = _editorKey.currentContext?.findRenderObject();
     final viewport = _viewportKey.currentContext?.findRenderObject();
     final caret = _caretKey.currentContext?.findRenderObject();
     if (!mounted ||
         !_enabled ||
-        !(_connection?.attached ?? false) ||
-        editor is! RenderBox ||
+        !_focusNode.hasFocus ||
         viewport is! RenderBox ||
         caret is! RenderBox) {
       return;
@@ -891,14 +889,18 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         return;
       }
     }
-    _connection!.setEditableSizeAndTransform(
+    final connection = _connection;
+    if (connection == null || !connection.attached) return;
+    final editor = _editorKey.currentContext?.findRenderObject();
+    if (editor is! RenderBox) return;
+    connection.setEditableSizeAndTransform(
       editor.size,
       editor.getTransformTo(null),
     );
-    _connection!.setCaretRect(
+    connection.setCaretRect(
       caret.localToGlobal(Offset.zero, ancestor: editor) & caret.size,
     );
-    _connection!.setComposingRect(Rect.zero);
+    connection.setComposingRect(Rect.zero);
   }
 
   @override

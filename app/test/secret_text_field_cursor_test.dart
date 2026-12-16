@@ -45,6 +45,7 @@ void main() {
     TargetPlatform platform,
     String purpose, {
     double scale = 1,
+    bool useVaultKeyboard = false,
     VoidCallback? backspace,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
@@ -72,6 +73,7 @@ void main() {
                   label: 'Password',
                   controller: controller,
                   enabled: true,
+                  useVaultKeyboard: useVaultKeyboard,
                   onEmptyBackspace: backspace,
                 ),
               ),
@@ -86,6 +88,47 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '$platform Vault keyboard keeps the caret in view without an IME',
+      (tester) async {
+        final controller = await mount(
+          tester,
+          platform,
+          'password',
+          scale: 2,
+          useVaultKeyboard: true,
+        );
+        final viewport = find.descendant(
+          of: find.byType(VaultSecretTextField),
+          matching: find.byType(SingleChildScrollView),
+        );
+        final caret = find.descendant(
+          of: viewport,
+          matching: find.byType(Positioned),
+        );
+        Future<void> expectCaretVisible() async {
+          await tester.pump();
+          await tester.pump();
+          final bounds = tester.getRect(viewport);
+          final cursor = tester.getRect(caret);
+          expect(cursor.left, greaterThanOrEqualTo(bounds.left - 0.01));
+          expect(cursor.right, lessThanOrEqualTo(bounds.right + 0.01));
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+        }
+
+        for (var i = 0; i < 60; i++) {
+          expect(controller.editPassword(0x57), isTrue);
+        }
+        await expectCaretVisible();
+        await tester.tap(find.bySemanticsLabel('Show password'));
+        await expectCaretVisible();
+        expect(controller.editPassword(0x57), isTrue);
+        await expectCaretVisible();
+        expect(controller.editPassword(null), isTrue);
+        await expectCaretVisible();
+      },
+    );
+
     for (final purpose in ['password', 'extra', 'recovery']) {
       for (final revealed in [false, true]) {
         testWidgets('$platform $purpose tap and held drag, reveal $revealed', (
