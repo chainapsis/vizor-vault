@@ -46,6 +46,7 @@ class MainActivityBiometricSettingsTest {
         var disableCalls = 0
         var releasesAtDisable = -1
         var ignoreDisable = false
+        var afterDisable: () -> Unit = {}
         var enrollmentCurrent: (() -> Boolean)? = null
         var enrollmentResult: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
         var removalResult: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
@@ -55,6 +56,7 @@ class MainActivityBiometricSettingsTest {
             disableCalls++
             releasesAtDisable = BiometricSettingsNativeBridge.authorizationReleases
             if (!ignoreDisable) configured = false
+            afterDisable()
         }
         override fun enrollVaultBiometrics(binding: WalletCredentialBinding, current: () -> Boolean,
             completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable {
@@ -248,6 +250,17 @@ class MainActivityBiometricSettingsTest {
             f.await(); f.assertNoCredential(); assertEquals(configured, f.activity.configured)
             assertEquals(0, f.firstFactors); assertEquals(mapOf("version" to 1, "status" to "cancelled"), f.value)
         }
+    }
+
+    @Test fun selectionChangeAfterVerifiedRemovalCannotReportCancellation() = Fixture(true).use { f ->
+        f.start()
+        f.activity.afterDisable = { f.activity.session = 2 }
+        checkNotNull(f.activity.removalResult)(AndroidVaultBiometrics.Outcome.SUCCESS)
+        f.await()
+        assertNull(f.error)
+        assertFalse(f.activity.configured)
+        assertEquals(1, f.activity.disableCalls)
+        assertEquals(mapOf("version" to 1, "status" to "configured"), f.value)
     }
 
     @Test fun changedSelectionCannotPublishOrTurnOffThePreviousVault() {

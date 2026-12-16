@@ -373,7 +373,6 @@ final class IOSBiometricSettingsOperation {
         try self.lifetime.commit(self.deadline) {
           guard self.isCurrent else { throw IOSVaultFailure.cancelled }
           try signingPolicyUpdate({ self.isCurrent })
-          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
         }
         updated = .success(())
       } catch { updated = .failure((error as? IOSVaultFailure) ?? .storage) }
@@ -390,8 +389,10 @@ final class IOSBiometricSettingsOperation {
     guard case .waitingForPolicyResult = phase else { return }
     // A policy write never owns a new enrollment. Late cancellation cannot
     // retire the existing enrolled factor; storage uncertainty still blocks.
-    if case .failure(.storage) = result { finish(result) }
-    else { finish(isCurrent ? result : .failure(.cancelled)) }
+    switch result {
+    case .success, .failure(.storage): finish(result)
+    case .failure: finish(isCurrent ? result : .failure(.cancelled))
+    }
   }
 
   private func configure(wasEnabled: Bool) {
@@ -505,7 +506,6 @@ final class IOSBiometricSettingsOperation {
             try self.provider.retire(self.identity)
             guard try !self.provider.isEnabled(self.identity) else { throw IOSVaultFailure.storage }
           } catch { throw IOSVaultFailure.storage }
-          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
         }
         result = .success(())
       } catch { result = .failure((error as? IOSVaultFailure) ?? .storage) }
@@ -541,6 +541,9 @@ final class IOSBiometricSettingsOperation {
           self.finish(settled)
         }
       }
+    } else if wasEnabled && succeeded {
+      // Verified removal cannot be undone by a late interruption.
+      finish(configured)
     } else if case .failure(.storage) = configured { finish(configured) }
     else { finish(isCurrent ? configured : .failure(.cancelled)) }
   }

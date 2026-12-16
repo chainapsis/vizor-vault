@@ -1,5 +1,7 @@
 package com.keplr.vizor.vault
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 /** Main-thread admitted native purpose. Its terminal receipt survives a late revoke observer. */
 internal class CredentialOperationOwner(
     workEffects: PrivateWorkEffects?,
@@ -17,6 +19,9 @@ internal class CredentialOperationOwner(
     private var credential: CredentialSecurityOwner? = null
     private var terminal: CredentialOperationStep? = null
     private var ownedValue: Map<String, Any?>? = null
+    // Only explicit Back competes with the final Rust call. Native retirement
+    // still interrupts a running finish and never relies on this fence.
+    private val roundFinishClaimed = AtomicBoolean(false)
     private var retiring = false
     private var disposed = false
     private var completedFact = false
@@ -92,6 +97,11 @@ internal class CredentialOperationOwner(
         }
     }
 
+    /** Called on the signing worker immediately before entering Rust. */
+    fun beginRoundFinish() {
+        if (!roundFinishClaimed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
+    }
+
     /** Ordinary Back is not an OS privacy transition. The parent supplies the exact rewind receipt. */
     fun revoke(reply: (CredentialOperationStep) -> Unit) {
         terminal?.let { reply(it); return }
@@ -100,6 +110,8 @@ internal class CredentialOperationOwner(
         cancellationReply = reply
         if (retiring) return
         if (credential?.rewindCandidate() == true) return
+        // Once finish has entered Rust, both observers await its real receipt.
+        if (!roundFinishClaimed.compareAndSet(false, true)) return
         retiring = true
         val child = credential
         if (child?.hasPrivateWork == true) child.close() else cancelParent()

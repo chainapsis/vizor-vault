@@ -1484,6 +1484,9 @@ design and keep their recovery presentation.
   again, a disabled one-time setting offers Settings, an update requirement offers the offline
   guide, and unreadable QR input offers **Scan again**. Keep **Close**
   and **Nothing was signed.** for unsigned refusals; omit **Details for support**.
+  If an earlier signed response is retained, scope the assurance to the
+  refused successor with **This request wasn't signed.** Keep the correction
+  action and never imply that the earlier signature was undone.
   Name a service-specific payment only when Vault can verify its purpose.
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above

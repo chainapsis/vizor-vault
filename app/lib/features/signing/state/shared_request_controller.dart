@@ -291,13 +291,16 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   Object? get unconfirmedAttentionOccurrence =>
       _hasUnconfirmedResponse ? _unconfirmedAttentionOccurrence : null;
+  bool get hasRetainedResponse =>
+      _operation?.retainedOwner == true &&
+      _operation?.retainedResponseIsSigningRound != null;
+
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&
       !_responseCompletedNormally &&
       phase == RequestPhase.idle &&
-      _operation?.retainedOwner == true &&
-      _operation?.retainedResponseIsSigningRound != null &&
+      hasRetainedResponse &&
       _operation?.cleanup == null;
   ControllerMessage get unconfirmedResponseMessageForCurrent =>
       _unconfirmedMessage;
@@ -780,7 +783,12 @@ final class SharedRequestController extends ChangeNotifier {
   void _acceptEvent(SharedSpendEvent event) {
     final current = _operation;
     if (_disposed || current == null || event.id != current.id) return;
-    if (current.cleanup != null) return;
+    if (current.cleanup != null) {
+      if (event is SharedSpendRevoked && current.canonicalRound) {
+        current.terminalCleanup = true;
+      }
+      return;
+    }
 
     if (event is SharedSpendError) {
       final signing = phase == RequestPhase.authorizing;
@@ -799,6 +807,9 @@ final class SharedRequestController extends ChangeNotifier {
       }
       unawaited(
         close(
+          // A concealed response has no review or scan to cancel. Ordinary
+          // close would leave that owner available after native retirement.
+          terminal: phase == RequestPhase.idle && current.retainedOwner,
           message: current.revokedWhileSigning
               ? const ControllerMessage(ControllerMessageCode.signingStopped)
               : const ControllerMessage(ControllerMessageCode.requestClosed),

@@ -106,6 +106,7 @@ final class IOSSigningRoundCoordinator {
     }
     var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
+    var privacyRevocationSent = false
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
     var abortedScan: (id: String, alias: String, response: Response)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
@@ -400,6 +401,15 @@ final class IOSSigningRoundCoordinator {
     }
     close(current)
     return hasCleanupFault ? .failure(.storage) : .success(["version": 1, "id": id, "status": "closed"])
+  }
+
+  /// Capture can also retire the credential or unified parent synchronously.
+  /// Notify the exact Flutter route before either parent can drop its round.
+  func notifyPrivacyRevocation() {
+    precondition(Thread.isMainThread)
+    guard let current = operation, !current.privacyRevocationSent else { return }
+    current.privacyRevocationSent = true
+    event(envelope(current, phase: "revoked", result: [:]))
   }
 
   func interrupt() {

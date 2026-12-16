@@ -577,8 +577,8 @@ class VaultCoordinatorTest {
                             override fun close() = Unit
                         }
                     }
-                    override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): VaultProtectedRead =
-                        roundAuthorization ?: base.prepareRoundSigning(lease, terminal, onPublished)
+                    override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, beforeFinish: () -> Unit, onPublished: () -> Unit): VaultProtectedRead =
+                        roundAuthorization ?: base.prepareRoundSigning(lease, terminal, beforeFinish, onPublished)
                     override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization {
                         pqAccountOperations.add(operation.copyOf())
                         return pqAccountRead ?: base.preparePqAccountQr(operation)
@@ -3395,7 +3395,8 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
     return object:VaultProtectedStore {
         override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=creation(record.prepareCreation(profile))
         override fun preparePhraseReveal(handle:ByteArray)=words(record.preparePhraseReveal(handle))
-        override fun prepareRoundSigning(lease:ByteArray,terminal:ByteArray,onPublished:()->Unit)=selected(record.prepareRoundSigning(lease,terminal,onPublished))
+        override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, beforeFinish: () -> Unit,
+            onPublished: () -> Unit) = selected(record.prepareRoundSigning(lease, terminal, beforeFinish, onPublished))
         override fun prepareNetworkEntry(token:ByteArray)=plain(record.prepareNetworkEntry(token))
         override fun preparePassphraseOpen(token:ByteArray)=plain(record.preparePassphraseOpen(token))
         override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
