@@ -26,6 +26,15 @@ lifetime or contract. Keep entry points focused on wiring. Split existing
 large files incrementally by extracting coherent responsibilities with their
 tests. Preserve behavior, cleanup order and test coverage across each move.
 
+### Flutter app coordination
+
+[AppController](../app/lib/app/app_controller.dart) coordinates navigation,
+session changes and the shared private operation lease. Its library-private
+[wallet retirement owner](../app/lib/app/wallet_retirement.dart) tracks the
+selected wallet’s removal attempt through launch, cancellation, receipt
+reconciliation and disposal. An unresolved attempt keeps its original ID
+even when the Dart lease has been released.
+
 ### Native entry points
 
 Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.

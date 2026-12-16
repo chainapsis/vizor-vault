@@ -693,6 +693,37 @@ void main() {
     },
   );
 
+  test('a late cancellation cannot settle a new removal attempt', () async {
+    final first = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => first.future;
+    rig.app.openRetirement();
+    final original = rig.app.launchRetirement();
+    await rig.app.closeRetirement();
+    await original;
+    final firstId = rig.retirement.launches.single;
+    expect(rig.retirement.cancellations, [firstId]);
+
+    final second = Completer<RetirementStatus>();
+    rig.retirement.onLaunch = (_) => second.future;
+    rig.app.openRetirement();
+    final current = rig.app.launchRetirement();
+    expect(rig.retirement.launches, hasLength(2));
+    expect(rig.retirement.launches.last, isNot(firstId));
+
+    first.complete(RetirementStatus.cancelled);
+    await settle();
+    expect(rig.app.stage, AppStage.retirement);
+    expect(rig.app.retirementBusy, isTrue);
+    expect(rig.app.retirementMessage, isNull);
+    expect(rig.app.launchRetirement(), same(current));
+
+    second.complete(RetirementStatus.cancelled);
+    await current;
+    expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+    expect(rig.app.retirementBusy, isFalse);
+    expect(rig.retirement.cancellations, [firstId]);
+  });
+
   test('duplicate close joins one exact cancel before navigation', () async {
     final launch = Completer<RetirementStatus>(),
         cancel = Completer<RetirementStatus>();
