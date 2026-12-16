@@ -72,6 +72,7 @@ import '../core/design/theme/design_tokens.dart';
 part 'wallet_inventory.dart';
 part 'wallet_retirement.dart';
 part 'account_reveal.dart';
+part 'wallet_settings.dart';
 
 const _recoveryPresentationFailureCodes = {
   'vault_recovery_interrupted',
@@ -125,13 +126,6 @@ final class _PreparationSettingsVisit {
   bool returned = false;
   bool selectionRetired = false;
 }
-
-typedef _SettingsPresentationKey = ({
-  int wallet,
-  int security,
-  int context,
-  String? selection,
-});
 
 class AppController extends ChangeNotifier {
   AppController(
@@ -692,7 +686,7 @@ class AppController extends ChangeNotifier {
       displayOwner.discardIdentity();
       displayOwner.discardSettingsName();
       // Its cached Security log rows belong to the previous context.
-      _settingsPresentation = null;
+      _walletSettings.discardPresentation();
       accountAvatars.invalidate(preservePresentation: ownsTransition);
       if (!ownsTransition) {
         displayOwner.clearReturnTarget();
@@ -1555,249 +1549,42 @@ class AppController extends ChangeNotifier {
       !addresses.hasOwner &&
       !unified.busy;
 
-  AppMessage? walletSecurityMessage;
-  int _walletSecuritySettingsRevision = 0;
+  late final _walletSettings = _WalletSettings(this, notifyListeners);
 
-  int get walletSecuritySettingsRevision => _walletSecuritySettingsRevision;
-
-  bool get canManageWalletSecurity =>
-      canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
-  bool get canReadWalletUnlockSettings =>
-      canManageWallet && section == AppSection.settings;
-
-  /// The open vault's own log, standard or extra-word; both use the same screen.
-  bool get canReadSecurityLog =>
-      canManageWallet && section == AppSection.settings;
-
-  ({_SettingsPresentationKey key, SettingsPresentation value})?
-  _settingsPresentation;
-  Object? _settingsNavigation;
-
-  _SettingsPresentationKey get _settingsPresentationKey => (
-    wallet: walletPresentationEpoch,
-    security: walletSecuritySettingsRevision,
-    context: _sessionRevision,
-    selection: WalletSelectionController.latest,
-  );
-
+  AppMessage? get walletSecurityMessage => _walletSettings.message;
+  set walletSecurityMessage(AppMessage? value) =>
+      _walletSettings.message = value;
+  int get walletSecuritySettingsRevision => _walletSettings.securityRevision;
+  bool get canManageWalletSecurity => _walletSettings.canManageSecurity;
+  bool get canReadWalletUnlockSettings => _walletSettings.canReadUnlock;
+  bool get canReadSecurityLog => _walletSettings.canReadSecurityLog;
   SettingsPresentation? get settingsPresentation =>
-      !_disposed &&
-          _active &&
-          hasViewingContext &&
-          _settingsPresentation?.key == _settingsPresentationKey
-      ? _settingsPresentation?.value
-      : null;
+      _walletSettings.presentation;
 
-  Future<bool> _prepareSettingsPresentation() async {
-    if (!canManageWallet) return false;
-    if (settingsPresentation != null) return true;
-    final key = _settingsPresentationKey;
-    final route = _state.stamp;
-    final navigation = _navigationEpoch;
-    final selectedSection = section;
-    final value = await loadSettingsPresentation(
-      session: securityLogSession,
-      readUnlock: _vault.readUnlockSettings,
-      readSigning: hasPassphraseWallet ? null : _vault.readSigningSettings,
-      readEvents: securityLog.read,
-    );
-    if (!canManageWallet ||
-        key != _settingsPresentationKey ||
-        route != _state.stamp ||
-        navigation != _navigationEpoch ||
-        selectedSection != section) {
-      return false;
-    }
-    _settingsPresentation = (key: key, value: value);
-    return true;
-  }
-
-  (_SettingsPresentationKey, AppRouteStamp, int, AppSection)
-  get _settingsNavigationStamp =>
-      (_settingsPresentationKey, _state.stamp, _navigationEpoch, section);
-
-  Future<void> openSettings() async {
-    if (!canManageWallet || _settingsNavigation != null) return;
-    final source = _settingsNavigationStamp;
-    final token = Object();
-    _settingsNavigation = token;
-    try {
-      if (await settingsPreparationAllowsEntry(
-            _prepareSettingsPresentation(),
-          ) &&
-          identical(_settingsNavigation, token) &&
-          canManageWallet &&
-          source == _settingsNavigationStamp) {
-        selectSection(AppSection.settings);
-      }
-    } finally {
-      if (identical(_settingsNavigation, token)) _settingsNavigation = null;
-    }
-  }
-
-  Future<VaultUnlockSettings?> readVaultUnlockSettings() => _readWalletSettings(
-    canRead: () => canReadWalletUnlockSettings,
-    read: _vault.readUnlockSettings,
-  );
-
+  Future<void> openSettings() => _walletSettings.open();
+  Future<VaultUnlockSettings?> readVaultUnlockSettings() =>
+      _walletSettings.readUnlock();
   Future<VaultSigningSettings?> readVaultSigningSettings() =>
-      _readWalletSettings(
-        canRead: () => canManageWalletSecurity,
-        read: _vault.readSigningSettings,
-      );
-
-  Future<T?> _readWalletSettings<T>({
-    required bool Function() canRead,
-    required Future<T> Function() read,
-  }) async {
-    if (!canRead()) return null;
-    _settingsPresentation = null;
-    final epoch = walletPresentationEpoch;
-    final revision = _walletSecuritySettingsRevision;
-    final route = _state.stamp;
-    try {
-      final settings = await read();
-      return canRead() &&
-              epoch == walletPresentationEpoch &&
-              revision == _walletSecuritySettingsRevision &&
-              route == _state.stamp
-          ? settings
-          : null;
-    } on NativeFailure {
-      return null;
-    }
-  }
+      _walletSettings.readSigning();
 
   Future<VaultSigningSettings?> configureVaultSigningSettings(
     VaultSigningPolicy policy, {
     Future<void>? resultPresentation,
-  }) async {
-    if (!canManageWalletSecurity) return null;
-    final lease = _beginOperation(
-      PrivateOperationKind.vaultSigningSettings,
-      resultPresentation: resultPresentation,
-    );
-    if (lease == null) return null;
-    final epoch = walletPresentationEpoch;
-    final route = _state.stamp;
-    final revision = ++_walletSecuritySettingsRevision;
-    walletSecurityMessage = null;
-    notifyListeners();
-    bool ownsCurrent() =>
-        !_disposed &&
-        _operationIsCurrent(lease) &&
-        epoch == walletPresentationEpoch &&
-        revision == _walletSecuritySettingsRevision &&
-        route == _state.stamp;
-    bool isCurrent() => _active && ownsCurrent();
-    var outcome = PrivateCloseOutcome.released;
-    var reload = false;
-    try {
-      await _vault.configureSigningSettings(policy);
-      reload = isCurrent();
-    } on NativeFailure catch (failure) {
-      final info = NativeFailureInfo(failure);
-      if (info.scope != NativeFaultScope.operation || !info.terminal) {
-        outcome = PrivateCloseOutcome.failed;
-        if (isCurrent()) {
-          _ownCustodyFault = CustodyFault.fromCode(
-            failure.code,
-            diagnostic: failure.diagnostic,
-          );
-          sessionProjection.recordEntryInspectionFailure(failure);
-          _dispatch(AppEvent.storageFault, from: route);
-        }
-      } else if (ownsCurrent()) {
-        if (!info.cancelled) {
-          walletSecurityMessage = AppMessage.vaultBiometricsChangeFailed;
-          rethrow;
-        }
-        reload = true;
-      }
-    } finally {
-      _settleOperation(lease, outcome);
-      if (!_disposed) notifyListeners();
-    }
-    return reload &&
-            epoch == walletPresentationEpoch &&
-            revision == _walletSecuritySettingsRevision &&
-            route == _state.stamp
-        ? readVaultSigningSettings()
-        : null;
-  }
+  }) => _walletSettings.configureSigning(
+    policy,
+    resultPresentation: resultPresentation,
+  );
 
   Future<void> changeVaultCredential({Future<void>? resultPresentation}) =>
-      _configureWalletSecurity(resultPresentation: resultPresentation);
+      _walletSettings.changeCredential(resultPresentation: resultPresentation);
 
   Future<void> configureVaultBiometrics({
     String? biometricName,
     Future<void>? resultPresentation,
-  }) => _configureWalletSecurity(
-    biometrics: true,
+  }) => _walletSettings.configureBiometrics(
     biometricName: biometricName,
     resultPresentation: resultPresentation,
   );
-
-  Future<void> _configureWalletSecurity({
-    bool biometrics = false,
-    String? biometricName,
-    Future<void>? resultPresentation,
-  }) async {
-    if (!canManageWalletSecurity) return;
-    final lease = _beginOperation(
-      biometrics
-          ? PrivateOperationKind.vaultBiometrics
-          : PrivateOperationKind.passcodeChange,
-      resultPresentation: resultPresentation,
-    );
-    if (lease == null) return;
-    final operationId = biometrics ? null : newPrivateOperationId();
-    ++_walletSecuritySettingsRevision;
-    final route = _state.stamp;
-    walletSecurityMessage = null;
-    notifyListeners();
-    bool isCurrent() =>
-        !_disposed && _operationIsCurrent(lease) && route == _state.stamp;
-    var outcome = PrivateCloseOutcome.released;
-    try {
-      if (operationId == null) {
-        await _vault.configureBiometrics();
-      } else {
-        PasscodeChangeOutcome change;
-        try {
-          change = await _vault.changePasscode(operationId);
-        } on NativeFailure catch (failure) {
-          if (NativeFailureInfo(failure).terminal) rethrow;
-          change = await _vault.cancelPasscodeChange(operationId);
-        }
-        if (isCurrent() && change == PasscodeChangeOutcome.changed) {
-          walletSecurityMessage ??= AppMessage.vaultCredentialChanged;
-          unawaited(displayOwner.refreshProjection());
-          unawaited(_refreshWalletSummary());
-        }
-      }
-    } on NativeFailure catch (failure) {
-      final info = NativeFailureInfo(failure);
-      if (info.scope != NativeFaultScope.operation || !info.terminal) {
-        outcome = PrivateCloseOutcome.failed;
-        if (isCurrent()) {
-          _ownCustodyFault = CustodyFault.fromCode(
-            failure.code,
-            diagnostic: failure.diagnostic,
-          );
-          sessionProjection.recordEntryInspectionFailure(failure);
-          _dispatch(AppEvent.storageFault, from: route);
-        }
-      } else if (isCurrent() && !info.cancelled) {
-        walletSecurityMessage = biometrics
-            ? biometricChangeFailedAppMessage(biometricName)
-            : AppMessage.vaultCredentialChangeFailed;
-      }
-    } finally {
-      _settleOperation(lease, outcome);
-      if (!_disposed) notifyListeners();
-    }
-  }
 
   Future<void> lockWallet() => _lockAndEnterWallet(publicAction: true);
   Future<void> addWallet() async {
@@ -1862,8 +1649,7 @@ class AppController extends ChangeNotifier {
   void _retireWalletPresentation({bool forAddition = false}) {
     _explicitLockPresentation = false;
     _closingPassphrasePresentation = false;
-    _settingsPresentation = null;
-    _settingsNavigation = null;
+    _walletSettings.resetPresentation();
     _preparationSettingsVisit = null;
     sessionProjection.discardSummary();
     displayOwner.discardIdentity();
@@ -3535,27 +3321,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openOfflineUpdate() async {
-    if (!canManageWallet || section != AppSection.settings) return;
-    final source = _settingsNavigationStamp;
-    if (!await settingsPreparationAllowsEntry(_prepareSettingsPresentation()) ||
-        !canManageWallet ||
-        source != _settingsNavigationStamp) {
-      return;
-    }
-    _dispatch(AppEvent.openOfflineUpdate);
-    notifyListeners();
-  }
-
-  void closeOfflineUpdate() {
-    if (!_active || stage != AppStage.offlineUpdate) return;
-    _dispatch(AppEvent.closeOfflineUpdate);
-    notifyListeners();
-  }
+  Future<void> openOfflineUpdate() => _walletSettings.openOfflineUpdate();
+  void closeOfflineUpdate() => _walletSettings.closeOfflineUpdate();
 
   void selectSection(AppSection value) {
     if (busy) return;
-    if (value == AppSection.home) _settingsNavigation = null;
+    if (value == AppSection.home) _walletSettings.cancelNavigation();
     section = value;
     notifyListeners();
   }
@@ -3573,35 +3344,10 @@ class AppController extends ChangeNotifier {
       recoveryMessage == AppMessage.remainingRequestsCancelled ||
       recoveryMessage == AppMessage.phraseScreenshotExposure;
 
-  Future<void> setAutoLock(AutoLockDelay value) async {
-    if (!_active ||
-        busy ||
-        section != AppSection.settings ||
-        stage != AppStage.shell) {
-      return;
-    }
-    await autoLock.set(value);
-  }
-
+  Future<void> setAutoLock(AutoLockDelay value) =>
+      _walletSettings.setAutoLock(value);
   Future<void> setOneTimeAddressVerification(bool value) =>
-      _setExperimental(oneTimeAddressVerification, value);
-
-  Future<void> _setExperimental(
-    ExperimentalSettingController setting,
-    bool value,
-  ) async {
-    if (busy || section != AppSection.settings || stage != AppStage.shell) {
-      return;
-    }
-    final lease = _beginOperation(PrivateOperationKind.experimentalPreference);
-    if (lease == null) return;
-    try {
-      await setting.set(value);
-    } finally {
-      _settleOperation(lease, PrivateCloseOutcome.released);
-      if (!_disposed) notifyListeners();
-    }
-  }
+      _walletSettings.setOneTimeAddressVerification(value);
 
   bool get canLeavePublicProbe =>
       signer.busy &&
@@ -3712,7 +3458,7 @@ class AppController extends ChangeNotifier {
     if (_seenBiometricPolicyChangeSerial !=
         requests.biometricPolicyChangeSerial) {
       _seenBiometricPolicyChangeSerial = requests.biometricPolicyChangeSerial;
-      ++_walletSecuritySettingsRevision;
+      _walletSettings.advanceSecurityRevision();
     }
     if (_seenSigningReadSerial != requests.protectedReadSerial) {
       _seenSigningReadSerial = requests.protectedReadSerial;
@@ -3797,8 +3543,7 @@ class AppController extends ChangeNotifier {
       presentation.complete();
     }
     _operationPresentations.clear();
-    _settingsPresentation = null;
-    _settingsNavigation = null;
+    _walletSettings.resetPresentation();
     setupFlow.removeListener(_forwardSetupFlowChange);
     setupFlow.dispose();
     ++_passphraseEpoch;
