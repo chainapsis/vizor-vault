@@ -16,9 +16,13 @@ pub(crate) fn sign_revalidated(
         ))
     };
     let pczt = Pczt::parse(validated.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
-    let signed =
-        crate::spend::sign_shielded_actions(pczt, validated.required_signatures(), ask.as_ref())
-            .map_err(|_| GovernanceValidationError::Verification)?;
+    let signed = crate::spend::sign_shielded_actions(
+        pczt,
+        validated.shielded_sighash(),
+        validated.required_signatures(),
+        ask.as_ref(),
+    )
+    .map_err(|_| GovernanceValidationError::Verification)?;
     let signature =
         crate::spend::shielded_action_signature(&signed, &validated.required_signatures()[0])
             .map_err(|_| GovernanceValidationError::Verification)?;
