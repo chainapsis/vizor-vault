@@ -18,6 +18,12 @@ use vault_core::{
 };
 
 const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
+
+// These are review envelope purposes. PQ input/output kinds are separate.
+pub(crate) const PAYMENT_PURPOSE: &str = "payment";
+pub(crate) const VOTING_PURPOSE: &str = "voting_delegation";
+pub(crate) const PQ_PURPOSE: &str = "pq_transparent";
+
 const MAX_REVIEW_JSON_BYTES: usize = vault_protocol::signing_limits::MEMBER_JSON_BYTES;
 #[cfg(test)]
 #[derive(Clone, Copy)]
@@ -1082,7 +1088,7 @@ fn encode_round_review_json_with_cap<'a>(
     let wrapper = RoundReviewJson {
         schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
         profile: "signing_request",
-        purpose: "payment",
+        purpose: PAYMENT_PURPOSE,
         operation_id: HexBytes(facts.operation_id),
         request_digest: HexBytes(facts.request_digest),
         network: network_name(facts.network),

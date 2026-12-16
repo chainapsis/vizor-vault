@@ -1292,6 +1292,12 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testUnknownPurposeHasNoResponseLimits() {
+    for purpose in ["", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting"] {
+      XCTAssertNil(IOSSigningRoundLimits.forReview(purpose))
+    }
+  }
+
   func testPaymentResponseFamilyByteAndFrameBoundaries() throws {
     let fixture = currentPaymentFixture()
     try assertResponseFamilyBounds(fixture.review, binding: fixture.binding, bytes: IOSSigningRoundLimits.ordinaryResponseBytes, frames: IOSSigningRoundLimits.ordinaryResponseFrames)

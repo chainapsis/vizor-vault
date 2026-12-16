@@ -283,6 +283,20 @@ void main() {
     }
   });
 
+  test('unknown purpose has no response limits', () {
+    for (final purpose in [
+      null,
+      1,
+      '',
+      'unknown',
+      'pq_transparent ',
+      'PQ_TRANSPARENT',
+      'voting',
+    ]) {
+      expect(() => ResponseLimits.forReview(purpose), throwsFormatException);
+    }
+  });
+
   test('current purpose selects byte and primary-frame admission bounds', () {
     for (final (name, family, bytes, frames) in [
       (

@@ -296,6 +296,10 @@ The Rust SDK exposes `vault_protocol::signing_limits`. Wallet plans use
 `ACCOUNTED_REVIEW_BYTES` covers the reservation, while `REVIEW_JSON_BYTES`
 bounds serialization. The SDK generates the [response limits](../fixtures/mobile/response-limits.json)
 and the Kotlin, Swift and Dart constants compiled into the app and test targets.
+The same [Rust generator](../crates/vault-mobile/src/display/limits_tests.rs)
+maps the emitted review purposes to these constants. Payment and voting
+delegation use ordinary limits. PQ transparent uses PQ limits. Unknown purposes
+fail closed. Unclassified response metadata keeps its structural ceilings.
 The ABI and signing UI scripts read the same fixture. After a limit changes, run
 `VAULT_WRITE_RESPONSE_LIMITS_FIXTURE=1 cargo test -p vault-mobile response_limits_fixture_matches_rust`
 to regenerate all four files. The test fails on drift without the flag.
