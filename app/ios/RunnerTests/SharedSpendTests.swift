@@ -1533,6 +1533,37 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseVotingRound(projection(memberCount: IOSSigningRoundLimits.maximumMembers + 1)))
   }
 
+  func testSigningRoundFinalProgressBelongsToStoppedStage() {
+    onMain {
+      var events: [[String: Any]] = []
+      let id = String(repeating: "a", count: 64)
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        foreground: { true },
+        acknowledge: { _, _ in }, review: { _, _, _, _ in },
+        finish: { _, _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
+        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
+        event: { events.append($0) }
+      )
+      let adopted = try! coordinator.adopt(
+        id: id, begin: roundScan(10), storageOwner: owner
+      ).get()
+      let handle = adopted.handle
+      XCTAssertNotNil(coordinator.acceptFrame(roundScan(10, state: 1, unique: 2, expected: 3), handle: handle))
+      XCTAssertNotNil(coordinator.acceptFrame(roundScan(10, state: 3, unique: 4, expected: 3), handle: handle))
+      XCTAssertNil(coordinator.readyProgress(id: id, handle: handle))
+      XCTAssertTrue(coordinator.cameraStopped(handle: handle, result: roundHidden(11), completeCamera: { true }))
+      XCTAssertEqual(events.last?["phase"] as? String, "scanReady")
+      XCTAssertEqual(events.last?["result"] as? [String: String], ["handle": handle])
+      XCTAssertEqual(coordinator.readyProgress(id: id, handle: handle), .init(unique: 4, expected: 3))
+      XCTAssertNil(coordinator.readyProgress(id: handle, handle: handle))
+      XCTAssertNil(coordinator.readyProgress(id: id, handle: id))
+    }
+  }
+
   func testSigningRoundProgressAcceptsIndependentNativeBounds() {
     onMain {
       func accepted(unique: UInt32, expected: UInt32) -> Bool {

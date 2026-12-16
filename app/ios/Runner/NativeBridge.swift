@@ -937,7 +937,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     #endif
     let id = event["id"] as? String
-    unifiedScans.observeSelectedEvent(event) {
+    unifiedScans.observeSelectedEvent(event, readyProgress: signingRounds.readyProgress) {
       id.map(self.unifiedScans.selectedCaptureClosed(id:)) == true
     }
     channel?.invokeMethod("sharedSpendEvent", arguments: event)

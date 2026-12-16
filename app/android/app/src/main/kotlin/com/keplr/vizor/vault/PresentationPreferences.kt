@@ -179,7 +179,11 @@ internal class AndroidVaultPresentationStore(
     @Synchronized
     fun readExperimental(preference: ExperimentalPreference): Boolean {
         if (hasExperimentalPending(preference)) throw VaultPresentationStorageException()
-        val bytes = readExperimentalBytes(preference) ?: return false
+        return readExperimentalValue(preference) ?: false
+    }
+
+    private fun readExperimentalValue(preference: ExperimentalPreference): Boolean? {
+        val bytes = readExperimentalBytes(preference) ?: return null
         return try { ExperimentalPreferenceCodec.decode(preference.magic, bytes) }
         finally { bytes.fill(0) }
     }
@@ -206,7 +210,9 @@ internal class AndroidVaultPresentationStore(
             beforeRename = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_VALUE_RENAME) },
             beforeDirectorySync = { experimentalFault(ExperimentalPreferenceFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC) },
         )
-        return enabled
+        val observed = readExperimentalValue(preference) ?: throw VaultPresentationStorageException()
+        if (observed != enabled) throw VaultPresentationStorageException()
+        return observed
     }
 
     @Synchronized

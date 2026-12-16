@@ -41,7 +41,7 @@ internal enum class SelectedScanTransportBounds(
 internal class SelectedScanMailbox(
     private val binding: SelectedScanBinding,
     unique: Int,
-    expected: Int,
+    private val expected: Int,
     private val capture: ScanCaptureCloseState,
     private val bounds: SelectedScanTransportBounds,
 ) {
@@ -49,36 +49,34 @@ internal class SelectedScanMailbox(
     private var phase = "scanning"
     private var consumed = false
     private var unique = unique
-    private var expected = expected
     private var code: VaultFailureCode? = null
     private var nativeStatus: Long? = null
     private var retired = false
     private var contractFault = false
     val hasContractFault get() = synchronized(this) { contractFault }
 
-    init { validateProgress(unique, expected, allowCompleteZero = true) }
+    init { validateProgress(unique, expected) }
 
     @Synchronized fun progress(key: SelectedScanBinding, unique: Int, expected: Int): Boolean {
         exact(key)
-        validateProgress(unique, expected, allowCompleteZero = false)
+        validateProgress(unique, expected)
         if (phase != "scanning") return false
         if (unique < this.unique) fault()
-        val changed = unique != this.unique || expected != this.expected
-        if (!changed) return false
+        if (unique == this.unique) return false
         advance()
-        this.unique = unique; this.expected = expected
+        this.unique = unique
         return true
     }
 
     @Synchronized fun ready(key: SelectedScanBinding, unique: Int, expected: Int): Boolean {
         exact(key)
-        validateProgress(unique, expected, allowCompleteZero = true)
+        validateProgress(unique, expected)
         if (!capture.closedAndDrained) fault()
-        if (phase == "scanReady" && this.unique == unique && this.expected == expected) return false
+        if (phase == "scanReady" && this.unique == unique) return false
         if (phase != "scanning") { contractFault = true; return false }
-        if (!(unique == 0 && expected == 0) && unique < this.unique) fault()
+        if (unique < this.unique) fault()
         advance()
-        this.unique = unique; this.expected = expected
+        this.unique = unique
         phase = "scanReady"
         consumed = false
         return true
@@ -141,10 +139,10 @@ internal class SelectedScanMailbox(
     private fun exact(key: SelectedScanBinding, allowRetired: Boolean = false) {
         if (key != binding || retired && !allowRetired) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
-    private fun validateProgress(unique: Int, expected: Int, allowCompleteZero: Boolean) {
-        if (allowCompleteZero && unique == 0 && expected == 0) return
+    private fun validateProgress(unique: Int, expected: Int) {
+        if (expected != this.expected) fault()
         if (unique !in 1..bounds.maxUniqueFragments || expected !in 1..bounds.maxSourceParts) {
-            throw VaultFailure(VaultFailureCode.STORAGE)
+            fault()
         }
     }
     private fun advance() {

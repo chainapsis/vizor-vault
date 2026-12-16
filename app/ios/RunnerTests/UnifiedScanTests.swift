@@ -508,7 +508,7 @@ final class UnifiedScanTests: XCTestCase {
       rig.coordinator.observeSelectedEvent([
         "version": 1, "kind": "sharedSpend", "id": id, "phase": "error",
         "result": ["code": code],
-      ], captureClosed: { false })
+      ], readyProgress: { _, _ in XCTFail(); return nil }, captureClosed: { false })
       let read = IOSSelectedScanCommand.parse(method: "readSelectedScanState", arguments: [
         "version": 1, "id": id, "handle": selected,
       ])!
@@ -602,7 +602,7 @@ final class UnifiedScanTests: XCTestCase {
       "result": [
         "uniqueFragments": UInt32(2), "expectedFragments": UInt32(3),
       ],
-    ], captureClosed: { false })
+    ], readyProgress: { _, _ in XCTFail(); return nil }, captureClosed: { false })
     XCTAssertFalse(rig.selectedHints.isEmpty)
 
     let acknowledgement = IOSUnifiedScanCommand.parse(
@@ -613,6 +613,17 @@ final class UnifiedScanTests: XCTestCase {
       ])!
     _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "snapshot")
+    rig.coordinator.observeSelectedEvent([
+      "version": 1, "kind": "sharedSpend", "id": id, "phase": "scanReady",
+      "result": ["handle": selected],
+    ], readyProgress: { requestID, handle in
+      XCTAssertEqual(requestID, self.id)
+      XCTAssertEqual(handle, self.selected)
+      return .init(unique: 3, expected: 3)
+    }, captureClosed: { true })
+    let ready = rig.coordinator.readSelected(read)
+    XCTAssertEqual(ready["phase"] as? String, "scanReady")
+    XCTAssertEqual(ready["progress"] as? [String: UInt32], ["uniqueFragments": 3, "expectedFragments": 3])
     var cleanupResults: [Bool] = []
     let cleanup = expectation(description: "overlapping selected capture cleanup completed")
     cleanup.expectedFulfillmentCount = 2

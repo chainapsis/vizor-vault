@@ -929,7 +929,9 @@ final class IOSUnifiedScanCoordinator {
     return current.id == id && current.selection == selection
   }
 
-  func observeSelectedEvent(_ value: [String: Any], captureClosed: () -> Bool) {
+  func observeSelectedEvent(_ value: [String: Any],
+                            readyProgress: (String, String) -> IOSSelectedScanMailbox.Progress?,
+                            captureClosed: () -> Bool) {
     precondition(Thread.isMainThread)
     guard value["version"] as? Int == 1, value["kind"] as? String == "sharedSpend",
           let id = value["id"] as? String, let phase = value["phase"] as? String,
@@ -946,9 +948,9 @@ final class IOSUnifiedScanCoordinator {
         _ = mailbox.publishFailure(code: "native")
       }
     case "scanReady":
-      guard let unique = Self.strictUInt32(result["uniqueFragments"] ?? mailbox.currentProgress.unique),
-            let expected = Self.strictUInt32(result["expectedFragments"] ?? mailbox.currentProgress.expected),
-            mailbox.publishReady(.init(unique: unique, expected: expected), captureClosed: captureClosed) else {
+      guard result["handle"] as? String == mailbox.handle else { return }
+      guard let final = readyProgress(id, mailbox.handle),
+            mailbox.publishReady(final, captureClosed: captureClosed) else {
         _ = mailbox.publishFailure(code: "native"); return
       }
     case "error":
