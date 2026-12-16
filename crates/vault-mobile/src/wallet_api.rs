@@ -3495,7 +3495,10 @@ mod tests {
                     panic!("expected account export")
                 };
                 assert_eq!(account.network, network);
-                assert!(account == selected.identity.account_export().unwrap());
+                assert!(
+                    account
+                        .same_account_and_fingerprint(&selected.identity.account_export().unwrap())
+                );
                 assert!(account.pq_keys.is_none() && account.display_name.is_some());
                 let rendered = crate::display::account_bytes_display(&plain).unwrap();
                 let plain_display: serde_json::Value = serde_json::from_slice(&rendered).unwrap();

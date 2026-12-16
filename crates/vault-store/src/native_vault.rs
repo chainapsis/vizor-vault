@@ -260,13 +260,7 @@ impl FreshVaultSigningContext {
     }
 
     pub(crate) fn verify_account(&self, account: &crate::AccountContext) -> bool {
-        let binding = &self.identity.binding;
-        account.network() == binding.network
-            && account.account_index() == binding.account_index
-            && account.orchard_fvk_bytes() == binding.orchard_fvk
-            && account.sapling_dfvk().to_bytes() == binding.sapling_dfvk
-            && account.account_commitment() == binding.account_commitment
-            && account.transparent_account_pubkey() == binding.transparent_account_pubkey
+        self.identity.binding.matches_account(account)
     }
 
     pub(crate) fn verify_transparent_context(&self, context: &TransparentAccountContext) -> bool {
@@ -443,6 +437,17 @@ pub(crate) struct VaultViewingIdentityBinding {
     sapling_dfvk: [u8; 128],
     seed_fingerprint: [u8; 32],
     transparent_account_pubkey: [u8; 65],
+}
+
+impl VaultViewingIdentityBinding {
+    fn matches_account(&self, account: &crate::AccountContext) -> bool {
+        account.network() == self.network
+            && account.account_index() == self.account_index
+            && account.orchard_fvk_bytes() == self.orchard_fvk
+            && account.sapling_dfvk().to_bytes() == self.sapling_dfvk
+            && account.account_commitment() == self.account_commitment
+            && account.transparent_account_pubkey() == self.transparent_account_pubkey
+    }
 }
 
 impl VaultProcessViewingIdentity {
@@ -1498,7 +1503,12 @@ mod tests {
                 .account_commitment(),
             expected_public.account_commitment
         );
-        assert_eq!(identity.account_export().unwrap(), expected_public);
+        assert!(
+            identity
+                .account_export()
+                .unwrap()
+                .same_account_and_fingerprint(&expected_public)
+        );
 
         let (drops, bad) = temporary_ufvk_cleanup();
         assert!(drops >= 3, "custody and public temporary UFVKs clear");
@@ -1579,14 +1589,32 @@ mod tests {
     }
 
     #[test]
+    fn semantic_equality_cannot_replace_fresh_derivation_checks() {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let material = confirmed_for_network(&synthetic_words(), network);
+            let export = material.account_export().unwrap();
+            let mut changed = export.clone();
+            changed.seed_fingerprint.0[0] ^= 1;
+            assert_eq!(export, changed);
+            let original = SigningAccountContext::from_account_export(&export).unwrap();
+            let altered = SigningAccountContext::from_account_export(&changed).unwrap();
+            let fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
+            assert!(fresh.verify_signing_account(&original));
+            assert!(!fresh.verify_signing_account(&altered));
+        }
+    }
+
+    #[test]
     fn empty_passphrase_preserves_the_base_identity_on_both_networks() {
         let empty = native_passphrase("");
         assert!(std::mem::needs_drop::<crate::passphrase::NativePassphrase>());
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             let vault = confirmed_for_network(&synthetic_words(), network);
-            assert_eq!(
-                vault.account_export_with_passphrase(&empty).unwrap(),
-                vault.account_export().unwrap()
+            assert!(
+                vault
+                    .account_export_with_passphrase(&empty)
+                    .unwrap()
+                    .same_account_and_fingerprint(&vault.account_export().unwrap())
             );
             let base = vault.process_viewing_identity().unwrap();
             let selected = vault
@@ -1666,8 +1694,16 @@ mod tests {
                     ),
                 };
                 drop(passphrase);
-                assert_eq!(view.account_export().unwrap(), export);
-                assert_eq!(view.signing_account().account_export(), &export);
+                assert!(
+                    view.account_export()
+                        .unwrap()
+                        .same_account_and_fingerprint(&export)
+                );
+                assert!(
+                    view.signing_account()
+                        .account_export()
+                        .same_account_and_fingerprint(&export)
+                );
             }
         }
     }
@@ -1715,7 +1751,7 @@ mod tests {
             let vault = confirmed_for_network(&synthetic_words(), network);
             let view = vault.process_viewing_identity().unwrap();
             let export = view.account_export().unwrap();
-            assert_eq!(export, vault.account_export().unwrap());
+            assert!(export.same_account_and_fingerprint(&vault.account_export().unwrap()));
             assert_eq!(export.network, network);
             assert_eq!(export.account_index, 0);
             let restored = vault.process_viewing_identity().unwrap();
@@ -1766,7 +1802,11 @@ mod tests {
             let restored = confirmed_for_network(&words, network)
                 .into_signing_account_context()
                 .unwrap();
-            assert_eq!(restored.account_export(), &export);
+            assert!(
+                restored
+                    .account_export()
+                    .same_account_and_fingerprint(&export)
+            );
         }
     }
 
@@ -1807,6 +1847,7 @@ mod tests {
                 let invalid =
                     AccountExport::new(network, 0, export.seed_fingerprint, canonical).unwrap();
                 assert!(crate::AccountContext::from_account_export(&invalid).is_err());
+                assert!(SigningAccountContext::from_account_export(&invalid).is_err());
             }
         }
     }
@@ -2076,7 +2117,12 @@ mod tests {
             let custody =
                 VerifiedVaultCustody::from_protected_payload(original.as_slice()).unwrap();
             let derived = custody.derive_network_material(network);
-            assert_eq!(derived.account_export().unwrap(), expected);
+            assert!(
+                derived
+                    .account_export()
+                    .unwrap()
+                    .same_account_and_fingerprint(&expected)
+            );
             assert_eq!(
                 mainnet.protected_payload().unwrap().as_slice(),
                 original.as_slice()
@@ -2121,9 +2167,11 @@ mod tests {
         let vault = confirmed(&synthetic_words());
         let payload = vault.protected_payload().unwrap();
         let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
-        assert_eq!(
-            restored.account_export().unwrap(),
-            vault.account_export().unwrap()
+        assert!(
+            restored
+                .account_export()
+                .unwrap()
+                .same_account_and_fingerprint(&vault.account_export().unwrap())
         );
         assert!(VaultMaterial::from_protected_payload(&payload[..79]).is_err());
         let mut extended = Zeroizing::new(payload.to_vec());
@@ -2159,9 +2207,11 @@ mod tests {
             let payload = vault.protected_payload().unwrap();
             let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
             assert_eq!(restored.network(), vault.network());
-            assert_eq!(
-                restored.account_export().unwrap(),
-                vault.account_export().unwrap()
+            assert!(
+                restored
+                    .account_export()
+                    .unwrap()
+                    .same_account_and_fingerprint(&vault.account_export().unwrap())
             );
         }
     }
@@ -2242,9 +2292,11 @@ mod tests {
             .unwrap()
             .complete_restore()
             .unwrap();
-        assert_eq!(
-            created.account_export().unwrap(),
-            recovered.account_export().unwrap()
+        assert!(
+            created
+                .account_export()
+                .unwrap()
+                .same_account_and_fingerprint(&recovered.account_export().unwrap())
         );
         assert_ne!(**created.entropy, [0; 32]);
         let export = created.account_export().unwrap();
@@ -2258,7 +2310,11 @@ mod tests {
         let vault = confirmed(&synthetic_words());
         let export = vault.account_export().unwrap();
         let context = SigningAccountContext::from_account_export(&export).unwrap();
-        assert_eq!(context.account_export(), &export);
+        assert!(
+            context
+                .account_export()
+                .same_account_and_fingerprint(&export)
+        );
         assert_ne!(
             context.transparent_context().serialized_account_pubkey(),
             [0; 65]

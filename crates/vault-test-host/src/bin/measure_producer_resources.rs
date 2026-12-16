@@ -416,7 +416,8 @@ fn inspect_unified_fixture(
     manifest: &Manifest,
     manifest_descriptor: &FileDescriptor,
 ) -> Result<Value> {
-    let account_bytes = verify_relative(root, &manifest.account_export, "account export")?;
+    let source = verify_relative(root, &manifest.account_export, "account export")?;
+    let account_bytes = vault_test_host::round_fixture::approved_schedule_account(&source)?;
     let account_message = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
         &account_bytes,
@@ -446,7 +447,7 @@ fn inspect_unified_fixture(
     let expected =
         vault_test_host::round_fixture::account_from_seed(account_export.network, &[0; 32])?;
     ensure!(
-        account_export == expected,
+        account_export.same_account_and_fingerprint(&expected),
         "captured account differs from the public raw-zero seed"
     );
     ensure!(
@@ -1415,6 +1416,17 @@ mod tests {
 
         let (mode, _) = parse_args_from(Vec::<String>::new()).unwrap();
         assert!(matches!(mode, InputMode::FixtureRoot(_)));
+    }
+
+    #[test]
+    fn retained_schedule_account_rejects_changed_source_bytes() {
+        let mut source = *include_bytes!(
+            "../../../../fixtures/approved-schedule-producer/direct-canonical/account-export.cbor"
+        );
+        let current = vault_test_host::round_fixture::approved_schedule_account(&source).unwrap();
+        assert!(Message::decode_for_ur_type("vv-account", &current).is_ok());
+        source[0] ^= 1;
+        assert!(vault_test_host::round_fixture::approved_schedule_account(&source).is_err());
     }
 
     #[test]

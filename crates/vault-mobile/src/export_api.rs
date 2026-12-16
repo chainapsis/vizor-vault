@@ -628,7 +628,7 @@ mod tests {
         let Message::AccountExport(restored_base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("restored base account")
         };
-        assert_eq!(restored_base, base);
+        assert!(restored_base.same_account_and_fingerprint(&base));
     }
 
     #[test]
@@ -838,7 +838,7 @@ mod tests {
         let Message::AccountExport(hidden) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("empty hidden export")
         };
-        assert_eq!(hidden, base);
+        assert!(hidden.same_account_and_fingerprint(&base));
     }
 
     #[test]

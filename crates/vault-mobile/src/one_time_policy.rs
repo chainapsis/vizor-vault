@@ -49,12 +49,22 @@ mod tests {
                         vault_one_time_address_verification_policy_set(u32::from(enabled)),
                         VaultNativeStatus::Ok
                     );
-                    assert_eq!(identity.signing_account().account_export(), &canonical);
+                    assert!(
+                        identity
+                            .signing_account()
+                            .account_export()
+                            .same_account_and_fingerprint(&canonical)
+                    );
                     assert_eq!(
                         identity.signing_account().transparent_context().network(),
                         identity.signing_account().account_context().network()
                     );
-                    assert_eq!(identity.account_export().unwrap(), canonical);
+                    assert!(
+                        identity
+                            .account_export()
+                            .unwrap()
+                            .same_account_and_fingerprint(&canonical)
+                    );
                 }
             }
         }

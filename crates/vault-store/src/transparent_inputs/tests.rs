@@ -122,19 +122,26 @@ fn selected_seed_verification_covers_both_networks_and_rejects_a_foreign_t_conte
             .unwrap();
         let foreign_account = foreign_vault.account_export().unwrap();
         let foreign_ordinary = AccountContext::from_account_export(&foreign_account).unwrap();
-        let substituted = TransparentAccountContext::new(
+        // A valid key from another account must fail even with our fingerprint.
+        assert!(matches!(
+            TransparentAccountContext::new(
+                &ordinary,
+                account.account_index,
+                *account.seed_fingerprint.as_bytes(),
+                foreign_ordinary.transparent_account_pubkey(),
+            ),
+            Err(TransparentInputError::AccountMismatch)
+        ));
+        // A fingerprint is a derivation hint. Only the seed can confirm it.
+        let wrong_origin = TransparentAccountContext::new(
             &ordinary,
             account.account_index,
             *foreign_account.seed_fingerprint.as_bytes(),
-            foreign_ordinary.transparent_account_pubkey(),
+            ordinary.transparent_account_pubkey(),
         )
         .unwrap();
         assert_eq!(
-            substituted.account_commitment(),
-            ordinary.account_commitment()
-        );
-        assert_eq!(
-            verify_selected_seed(&substituted, &ordinary, &seed),
+            verify_selected_seed(&wrong_origin, &ordinary, &seed),
             Err(TransparentInputError::SeedMismatch)
         );
         assert_eq!(

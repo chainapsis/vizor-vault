@@ -65,6 +65,9 @@ impl TransparentAccountContext {
         if account_pubkey.serialize().as_slice() != serialized_account_pubkey {
             return Err(TransparentInputError::InvalidAccountPubkey);
         }
+        if serialized_account_pubkey != ordinary.transparent_account_pubkey() {
+            return Err(TransparentInputError::AccountMismatch);
+        }
         Ok(Self {
             account_index: ordinary.account_index(),
             network: ordinary.network(),
