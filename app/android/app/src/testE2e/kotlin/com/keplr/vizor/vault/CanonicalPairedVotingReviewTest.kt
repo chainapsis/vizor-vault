@@ -20,7 +20,7 @@ class CanonicalPairedVotingReviewTest {
     ): MutableMap<String, Any?> {
         val members = List(count) { index ->
             mapOf("ordinal" to (if (reversedOrdinals) count - 1 - index else index), "review" to mapOf(
-                "schema_version" to 2, "request_id" to "$index".repeat(64),
+                "schema_version" to 1, "request_id" to "$index".repeat(64),
                 "request_digest" to (if (duplicateDigest) "1" else "${index + 1}").repeat(64),
                 "review_hash" to binding,
                 "network" to network, "account_commitment" to binding,

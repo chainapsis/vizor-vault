@@ -266,7 +266,7 @@ void main() {
     ('voting content unknown field', ['content', 'unexpected'], true),
     ('voting member count', ['content', 'members'], <Object>[]),
     ('voting member ordinal', [...envelope, 'ordinal'], 1),
-    ('voting member schema', [...member, 'schema_version'], 1),
+    ('voting member schema', [...member, 'schema_version'], 2),
     ('voting member unknown field', [...member, 'unexpected'], true),
     for (final key in [
       'request_id',

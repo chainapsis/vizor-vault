@@ -35,7 +35,7 @@ impl<'a> VotingMemberJson<'a> {
     fn new(review: &'a GovernanceReview, hash: [u8; 32]) -> Self {
         Self {
             source: review,
-            schema_version: 2,
+            schema_version: SIGNING_REVIEW_SCHEMA_VERSION,
             request_id: HexBytes(&review.request_id),
             request_digest: HexBytes(&review.request_digest),
             review_hash: OwnedHex32(hash),
@@ -236,7 +236,7 @@ fn strict_voting_review(
             || r.raw_amount_zat / BALLOT_DIVISOR != r.ballot_count
             || actual.ordinal != index as u32
             || actual.ordinal != expected.ordinal
-            || r.schema_version != 2
+            || r.schema_version != SIGNING_REVIEW_SCHEMA_VERSION
             || r.request_id != hex::encode(e.request_id)
             || r.request_digest != hex::encode(e.request_digest)
             || r.review_hash != hex::encode(expected.review.review_hash.0)

@@ -295,7 +295,7 @@ fn voting_family_contract(index: usize) -> Value {
     let mut add =
         |id: &str, review: Value| cases.push(json!({"id": id, "status": 0, "review": review}));
     let mut schema = original.clone();
-    schema["content"]["members"][0]["review"]["schema_version"] = json!(99);
+    schema["content"]["members"][0]["review"]["schema_version"] = json!(2);
     add("wrong_member_schema", schema);
     let mut binding = original.clone();
     binding["review_binding"] = different_hex(&original["review_binding"]);

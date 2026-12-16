@@ -117,6 +117,7 @@ fn voting_projection_uses_verified_originals_without_openings_or_payment_facts()
         assert!((1..=128).contains(&voting.hotkey_address.len()));
         for member in content["members"].as_array().unwrap() {
             let review = &member["review"];
+            assert_eq!(review["schema_version"], 1);
             assert_eq!(review.as_object().unwrap().len(), 19);
             assert!((1..=128).contains(&review["hotkey_address"].as_str().unwrap().len()));
             for forbidden in [

@@ -1618,6 +1618,24 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual((content?["hotkey_receiver"] as? String)?.count, 86)
   }
 
+  func testVotingMemberRequiresIntegerSchemaOne() throws {
+    var value = votingRoundProjection()
+    mutateVotingMember(&value, index: 1) { $0["schema_version"] = "memberSchema" }
+    // JSONSerialization can print 1.0 as 1. Preserve the exact wire token.
+    let template = String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+    func accepts(_ token: String) -> Bool {
+      let json = template.replacingOccurrences(of: #""memberSchema""#, with: token)
+      return Data(json.utf8).withUnsafeBytes {
+        IOSSigningRoundReview(bytes: $0.bindMemory(to: UInt8.self),
+                              binding: [UInt8](repeating: 0x12, count: 32)) != nil
+      }
+    }
+    XCTAssertTrue(accepts("1"))
+    for token in ["0", "2", "3", "1.0", "2.0", #""1""#, "true", "null"] {
+      XCTAssertFalse(accepts(token), token)
+    }
+  }
+
   func testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys() {
     var extraRoot = votingRoundProjection(); extraRoot["private_context"] = []
     XCTAssertNil(parseVotingRound(extraRoot))
