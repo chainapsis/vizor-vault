@@ -320,12 +320,12 @@ fn sizes_and_counts_are_bounded() {
         request_of(&[3], &[&vec![4; MAX_PQ_FUNDING_BYTES + 1]]),
         Err(Error::ResourceLimit)
     );
-    request_of(&[3], &[&[4][..]; 16]).unwrap();
-    assert_eq!(request_of(&[3], &[&[4][..]; 17]), Err(Error::ResourceLimit));
+    request_of(&[3], &[&[4][..]; 3]).unwrap();
+    assert_eq!(request_of(&[3], &[&[4][..]; 4]), Err(Error::ResourceLimit));
     // Each within its own limit, but not all in one message.
     let halves = vec![4; MAX_PQ_FUNDING_BYTES / 2];
     assert!(matches!(
-        request_of(&pczt, &[&halves[..]; 5]),
+        request_of(&pczt, &[&halves[..]; 3]),
         Err(Error::EnvelopeTooLarge(_))
     ));
 
@@ -344,17 +344,14 @@ fn sizes_and_counts_are_bounded() {
         Err(Error::PcztTooLarge(_))
     ));
     assert_eq!(decode(&[3], &[&[]]), Err(Error::CborShape));
-    decode(&[3], &[&[4][..]; 16]).unwrap();
-    assert_eq!(decode(&[3], &[&[4][..]; 17]), Err(Error::ResourceLimit));
+    decode(&[3], &[&[4][..]; 3]).unwrap();
+    assert_eq!(decode(&[3], &[&[4][..]; 4]), Err(Error::ResourceLimit));
     assert_eq!(
         decode(&[3], &[&vec![4; MAX_PQ_FUNDING_BYTES + 1]]),
         Err(Error::ResourceLimit)
     );
     assert!(matches!(
-        PqTransparentRequest::decode(&vec![
-            0;
-            vault_protocol::signing_limits::PQ_ENVELOPE_BYTES + 1
-        ]),
+        PqTransparentRequest::decode(&vec![0; vault_protocol::MAX_ENVELOPE_BYTES + 1]),
         Err(Error::EnvelopeTooLarge(_))
     ));
 }
@@ -370,7 +367,7 @@ fn a_response_holds_one_exact_signature_for_each_input() {
         );
     }
     assert_eq!(
-        PqInputSignature::new(16, &[5; PQ_SIGNATURE_BYTES]),
+        PqInputSignature::new(3, &[5; PQ_SIGNATURE_BYTES]),
         Err(Error::ResourceLimit)
     );
     assert_eq!(
@@ -413,11 +410,8 @@ fn a_response_holds_one_exact_signature_for_each_input() {
         assert_eq!(exact(indices), Err(Error::NonCanonicalActionOrder));
     }
     assert_eq!(exact(&[]), Err(Error::ActionSignatureCount(0)));
-    assert_eq!(exact(&[16]), Err(Error::ResourceLimit));
-    assert_eq!(
-        exact(&(0..17).collect::<Vec<_>>()),
-        Err(Error::EnvelopeTooLarge(132_962))
-    );
+    assert_eq!(exact(&[3]), Err(Error::ResourceLimit));
+    assert_eq!(exact(&[0, 1, 2, 3]), Err(Error::ResourceLimit));
     assert!(signatures(&[(0, 64)]).is_err());
 }
 

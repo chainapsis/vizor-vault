@@ -15,21 +15,21 @@ fn ordinary_signing_stays_within_product_limits() {
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
         MAX_PQ_INPUTS,
     );
-    assert_eq!(actual, (71_680, 65_536, 40, 96, 16));
+    assert_eq!(actual, (71_680, 65_536, 40, 96, 3));
     let response = vault_protocol::signing_limits::ORDINARY_RESPONSE;
     assert_eq!((response.bytes, response.frames), (12_800, 32));
 }
 
 #[test]
-fn pq_retains_its_independent_transport_and_response_budget() {
+fn pq_stays_within_product_limits_until_device_qualification() {
     use vault_protocol::signing_limits as limits;
-    assert_eq!((MAX_PQ_INPUTS, limits::MAX_PQ_OUTPUTS), (16, 16));
+    assert_eq!((MAX_PQ_INPUTS, limits::MAX_PQ_OUTPUTS), (3, 16));
     assert_eq!(limits::RESPONSE_FRAGMENT_BYTES, 600);
-    assert_eq!(limits::PQ_ENVELOPE_BYTES, 131_072);
-    assert_eq!(limits::PQ_SOURCE_PARTS, 256);
-    assert_eq!(limits::PQ_UNIQUE_FRAGMENTS, 512);
-    assert_eq!(limits::PQ_INGEST_ATTEMPTS, 1_024);
-    assert_eq!(limits::PQ_CUMULATIVE_UR_BYTES, 1_572_864);
+    assert_eq!(limits::PQ_ENVELOPE_BYTES, 71_680);
+    assert_eq!(limits::PQ_SOURCE_PARTS, 128);
+    assert_eq!(limits::PQ_UNIQUE_FRAGMENTS, 256);
+    assert_eq!(limits::PQ_INGEST_ATTEMPTS, 512);
+    assert_eq!(limits::PQ_CUMULATIVE_UR_BYTES, 524_288);
     let response = limits::PQ_RESPONSE;
-    assert_eq!((response.bytes, response.frames), (131_072, 219));
+    assert_eq!((response.bytes, response.frames), (24_000, 40));
 }

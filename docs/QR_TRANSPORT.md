@@ -136,12 +136,12 @@ caps, not measured device capacity; do not raise them from fixture success.
 | Limit | Round request | PQ request or response | Account or ordinary response |
 | --- | ---: | ---: | ---: |
 | UR text per fragment | 4,096 bytes | 4,096 bytes | 4,096 bytes |
-| Source parts | 180 | 256 | 128 |
+| Source parts | 180 | 128 | 128 |
 | Sequence number | 1,024 | 1,024 | 1,024 |
-| Accepted unique fragments | 512 | 512 | 256 |
-| Ingest attempts, including duplicates | 2,048 | 1,024 | 512 |
-| Cumulative UR text | 2 MiB | 1.5 MiB | 512 KiB |
-| Envelope / signer PCZT | 70 KiB / 64 KiB aggregate | 128 KiB / 8 KiB | 70 KiB / n/a |
+| Accepted unique fragments | 512 | 256 | 256 |
+| Ingest attempts, including duplicates | 2,048 | 512 | 512 |
+| Cumulative UR text | 2 MiB | 512 KiB | 512 KiB |
+| Envelope / signer PCZT | 70 KiB / 64 KiB aggregate | 70 KiB / 8 KiB | 70 KiB / n/a |
 
 QR displays retire on exact owner exit or revocation. Family-specific body and
 display limits apply inside each envelope.
@@ -201,11 +201,11 @@ Desktop. Freeze the profile for the signing session.
 | Request family | Mobile | Desktop / MobileWide | Source-part cap |
 | --- | ---: | ---: | ---: |
 | Ordinary round | 300 B | 600 B | 180 |
-| Post-quantum | 300 B | 600 B | 256 |
+| Post-quantum | 300 B | 600 B | 128 |
 
 A post-quantum request must fit both the encoded byte and source-part caps.
-Mobile admits 76,800 bytes. MobileWide and Desktop admit 131,072 bytes.
-A payment spends at most 16 post-quantum coins. A larger payment needs a new
+Mobile admits 38,400 bytes. MobileWide and Desktop admit 71,680 bytes.
+A payment spends at most three post-quantum coins. A larger payment needs a new
 proposal and review. The response always uses 600-byte primary fragments.
 
 The envelope and family-specific inner limits still apply; the profile is not
@@ -273,12 +273,18 @@ white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercas
 
 Round responses are lazy metadata plus one regenerated indexed frame, with
 600-byte fragment data and 117-module sides. An ordinary round's response is at
-most 12,800 bytes (22 frames). A post-quantum response is at most 131,072 bytes
-(219 frames). Rust applies each family's limit before review. Kotlin, Swift
-and Dart bound shared metadata at 219 frames. Kotlin and Swift show only the
-response whose geometry was reviewed. A 16-input payment produces 209 primary
-frames and no coarser cycle. A 200-byte cycle fits through 25,600 bytes and
-a 100-byte cycle through 12,800 bytes.
+most 12,800 bytes (22 frames). A post-quantum response is at most 24,000 bytes
+(40 primary frames). Rust checks each family before review. Kotlin, Swift
+and Dart cap shared metadata at 40 primary frames. Kotlin and Swift show
+only the reviewed response geometry.
+
+The previous synthetic three-input measurement covered 12 reassemblies
+from an iPhone 12 mini to a Galaxy A53 at 167 ms, all starting at frame 1.
+It leaves reverse transport, arbitrary entry, coarser playback and complete
+signing unqualified. Keep `UNIFIED_SIGNING_QUALIFIED` false for both families
+until supported floor devices on iOS and Android demonstrate the maximum
+Wallet request, Vault review and signing, and Wallet response verification.
+Record timing, peak memory and cancellation/recovery across both directions.
 
 Protocol policy caps the round at 40 members, 96 aggregate signatures, 64
 signatures per child and 64 KiB aggregate signer PCZT. The envelope/review caps remain 70/256 KiB.
@@ -309,8 +315,7 @@ are taken from sequences N+1 to 1024 that mix 3 to 5 primary frames, each time
 the one whose primary frames the repair frames before it mixed least per
 primary frame (lowest sequence on a tie), then the rest in sequence order.
 The order depends only on N and the payload CRC32, using upstream's fragment
-choice. Subtract all density cycles from 256 unique fragments for up to
-40 primary frames, or 512 for larger responses. Use at most the remaining
+choice. Subtract all density cycles from 256 unique fragments. Use at most the remaining
 unique fragments and 1024 − N repairs. Fit complete groups including repeats
 in 512 total slots across all cycles. Restart playback after the last group. The
 `repairFrameCount` includes primary repeats. For example, the 40- and

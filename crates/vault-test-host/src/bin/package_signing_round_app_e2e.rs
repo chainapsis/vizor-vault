@@ -297,8 +297,8 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             )?,
         );
     }
-    let (request, response, _) = vault_test_host::pq_wallet::pq16_fixture()?;
-    let rounds = output.join("pq16/rounds");
+    let (request, response, _) = vault_test_host::pq_wallet::pq3_fixture()?;
+    let rounds = output.join("pq3/rounds");
     fs::create_dir_all(&rounds)?;
     let mut encoder = UrFragmentEncoder::for_pq_transparent_request(&request, FRAGMENT_BYTES)?;
     let frames = (0..encoder.fragment_count())
@@ -319,7 +319,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         fs::write(&path, bytes)?;
         descriptors.push(descriptor(output, &path)?);
     }
-    let account_path = output.join("pq16/account-export.cbor");
+    let account_path = output.join("pq3/account-export.cbor");
     fs::copy(
         output.join("base-ordinary-ironwood/account-export.cbor"),
         &account_path,
@@ -342,7 +342,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
                 "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds}))
                     .chain(vault_test_host::governance_app_fixture::CASES.iter().map(|(name, _)| json!({"case": name, "roundCount": 1})))
                     .chain(vault_test_host::sapling_signing_measurement::APP_CASES.iter().map(|(case, _)| json!({"case": case, "roundCount": 1})))
-                    .chain(std::iter::once(json!({"case":"pq16", "roundCount":1})))
+                    .chain(std::iter::once(json!({"case":"pq3", "roundCount":1})))
                     .collect::<Vec<_>>(),
                 "files": descriptors,
             }))?
@@ -371,7 +371,7 @@ fn annotate_native_account_exports(
                 .iter()
                 .map(|(case, _)| format!("{case}/account-export.cbor")),
         )
-        .chain(std::iter::once(String::from("pq16/account-export.cbor")))
+        .chain(std::iter::once(String::from("pq3/account-export.cbor")))
         .collect::<std::collections::BTreeSet<_>>();
     let mut annotated_paths = std::collections::BTreeSet::new();
 
@@ -505,7 +505,7 @@ mod tests {
         )
         .unwrap();
         for relative in [
-            "pq16/account-export.cbor",
+            "pq3/account-export.cbor",
             "base-owned-sapling-ironwood/account-export.cbor",
             "base-external-sapling-ironwood/account-export.cbor",
         ] {

@@ -351,7 +351,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var signingRoundProfile: String? {
-    if name.contains("testCanonicalSigningRoundPq16Done") { return "pq16" }
+    if name.contains("testCanonicalSigningRoundPq3Done") { return "pq3" }
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
     if name.contains("testCanonicalSigningRoundOrdinaryDone") ||
@@ -1617,7 +1617,7 @@ final class AppFlowUITests: XCTestCase {
     observeUnifiedExit()
   }
 
-  func testCanonicalSigningRoundPq16Done() throws {
+  func testCanonicalSigningRoundPq3Done() throws {
     prepareCanonicalSigningRoundWallet()
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
@@ -1626,8 +1626,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
     // The second output pays our own external address. Neither output is verified return.
-    enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 16 * 1_500_000, fee: 795_000))
-    XCTAssertEqual(captureCanonicalSigningRoundResponse(profile: "pq16", suffix: "signed-response"), 209)
+    enterSigningPIN(expectedPrompt: 1, headline: signingHeadline(totalLeaving: 3 * 1_500_000, fee: 150_000))
+    XCTAssertEqual(captureCanonicalSigningRoundResponse(profile: "pq3", suffix: "signed-response"), 118)
     tap(identifier: "vault.response.done")
     assertCleanUsableHomeAfterDone()
     waitForLockedHome()
@@ -3458,17 +3458,16 @@ final class AppFlowUITests: XCTestCase {
       return (Int(text[first])!, Int(text[second])!)
     }
     guard let initial = position(),
-          (profile == "pq16" ? initial.1 == 209 : (1...12).contains(initial.1)) else {
+          (profile == "pq3" ? initial.1 == 40 : (1...12).contains(initial.1)) else {
       XCTFail("Missing bounded native-producer QR frame position")
       return 0
     }
-    let count = initial.1
+    let count = profile == "pq3" ? 118 : initial.1
     if count > 1 {
-      if profile == "pq16" {
+      if profile == "pq3" {
         let help = element("Scan not working?")
         XCTAssertTrue(help.waitForExistence(timeout: 5) && help.isHittable)
         help.tap()
-        XCTAssertEqual(position()?.1, count)
       }
       XCTAssertTrue(
         waitForStableAction(identifier: "vault.qr.pause"),
@@ -3476,6 +3475,7 @@ final class AppFlowUITests: XCTestCase {
       )
       tap(identifier: "vault.qr.pause")
       wait(identifier: "vault.qr.play")
+      XCTAssertEqual(position()?.1, count)
       XCTAssertEqual(resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
       for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }

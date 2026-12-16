@@ -1340,7 +1340,7 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
 private enum IOSSigningRoundE2E {
   enum Profile: String {
     case ordinary, twoRound = "two-round", hiddenContext = "hidden-context"
-    case pq16
+    case pq3
     case votingSingle = "voting-single", votingMulti = "voting-multi"
   }
   enum LifecycleCase: String {
@@ -1426,7 +1426,7 @@ private enum IOSSigningRoundE2E {
     return usesHiddenContext ? 5 : 4
   }
   private static var usesSingleReview: Bool {
-    profile == .ordinary || profile == .pq16 || profile == .votingSingle || profile == .votingMulti
+    profile == .ordinary || profile == .pq3 || profile == .votingSingle || profile == .votingMulti
   }
   static let lifecycleCase: LifecycleCase? = {
     let arguments = ProcessInfo.processInfo.arguments
@@ -1589,8 +1589,8 @@ private enum IOSSigningRoundE2E {
       selected = ("base-external-sapling-ironwood", 0)
     case (.ordinary, 0), (.ordinary, 1):
       selected = ("base-ordinary-ironwood", 0)
-    case (.pq16, 0):
-      selected = ("pq16", 0)
+    case (.pq3, 0):
+      selected = ("pq3", 0)
     case (.votingSingle, 0), (.votingSingle, 1):
       selected = ("voting-single", 0)
     case (.votingMulti, 0), (.votingMulti, 1):
@@ -1614,15 +1614,15 @@ private enum IOSSigningRoundE2E {
     let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames", "urType"])
     precondition(source["schema"] as? String == "vault.signing-round-app-e2e-frames.v1")
-    let pq16 = selected.caseName == "pq16"
+    let pq3 = selected.caseName == "pq3"
     // The mobile ABI maps both request families to 4. Pin the PQ wire type separately.
-    if pq16 { precondition(source["urType"] as? String == "vv-pq-request") }
-    precondition(source["message"] as? String == (pq16 ? "PqTransparentRequest" : "SigningRoundRequest"))
+    if pq3 { precondition(source["urType"] as? String == "vv-pq-request") }
+    precondition(source["message"] as? String == (pq3 ? "PqTransparentRequest" : "SigningRoundRequest"))
     precondition(source["fragmentDataBytes"] as? Int == 200)
     let frames = source["frames"] as! [String]
     let expected: Int
     switch selected.caseName {
-    case "pq16": expected = 23
+    case "pq3": expected = 7
     case "voting-single": expected = 11
     case "voting-multi": expected = 21
     case "base-ordinary-ironwood": expected = 8

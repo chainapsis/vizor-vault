@@ -1116,8 +1116,8 @@ fn transaction_bytes(transaction: &Transaction) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Rebuild the public testnet vector used by the mobile 16-coin boundary test.
-pub fn pq16_fixture() -> Result<(
+/// Rebuild the public testnet vector used by the mobile three-coin boundary test.
+pub fn pq3_fixture() -> Result<(
     vault_protocol::pq_transparent::PqTransparentRequest,
     vault_protocol::pq_transparent::PqTransparentResponse,
     Unsigned,
@@ -1136,7 +1136,7 @@ pub fn pq16_fixture() -> Result<(
         .account_commitment;
     let wallet = PqWallet::public("")?;
     let mut payment = wallet.payment()?;
-    payment.inputs = vec![wallet.input(0)?; 16];
+    payment.inputs = vec![wallet.input(0)?; 3];
     let unsigned = wallet.build(&payment)?;
     let funding = unsigned
         .funding

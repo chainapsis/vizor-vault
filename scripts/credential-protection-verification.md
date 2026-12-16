@@ -135,14 +135,15 @@ compatibility messages or release a shared cover from an unrelated handler.
 After the focused cases pass, run the repository's required full host, iOS native
 and eight-case signing UI gates once on the integrated source as specified in
 [`AGENTS.md`](../AGENTS.md). The signing boundary includes Android and iOS
-ordinary, ordered-batch, voting and PQ16 completion. Include
-`android-pq16-completion` and `ios-pq16-completion` in the run configuration,
+ordinary, ordered-batch, voting and PQ3 completion. Include
+`android-pq3-completion` and `ios-pq3-completion` in the run configuration,
 with the same platform arguments as ordinary and fresh output and derived-data
-paths. Each PQ16 case reviews one synthetic testnet payment, approves it once,
-captures all 209 displayed QR frames, and exits via Done to locked Home with
-no response owner. The host verifies all 16 signatures against the original
+paths. Each PQ3 case reviews one synthetic testnet payment, approves it once,
+captures the full cycle (40 native primary frames on Android, 118 displayed
+frames after opening help on iOS), and exits via Done to locked Home with
+no response owner. The host verifies all 3 signatures against the original
 PCZT. The separate Rust test `preflight::tests::post_quantum_inputs_are_counted`
-requires `InputCount` for 17 inputs before signing.
+requires `InputCount` for 4, 16 and 17 inputs before signing.
 
 ```sh
 VAULT_SIGNING_UI_CONFIG="$CAPTURE_SIGNING_CONFIG" \

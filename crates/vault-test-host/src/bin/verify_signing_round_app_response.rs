@@ -91,34 +91,34 @@ fn check_frame_bounds(frames: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVerification> {
+fn verify_pq3(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVerification> {
     use sha2::{Digest as _, Sha256};
     use vault_protocol::{
         ReassemblyLifetime,
         pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus},
     };
     ensure!(
-        round == 0 && frames.len() == 209,
-        "expected the full PQ16 primary cycle"
+        round == 0 && matches!(frames.len(), 40 | 118),
+        "expected the full PQ3 primary or coarser cycle"
     );
     ensure!(
         frames
             .iter()
             .enumerate()
             .all(|(i, frame)| frame.len() <= MAX_UR_FRAGMENT_BYTES
-                && frame.starts_with(&format!("ur:vv-pq-response/{}-209/", i + 1))),
-        "expected ordered PQ16 primary fragments"
+                && frame.starts_with(&format!("ur:vv-pq-response/{}-{}/", i + 1, frames.len()))),
+        "expected ordered PQ3 fragments"
     );
     let mut decoder = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
     for (index, frame) in frames.iter().enumerate() {
         match decoder.receive(frame, Duration::from_millis(index as u64))? {
             PqTransparentReceiveStatus::Pending { .. } => continue,
             PqTransparentReceiveStatus::Complete(response) if index + 1 == frames.len() => {
-                let (request, expected, unsigned) = vault_test_host::pq_wallet::pq16_fixture()?;
+                let (request, expected, unsigned) = vault_test_host::pq_wallet::pq3_fixture()?;
                 response.verify_binding(&request)?;
                 ensure!(
-                    response == expected && response.signatures().len() == 16,
-                    "PQ16 signature mismatch"
+                    response == expected && response.signatures().len() == 3,
+                    "PQ3 signature mismatch"
                 );
                 let signatures = response
                     .signatures()
@@ -127,19 +127,19 @@ fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVeri
                     .collect::<Vec<_>>();
                 unsigned.complete(&signatures)?;
                 let bytes = response.encode()?;
-                ensure!(bytes.len() == 125_145, "PQ16 response length changed");
+                ensure!(bytes.len() == 23_524, "PQ3 response length changed");
                 return Ok(CapturedSigningRoundVerification {
-                    case: "pq16".to_owned(),
+                    case: "pq3".to_owned(),
                     round_index: round,
                     response_sha256: format!("{:x}", Sha256::digest(bytes.as_slice())),
                     child_count: 1,
-                    signature_count: 16,
+                    signature_count: 3,
                 });
             }
-            _ => bail!("unexpected PQ16 frame sequence"),
+            _ => bail!("unexpected PQ3 frame sequence"),
         }
     }
-    bail!("incomplete PQ16 response")
+    bail!("incomplete PQ3 response")
 }
 
 fn verify_frames(
@@ -149,8 +149,8 @@ fn verify_frames(
     verify_capture: impl FnOnce(&str, u32, &[u8]) -> Result<CapturedSigningRoundVerification>,
 ) -> Result<CapturedSigningRoundVerification> {
     ensure!(!frames.is_empty(), "decoded response frames are empty");
-    if case == "pq16" {
-        return verify_pq16(round, frames);
+    if case == "pq3" {
+        return verify_pq3(round, frames);
     }
     check_frame_bounds(frames)?;
     let mut reassembler = SigningRoundResponseReassembler::new();
@@ -213,25 +213,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pq16_display_cycle_verifies_original_and_rejects_partial_capture() {
-        let (request, response, unsigned) = vault_test_host::pq_wallet::pq16_fixture().unwrap();
+    fn pq3_display_cycle_verifies_original_and_rejects_partial_capture() {
+        let (request, response, unsigned) = vault_test_host::pq_wallet::pq3_fixture().unwrap();
         let count = UrFragmentEncoder::for_pq_transparent_request(&request, 200)
             .unwrap()
             .fragment_count();
-        assert_eq!((count, unsigned.fee), (23, 795_000));
-        let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
-        let frames = (0..encoder.fragment_count())
-            .map(|_| encoder.next_fragment().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(frames.len(), 209);
-        let check = |frames: &[String]| {
-            verify_frames("pq16", 0, frames, |_, _, _| panic!("ordinary verifier"))
-        };
-        assert!(check(&frames[..208]).is_err());
-        assert_eq!(check(&frames).unwrap().signature_count, 16);
-        let mut duplicated = frames;
-        duplicated[1] = duplicated[0].clone();
-        assert!(check(&duplicated).is_err());
+        assert_eq!((count, unsigned.fee), (7, 150_000));
+        for (piece, count) in [(600, 40), (200, 118)] {
+            let mut encoder =
+                UrFragmentEncoder::for_pq_transparent_response(&response, piece).unwrap();
+            let frames = (0..encoder.fragment_count())
+                .map(|_| encoder.next_fragment().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(frames.len(), count);
+            let check = |frames: &[String]| {
+                verify_frames("pq3", 0, frames, |_, _, _| panic!("ordinary verifier"))
+            };
+            assert!(check(&frames[..count - 1]).is_err());
+            assert_eq!(check(&frames).unwrap().signature_count, 3);
+            let mut duplicated = frames;
+            duplicated[1] = duplicated[0].clone();
+            assert!(check(&duplicated).is_err());
+        }
     }
 
     #[test]

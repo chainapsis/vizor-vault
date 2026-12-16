@@ -404,7 +404,7 @@ void main() {
           find.byType(LazyQrFramePlayer),
         );
         expect(ResponseLimits.maximumCycleFrames, 128);
-        expect(player.maximumFrameCount, 219);
+        expect(player.maximumFrameCount, 128);
         expect(player.frameInterval, const Duration(milliseconds: 167));
         expect(player.source.frameCount, primaryCount);
         expect(service.frameRequests.single.index, 0);

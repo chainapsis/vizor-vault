@@ -1608,8 +1608,7 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(accepted(unique: 181, expected: 180))
       XCTAssertTrue(accepted(unique: 512, expected: 180))
       XCTAssertFalse(accepted(unique: 513, expected: 180))
-      XCTAssertTrue(accepted(unique: 512, expected: 256))
-      XCTAssertFalse(accepted(unique: 512, expected: 257))
+      XCTAssertFalse(accepted(unique: 512, expected: 181))
     }
   }
 
@@ -1643,8 +1642,7 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(accepted(unique: 181, expected: 180))
       XCTAssertTrue(accepted(unique: 512, expected: 180))
       XCTAssertFalse(accepted(unique: 513, expected: 180))
-      XCTAssertTrue(accepted(unique: 512, expected: 256))
-      XCTAssertFalse(accepted(unique: 512, expected: 257))
+      XCTAssertFalse(accepted(unique: 512, expected: 181))
     }
   }
 

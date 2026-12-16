@@ -16,7 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "scripts/signing-ui-cases.json"
 CASE_IDS = {f"{platform}-{flow}-completion" for platform in ("android", "ios")
-            for flow in ("ordinary", "batch", "voting", "pq16")}
+            for flow in ("ordinary", "batch", "voting", "pq3")}
 PREFLIGHT_TARGETS = {
     "android": [":app:assembleE2e", ":app:assembleE2eAndroidTest"],
     "RunnerTests": ["RunnerTests"],
@@ -139,8 +139,8 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
                 raise GateError(f"missing terminal UI contract: {case_id}")
         if flow == "voting" and invocation_ids != {"voting-single", "voting-multi"}:
             raise GateError(f"voting case must include single and multi: {case_id}")
-        if flow == "pq16" and invocation_ids != {"pq16"}:
-            raise GateError(f"missing PQ16 invocation: {case_id}")
+        if flow == "pq3" and invocation_ids != {"pq3"}:
+            raise GateError(f"missing PQ3 invocation: {case_id}")
         by_id[case_id] = case
     if set(by_id) != CASE_IDS:
         raise GateError("signing UI semantic case completeness changed")

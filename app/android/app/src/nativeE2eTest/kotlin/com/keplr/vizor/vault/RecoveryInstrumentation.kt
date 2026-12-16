@@ -228,7 +228,7 @@ class RecoveryInstrumentation : Instrumentation() {
         canonicalPairedPath = lane == "canonical-paired"
         signingRoundProfile = arguments?.getString("signingRoundProfile")
         check(signingRoundProfile == null ||
-            (signingRoundPath && signingRoundProfile in setOf("independent", "hidden", "pq16", "voting-single", "voting-multi")))
+            (signingRoundPath && signingRoundProfile in setOf("independent", "hidden", "pq3", "voting-single", "voting-multi")))
         coldEntryPath = lane == "cold-entry"
         passphrasePath = lane == "passphrase"
         passphraseUiOnly = arguments?.getString("passphraseUiOnly") == "true"
@@ -1814,14 +1814,14 @@ class RecoveryInstrumentation : Instrumentation() {
             "base-ordinary-ironwood",
             "base-owned-transparent-two-round",
             "nfkd-hidden-owned-transparent-two-round",
-            "pq16", "voting-single", "voting-multi", "base-owned-sapling-ironwood", "base-external-sapling-ironwood",
+            "pq3", "voting-single", "voting-multi", "base-owned-sapling-ironwood", "base-external-sapling-ironwood",
         ))
-        check(round in 0..1 && (case !in setOf("base-ordinary-ironwood", "pq16", "voting-single", "voting-multi", "base-owned-sapling-ironwood", "base-external-sapling-ironwood") || round == 0))
+        check(round in 0..1 && (case !in setOf("base-ordinary-ironwood", "pq3", "voting-single", "voting-multi", "base-owned-sapling-ironwood", "base-external-sapling-ironwood") || round == 0))
         val root = "signing-round-v1/$case/rounds/${round.toString().padStart(3, '0')}"
         val frameBytes = targetContext.assets.open("$root-request-frames.json").use { it.readBytes() }
         val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
         check(source.getString("schema") == "vault.signing-round-app-e2e-frames.v1")
-        if (case == "pq16") {
+        if (case == "pq3") {
             check(source.getString("message") == "PqTransparentRequest")
             check(source.getString("urType") == "vv-pq-request")
         } else {
@@ -1832,7 +1832,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val values = source.getJSONArray("frames")
         val frames = List(values.length()) { index -> values.getString(index) }
         check(frames.size == when (case to round) {
-            "pq16" to 0 -> 23
+            "pq3" to 0 -> 7
             "voting-single" to 0 -> 11
             "voting-multi" to 0 -> 21
             "base-ordinary-ironwood" to 0 -> 8
@@ -1989,13 +1989,13 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.twoAppRequestFrames = fixture.frames
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        if (signingRoundPath && signingRoundProfile in setOf(null, "independent", "pq16", "voting-single", "voting-multi")) {
+        if (signingRoundPath && signingRoundProfile in setOf(null, "independent", "pq3", "voting-single", "voting-multi")) {
             allowSigningRoundCameraIfPrompted()
         }
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
-                fixture.case == "pq16" -> "Send from Quantum storage"
+                fixture.case == "pq3" -> "Send from Quantum storage"
                 voting -> "Sign vote"
                 fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
                 fixture.case in setOf(
@@ -2062,7 +2062,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 revealFlutter("Total leaving")
                 awaitFlutter("0.02 TAZ")
             }
-            if (fixture.case == "pq16") revealFlutter("Your recipient and amount are public.")
+            if (fixture.case == "pq3") revealFlutter("Your recipient and amount are public.")
             if (voting) verifyVotingRoundReview(fixture.case)
             if (fixture.case in setOf("base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round")) {
                 check(flutterNode("Request ${fixture.round + 1} of 2") == null)
@@ -2548,7 +2548,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun signingRoundFrameSnapshot(activity: E2EMainActivity): JSONObject? {
         val serialObserver = signingRoundPath && signingRoundProfile in
-            setOf(null, "independent", "pq16", "voting-single", "voting-multi")
+            setOf(null, "independent", "pq3", "voting-single", "voting-multi")
         var resumePlayback = false
         fun nativeFrameIdle(): Boolean {
             val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
@@ -2573,12 +2573,12 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             resumePlayback = checkNotNull(count) > 1
             if (resumePlayback) {
-                if (signingRoundProfile == "pq16") {
-                    // This response has one density. Help exposes controls on the same cycle.
-                    check(count == 209)
+                if (signingRoundProfile == "pq3") {
+                    // Help switches playback to 118 frames. The native snapshot reads the 40 primary slots.
+                    check(count == 40)
                     clickFlutterLabel("Scan not working?")
                     await { flutterNode(FlutterControlId.QR_PAUSE, action = true) != null }
-                    check(currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 209)
+                    await { currentFlutterQrFrame(FlutterQrFrameKind.RESPONSE, label)?.second == 118 }
                 }
                 clickFlutter(FlutterControlId.QR_PAUSE)
                 awaitFlutter("Play QR")
@@ -2895,8 +2895,8 @@ class RecoveryInstrumentation : Instrumentation() {
         val cases = org.json.JSONArray().also { signingRoundCompletedCases = it }
         val independentOnly = signingRoundProfile == "independent"
         val votingOnly = signingRoundProfile in setOf("voting-single", "voting-multi")
-        val pq16 = signingRoundProfile == "pq16"
-        if (votingOnly || pq16) {
+        val pq3 = signingRoundProfile == "pq3"
+        if (votingOnly || pq3) {
             val single = signingRoundAsset(checkNotNull(signingRoundProfile), 0)
             cases.put(presentSigningRound(activity, single, replay = false, assertReviewHasNoAuthorization = true))
             check(activity.selectedPayloadReads.get() == 1)
@@ -2993,7 +2993,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("hiddenPairing", hiddenPairingEvidence ?: JSONObject.NULL)
                 .put("hiddenBackground", hiddenBackgroundEvidence ?: JSONObject.NULL)
                 .put("cases", cases)
-                .put("secondRequestCancelledBeforeProtectedRead", !independentOnly && !hiddenOnly && !votingOnly && !pq16)
+                .put("secondRequestCancelledBeforeProtectedRead", !independentOnly && !hiddenOnly && !votingOnly && !pq3)
                 .put("doneTerminallyRetiresOwner", true)
                 .put("syntheticLogicalHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
                 .put("finalNative", mainNowResult {
@@ -3002,11 +3002,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 })
                 .put("votingReviewValidated", votingOnly)
                 .toString()
-        // Keep the 209 native reference matrices off Binder.
-        val result = if (pq16) {
+        // Keep the 40 native reference matrices off Binder.
+        val result = if (pq3) {
             val bytes = evidence.toByteArray(Charsets.UTF_8)
-            java.io.File(targetContext.filesDir, "pq16-evidence.json").writeBytes(bytes)
-            JSONObject().put("pq16Sha256", sha256(bytes)).toString()
+            java.io.File(targetContext.filesDir, "pq3-evidence.json").writeBytes(bytes)
+            JSONObject().put("pq3Sha256", sha256(bytes)).toString()
         } else evidence
         report.putString("signingRoundEvidence", result)
         activity.twoAppRequestFrames = null

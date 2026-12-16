@@ -480,9 +480,9 @@ fn unreviewed_bundles_and_inputs_are_refused() {
     mixed.coins.push(wallet.coin(0, 0).unwrap());
     assert_eq!(refusal(&mixed), PqError::InputCount);
 
-    let mut over_limit = wallet.payment().unwrap();
-    over_limit.inputs = vec![wallet.input(0).unwrap(); 17];
-    assert_eq!(refusal(&over_limit), PqError::InputCount);
+    let mut four = wallet.payment().unwrap();
+    four.inputs = vec![wallet.input(0).unwrap(); 4];
+    assert_eq!(refusal(&four), PqError::InputCount);
 
     let mut many = wallet.payment().unwrap();
     many.outputs = vec![

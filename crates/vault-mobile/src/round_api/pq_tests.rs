@@ -1437,30 +1437,22 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
 }
 
 #[test]
-fn sixteen_coins_are_reviewed_signed_displayed_and_reassembled() {
+fn oversized_pq_payments_with_one_funding_transaction_stop_before_review() {
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_testnet();
+    let _selection = install_testnet();
     let wallet = wallet();
-    let mut payment = wallet.payment().unwrap();
-    payment.inputs = vec![wallet.input(0).unwrap(); 16];
-    let unsigned = wallet.build(&payment).unwrap();
-    let request = request(0x51, &unsigned);
-    let reviewed = review(&request).unwrap();
-    let (shown, _) = reviewed.shown().unwrap();
-    let geometry = &shown["projected_response_geometry"];
-    assert_eq!(geometry["canonical_bytes"], 125_145);
-    assert_eq!(geometry["fragment_count"], 209);
-    let handle = finish_with(reviewed.approve().unwrap(), &selection).unwrap();
-    let (metadata, response) = displayed_in(handle, &[(600, 209)]);
-    assert_eq!(metadata["canonicalBytes"], 125_145);
-    assert_eq!(response.signatures().len(), 16);
-    response.verify_binding(&request).unwrap();
-    completes(&unsigned, &response, &wallet);
-    assert_eq!(
-        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
-        VaultNativeStatus::Ok
-    );
-    assert_retired();
+    for count in [4, 16] {
+        let mut payment = wallet.payment().unwrap();
+        payment.inputs = vec![wallet.input(0).unwrap(); count];
+        let unsigned = wallet.build(&payment).unwrap();
+        assert_eq!(unsigned.funding.len(), 1);
+        let request = request(0x51, &unsigned);
+        assert_eq!(
+            review(&request).err(),
+            Some(VaultNativeStatus::UnsupportedRequest)
+        );
+        assert_retired();
+    }
 }
 
 /// The 100-byte cycle would exceed the fragment cap.

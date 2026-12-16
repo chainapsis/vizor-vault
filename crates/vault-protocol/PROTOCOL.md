@@ -48,7 +48,7 @@ and invalid on account and round-response bodies. Round children and
 post-quantum messages reject all information keys.
 
 Ordinary messages allow 70 KiB per body and 64 KiB per PCZT. Post-quantum
-messages allow 128 KiB per body and 8 KiB per PCZT. A parser
+messages allow 70 KiB per body and 8 KiB per PCZT. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
@@ -70,7 +70,7 @@ choose their own piece sizes and playback interval. General messages
 allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
 1024, 512, 2048, and 2 MiB respectively. Post-quantum requests and responses
-allow 256, 1024, 512, 1024, and 1,572,864 bytes respectively. One receive session admits exactly
+use the general message limits. One receive session admits exactly
 one UR type and one message. For account and response families, a validated
 fragment with the same message length and CRC32 and a different piece size
 restarts partial reassembly with the new geometry. Progress counts only
@@ -81,7 +81,7 @@ session. Signing requests retain one geometry for the entire scan.
 
 Vault round responses start with 600-byte pieces. An ordinary round's response is at most
 12,800 bytes; a [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
-131,072 bytes and 219 primary frames.
+24,000 bytes and 40 primary frames.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
 when both are present the 200-byte cycle has at most 64. A cycle with the same
 frame count as the preceding cycle is omitted; generation stops at the first
@@ -429,7 +429,7 @@ unreviewed extra operation.
 
 One experimental post-quantum transparent transaction, available on
 [Mainnet and Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
-A *payment* spends 1 to 16 post-quantum coins, and may shield value to the account
+A *payment* spends 1 to 3 post-quantum coins, and may shield value to the account
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
 account itself.
@@ -447,7 +447,7 @@ from them. For a move-in it is empty. Every key is required.
 A wallet may empty the `scriptSig` of every input of a funding transaction. Its
 transaction ID still proves what it created, because a version 7 ID covers no
 `scriptSig`. Each post-quantum `scriptSig` is about 7.9 KB, and a request that has them
-may exceed the selected QR profile even with fewer than 16 inputs.
+may exceed the selected QR profile even with a single input.
 
 Response: `{2:request_id b32, 3:request_hash b32,
 4?:[[input_index u32, signature b7812]],
@@ -457,8 +457,7 @@ key 5 for a move-in, never both, and never carries the PCZT.
 - Key 4 has one entry per input, in input order. The canonical body is 7,890 bytes for
   one input, 15,707 for two and 23,524 for three. At the round response's 600 and
   200-byte pieces they take 14 and 40, 27 and 79, and 40 and 118 frames; one input also
-  has a 100-byte cycle of 79 frames. Sixteen inputs produce 125,145 bytes and 209
-  primary frames. This response has no coarser cycle.
+  has a 100-byte cycle of 79 frames.
 - Key 5 has one entry per input, in input order, as a round response would: pool 1
   and a compact low-S ECDSA signature with `SIGHASH_ALL`. The canonical body is 142
   bytes for one input and 1,453 bytes for 20. The 20-input response generates

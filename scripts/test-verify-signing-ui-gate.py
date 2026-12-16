@@ -152,38 +152,38 @@ class SigningUiGateTest(unittest.TestCase):
             with self.assertRaisesRegex(android["AdapterError"], "differs from selected artifact"):
                 capture(["adb"], android["PACKAGE"], dest, "0" * 64)
 
-    def test_pq16_requires_dedicated_profiles_and_complete_screenshots(self):
+    def test_pq3_requires_dedicated_profiles_and_complete_screenshots(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
-        ios["validate_manifest_contract"]("ios-pq16-completion")
-        invocation, = self.cases["android-pq16-completion"]["invocations"]
+        ios["validate_manifest_contract"]("ios-pq3-completion")
+        invocation, = self.cases["android-pq3-completion"]["invocations"]
         command = android["instrumentation_command"]([], invocation["id"])
-        self.assertEqual(command[command.index("signingRoundProfile") + 1], "pq16")
-        self.assertEqual(android["EXPECTED_ROUNDS"]["pq16"], (("pq16", 0),))
+        self.assertEqual(command[command.index("signingRoundProfile") + 1], "pq3")
+        self.assertEqual(android["EXPECTED_ROUNDS"]["pq3"], (("pq3", 0),))
         rows = [{
-            "suggestedHumanReadableName": f"native-producer-pq16-signed-response-frame-{n:03d}_0_{'a' * 36}.png",
+            "suggestedHumanReadableName": f"native-producer-pq3-signed-response-frame-{n:03d}_0_{'a' * 36}.png",
             "isAssociatedWithFailure": False, "deviceId": "owned",
-        } for n in range(1, 210)]
+        } for n in range(1, 119)]
 
         def select(records):
-            return ios["response_rows"](records, "pq16", "signed-response", "owned")
+            return ios["response_rows"](records, "pq3", "signed-response", "owned")
 
         self.assertEqual(select(rows), rows)
         for invalid in (rows[:-1], rows[:-1] + rows[:1], rows + rows[:1]):
             with self.assertRaises(ios["AdapterError"]):
                 select(invalid)
 
-    def test_android_pq16_requires_all_signatures_and_the_bound_response(self):
+    def test_android_pq3_requires_all_signatures_and_the_bound_response(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         verify = android["verify_original_pczt"]
-        case = {"case": "pq16", "round": 0, "decodedResponseFrames": [],
+        case = {"case": "pq3", "round": 0, "decodedResponseFrames": [],
                 "acceptedFixtureResponseSha256": "a" * 64}
-        receipt = {"case": "pq16", "roundIndex": 0, "childCount": 1,
-                   "signatureCount": 16, "responseSha256": "a" * 64}
+        receipt = {"case": "pq3", "roundIndex": 0, "childCount": 1,
+                   "signatureCount": 3, "responseSha256": "a" * 64}
 
         def run(**changes):
             def verifier(command, *, stdout, **kwargs):
-                self.assertEqual(command[-3:-1], ["pq16", "0"])
+                self.assertEqual(command[-3:-1], ["pq3", "0"])
                 stdout.write(json.dumps({**receipt, **changes}).encode())
                 return argparse.Namespace(returncode=0)
 
@@ -195,10 +195,10 @@ class SigningUiGateTest(unittest.TestCase):
             with self.assertRaises(android["AdapterError"]):
                 run(**invalid)
 
-    def test_pq16_cannot_be_replaced_by_an_ordinary_invocation(self):
+    def test_pq3_cannot_be_replaced_by_an_ordinary_invocation(self):
         for platform in ("android", "ios"):
             manifest = json.loads(GATE["DEFAULT_MANIFEST"].read_text())
-            case = next(c for c in manifest["cases"] if c["id"] == f"{platform}-pq16-completion")
+            case = next(c for c in manifest["cases"] if c["id"] == f"{platform}-pq3-completion")
             case["invocations"] = self.cases[f"{platform}-ordinary-completion"]["invocations"]
             with tempfile.TemporaryDirectory() as temporary:
                 path = Path(temporary) / "cases.json"
@@ -279,7 +279,7 @@ class SigningUiGateTest(unittest.TestCase):
             self.exercise_preflight(Path(temporary), events)
             preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
         builds = [("build", name) for name in ("android", "ios-batch-completion",
-                  "ios-ordinary-completion", "ios-pq16-completion", "ios-voting-completion", "RunnerTests")]
+                  "ios-ordinary-completion", "ios-pq3-completion", "ios-voting-completion", "RunnerTests")]
         self.assertEqual(events, builds + [("runtime", name) for name in sorted(self.cases)] + [("evaluate", None)])
         self.assertEqual({target for record in preflight["builds"].values() for target in record["targets"]},
                          {":app:assembleE2e", ":app:assembleE2eAndroidTest", "RunnerTests", "RunnerAppUITests"})

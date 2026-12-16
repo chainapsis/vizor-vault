@@ -293,7 +293,7 @@ void main() {
       selectedContext: fixtureWalletContext,
       credentialOperations: const TerminalCredentialRunner(),
     );
-    for (final count in [1, 40, 41, 209, 219, 220]) {
+    for (final count in [1, 40, 41, 64]) {
       mockCredentialMethods(
         messenger,
         channel,
@@ -311,7 +311,7 @@ void main() {
         'reviewId': _handle,
         'binding': _handle,
       });
-      if (count <= 219) {
+      if (count <= 40) {
         expect((await service.finish(_id, binding)).frameCount, count);
       } else {
         await expectLater(
@@ -328,7 +328,7 @@ void main() {
         'id': _id,
         'phase': 'response',
         'displayId': _display,
-        'frameCount': 256,
+        'frameCount': 65,
         'coarserFrameCounts': <int>[],
         'repairFrameCount': 0,
       },
@@ -666,11 +666,11 @@ void main() {
         isA<SharedSpendScanProgress>(),
       );
       expect(
-        SharedSpendEvent.fromNative(event(256)),
+        SharedSpendEvent.fromNative(event(180)),
         isA<SharedSpendScanProgress>(),
       );
       expect(
-        () => SharedSpendEvent.fromNative(event(257)),
+        () => SharedSpendEvent.fromNative(event(181)),
         _failure('invalid_shared_spend_event'),
       );
     },
