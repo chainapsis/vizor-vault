@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
+import 'pq_review_keys.dart';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
@@ -740,22 +741,7 @@ NativeVotingRoundContent _voting(
 /// Rust admits requests and projects every amount, output role and warning.
 /// Decode the closed presentation here without reclassifying the transaction.
 NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
-  _keys(content, const {
-    'network',
-    'account_commitment',
-    'expiry_height',
-    'input_kind',
-    'input_zat',
-    'action',
-    'headline_zat',
-    'recipient_count',
-    'fee_zat',
-    'fee_above_standard',
-    'change_index_unusual',
-    'total_leaving_zat',
-    'kept_zat',
-    'outputs',
-  });
+  _keys(content, pqReviewContentKeys);
   final network = _network(content['network']);
   final outputs = _list(content['outputs'], _maximumPqOutputs);
   if (outputs.isEmpty) {

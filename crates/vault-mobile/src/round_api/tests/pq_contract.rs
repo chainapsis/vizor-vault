@@ -383,9 +383,76 @@ fn actual_pq_camera_captures_four_actions() {
     assert_eq!(digests.len(), 4);
 }
 
+// Only the field names are shared. Each decoder still validates its own values.
+fn pq_content_keys(contract: &Value) -> std::collections::BTreeSet<&str> {
+    let families = contract["families"].as_array().unwrap();
+    assert_eq!(families.len(), FAMILIES.len());
+    let mut schemas = families.iter().zip(FAMILIES).map(|(capture, family)| {
+        assert_eq!(capture["family"], family);
+        let valid = &capture["cases"][0];
+        assert_eq!(valid["id"], "valid");
+        assert_eq!(valid["status"], 0);
+        valid["review"]["content"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>()
+    });
+    let keys = schemas.next().unwrap();
+    assert_eq!(keys.len(), 14);
+    for schema in schemas {
+        assert_eq!(schema, keys, "PQ families disagree on content keys");
+    }
+    for key in &keys {
+        assert!(
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        );
+    }
+    keys
+}
+
+fn check_pq_key_sources(keys: &std::collections::BTreeSet<&str>) {
+    let header = "// Generated from pq-review.json by pq_adapter_contract_matches_live_owner. Do not edit.\n";
+    let fields = |quote: char, indent: &str| {
+        keys.iter()
+            .map(|key| format!("{indent}{quote}{key}{quote},\n"))
+            .collect::<String>()
+    };
+    let native = fields('"', "    ");
+    let dart = fields('\'', "  ");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    for (path, source) in [
+        (
+            "android/app/src/main/kotlin/com/keplr/vizor/vault/PqReviewKeys.kt",
+            format!(
+                "{header}package com.keplr.vizor.vault\n\ninternal val pqReviewContentKeys = setOf(\n{native})\n"
+            ),
+        ),
+        (
+            "ios/Runner/PqReviewKeys.swift",
+            format!(
+                "{header}enum PqReviewKeys {{\n  static let content: Set<String> = [\n{native}  ]\n}}\n"
+            ),
+        ),
+        (
+            "lib/core/review/pq_review_keys.dart",
+            format!("{header}const pqReviewContentKeys = <String>{{\n{dart}}};\n"),
+        ),
+    ] {
+        crate::adapter_contracts::check_file(&root.join(path), source.as_bytes());
+    }
+}
+
 #[test]
 fn pq_adapter_contract_matches_live_owner() {
-    crate::adapter_contracts::check("pq-review.json", pq_adapter_contract());
+    let contract = pq_adapter_contract();
+    let keys = pq_content_keys(&contract);
+    check_pq_key_sources(&keys);
+    crate::adapter_contracts::check("pq-review.json", contract);
 }
 
 mod mainnet {

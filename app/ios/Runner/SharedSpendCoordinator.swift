@@ -456,11 +456,9 @@ final class IOSSigningRoundReview {
   ) -> Bool {
     if purpose == "pq_transparent" {
       return count == 1 && content["network"] as? String == network &&
-        content["account_commitment"] as? String == account && Set(content.keys) == [
-        "network", "account_commitment", "expiry_height", "input_kind", "input_zat",
-        "action", "headline_zat", "recipient_count", "fee_zat", "fee_above_standard",
-        "change_index_unusual", "total_leaving_zat", "kept_zat", "outputs",
-      ] && uint(content["fee_zat"]) != nil && uint(content["total_leaving_zat"]) != nil
+        content["account_commitment"] as? String == account &&
+        Set(content.keys) == PqReviewKeys.content &&
+        uint(content["fee_zat"]) != nil && uint(content["total_leaving_zat"]) != nil
     }
     let memberFields: Set<String> = purpose == "payment"
       ? ["ordinal", "change_index_unusual", "review"]
