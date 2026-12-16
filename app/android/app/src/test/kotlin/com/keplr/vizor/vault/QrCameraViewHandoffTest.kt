@@ -81,7 +81,7 @@ class QrCameraViewHandoffTest {
             record = ScanCaptureRecord(ScanCaptureSource(1, "22".repeat(32), physical.handle, 1, physical), view)
             check(cameras.associateRecord(physical, record))
             viewField("captureRecord", record)
-            activityField("currentCapture", record)
+            activity.scanSession.installTestCapture(record)
             installScope(1)
             val addresses = AndroidVaultAddressScan(activity.nativeVault, RoundScheduler(), { true }, { false },
                 { error("No native scan") }, { error("No native address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null })
@@ -467,10 +467,10 @@ class QrCameraViewHandoffTest {
         val mutations: List<(PreviewFixture) -> Unit> = listOf(
             { it.activityField("isForeground", false) },
             { it.activityField("recoveryStarting", true) },
-            { it.activityField("unifiedPrivacyId", "44".repeat(32)) },
-            { it.activityField("addressPrivacyId", "44".repeat(32)) },
+            { AndroidScanSession::class.java.getDeclaredField("unifiedPrivacyId").apply { isAccessible = true }.set(it.activity.scanSession, "44".repeat(32)) },
+            { AndroidScanSession::class.java.getDeclaredField("addressPrivacyId").apply { isAccessible = true }.set(it.activity.scanSession, "44".repeat(32)) },
             { it.privacy.protectForOsTransition() },
-            { it.activityField("currentCapture", null) },
+            { it.activity.scanSession.installTestCapture(null) },
             { it.installScope(2) },
             { it.viewField("admission", it.physical.copy(token = it.physical.token + 1)) },
             { it.viewField("viewId", 6) },

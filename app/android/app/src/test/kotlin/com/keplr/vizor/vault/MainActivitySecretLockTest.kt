@@ -1079,7 +1079,7 @@ class MainActivitySecretLockTest {
         scan.root.close()
         scan.root = f.root(scope)
         scan.start()
-        scan.capture?.let { set(f.activity, "currentCapture", it) }
+        scan.capture?.let { f.activity.scanSession.installTestCapture(it) }
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java))
             .setIsInteractive(false)
         f.work.retire(PrivateWorkRetirement.LOCK)

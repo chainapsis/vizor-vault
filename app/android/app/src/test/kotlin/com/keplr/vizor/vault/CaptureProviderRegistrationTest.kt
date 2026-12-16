@@ -52,7 +52,7 @@ class CaptureProviderRegistrationTest {
             val scopeClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
             val scope = scopeClass.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, record.source.id, owner, 1L)
             MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.set(activity, scope)
-            MainActivity::class.java.getDeclaredField("currentCapture").apply { isAccessible = true }.set(activity, record)
+            activity.scanSession.installTestCapture(record)
         }
         private fun viewField(name: String, value: Any?) = QrCameraView::class.java.getDeclaredField(name).apply { isAccessible = true }.set(view, value)
         fun startupCount() = (ScanCaptureRecord::class.java.getDeclaredField("debts").apply { isAccessible = true }.get(record) as IntArray)[ScanCaptureDebt.STARTUP.ordinal]
