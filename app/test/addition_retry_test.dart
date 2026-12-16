@@ -29,6 +29,42 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final mode in RecoveryMode.values) {
     test(
+      'Back during the $mode capacity read preserves the open wallet for retry',
+      () async {
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        final inspections = rig.vault.authenticatedInspections;
+        await rig.app.addWallet();
+        rig.app.continueAdditionIntroduction();
+        final capacity = Completer<bool>();
+        rig.vault.onCapacityReached = () => capacity.future;
+        final pending = choose(rig, mode);
+        expect(rig.app.preparingAdditionFromWelcome, isTrue);
+
+        await rig.app.goBack();
+        expect(rig.app.section, AppSection.settings);
+        capacity.complete(false);
+        await pending;
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.hasWalletAdditionRoute, isFalse);
+        expect(rig.app.walletEntryState, WalletEntryState.opened);
+        expect(rig.vault.walletAdditions, 0);
+        expect(rig.vault.walletLocks, 0);
+        expect(rig.vault.authenticatedInspections, inspections);
+
+        rig.vault.onCapacityReached = null;
+        await rig.app.addWallet();
+        rig.app.continueAdditionIntroduction();
+        await choose(rig, mode);
+        expect(rig.app.stage, AppStage.checklist);
+        expect(rig.app.setupMode, mode);
+        expect(rig.vault.walletAdditions, 1);
+      },
+    );
+
+    test(
       'confirmed cancellation retries $mode without existing-vault entry or Home',
       () async {
         final rig = await cancelledAddition();

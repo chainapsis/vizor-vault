@@ -29,8 +29,17 @@ tests. Preserve behavior, cleanup order and test coverage across each move.
 ### Flutter app coordination
 
 [AppController](../app/lib/app/app_controller.dart) coordinates navigation,
-session changes and the shared private operation lease. Its library-private
-[wallet retirement owner](../app/lib/app/wallet_retirement.dart) tracks the
+session changes and the shared private operation lease. Its public calls delegate
+to library-private owners that read live app state across asynchronous work.
+
+- [Wallet entry](../app/lib/app/wallet_entry.dart) handles explicit locking,
+  failure retry and network changes through re-entry.
+- [Wallet addition](../app/lib/app/wallet_addition.dart) owns the capacity read,
+  transfer from an open vault and cancellation before setup takes over.
+- [Context changes](../app/lib/app/wallet_context_change.dart) own extra-word
+  transitions, their presentation deadline and verified display refresh.
+
+The [wallet retirement owner](../app/lib/app/wallet_retirement.dart) tracks the
 selected wallet’s removal attempt through launch, cancellation, receipt
 reconciliation and disposal. An unresolved attempt keeps its original ID
 even when the Dart lease has been released.

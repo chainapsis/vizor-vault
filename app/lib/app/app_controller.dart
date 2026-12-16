@@ -73,6 +73,9 @@ part 'wallet_inventory.dart';
 part 'wallet_retirement.dart';
 part 'account_reveal.dart';
 part 'wallet_settings.dart';
+part 'wallet_entry.dart';
+part 'wallet_addition.dart';
+part 'wallet_context_change.dart';
 
 const _recoveryPresentationFailureCodes = {
   'vault_recovery_interrupted',
@@ -380,26 +383,11 @@ class AppController extends ChangeNotifier {
   }
 
   int get _walletEntryEpoch => sessionProjection.walletEpoch;
-  bool _additionWelcome = false;
-  bool _additionIntroduction = false;
-  bool get showingAdditionIntroduction =>
-      stage == AppStage.welcome &&
-      _additionWelcome &&
-      _additionIntroduction &&
-      _walletEntryState == WalletEntryState.opened;
-  bool _additionTransferInFlight = false;
+  bool get showingAdditionIntroduction => _addition.showingAdditionIntroduction;
   bool get preparingAdditionFromWelcome =>
-      stage == AppStage.welcome &&
-      _additionWelcome &&
-      !_additionIntroduction &&
-      (_capacityBusy || _additionTransferInFlight);
-  bool _additionPresentationCovered = false;
-  bool _additionCancelRequested = false;
-  int _additionIntentEpoch = 0;
-  bool get hasWalletAdditionRoute =>
-      _additionWelcome ||
-      _additionTransferInFlight ||
-      _walletEntryState == WalletEntryState.adding;
+      _addition.preparingAdditionFromWelcome;
+  bool get hasWalletAdditionRoute => _addition.hasWalletAdditionRoute;
+
   RecoveryMode setupMode = RecoveryMode.create;
   final _setupConfirmations = <DeviceCheckId>{};
   bool setupConfirmed(DeviceCheckId id) => _setupConfirmations.contains(id);
@@ -473,8 +461,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  bool _capacityBusy = false;
-  int _capacityEpoch = 0;
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
       _privateOwner.isKind(PrivateOperationKind.passcodeChange) ||
@@ -533,15 +519,15 @@ class AppController extends ChangeNotifier {
   WalletContextIdentity? get _selectedContext =>
       sessionProjection.selectedContext;
   WalletContextKind get _walletContext => _walletIdentity.kind;
-  bool _closingPassphrasePresentation = false;
   bool get closingPassphrasePresentation =>
-      _closingPassphrasePresentation && _active && stage == AppStage.shell;
-  bool get passphraseBusy =>
-      _privateOwner.isKind(PrivateOperationKind.passphrase) ||
-      closingPassphrasePresentation;
-  AppMessage? passphraseMessage;
-  String? _passphraseId;
-  int _passphraseEpoch = 0;
+      _contextChange.closingPassphrasePresentation;
+  bool get passphraseBusy => _contextChange.passphraseBusy;
+  AppMessage? get passphraseMessage => _contextChange.passphraseMessage;
+  set passphraseMessage(AppMessage? value) =>
+      _contextChange.passphraseMessage = value;
+  late final _entry = _WalletEntry(this, notifyListeners);
+  late final _addition = _WalletAddition(this, notifyListeners);
+  late final _contextChange = _WalletContextChange(this, notifyListeners);
   late final _WalletRetirement _retirement;
   late final _AccountReveal _accountReveal;
   final Future<void> Function() _waitForHiddenFrame;
@@ -630,14 +616,7 @@ class AppController extends ChangeNotifier {
       _privacyUnavailable ||
       (stage == AppStage.storageBlocked &&
           recoveryMessage == AppMessage.custodyCleanupUncertain);
-  bool _explicitLockPresentation = false;
-
-  /// Public input chrome only; the command still needs native admission.
-  bool get preparingExplicitLock =>
-      _explicitLockPresentation &&
-      _active &&
-      stage == AppStage.loading &&
-      !privacyLockFailure;
+  bool get preparingExplicitLock => _entry.preparingExplicitLock;
 
   void _showSessionFault() {
     _inventoryReads.clearPending();
@@ -729,7 +708,7 @@ class AppController extends ChangeNotifier {
       _showSessionFault();
     } else if (state.addition &&
         state.selection != SessionSelection.locking &&
-        (_additionTransferInFlight ||
+        (_addition.transferring ||
             _walletEntryState == WalletEntryState.adding)) {
       if (_walletEntryState != WalletEntryState.adding) {
         _retireWalletPresentation(forAddition: true);
@@ -741,7 +720,7 @@ class AppController extends ChangeNotifier {
         (previous.selection != state.selection ||
             previous.addition != state.addition) &&
         (command != PrivateOperationKind.walletLock ||
-            (_additionTransferInFlight &&
+            (_addition.transferring &&
                 state.selection == SessionSelection.locking)) &&
         !_retirement.pending) {
       if (_preservesPreparationSettings) {
@@ -756,9 +735,7 @@ class AppController extends ChangeNotifier {
         final owner = _privateOwner.current;
         if (owner != null) _sessionRetiredOwners.add(owner);
         if (command == PrivateOperationKind.passphrase) {
-          ++_passphraseEpoch;
-          _passphraseId = null;
-          if (extraWords.presented) unawaited(extraWords.cancelAndRelease());
+          _contextChange.retire();
         }
         if (setupFlow.active) unawaited(setupFlow.cancel());
         // Native can publish Lock before the failed credential reply. Keep
@@ -922,141 +899,20 @@ class AppController extends ChangeNotifier {
     _forwardAccountNameChange();
   }
 
-  bool get networkBusy => _privateOwner.isKind(PrivateOperationKind.network);
-  String? _networkOperationId;
-  bool networkSwitchFailed = false;
-
-  bool get canSwitchNetwork =>
-      _networkVerified &&
-      canManageWallet &&
-      hasViewingContext &&
-      !hasPassphraseWallet &&
-      !requests.hasOwner &&
-      !unified.hasOwner;
-
-  Future<String?> captureNetworkEdit() =>
-      _network is PlatformSignerNetworkClient
-      ? WalletSelectionController.capture()
-      : Future.value(null);
-
-  /// Selects one process network under the existing native activation owner.
+  bool get networkBusy => _entry.networkBusy;
+  bool get canSwitchNetwork => _entry.canSwitchNetwork;
+  Future<String?> captureNetworkEdit() => _entry.captureNetworkEdit();
+  bool get networkSwitchFailed => _entry.networkSwitchFailed;
+  set networkSwitchFailed(bool value) => _entry.networkSwitchFailed = value;
   Future<void> switchNetwork(
     bool testnet, {
     String? session,
     int? presentationEpoch,
-  }) async {
-    if (presentationEpoch != null && presentationEpoch != _walletEntryEpoch) {
-      return;
-    }
-    final target = testnet ? 2 : 1;
-    if (!canSwitchNetwork || target == signerNetworkState.network) return;
-    final lease = _beginOperation(PrivateOperationKind.network);
-    if (lease == null) return;
-    final route = _state.stamp;
-    final operation = newPrivateOperationId();
-    _networkOperationId = operation;
-    networkSwitchFailed = false;
-    displayOwner.discardSettingsName();
-    sessionProjection.invalidateObservation();
-    sessionProjection.finishObservationBusy();
-    notifyListeners();
-    var committed = false;
-    try {
-      final selected = await _network.switchTo(target, session: session);
-      committed = true;
-      if (!_active && !_disposed) await (_resume ??= Completer<void>()).future;
-      if (_disposed ||
-          !_operationIsCurrent(lease) ||
-          _networkOperationId != operation) {
-        return;
-      }
-      if (selected.network != target || route != _state.stamp) {
-        throw const NativeFailure('vault_network_mismatch');
-      }
-      // Native publication is complete. Old presentation state can now retire.
-      displayOwner.invalidate();
-      _ownCustodyFault = null;
-      sessionProjection.clearEntryInspectionDiagnostics();
-      sessionProjection.clearEstablishedObservation();
-      sessionProjection.clearEstablishedMismatch();
-      sessionProjection.clearAuthenticationRequirement();
-      _expectedCreatedProfile = null;
-      _setupCleanupFault = false;
-      _privateOwner.resetCleanupFailure();
-      _clearUnifiedScanFailure();
-      recoveryMessage = null;
-      phraseMessage = null;
-      passphraseMessage = null;
-      _inventoryReads.resetColdEntry();
-      _networkVerified = true;
-      // The network owner still fences actions. Keep this same vault's public
-      // presentation until the target inventory/context is observed atomically.
-      final observed = await _vault.inventory();
-      if (_disposed || !_operationIsCurrent(lease) || route != _state.stamp) {
-        return;
-      }
-      sessionProjection.recordInventoryObservation(observed);
-      if (observed.state == VaultState.empty) {
-        _dispatch(AppEvent.networkEmpty);
-      } else if (observed.state == VaultState.locked) {
-        sessionProjection.recordEstablishedProfile(observed.profile);
-        if (_disposed || !_operationIsCurrent(lease) || route != _state.stamp) {
-          return;
-        }
-        if (_walletContext != WalletContextKind.base &&
-            _walletContext != WalletContextKind.passphrase) {
-          throw const NativeFailure('vault_unavailable');
-        }
-        _dispatch(AppEvent.inventoryReady);
-      } else {
-        _dispatch(AppEvent.storageFault);
-      }
-    } on NativeFailure catch (failure) {
-      if (!_disposed && _operationIsCurrent(lease)) {
-        networkSwitchFailed = failure.code != 'vault_cancelled';
-      }
-      if (!_disposed &&
-          _operationIsCurrent(lease) &&
-          (committed ||
-              failure is NetworkActivationUncertain ||
-              const {
-                NativeFailureKind.custodyMissing,
-                NativeFailureKind.custodyCorrupt,
-                NativeFailureKind.storage,
-                NativeFailureKind.networkMismatch,
-              }.contains(NativeFailureInfo(failure).kind))) {
-        if (failure is NetworkActivationUncertain) {
-          _networkVerified = false;
-        }
-        if (committed || failure is NetworkActivationUncertain) {
-          sessionProjection.clearInventory();
-          displayOwner.invalidate();
-        }
-        _ownCustodyFault = CustodyFault.fromCode(
-          failure.code,
-          diagnostic: failure.diagnostic,
-        );
-        sessionProjection.recordEntryInspectionFailure(failure);
-        _dispatch(AppEvent.storageFault);
-      }
-    } finally {
-      if (_networkOperationId == operation) {
-        _networkOperationId = null;
-      }
-      _settleOperation(lease, PrivateCloseOutcome.released);
-      notifyListeners();
-    }
-    if (!_disposed && hasLockedVault) {
-      // A cancelled biometric check can settle before its inactive OS prompt
-      // returns. Public metadata reads must wait for the same foreground vault.
-      final walletEpoch = _walletEntryEpoch;
-      if (!_active) await (_resume ??= Completer<void>()).future;
-      if (_disposed || walletEpoch != _walletEntryEpoch || !hasLockedVault) {
-        return;
-      }
-      await _loadPresentationForVerifiedVault();
-    }
-  }
+  }) => _entry.switchNetwork(
+    testnet,
+    session: session,
+    presentationEpoch: presentationEpoch,
+  );
 
   bool _networkVerified = false;
   RecoveryProfile? selectedProfile;
@@ -1177,7 +1033,7 @@ class AppController extends ChangeNotifier {
   // while the completed setup's existing inventory proof is still in flight.
   // This is presentation only: admission, cleanup and inventory are unchanged.
   bool get recoveryPresentationCovered =>
-      _additionPresentationCovered ||
+      _addition.covering ||
       (recoveryBusy && setupFlow.publicFrame == null) ||
       (_expectedCreatedProfile != null &&
           const {AppStage.checklist, AppStage.protection}.contains(stage));
@@ -1366,7 +1222,7 @@ class AppController extends ChangeNotifier {
 
   bool get busy =>
       walletEntryBusy ||
-      _capacityBusy ||
+      _addition.checkingCapacity ||
       networkBusy ||
       autoLock.changing ||
       oneTimeAddressVerification.changing ||
@@ -1437,7 +1293,7 @@ class AppController extends ChangeNotifier {
       !addresses.hasCleanupFault;
 
   bool get _canSetUpObservedStore =>
-      (_additionWelcome && _walletEntryState == WalletEntryState.opened) ||
+      (_addition.welcome && _walletEntryState == WalletEntryState.opened) ||
       (_walletEntryState == WalletEntryState.closed &&
           inventory?.state == VaultState.empty) ||
       (_walletEntryState == WalletEntryState.adding &&
@@ -1463,7 +1319,7 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     _active = active;
     if (!active) {
-      ++_capacityEpoch;
+      _addition.invalidateCapacity();
       _inventoryReads.pause();
       // A native full-screen intent also hides the Flutter host view. Native
       // scene/Activity callbacks own cancellation before irreversible commit.
@@ -1493,49 +1349,11 @@ class AppController extends ChangeNotifier {
     await _loadPresentationForVerifiedVault();
   }
 
-  Future<void> inspectStorage() => _selectionDraining || privacyLockFailure
-      ? _lockAndEnterWallet()
-      : _inventoryReads.inspect();
-
-  bool _failureRetryInFlight = false;
-  bool _failureRetryFailed = false;
-  bool get failureRetryFailed => _failureRetryFailed;
-  // After confirmed Lock, the existing native-admitted fresh entry owns input.
-  // Keep the public checking frame until that entry starts, never over it.
-  bool get failureRetryChecking =>
-      _failureRetryInFlight && !_inventoryReads.authenticating;
-  bool get canRetryFailure =>
-      !_disposed &&
-      _active &&
-      privacyLockFailure &&
-      !_failureRetryInFlight &&
-      !_failureRetryFailed &&
-      !walletEntryBusy &&
-      !inventoryBusy &&
-      _privateOwner.isIdle;
-
-  Future<void> retryFailure() async {
-    if (!canRetryFailure) return;
-    final previousEntryFailure = _entryInspectionFailure;
-    _failureRetryInFlight = true;
-    notifyListeners();
-    try {
-      await inspectStorage();
-    } finally {
-      if (!_disposed) {
-        _failureRetryInFlight = false;
-        final entryCancelledThisAttempt =
-            !identical(_entryInspectionFailure, previousEntryFailure) &&
-            _entryInspectionFailure?.classificationCode ==
-                VaultInspectionCode.inspectionCancelled;
-        _failureRetryFailed =
-            privacyLockFailure ||
-            _privacyUnavailable ||
-            (stage == AppStage.storageBlocked && !entryCancelledThisAttempt);
-        notifyListeners();
-      }
-    }
-  }
+  Future<void> inspectStorage() => _entry.inspectStorage();
+  bool get failureRetryFailed => _entry.failureRetryFailed;
+  bool get failureRetryChecking => _entry.failureRetryChecking;
+  bool get canRetryFailure => _entry.canRetryFailure;
+  Future<void> retryFailure() => _entry.retryFailure();
 
   bool get canManageWallet =>
       !_disposed &&
@@ -1586,80 +1404,23 @@ class AppController extends ChangeNotifier {
     resultPresentation: resultPresentation,
   );
 
-  Future<void> lockWallet() => _lockAndEnterWallet(publicAction: true);
-  Future<void> addWallet() async {
-    if (!canManageWallet) return;
-    _consumeSetupCompletedMessage();
-    _additionWelcome = true;
-    _additionIntroduction = true;
-    section = AppSection.home;
-    _dispatch(AppEvent.walletSetup);
-    notifyListeners();
-  }
+  Future<void> lockWallet() => _entry.lockWallet();
 
-  void continueAdditionIntroduction() {
-    if (!showingAdditionIntroduction || busy) return;
-    _additionIntroduction = false;
-    notifyListeners();
-  }
-
-  void _backFromOpenAdditionWelcome() {
-    _additionIntroduction = false;
-    _additionWelcome = false;
-    section = AppSection.settings;
-    _dispatch(AppEvent.walletSetupReturned);
-    notifyListeners();
-  }
-
-  Future<void> closeWalletFull() async {
-    if (_disposed ||
-        !_active ||
-        (busy &&
-            !(_walletEntryState == WalletEntryState.adding &&
-                _privateOwner.isIdle)) ||
-        (stage != AppStage.walletFull &&
-            !(stage == AppStage.welcome && hasWalletAdditionRoute))) {
-      return;
-    }
-    if (stage == AppStage.welcome &&
-        _additionWelcome &&
-        _walletEntryState == WalletEntryState.opened) {
-      _backFromOpenAdditionWelcome();
-      return;
-    }
-    if (_additionWelcome && _walletEntryState == WalletEntryState.opened) {
-      _additionWelcome = false;
-      section = AppSection.settings;
-      _dispatch(AppEvent.walletSetupReturned);
-      notifyListeners();
-      return;
-    }
-    if (_walletEntryState == WalletEntryState.adding) {
-      await _lockAndEnterWallet();
-      return;
-    }
-    sessionProjection.recordEntryClosed();
-    _dispatch(AppEvent.walletEntryClosed);
-    _inventoryReads.queueColdEntry();
-    await _inventoryReads.drain();
-  }
+  Future<void> addWallet() => _addition.addWallet();
+  void continueAdditionIntroduction() =>
+      _addition.continueAdditionIntroduction();
+  Future<void> closeWalletFull() => _addition.closeWalletFull();
 
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
-    _explicitLockPresentation = false;
-    _closingPassphrasePresentation = false;
+    _entry.clearLockPresentation();
+    _contextChange.clearClosing();
     _walletSettings.resetPresentation();
     _preparationSettingsVisit = null;
     sessionProjection.discardSummary();
     displayOwner.discardIdentity();
-    _additionWelcome = false;
-    if (!forAddition) {
-      ++_additionIntentEpoch;
-      _additionTransferInFlight = false;
-      _additionPresentationCovered = false;
-      _additionCancelRequested = false;
-    }
+    _addition.retire(forAddition: forAddition);
     sessionProjection.recordEntryClosed();
     _inventoryReads.clearEmptyInspection();
     sessionProjection.retireEntry();
@@ -1685,455 +1446,14 @@ class AppController extends ChangeNotifier {
     section = AppSection.home;
   }
 
-  Future<void> _lockAndEnterWallet({bool publicAction = false}) async {
-    if (!_selectionDraining &&
-        !privacyLockFailure &&
-        !hasWalletAdditionRoute &&
-        !canManageWallet) {
-      return;
-    }
-    if (_disposed || !_active || walletEntryBusy || !_privateOwner.isIdle) {
-      return;
-    }
-    final lease = _beginOperation(PrivateOperationKind.walletLock);
-    if (lease == null) return;
-    _retireWalletPresentation();
-    _explicitLockPresentation = true;
-    _dispatch(AppEvent.walletEntryClosed);
-    final epoch = _walletEntryEpoch;
-    notifyListeners();
-    // The frame optimization is optional and bounded from retirement, not
-    // from eventual native admission. Cleanup and OS protection never wait on it.
-    final painted = publicAction && prepareExplicitLock != null
-        ? Future<bool>.sync(prepareExplicitLock!)
-              .timeout(
-                const Duration(milliseconds: 100),
-                onTimeout: () => false,
-              )
-              .catchError((Object _) => false)
-        : Future<bool>.value(false);
-    var locked = false;
-    try {
-      // An explicit wallet switch terminally retires accepted round prefixes too.
-      await requests.close(terminal: true);
-      await addresses.close();
-      await unified.close();
-      if (requests.hasCleanupFault ||
-          addresses.hasCleanupFault ||
-          unified.hasCleanupFault) {
-        throw const NativeFailure('wallet_lock_unconfirmed');
-      }
-      final sessionBeforeLock = _sessionRevision;
-      try {
-        final publicFramePainted = await painted;
-        await _vault.lockWallet(
-          publicFramePainted:
-              publicFramePainted &&
-              preparingExplicitLock &&
-              epoch == _walletEntryEpoch,
-        );
-      } on NativeFailure catch (failure) {
-        final completedNativeLock =
-            _session?.selection == SessionSelection.locked &&
-            _sessionRevision > sessionBeforeLock;
-        if (failure.code != 'vault_busy' ||
-            (!_selectionDraining && !completedNativeLock)) {
-          rethrow;
-        }
-        await _settledSession();
-      }
-      if (_session?.selection != SessionSelection.locked ||
-          _privacyUnavailable ||
-          _sessionLockFailed) {
-        throw const NativeFailure('wallet_lock_unconfirmed');
-      }
-      locked = true;
-      if (_disposed || epoch != _walletEntryEpoch) return;
-      _inventoryReads.expectEmptyInspection(epoch);
-      if (!_active) return;
-      requests.acceptVerifiedWalletLock();
-      await _vault.verifyNetwork();
-      if (_disposed || !_active || epoch != _walletEntryEpoch) return;
-      sessionProjection.clearInventory();
-      _dispatch(AppEvent.walletEntryClosed);
-      _inventoryReads.queueColdEntry();
-    } catch (_) {
-      if (!_disposed && epoch == _walletEntryEpoch) {
-        // This is failed command presentation. Rust's snapshot still owns
-        // whether a fence/fault exists; Retry sends a fresh native command.
-        if (!locked) {
-          _inventoryReads.clearPending();
-        }
-        sessionProjection.requireAuthentication();
-        _dispatch(AppEvent.storageFault);
-        recoveryMessage = AppMessage.custodyCleanupUncertain;
-      }
-    } finally {
-      _settleOperation(lease, PrivateCloseOutcome.released);
-      if (!_disposed) {
-        notifyListeners();
-        await _inventoryReads.drain();
-      }
-    }
-  }
-
-  Future<bool> _beginSetupAddition() async {
-    if (_walletEntryState == WalletEntryState.adding) return true;
-    if (!_additionWelcome) return true; // Initial empty-store setup.
-    if (_disposed ||
-        !_active ||
-        _walletEntryState != WalletEntryState.opened ||
-        !_privateOwner.isIdle) {
-      return false;
-    }
-    final lease = _beginOperation(PrivateOperationKind.walletLock);
-    if (lease == null) return false;
-    final intent = ++_additionIntentEpoch;
-    _additionTransferInFlight = true;
-    _additionPresentationCovered = true;
-    _additionCancelRequested = false;
-    notifyListeners();
-    bool current() =>
-        !_disposed &&
-        intent == _additionIntentEpoch &&
-        !_privacyUnavailable &&
-        !_sessionLockFailed &&
-        _privateOwner.owns(lease);
-    try {
-      await requests.close(terminal: true);
-      await addresses.close();
-      await unified.close();
-      if (!current()) return false;
-      if (!_active) throw const NativeFailure('vault_inactive');
-      if (requests.hasCleanupFault ||
-          addresses.hasCleanupFault ||
-          unified.hasCleanupFault) {
-        throw const NativeFailure('wallet_lock_unconfirmed');
-      }
-      var publicFramePainted = false;
-      if (_canWaitForHiddenFrame) {
-        try {
-          publicFramePainted =
-              await (() async {
-                // The first frame removes any entrance fade and makes the same
-                // opaque Welcome inert. The second completes its painted frame.
-                await _waitForHiddenFrame();
-                await _waitForHiddenFrame();
-                return true;
-              })().timeout(
-                const Duration(milliseconds: 100),
-                onTimeout: () => false,
-              );
-        } catch (_) {
-          publicFramePainted = false;
-        }
-        if (!current()) return false;
-        if (!_active) throw const NativeFailure('vault_inactive');
-        publicFramePainted = publicFramePainted && preparingAdditionFromWelcome;
-      }
-      // Only the opaque public Welcome paint is retained.
-      // The hint never grants authority or releases an existing native cover.
-      final result = await _vault.beginWalletAddition(
-        publicFramePainted: publicFramePainted,
-      );
-      if (!current()) return false;
-      if (!_active) throw const NativeFailure('vault_inactive');
-      if (result == WalletAdditionResult.full) {
-        // Native rechecks capacity before issuing/locking. A retirement here
-        // would contradict its ACK and must never resurrect a retired wallet.
-        if (_walletEntryState != WalletEntryState.opened || !_additionWelcome) {
-          throw const NativeFailure('wallet_lock_unconfirmed');
-        }
-        _additionTransferInFlight = false;
-        _additionPresentationCovered = false;
-        if (_additionCancelRequested) {
-          _additionCancelRequested = false;
-          _additionWelcome = false;
-          section = AppSection.settings;
-          _dispatch(AppEvent.walletSetupReturned);
-        } else {
-          _dispatch(AppEvent.walletCapacityReached);
-        }
-        return false;
-      }
-      if (_walletEntryState != WalletEntryState.adding) {
-        _retireWalletPresentation(forAddition: true);
-        sessionProjection.recordAddition();
-      }
-      requests.acceptVerifiedWalletLock();
-      return !_additionCancelRequested;
-    } catch (_) {
-      if (current()) {
-        await _revokeFailedSetupAddition();
-      }
-      return false;
-    } finally {
-      final cancelled = current() && _additionCancelRequested;
-      _settleOperation(lease, PrivateCloseOutcome.released);
-      if (cancelled) {
-        await _lockAndEnterWallet();
-      }
-      if (!_disposed) notifyListeners();
-    }
-  }
-
-  Future<void> _revokeFailedSetupAddition() async {
-    // The transfer may have succeeded before its result became unavailable.
-    // Revoke the native one-use authority now, under the existing operation,
-    // rather than relying on a later Flutter lifecycle or retry to issue Lock.
-    try {
-      await _vault.lockWallet();
-    } catch (_) {
-      // The snapshot retains the actual fence/fault; show the uncertain reply.
-    }
-    if (_disposed) return;
-    _retireWalletPresentation();
-    // An unconfirmed addition cleanup has the same retry owner as failed Lock.
-    sessionProjection.requireAuthentication();
-    recoveryMessage = AppMessage.custodyCleanupUncertain;
-    _dispatch(AppEvent.storageFault);
-    if (!_active) {
-      _inventoryReads.queueColdEntry();
-    }
-  }
-
-  void _setupAdditionRouteReady() {
-    _additionTransferInFlight = false;
-    _additionPresentationCovered = false;
-  }
-
-  Future<bool> _loadPresentationForVerifiedVault() async {
-    final result = await displayOwner.refreshVerified();
-    final context = result.unavailableHidden;
-    if (context == null) return result.ready;
-    if (!_disposed && _active && context == _walletIdentity) {
-      final lease = _beginOperation(PrivateOperationKind.passphrase);
-      if (lease != null) {
-        try {
-          await _closeUnnamedHiddenContext(context);
-        } catch (_) {
-          // Failed native cleanup blocks custody below; never paint it.
-        } finally {
-          _settleOperation(lease, PrivateCloseOutcome.released);
-          _blockAfterCleanup();
-        }
-      }
-    }
-    if (!_disposed &&
-        _active &&
-        hasLockedVault &&
-        _walletContext == WalletContextKind.base) {
-      return _loadPresentationForVerifiedVault();
-    }
-    return false;
-  }
-
-  Future<void> _refreshContextAfterRefusal() async {
-    // The result's preceding snapshot has already revoked the old echo.
-    displayOwner.clearHomePresentation();
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<void> openPassphraseWallet() => _changePassphraseWallet(close: false);
-
-  Future<void> closePassphraseWallet() => _changePassphraseWallet(close: true);
-
-  void _expirePassphrasePresentation(int epoch, PrivateOperationLease lease) {
-    if (_disposed || epoch != _passphraseEpoch) return;
-    // Native closure already completed. Retire only its unadopted public
-    // successor; a late status/name/inventory read cannot publish over Retry.
-    ++_passphraseEpoch;
-    _passphraseId = null;
-    _inventoryReads.releaseFlight();
-    _retireWalletPresentation();
-    _settleOperation(lease, PrivateCloseOutcome.released);
-    sessionProjection.requireAuthentication();
-    sessionProjection.recordEntryInspectionFailure(
-      const NativeFailure('vault_expired'),
-    );
-    _dispatch(AppEvent.storageFault);
-    sessionProjection.markObservationCompleted();
-    extraWords.release();
-    notifyListeners();
-  }
-
-  Future<void> _changePassphraseWallet({required bool close}) async {
-    if (!canManagePassphraseWallet ||
-        close != hasPassphraseWallet ||
-        (!close && homeConnectionBlocked)) {
-      return;
-    }
-    if (requests.hasOwner) {
-      await requests.close(terminal: true);
-      if (!canManagePassphraseWallet ||
-          close != hasPassphraseWallet ||
-          (!close && homeConnectionBlocked)) {
-        return;
-      }
-    }
-    final lease = _beginOperation(PrivateOperationKind.passphrase);
-    if (lease == null) return;
-    if (close) {
-      displayOwner.retainHomePresentationForForegroundRefresh();
-      _closingPassphrasePresentation = true;
-    }
-    if (!close) {
-      displayOwner.rememberReturnTarget();
-    }
-    final epoch = ++_passphraseEpoch;
-    displayOwner.invalidateLookup();
-    final id = newPrivateOperationId();
-    _passphraseId = id;
-    var readReturn = ProtectedReadReturn.notAttempted;
-    Timer? presentationDeadline;
-
-    displayOwner.discardSettingsName();
-    // The native result may return to this same base selection. Retain only
-    // its confirmed paint; `allowed` hides it while the context is unavailable
-    // or hidden, and selection retirement still clears it unconditionally.
-    accountAvatars.invalidate(preservePresentation: true);
-    passphraseMessage = null;
-    _newPrivateRoute();
-    notifyListeners();
-    try {
-      if (_disposed || epoch != _passphraseEpoch || !_active) return;
-      var opened = false;
-      if (close) {
-        await _passphrase.close(id);
-        if (!_disposed && epoch == _passphraseEpoch) {
-          presentationDeadline = Timer(
-            const Duration(seconds: 15),
-            () => _expirePassphrasePresentation(epoch, lease),
-          );
-        }
-      } else {
-        final result = await NativeOutcome.capture(
-          () => _passphrase.launch(id),
-          operation: NativeOperation.passphrase,
-        );
-        readReturn = result.protectedReadReturn;
-        opened = result.valueOrThrow == PassphraseOutcome.opened;
-        if (!_disposed && epoch == _passphraseEpoch) {
-          presentationDeadline = Timer(
-            const Duration(seconds: 15),
-            () => _expirePassphrasePresentation(epoch, lease),
-          );
-        }
-      }
-      if (_disposed ||
-          epoch != _passphraseEpoch ||
-          !_operationIsCurrent(lease)) {
-        return;
-      }
-      final identity = _walletIdentity;
-      final selected = identity.kind;
-      if (_disposed || epoch != _passphraseEpoch) return;
-      if (selected == WalletContextKind.unavailable ||
-          (!close && opened && selected != WalletContextKind.passphrase) ||
-          (!close && !opened && selected != WalletContextKind.base) ||
-          (close && selected != WalletContextKind.base)) {
-        throw const NativeFailure('invalid_passphrase_result');
-      }
-      if (selected == WalletContextKind.passphrase &&
-          walletDisplayIdentity == null &&
-          !await displayOwner.refreshProjection()) {
-        if (_disposed ||
-            !_active ||
-            epoch != _passphraseEpoch ||
-            identity != _walletIdentity ||
-            !_operationIsCurrent(lease)) {
-          return;
-        }
-        await _closeUnnamedHiddenContext(identity);
-        throw const NativeFailure('vault_unavailable');
-      }
-      if (selected != WalletContextKind.passphrase) {
-        displayOwner.clearReturnTarget();
-      }
-    } on NativeFailure catch (failure) {
-      if (_disposed || epoch != _passphraseEpoch) return;
-      if (failure is CustodyFault) _ownCustodyFault ??= failure;
-      if (failure.code == 'vault_storage') _setupCleanupFault = true;
-      if (!NativeFailureInfo(failure).terminalFor(NativeOperation.passphrase) &&
-          failure.code != 'passphrase_not_supported') {
-        _setupCleanupFault = true;
-        if (close) {
-          // A repeated global close could target a replacement context.
-          _setupCleanupFault = true;
-        } else {
-          try {
-            await _passphrase.cancel(id);
-          } catch (_) {
-            _setupCleanupFault = true;
-          }
-        }
-      }
-      if (_disposed ||
-          epoch != _passphraseEpoch ||
-          !_operationIsCurrent(lease)) {
-        return;
-      }
-      passphraseMessage = switch (failure.code) {
-        'vault_cancelled' || 'vault_denied' =>
-          failure.diagnostic == null ? null : AppMessage.walletChangeFailed,
-        'vault_expired' => AppMessage.passphraseExpired,
-        'passphrase_not_supported' ||
-        'vault_unavailable' => AppMessage.passphraseUnavailable,
-        _ => AppMessage.walletChangeFailed,
-      };
-    } catch (_) {
-      if (_disposed || epoch != _passphraseEpoch) return;
-      _setupCleanupFault = true;
-      if (!close) {
-        try {
-          await _passphrase.cancel(id);
-        } catch (_) {
-          _setupCleanupFault = true;
-        }
-      } else {
-        _setupCleanupFault = true;
-      }
-      if (_disposed ||
-          epoch != _passphraseEpoch ||
-          !_operationIsCurrent(lease)) {
-        return;
-      }
-      passphraseMessage = AppMessage.walletChangeFailed;
-    } finally {
-      if (!_disposed && epoch == _passphraseEpoch) {
-        _passphraseId = null;
-        while (!_disposed && epoch == _passphraseEpoch && !_active) {
-          _resume ??= Completer<void>();
-          await _resume!.future;
-        }
-        if (!_disposed && epoch == _passphraseEpoch) {
-          _settleOperation(lease, PrivateCloseOutcome.released);
-          _blockAfterCleanup();
-          if (stage == AppStage.shell &&
-              (readReturn.requiresObservation || close)) {
-            // Known terminal close failures still reconcile the selected
-            // context. Bound that public paint too, without timing native close.
-            if (close || extraWords.presented) {
-              presentationDeadline ??= Timer(
-                const Duration(seconds: 15),
-                () => _expirePassphrasePresentation(epoch, lease),
-              );
-            }
-            await _inventoryReads.afterProtectedRead();
-          }
-          _closingPassphrasePresentation = false;
-          extraWords.release();
-          if (!_disposed) notifyListeners();
-        }
-      }
-      presentationDeadline?.cancel();
-      // A native selection transition may retire this command's paint before
-      // its exact terminal reply arrives. That reply still releases its lease.
-      if (!_disposed && epoch != _passphraseEpoch) {
-        _settleOperation(lease, PrivateCloseOutcome.released);
-      }
-    }
-  }
+  Future<void> openPassphraseWallet() => _contextChange.openPassphraseWallet();
+  Future<void> closePassphraseWallet() =>
+      _contextChange.closePassphraseWallet();
+  Future<bool> _loadPresentationForVerifiedVault() =>
+      _contextChange.loadPresentationForVerifiedVault();
+  Future<void> _refreshContextAfterRefusal() =>
+      _contextChange.refreshContextAfterRefusal();
+  Future<void> _refreshWalletSummary() => _contextChange.refreshWalletSummary();
 
   Future<void> launchRecovery(RecoveryMode mode) async {
     if (!canAttemptRecovery) return;
@@ -2262,8 +1582,7 @@ class AppController extends ChangeNotifier {
       if (cancelledAdditionWelcome) {
         // Native drained this attempt and issued a fresh keyless ticket.
         // Dart retains only navigation, never that ticket or an old claim.
-        _additionWelcome = true;
-        _additionIntroduction = false;
+        _addition.returnToWelcome();
         sessionProjection.requireAuthentication();
         _inventoryReads.clearPending();
         recoveryMessage = null;
@@ -3156,154 +2475,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> begin() async {
-    if (busy || stage != AppStage.welcome) return;
-    retirementMessage = null;
-    setupMode = RecoveryMode.create;
-    _setupConfirmations.clear();
-    final available = await _checkSetupCapacity();
-    if (!available || !await _beginSetupAddition()) return;
-    if (_dispatch(AppEvent.beginSetup)) {
-      _setupIntroductionPending = !hasWalletAdditionRoute;
-      recoveryMessage = null;
-    }
-    _setupAdditionRouteReady();
-    notifyListeners();
-  }
-
-  Future<void> beginRestore() async {
-    if (stage != AppStage.welcome || !_canEnterRestore) return;
-    retirementMessage = null;
-    recoveryMessage = null;
-    selectedProfile = null;
-    setupMode = RecoveryMode.restore;
-    _setupConfirmations.clear();
-    final available = await _checkSetupCapacity();
-    if (!available ||
-        stage != AppStage.welcome ||
-        !_canEnterRestore ||
-        !await _beginSetupAddition()) {
-      return;
-    }
-    ++_navigationEpoch;
-    _setupIntroductionPending = !hasWalletAdditionRoute;
-    _dispatch(AppEvent.restoreEntry);
-    _setupAdditionRouteReady();
-    notifyListeners();
-  }
-
-  void continueSetupIntroduction() {
-    if (_disposed ||
-        !_active ||
-        busy ||
-        stage != AppStage.checklist ||
-        !_setupIntroductionPending) {
-      return;
-    }
-    _setupIntroductionPending = false;
-    notifyListeners();
-  }
-
-  Future<void> _closeUnnamedHiddenContext(WalletContextIdentity context) async {
-    if (_disposed || !_active || context != _walletIdentity) return;
-    try {
-      await _passphrase.close(newPrivateOperationId());
-      if (!_disposed && _active && hasPassphraseWallet) {
-        throw const NativeFailure('vault_storage');
-      }
-      displayOwner.clearReturnTarget();
-      passphraseMessage = AppMessage.passphraseUnavailable;
-    } catch (_) {
-      _setupCleanupFault = true;
-      rethrow;
-    }
-  }
-
-  Future<void> _refreshWalletSummary() async {
-    final stamp = sessionProjection.captureSummaryStamp(
-      WalletSelectionController.latest,
-    );
-    final context = stamp.context;
-    if (context.kind == WalletContextKind.unavailable) return;
-    // Optional ID/avatar retries must not delay the independent vault count.
-    if (_disposed || !_active || context != _walletIdentity) return;
-    try {
-      final session = await WalletSelectionController.capture();
-      final summary = await WalletSelectionController.readSummary(session);
-      if (sessionProjection.publishSummary(
-        stamp,
-        session: session,
-        latestSession: WalletSelectionController.latest,
-        summary: summary,
-      )) {
-        notifyListeners();
-      }
-    } catch (_) {
-      // An unread summary never invents an ordinal or enables setup.
-    }
-  }
-
-  Future<bool> _checkSetupCapacity() async {
-    if (_disposed || !_active || _capacityBusy || stage != AppStage.welcome) {
-      return false;
-    }
-    final route = _state.stamp;
-    final epoch = ++_capacityEpoch;
-    _capacityBusy = true;
-    notifyListeners();
-    bool? full;
-    Object? failure;
-    try {
-      full = await _vault.capacityReached();
-    } catch (error) {
-      failure = error;
-    } finally {
-      // Only one capacity read can be in flight. Lifecycle invalidates its
-      // publication epoch, but the returning owner must still release busy.
-      if (!_disposed && _capacityBusy) {
-        _capacityBusy = false;
-        notifyListeners();
-      }
-    }
-    final current =
-        !_disposed &&
-        _active &&
-        epoch == _capacityEpoch &&
-        _state.stamp == route &&
-        stage == AppStage.welcome;
-    if (!current) return false;
-    if (failure != null) {
-      if (_walletEntryState == WalletEntryState.adding) {
-        final lease = _beginOperation(PrivateOperationKind.walletLock);
-        if (lease == null) return false;
-        try {
-          await _revokeFailedSetupAddition();
-        } finally {
-          _settleOperation(lease, PrivateCloseOutcome.released);
-        }
-      } else if (failure is NativeFailure &&
-          NativeFailureInfo(failure).deferred) {
-        // No transfer happened: temporary non-admission leaves the same open
-        // selection on Welcome, so a deliberate button press may retry.
-        return false;
-      } else {
-        _additionWelcome = false;
-        _dispatch(AppEvent.storageFault, from: route);
-      }
-      notifyListeners();
-      return false;
-    }
-    if (full == true) {
-      if (_walletEntryState == WalletEntryState.adding) {
-        await closeWalletFull();
-      } else {
-        _dispatch(AppEvent.walletCapacityReached, from: route);
-      }
-      notifyListeners();
-      return false;
-    }
-    return full == false;
-  }
+  Future<void> begin() => _addition.begin();
+  Future<void> beginRestore() => _addition.beginRestore();
+  void continueSetupIntroduction() => _addition.continueSetupIntroduction();
 
   Future<void> inspectProtection() async {
     if (busy || stage == AppStage.storageBlocked) return;
@@ -3363,18 +2537,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _preparationSettingsVisit = null;
-    if (stage == AppStage.welcome &&
-        _additionWelcome &&
-        _capacityBusy &&
-        _walletEntryState == WalletEntryState.opened) {
-      ++_capacityEpoch;
-      _backFromOpenAdditionWelcome();
-      return;
-    }
-    if (_additionTransferInFlight) {
-      _additionCancelRequested = true;
-      return;
-    }
+    if (_addition.cancelPending()) return;
     if (stage == AppStage.welcome && hasWalletAdditionRoute) {
       await closeWalletFull();
       return;
@@ -3546,12 +2709,7 @@ class AppController extends ChangeNotifier {
     _walletSettings.resetPresentation();
     setupFlow.removeListener(_forwardSetupFlowChange);
     setupFlow.dispose();
-    ++_passphraseEpoch;
-    final passphraseId = _passphraseId;
-    _passphraseId = null;
-    if (passphraseId != null && !extraWords.presented) {
-      unawaited(_passphrase.cancel(passphraseId).catchError((_) {}));
-    }
+    _contextChange.dispose();
     extraWords.removeListener(_extraWordChanged);
     extraWords.dispose();
     unawaited(_sessionSubscription?.cancel());
