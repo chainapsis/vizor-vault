@@ -175,7 +175,7 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             .context("governance manifest object")?;
         object.remove("pairing");
         object.remove("pairing_derivation");
-        manifest["canonical_ufvk"] = json!(export.canonical_ufvk);
+        manifest["canonical_ufvk"] = json!(export.local_ufvk()?);
         manifest["account_commitment_hex"] =
             json!(hex::encode(export.account_commitment.as_bytes()));
         manifest["account_export"] = descriptor("account-export.cbor", &account);
@@ -208,7 +208,7 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             .as_object_mut()
             .context("governance scenario object")?
             .remove("pairing");
-        scenario["canonical_ufvk"] = json!(export.canonical_ufvk);
+        scenario["canonical_ufvk"] = json!(export.local_ufvk()?);
         scenario["account_commitment_hex"] =
             json!(hex::encode(export.account_commitment.as_bytes()));
         if let Some(bundles) = scenario["bundles"].as_array_mut() {
@@ -268,7 +268,7 @@ fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<(
         );
         let (account, account_bytes) = raw_seed_account(network, &seed)?;
         let mut manifest = manifest;
-        manifest["canonical_ufvk"] = json!(account.canonical_ufvk);
+        manifest["canonical_ufvk"] = json!(account.local_ufvk()?);
         write_json(&path, &manifest)?;
         let stem = path.file_stem().context("raw manifest stem")?;
         remove_if_present(&target.join(stem).with_extension("pairing.cbor"))?;

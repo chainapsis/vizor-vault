@@ -650,7 +650,7 @@ pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequ
         crate::selected_network(),
     )
     .unwrap();
-    assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+    assert_eq!(fixture.account_ufvk, account.local_ufvk().unwrap());
     SigningRequest::new(
         RequestId::new([0xc8; 32]),
         crate::selected_network(),

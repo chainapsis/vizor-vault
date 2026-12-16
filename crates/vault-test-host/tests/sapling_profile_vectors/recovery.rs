@@ -1,6 +1,6 @@
 //! The independent authority never comes from the wallet's database.
 use super::{NETWORKS, public_export};
-use vault_protocol::{Message, NetworkId};
+use vault_protocol::NetworkId;
 use vault_store::{native_vault::VaultDraft, passphrase::NativePassphrase};
 use vault_test_host::{
     sapling_pairing::{Admission, Mode, Projection, SyntheticExport},
@@ -163,7 +163,7 @@ fn issuance_authenticates_every_entry_and_change_requires_the_local_source() {
                 6 => bad.issued[1].recipient = first.issued[0].recipient,
                 7 => bad.fingerprint[0] ^= 1,
                 8 => bad.generation -= 1,
-                9 => bad.id = public_export(network, false).account_commitment,
+                9 => bad.id = super::super::former_id(&public_export(network, false)),
                 10 => bad.minimum = Mode::Quantum,
                 11 => bad.issued[1].generation -= 1,
                 12 => bad.quantum_since = Some(1),
@@ -192,14 +192,15 @@ fn full_viewing_containers_are_never_recovery_inputs() {
         let source = public_export(network, false);
         let account = vault_core::AccountContext::from_ufvk(
             network,
-            &source.canonical_ufvk,
+            source.local_ufvk().unwrap(),
             source.account_commitment,
         )
         .unwrap();
-        let sapling = account.sapling_dfvk();
+        let sapling = account.local_sapling_dfvk().unwrap();
         let params = vault_core::consensus_parameters::network_parameters(network);
-        let ufvk = zcash_keys::keys::UnifiedFullViewingKey::decode(&params, &source.canonical_ufvk)
-            .unwrap();
+        let ufvk =
+            zcash_keys::keys::UnifiedFullViewingKey::decode(&params, source.local_ufvk().unwrap())
+                .unwrap();
         let uivk = ufvk
             .to_unified_incoming_viewing_key()
             .encode(&params)
@@ -213,7 +214,7 @@ fn full_viewing_containers_are_never_recovery_inputs() {
             &dfvk[..],
             &incoming[..],
             &incoming[..32],
-            source.canonical_ufvk.as_bytes(),
+            source.local_ufvk().unwrap().as_bytes(),
             uivk.as_bytes(),
         ] {
             assert!(
@@ -234,7 +235,7 @@ fn full_viewing_containers_are_never_recovery_inputs() {
                     .is_err()
             );
         }
-        let old = Message::AccountExport(source).encode().unwrap();
+        let old = super::super::former_body(&source);
         assert!(authority.resume(authority.confirmed().ok(), &old).is_err());
     }
 }

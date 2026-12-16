@@ -8,6 +8,13 @@ license.workspace = true
 
 # Exact versions are pinned in Cargo.lock. Vizor depends on the same crates.
 [dependencies]
+# Validate all scoped pairing components and the low-S PQ binding using the signer versions.
+orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false, features = ["backend-halo2", "zip32-addresses"] }
+sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false, features = ["wallet"] }
+secp256k1 = "=0.33.1"
+zcash_address = { package = "zakura-address", version = "=7.0.0", default-features = false }
+transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
+zcash_protocol = { package = "zakura-protocol", version = "=7.0.0", default-features = false, features = ["std"] }
 # Uniform Resources (BCR-2020-005) fountain encoding for multi-part QR.
 # KeystoneHQ fork of dspicher/ur-rs; MIT.
 keystone-ur = "=0.1.1"

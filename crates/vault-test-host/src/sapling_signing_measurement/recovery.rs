@@ -186,11 +186,11 @@ fn exercise(network: NetworkId, params_dir: Option<&Path>) -> Result<()> {
     let prior = {
         let account = vault_core::AccountContext::from_ufvk(
             network,
-            &source.canonical_ufvk,
+            source.local_ufvk()?,
             source.account_commitment,
         )
         .map_err(debug_error)?;
-        let dfvk = account.sapling_dfvk();
+        let dfvk = account.local_sapling_dfvk().context("local issuer")?;
         setup(
             &mut open()?,
             [

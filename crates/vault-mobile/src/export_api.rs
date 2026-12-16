@@ -246,7 +246,7 @@ struct ZeroizingExportMessage(Message);
 impl Drop for ZeroizingExportMessage {
     fn drop(&mut self) {
         if let Message::AccountExport(export) = &mut self.0 {
-            export.canonical_ufvk.zeroize();
+            export.clear_local();
         }
     }
 }

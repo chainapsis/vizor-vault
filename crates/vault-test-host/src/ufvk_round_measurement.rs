@@ -528,12 +528,8 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
     );
     let network = pairing.network;
     let params = network_params(network);
-    let ufvk = UnifiedFullViewingKey::decode(&params, &pairing.canonical_ufvk)
-        .map_err(|error| anyhow::anyhow!("decode account UFVK: {error}"))?;
-    let fvk = ufvk
-        .orchard()
-        .context("account UFVK has no Orchard component")?
-        .clone();
+    let fvk = orchard::keys::FullViewingKey::from_bytes(pairing.profile().orchard())
+        .context("Orchard profile")?;
     let recipient_sk = orchard::keys::SpendingKey::from_zip32_seed(
         &PUBLIC_RECIPIENT_SEED,
         params.network_type().coin_type(),
@@ -1580,7 +1576,7 @@ mod tests {
         let raw_path = temp.path().join("account.ufvk");
         fs::write(
             &raw_path,
-            public_mainnet_pairing().canonical_ufvk.as_bytes(),
+            public_mainnet_pairing().local_ufvk().unwrap().as_bytes(),
         )
         .unwrap();
         fs::set_permissions(&raw_path, fs::Permissions::from_mode(0o600)).unwrap();

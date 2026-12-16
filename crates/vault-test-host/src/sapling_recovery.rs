@@ -96,11 +96,11 @@ fn derive(network: NetworkId, generation: u64, request: Issue) -> Result<Issued>
         .map_err(|_| Failure::Source)?;
     let account = vault_core::AccountContext::from_ufvk(
         network,
-        &source.canonical_ufvk,
+        source.local_ufvk().map_err(|_| Failure::Source)?,
         source.account_commitment,
     )
     .map_err(|_| Failure::Source)?;
-    let sapling = account.sapling_dfvk();
+    let sapling = account.local_sapling_dfvk().ok_or(Failure::Source)?;
     let (purpose, scope, index, recipient) = match request {
         Issue::Receive(start) => {
             let (index, address) = sapling.find_address(start).ok_or(Failure::Issuance)?;

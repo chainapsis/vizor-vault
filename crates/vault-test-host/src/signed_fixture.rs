@@ -42,7 +42,7 @@ pub fn sign_vault_fixture_for_network(
         .account_export()
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     ensure!(
-        fixture.account_ufvk == account_export.canonical_ufvk,
+        fixture.account_ufvk == account_export.local_ufvk()?,
         "fixture account differs"
     );
     let request = SigningRequest::new(

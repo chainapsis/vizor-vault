@@ -141,7 +141,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             uint(e, 3, a.account_index.into())?;
             digest(e, 4, a.seed_fingerprint.as_bytes())?;
             key(e, 5)?;
-            enc!(e.str(&a.canonical_ufvk));
+            a.profile.encode(e)?;
             digest(e, 6, a.account_commitment.as_bytes())?;
             if let Some(name) = &a.display_name {
                 key(e, 21)?;
@@ -177,42 +177,32 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             if body.len() > 2048 {
                 return Err(Error::ResourceLimit);
             }
-            let mut a = AccountExport::new(
-                NetworkId::try_from(small(&f, 2)?)?,
-                index(&f, 3)?,
-                SeedFingerprint(fixed(&f, 4)?),
-                Decoder::new(f.require(5)?)
-                    .str()
-                    .map_err(|_| Error::CborDecode)?
-                    .to_owned(),
-            )?;
-            let checked = (|| {
-                if a.account_commitment.0 != fixed(&f, 6)? {
-                    return Err(Error::AccountCommitmentMismatch);
+            let mut a = AccountExport {
+                network: NetworkId::try_from(small(&f, 2)?)?,
+                account_index: index(&f, 3)?,
+                seed_fingerprint: SeedFingerprint(fixed(&f, 4)?),
+                local: None,
+                profile: ScopedProfile::decode(f.require(5)?)?,
+                account_commitment: AccountCommitment(fixed(&f, 6)?),
+                display_name: None,
+                pq_keys: None,
+            };
+            if let Some(value) = f.get(21) {
+                let name = Decoder::new(value).str().map_err(|_| Error::CborDecode)?;
+                if name.len() > 64 {
+                    return Err(Error::ResourceLimit);
                 }
-                if let Some(value) = f.get(21) {
-                    let name = Decoder::new(value).str().map_err(|_| Error::CborDecode)?;
-                    if name.len() > 64 {
-                        return Err(Error::ResourceLimit);
-                    }
-                    a.display_name = Some(name.to_owned());
-                }
-                if let Some(value) = f.get(23) {
-                    a.pq_keys = Some(
-                        crate::pq_keys::AccountPqKeys::decode_value(value)?
-                            .with_binding_signature(fixed(&f, 24)?),
-                    );
-                } else if f.get(24).is_some() {
-                    return Err(Error::CborShape);
-                }
-                Ok(())
-            })();
-            if let Err(error) = checked {
-                a.canonical_ufvk.zeroize();
-                #[cfg(test)]
-                record_ufvk_temp_cleanup(a.canonical_ufvk.is_empty());
-                return Err(error);
+                a.display_name = Some(name.to_owned());
             }
+            if let Some(value) = f.get(23) {
+                a.pq_keys = Some(
+                    crate::pq_keys::AccountPqKeys::decode_value(value)?
+                        .with_binding_signature(fixed(&f, 24)?),
+                );
+            } else if f.get(24).is_some() {
+                return Err(Error::CborShape);
+            }
+            a.check_profile()?;
             Ok(Message::AccountExport(a))
         }
         UrMessageType::RoundRequest => {

@@ -142,11 +142,15 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
-    sapling_dfvk: sapling::zip32::DiversifiableFullViewingKey,
+    sapling: SaplingViews,
+    local_dfvk: Option<sapling::zip32::DiversifiableFullViewingKey>,
     transparent_account_pubkey: [u8; 65],
     #[cfg(test)]
     fixture_seed_fingerprint: Option<[u8; 32]>,
 }
+
+mod sapling_views;
+pub use sapling_views::SaplingViews;
 
 impl AccountContext {
     pub fn account_index(&self) -> VaultAccountIndex {
@@ -244,7 +248,11 @@ impl AccountContext {
             account_index,
             account_commitment: actual,
             orchard_fvk,
-            sapling_dfvk,
+            sapling: SaplingViews {
+                external: sapling_dfvk.fvk().clone(),
+                internal: sapling_dfvk.to_internal_fvk(),
+            },
+            local_dfvk: Some(sapling_dfvk),
             transparent_account_pubkey,
             #[cfg(test)]
             fixture_seed_fingerprint: None,
@@ -258,22 +266,45 @@ impl AccountContext {
         let index = export.checked_index().map_err(|_| {
             Error::InvalidAccountContext("account export is not for account zero".to_owned())
         })?;
-        let context = Self::from_indexed_ufvk(
-            export.network,
-            index,
-            &export.canonical_ufvk,
-            export.account_commitment,
-        )?;
-        #[cfg(test)]
-        let context = Self {
-            fixture_seed_fingerprint: Some(*export.seed_fingerprint.as_bytes()),
-            ..context
+        export
+            .check_profile()
+            .map_err(|_| Error::AccountCommitmentMismatch)?;
+        let profile = export.profile();
+        let invalid = || Error::InvalidAccountContext("invalid scoped viewing key".into());
+        let local_dfvk = match export.local_ufvk() {
+            Ok(text) => UnifiedFullViewingKey::decode(&network_params(export.network), text)
+                .map_err(|_| invalid())?
+                .sapling()
+                .cloned()
+                .ok_or_else(invalid)
+                .map(Some)?,
+            Err(_) => None,
         };
-        Ok(context)
+        Ok(Self {
+            network: export.network,
+            account_index: index,
+            account_commitment: export.account_commitment,
+            orchard_fvk: FullViewingKey::from_bytes(profile.orchard()).ok_or_else(invalid)?,
+            transparent_account_pubkey: *profile.transparent(),
+            sapling: SaplingViews {
+                external: sapling::keys::FullViewingKey::read(&profile.external()[..])
+                    .map_err(|_| invalid())?,
+                internal: sapling::keys::FullViewingKey::read(&profile.internal()[..])
+                    .map_err(|_| invalid())?,
+            },
+            local_dfvk,
+            #[cfg(test)]
+            fixture_seed_fingerprint: Some(*export.seed_fingerprint.as_bytes()),
+        })
     }
 
-    pub fn sapling_dfvk(&self) -> &sapling::zip32::DiversifiableFullViewingKey {
-        &self.sapling_dfvk
+    pub fn sapling_views(&self) -> &SaplingViews {
+        &self.sapling
+    }
+
+    /// Only a local source can issue a new receiver or reverse an index.
+    pub fn local_sapling_dfvk(&self) -> Option<&sapling::zip32::DiversifiableFullViewingKey> {
+        self.local_dfvk.as_ref()
     }
 
     pub fn transparent_account_pubkey(&self) -> [u8; 65] {

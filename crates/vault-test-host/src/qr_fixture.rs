@@ -1648,8 +1648,8 @@ mod tests {
             expected_account.seed_fingerprint
         );
         assert_ne!(
-            foreign_account.canonical_ufvk,
-            expected_account.canonical_ufvk
+            foreign_account.profile().orchard(),
+            expected_account.profile().orchard()
         );
         assert_ne!(
             foreign_account.account_commitment,

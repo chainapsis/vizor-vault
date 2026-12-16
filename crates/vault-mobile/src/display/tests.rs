@@ -785,7 +785,7 @@ fn export_public_account_qr_artifacts() {
                 NetworkId::Mainnet => "mainnet",
                 NetworkId::Testnet => "testnet",
             },
-            "canonicalUfvk": account.canonical_ufvk.as_str(),
+            "canonicalUfvk": account.local_ufvk().unwrap(),
             "canonicalCborHex": hex::encode(&bytes),
             "canonicalCborSha256": hex::encode(Sha256::digest(&bytes)),
             "canonicalBytes": bytes.len(),
@@ -1221,7 +1221,7 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
             selected_network(),
             1,
             account.seed_fingerprint,
-            account.canonical_ufvk.clone(),
+            account.local_ufvk().unwrap().to_owned(),
         )
         .is_err()
     );
@@ -1232,7 +1232,7 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
             } else {
                 NetworkId::Mainnet
             },
-            account.canonical_ufvk.clone(),
+            account.local_ufvk().unwrap().to_owned(),
         ),
         (selected_network(), "invalid".to_owned()),
     ] {

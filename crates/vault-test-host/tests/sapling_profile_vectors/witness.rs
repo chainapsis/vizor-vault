@@ -90,7 +90,7 @@ fn account(network: NetworkId) -> vault_core::AccountContext {
     let source = public_export(network, false);
     vault_core::AccountContext::from_ufvk(
         network,
-        &source.canonical_ufvk,
+        source.local_ufvk().unwrap(),
         source.account_commitment,
     )
     .unwrap()
@@ -111,7 +111,8 @@ fn restart_and_fork_replay_preserve_position_and_never_rewind_pairing() {
         let view = FullViewingKey::read(&admitted.profile().external()[..]).unwrap();
         // Only the producer constructs the public fixture notes.
         let (index, address) = account(network)
-            .sapling_dfvk()
+            .local_sapling_dfvk()
+            .unwrap()
             .find_address(78_001u32.into())
             .unwrap();
         let params = vault_core::consensus_parameters::network_parameters(network);

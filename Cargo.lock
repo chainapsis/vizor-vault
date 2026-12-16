@@ -2400,7 +2400,13 @@ dependencies = [
  "keystone-ur",
  "minicbor",
  "proptest",
+ "secp256k1",
  "sha2 0.10.9",
+ "zakura-address",
+ "zakura-orchard",
+ "zakura-protocol",
+ "zakura-sapling-crypto",
+ "zakura-transparent",
  "zeroize",
 ]
 

@@ -45,7 +45,7 @@ fn public_export() -> vault_protocol::AccountExport {
 
 fn public_account() -> DiversifiableFullViewingKey {
     let export = public_export();
-    UnifiedFullViewingKey::decode(&NETWORK, &export.canonical_ufvk)
+    UnifiedFullViewingKey::decode(&NETWORK, export.local_ufvk().unwrap())
         .unwrap()
         .sapling()
         .unwrap()

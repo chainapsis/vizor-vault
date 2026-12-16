@@ -9,7 +9,7 @@ use serde_json::json;
 use vault_protocol::{Message, NetworkId};
 use zcash_keys::{
     address::UnifiedAddress,
-    keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey},
+    keys::{UnifiedAddressRequest, UnifiedSpendingKey},
 };
 use zcash_protocol::consensus::Network;
 use zip32::{AccountId, DiversifierIndex};
@@ -33,26 +33,26 @@ fn fixture_for(
         NetworkId::Mainnet => Network::MainNetwork,
         NetworkId::Testnet => Network::TestNetwork,
     };
-    let ufvk = UnifiedFullViewingKey::decode(&network, &account.canonical_ufvk)
-        .map_err(|_| anyhow::anyhow!("invalid public fixture UFVK"))?;
+    let orchard = orchard::keys::FullViewingKey::from_bytes(account.profile().orchard())
+        .context("Orchard profile")?;
     let mut cases = Vec::new();
     for (name, index) in [
         ("default_external", [0; 11]),
         ("rotated_external", [42; 11]),
         ("maximum_diversifier", [255; 11]),
     ] {
-        let address = ufvk
-            .address(
-                DiversifierIndex::from(index),
-                UnifiedAddressRequest::ORCHARD,
-            )?
-            .encode(&network);
+        let address = UnifiedAddress::from_receivers(
+            Some(orchard.address_at(DiversifierIndex::from(index), Scope::External)),
+            None,
+            None,
+            None,
+            None,
+        )
+        .context("external receiver")?
+        .encode(&network);
         cases.push(json!({"name":name,"address":address,"ownership":"external"}));
     }
-    let internal = ufvk
-        .orchard()
-        .context("missing public Orchard FVK")?
-        .address_at(DiversifierIndex::from([1; 11]), Scope::Internal);
+    let internal = orchard.address_at(DiversifierIndex::from([1; 11]), Scope::Internal);
     let internal = UnifiedAddress::from_receivers(Some(internal), None, None, None, None)
         .context("invalid internal fixture")?
         .encode(&network);

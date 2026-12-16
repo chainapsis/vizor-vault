@@ -139,7 +139,8 @@ impl<'a> Reader<'a> {
                 return Err(Error::NonCanonicalCbor);
             }
             previous = Some(key);
-            if key == 0
+            if (matches!(schema, Schema::Account) && !matches!(key,2..=6|21|23|24))
+                || key == 0
                 || key >= 64
                 || (!schema.accepts_authority_key(key) && key < 20)
                 // Closed schemas have no information keys.

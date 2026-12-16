@@ -146,11 +146,11 @@ fn run(root: &Path, network: NetworkId, action: &str) -> Result<()> {
     };
     let account = vault_core::AccountContext::from_ufvk(
         network,
-        &source.canonical_ufvk,
+        source.local_ufvk()?,
         source.account_commitment,
     )
     .map_err(debug_error)?;
-    let dfvk = account.sapling_dfvk();
+    let dfvk = account.local_sapling_dfvk().context("local issuer")?;
     let receivers = [
         dfvk.find_address(78_001u32.into()).context("address")?.1,
         dfvk.change_address().1,

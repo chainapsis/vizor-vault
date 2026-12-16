@@ -3,7 +3,7 @@
 use super::*;
 use crate::sapling_key_slot::SaplingKeySlot;
 use pasta_curves::group::ff::PrimeField;
-use sapling::{Node, Note, keys::PreparedIncomingViewingKey, zip32::DiversifiableFullViewingKey};
+use sapling::{Node, Note, keys::PreparedIncomingViewingKey};
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,10 +40,10 @@ impl ValidatedSpend {
         for key in keys {
             let fvk = match key.scope() {
                 vault_protocol::SaplingProofKeyScope::External => {
-                    self.account.sapling_dfvk().fvk().clone()
+                    self.account.sapling_views().fvk().clone()
                 }
                 vault_protocol::SaplingProofKeyScope::Internal => {
-                    self.account.sapling_dfvk().to_internal_fvk()
+                    self.account.sapling_views().to_internal_fvk()
                 }
             };
             checked_proof_key(&fvk, key.key_bytes())?;
@@ -66,7 +66,7 @@ fn fact_scope(
 ) -> Result<SaplingKeyScope, SpendError> {
     let address =
         sapling::PaymentAddress::from_bytes(&fact.recipient).ok_or(SpendError::ReviewBinding)?;
-    match scope_for_address(validated.account.sapling_dfvk(), &address) {
+    match scope_for_address(validated.account.sapling_views(), &address) {
         Some(zip32::Scope::External) => Ok(SaplingKeyScope::External),
         Some(zip32::Scope::Internal) => Ok(SaplingKeyScope::Internal),
         None => Err(SpendError::ReviewBinding),
@@ -104,17 +104,10 @@ impl From<pczt::sapling::ParseError> for SpendError {
 }
 
 pub(super) fn scope_for_address(
-    key: &DiversifiableFullViewingKey,
+    key: &crate::SaplingViews,
     address: &sapling::PaymentAddress,
 ) -> Option<zip32::Scope> {
-    let diversifier = *address.diversifier();
-    if key.diversified_address(diversifier).as_ref() == Some(address) {
-        Some(zip32::Scope::External)
-    } else if key.diversified_change_address(diversifier).as_ref() == Some(address) {
-        Some(zip32::Scope::Internal)
-    } else {
-        None
-    }
+    key.scope_for_address(address)
 }
 
 fn invalid() -> SpendError {
@@ -124,7 +117,7 @@ fn invalid() -> SpendError {
 pub(super) fn analyze(
     policy: SpendPolicy,
     pczt: Pczt,
-    dfvk: &DiversifiableFullViewingKey,
+    dfvk: &crate::SaplingViews,
     sighash: [u8; 32],
 ) -> Result<PoolAnalysis, SpendError> {
     let action_count = pczt

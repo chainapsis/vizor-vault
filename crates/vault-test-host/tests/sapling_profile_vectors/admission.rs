@@ -11,12 +11,18 @@ use vault_test_host::{
 const NETWORKS: [NetworkId; 2] = [NetworkId::Mainnet, NetworkId::Testnet];
 
 pub(super) fn issue(export: &AccountExport) -> AccountPqKeys {
+    issue_for(export, export.account_commitment)
+}
+pub(super) fn issue_for(
+    export: &AccountExport,
+    commitment: vault_protocol::AccountCommitment,
+) -> AccountPqKeys {
     let local = Projection::from_local(export).unwrap();
     let profile = local.profile();
     let account = vault_pq::PqAccount {
         account_index: export.checked_index().unwrap(),
         network: profile.network(),
-        commitment: profile.commitment().unwrap(),
+        commitment,
         seed_fingerprint: *export.seed_fingerprint.as_bytes(),
         transparent_account: *profile.transparent(),
         orchard_viewing_key: *profile.orchard(),
@@ -34,7 +40,7 @@ fn restored_pin_accepts_both_modes_and_all_metadata_shapes() {
             .unwrap();
         let local = Projection::from_local(&export).unwrap();
         assert!(local.profile().identity_input().unwrap() == identity_input(&export));
-        let old = export.pq_keys.as_ref().unwrap();
+        let old = &issue_for(&export, super::former_id(&export));
         assert!(matches!(local.encode(None, Some(old)), Err(Error::Binding)));
         let issued = issue(&export);
         assert!(issued.public_keys() == old.public_keys());
@@ -86,24 +92,68 @@ fn restored_pin_accepts_both_modes_and_all_metadata_shapes() {
 }
 
 #[test]
-fn neither_protocol_accepts_the_other_body() {
+fn product_and_db_restore_match_scoped_account_without_local_material() {
     for network in NETWORKS {
         let export = public_export(network, false);
         let local = Projection::from_local(&export).unwrap();
         let frame = local.encode(None, None).unwrap();
-        let product = Message::AccountExport(export);
-        assert!(Message::decode_for_ur_type(product.ur_type(), &frame).is_err());
-        assert!(
-            Admission::verify(
-                &product.encode().unwrap(),
-                &local.pin().unwrap(),
-                Mode::Plain
-            )
-            .is_err()
-        );
+        let old = super::former_body(&export);
+        let product = Message::AccountExport(export.clone());
+        assert!(product.encode().unwrap() == frame);
+        assert!(Message::decode_for_ur_type(product.ur_type(), &old).is_err());
+        assert!(Admission::verify(&old, &local.pin().unwrap(), Mode::Plain).is_err());
+        let Message::AccountExport(decoded) =
+            Message::decode_for_ur_type(product.ur_type(), &frame).unwrap()
+        else {
+            panic!()
+        };
+        let p = decoded.profile();
+        let restored = AccountExport::from_scoped(
+            network,
+            0,
+            decoded.seed_fingerprint,
+            *p.orchard(),
+            *p.transparent(),
+            *p.external(),
+            *p.internal(),
+        )
+        .unwrap();
+        let ctx = vault_core::AccountContext::from_account_export(&export).unwrap();
+        let receive = ctx.sapling_receive_from(Default::default()).unwrap();
+        let change = ctx.local_sapling_dfvk().unwrap().change_address();
+        for account in [decoded, restored] {
+            assert!(account.local_ufvk().is_err());
+            account
+                .verify_pairing(
+                    network,
+                    export.account_commitment,
+                    export.seed_fingerprint,
+                    false,
+                )
+                .unwrap();
+            assert!(
+                account
+                    .verify_pairing(
+                        network,
+                        export.account_commitment,
+                        export.seed_fingerprint,
+                        true
+                    )
+                    .is_err()
+            );
+            let signing =
+                vault_core::signing_account::SigningAccountContext::from_account_export(&account)
+                    .unwrap();
+            let remote = signing.account_context();
+            assert!(remote.local_sapling_dfvk().is_none());
+            for (i, a) in [receive, change] {
+                let scope = remote.sapling_views().scope_for_address(&a).unwrap();
+                assert!(ctx.sapling_receiver_index(&a) == Some((i, scope)));
+                assert!(remote.sapling_receiver_index(&a).is_none());
+            }
+        }
     }
 }
-
 #[test]
 fn local_source_requires_the_selected_canonical_account() {
     let mut source = public_export(NetworkId::Testnet, false);
@@ -119,7 +169,16 @@ fn local_source_requires_the_selected_canonical_account() {
         Err(Error::Source)
     ));
     source.network = NetworkId::Testnet;
-    source.canonical_ufvk.push(' ');
+    assert!(
+        vault_protocol::AccountExport::new(
+            source.network,
+            0,
+            source.seed_fingerprint,
+            format!("{} ", source.local_ufvk().unwrap())
+        )
+        .is_err()
+    );
+    source.clear_local();
     assert!(matches!(
         Projection::from_local(&source),
         Err(Error::Source)

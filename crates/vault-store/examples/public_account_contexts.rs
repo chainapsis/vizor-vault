@@ -38,7 +38,7 @@ fn main() {
                 vec![
                     zcash_address::unified::Uitem::Data(Fvk::Orchard(account.orchard_fvk_bytes())),
                     zcash_address::unified::Uitem::Data(Fvk::Sapling(
-                        account.sapling_dfvk().to_bytes(),
+                        account.local_sapling_dfvk().unwrap().to_bytes(),
                     )),
                     zcash_address::unified::Uitem::Data(Fvk::P2pkh(
                         account.transparent_account_pubkey(),

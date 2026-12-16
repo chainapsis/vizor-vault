@@ -14,7 +14,7 @@ use transparent::keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScop
 use vault_core::AccountContext;
 use vault_protocol::{AccountCommitment, AccountExport, NetworkId, pq_keys::AccountPqKeys};
 
-const DOMAIN: &[u8] = b"vizor-vault/scope-account/v1\0";
+const DOMAIN: &[u8] = vault_protocol::hash_domains::ACCOUNT;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
@@ -152,11 +152,11 @@ impl Projection {
         source.checked_index().map_err(|_| Error::Source)?;
         let account = AccountContext::from_ufvk(
             source.network,
-            &source.canonical_ufvk,
+            source.local_ufvk().map_err(|_| Error::Source)?,
             source.account_commitment,
         )
         .map_err(|_| Error::Source)?;
-        let sapling = account.sapling_dfvk();
+        let sapling = account.sapling_views();
         let profile = Profile {
             network: source.network,
             orchard: account.orchard_fvk_bytes(),

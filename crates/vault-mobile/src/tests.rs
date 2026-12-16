@@ -21,7 +21,7 @@ pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
             let fixture =
                 vault_test_host::fixture::build_vault_fixture_for_network(NetworkId::Mainnet)
                     .unwrap();
-            assert_eq!(account.canonical_ufvk, fixture.account_ufvk);
+            assert_eq!(account.local_ufvk().unwrap(), fixture.account_ufvk);
             let request = vault_protocol::SigningRequest::new(
                 vault_protocol::RequestId::new([0x6d; 32]),
                 NetworkId::Mainnet,

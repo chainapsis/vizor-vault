@@ -719,7 +719,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     let signer =
         Signer::new(pczt.clone()).map_err(|e| SpendError::Parse(format!("signer: {e:?}")))?;
     let sighash = signer.shielded_sighash();
-    let sapling = sapling_spend::analyze(policy, pczt, account.sapling_dfvk(), sighash)?;
+    let sapling = sapling_spend::analyze(policy, pczt, account.sapling_views(), sighash)?;
     if sapling.input_zat != 0 {
         sapling_spend::require_payment_destinations(&sapling.pczt, account)?;
     }

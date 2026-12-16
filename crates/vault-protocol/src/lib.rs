@@ -15,6 +15,8 @@ pub mod hash_domains;
 pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
+mod scoped;
+pub use scoped::ScopedProfile;
 pub mod pq_keys;
 pub mod pq_transparent;
 mod resource_policy;
@@ -414,7 +416,8 @@ pub struct AccountExport {
     pub network: NetworkId,
     pub account_index: u32,
     pub seed_fingerprint: SeedFingerprint,
-    pub canonical_ufvk: String,
+    local: Option<String>,
+    profile: ScopedProfile,
     pub account_commitment: AccountCommitment,
     pub display_name: Option<String>,
     /// Fields 23 and 24 carry the public keys and their unverified signature.
@@ -434,14 +437,13 @@ fn clear_display_name(name: &mut Option<String>) {
 // builder step, clears its UFVK and display name.
 impl Drop for AccountExport {
     fn drop(&mut self) {
-        self.canonical_ufvk.zeroize();
+        self.clear_local();
         if let Some(name) = &mut self.display_name {
             name.zeroize();
         }
         #[cfg(test)]
         record_account_export_drop(
-            self.canonical_ufvk.is_empty()
-                && self.display_name.as_ref().is_none_or(String::is_empty),
+            self.local.is_none() && self.display_name.as_ref().is_none_or(String::is_empty),
         );
     }
 }
@@ -457,14 +459,14 @@ impl std::fmt::Debug for AccountExport {
     }
 }
 
-/// Equality compares network, index, UFVK and account commitment. It ignores
+/// Equality compares network, index, profile and account commitment. It ignores
 /// the derivation fingerprint, display name and signed PQ key extension.
 /// Compare encoded bytes for wire equality and verify PQ keys separately.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
             && self.account_index == other.account_index
-            && self.canonical_ufvk == other.canonical_ufvk
+            && self.profile == other.profile
             && self.account_commitment == other.account_commitment
     }
 }
@@ -489,10 +491,11 @@ impl AccountExport {
         canonical_ufvk: String,
     ) -> Result<Self, Error> {
         let mut canonical_ufvk = Zeroizing::new(canonical_ufvk);
-        let account_commitment = match (|| {
+        let (profile, account_commitment) = match (|| {
             VaultAccountIndex::try_from(account_index)?;
-            validate_ufvk(&canonical_ufvk)?;
-            compute_account_commitment(network, account_index, &canonical_ufvk)
+            let profile = ScopedProfile::project(network, &canonical_ufvk)?;
+            let id = profile.commitment(network)?;
+            Ok((profile, id))
         })() {
             Ok(commitment) => commitment,
             Err(error) => {
@@ -506,7 +509,8 @@ impl AccountExport {
             network,
             account_index,
             seed_fingerprint,
-            canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
+            local: Some(std::mem::take(&mut *canonical_ufvk)),
+            profile,
             account_commitment,
             display_name: None,
             pq_keys: None,
@@ -847,12 +851,7 @@ impl Message {
                 if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
                     return Err(Error::ResourceLimit);
                 }
-                validate_ufvk(&a.canonical_ufvk)?;
-                if compute_account_commitment(a.network, a.account_index, &a.canonical_ufvk)?
-                    != a.account_commitment
-                {
-                    return Err(Error::AccountCommitmentMismatch);
-                }
+                a.check_profile()?;
             }
             Self::SigningRoundRequest(r) => r.validate_for_encode()?,
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
@@ -881,46 +880,14 @@ pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Resu
     Ok(())
 }
 
-/// Hashes the bounded ASCII representation supplied by the caller. Before
-/// trusting an account, the recipient must independently decode and check
-/// the exact network and canonical UFVK profile (see PROTOCOL.md).
+/// Project the canonical local account before hashing the scoped identity.
 pub fn compute_account_commitment(
     network: NetworkId,
     account_index: u32,
     canonical_ufvk: &str,
 ) -> Result<AccountCommitment, Error> {
-    validate_ufvk(canonical_ufvk)?;
-    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-    encode_account_commitment_preimage(&mut counter, network, account_index, canonical_ufvk)?;
-    let measured = counter.into_writer().len();
-    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-    encode_account_commitment_preimage(&mut encoder, network, account_index, canonical_ufvk)?;
-    let preimage = encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)?;
-    Ok(AccountCommitment(domain_hash(
-        hash_domains::ACCOUNT,
-        &preimage,
-    )))
-}
-
-fn encode_account_commitment_preimage<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    network: NetworkId,
-    account_index: u32,
-    canonical_ufvk: &str,
-) -> Result<(), Error> {
-    encoder
-        .array(3)
-        .map_err(|_| Error::CborEncode)?
-        .u8(network as u8)
-        .map_err(|_| Error::CborEncode)?
-        .u32(account_index)
-        .map_err(|_| Error::CborEncode)?
-        .str(canonical_ufvk)
-        .map_err(|_| Error::CborEncode)?;
-    Ok(())
+    VaultAccountIndex::try_from(account_index)?;
+    ScopedProfile::project(network, canonical_ufvk)?.commitment(network)
 }
 
 pub fn compute_request_digest(

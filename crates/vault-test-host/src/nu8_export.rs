@@ -124,7 +124,7 @@ pub fn sign_prove_extract(
             NetworkId::Mainnet => Network::MainNetwork,
             NetworkId::Testnet => Network::TestNetwork,
         },
-        &export.canonical_ufvk,
+        export.local_ufvk()?,
     )
     .map_err(|e| anyhow!("ufvk: {e:?}"))?;
     let dfvk = ufvk.sapling().context("Sapling viewing key")?;

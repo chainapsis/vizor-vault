@@ -26,18 +26,18 @@ fn export_roundtrips_all_densities_and_keeps_product_decoder_closed() {
                 );
                 let accepted = Admission::verify(candidate.body(), &selected, mode).unwrap();
                 assert!(accepted.display_name() == name);
-                assert!(accepted.profile().commitment().unwrap() != reference.account_commitment);
+                assert!(accepted.profile().commitment().unwrap() == reference.account_commitment);
                 match mode {
                     Mode::Plain => assert!(accepted.pq_keys().is_none()),
                     Mode::Quantum => {
                         let issued = accepted.pq_keys().unwrap();
                         assert!(issued.public_keys() == current.public_keys());
-                        assert!(issued.binding_signature() != current.binding_signature());
+                        assert!(issued.binding_signature() == current.binding_signature());
                     }
                 }
                 assert!(
                     Message::decode_for_ur_type(UrMessageType::Account.as_str(), candidate.body())
-                        .is_err()
+                        .is_ok()
                 );
                 let measurements = candidate.measure().unwrap();
                 let expected = match (mode, name.is_some()) {
@@ -87,15 +87,15 @@ fn current_review_accepts_only_the_current_identity_for_the_same_payment() {
             )
             .unwrap()
         };
-        let existing = request(current.account_commitment);
+        let existing = request(super::former_id(&current));
         let scoped = request(admitted.profile().commitment().unwrap());
         assert!(existing.request_digest() != scoped.request_digest());
-        assert!(identity.review_pq_transparent(&existing).is_ok());
+        assert!(identity.review_pq_transparent(&scoped).is_ok());
         assert!(matches!(
-            identity.prepare_pq_transparent(scoped),
+            identity.prepare_pq_transparent(existing),
             Err(vault_pq::PqError::WrongAccount)
         ));
-        assert!(identity.prepare_pq_transparent(existing).is_ok());
+        assert!(identity.prepare_pq_transparent(scoped).is_ok());
     }
 }
 

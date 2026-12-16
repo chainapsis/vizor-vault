@@ -437,9 +437,11 @@ fn actual_producer_retains_owned_padding_and_unsigned_sapling_spends() {
             } else {
                 Network::TestNetwork
             };
-            let decoded =
-                zcash_keys::keys::UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk)
-                    .unwrap();
+            let decoded = zcash_keys::keys::UnifiedFullViewingKey::decode(
+                &params,
+                export.local_ufvk().unwrap(),
+            )
+            .unwrap();
             let (sapling, orchard) = keys(params);
             assert_eq!(decoded.sapling().unwrap().to_bytes(), sapling.to_bytes());
             assert_eq!(decoded.orchard(), Some(&orchard));

@@ -18,7 +18,7 @@ impl Fixture {
     fn new(network: NetworkId, label: &str) -> Self {
         let params = network_params(network);
         let export = crate::public_test_contexts::export(network, label);
-        let full = UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk).unwrap();
+        let full = UnifiedFullViewingKey::decode(&params, export.local_ufvk().unwrap()).unwrap();
         let account = AccountContext::from_account_export(&export).unwrap();
         Self {
             account,

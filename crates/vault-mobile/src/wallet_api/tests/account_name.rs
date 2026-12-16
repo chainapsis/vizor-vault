@@ -237,7 +237,7 @@ fn both_account_qr_forms_name_generated_and_empty_slots_and_keep_the_account_id(
     assert_forms(&root, &mut current, Some(&name), None, "testnet-named64");
     let (_, after) = plain_account();
     assert_eq!(before.account_commitment, after.account_commitment);
-    assert_eq!(before.canonical_ufvk, after.canonical_ufvk);
+    assert_eq!(before.local_ufvk().unwrap(), after.local_ufvk().unwrap());
     assert_eq!(call(6, [&[]; 8]).code, OK);
 }
 

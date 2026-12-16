@@ -129,7 +129,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         "{label}: retained account envelope fingerprint differs"
     );
     ensure!(
-        source_account.canonical_ufvk == account.canonical_ufvk,
+        source_account.local_ufvk()? == account.local_ufvk()?,
         "{label}: retained account envelope O+S+T UFVK differs"
     );
     ensure!(
@@ -223,7 +223,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     manifest["files"]["response.cbor"] = descriptor(&response_bytes);
     manifest["files"]["request-frames.json"] = descriptor(&request_frames);
     manifest["files"]["review.json"] = descriptor(&review_bytes);
-    manifest["producer_manifest"]["canonical_ufvk"] = json!(account.canonical_ufvk);
+    manifest["producer_manifest"]["canonical_ufvk"] = json!(account.local_ufvk()?);
     let object = manifest
         .as_object_mut()
         .context("fixture manifest object")?;
@@ -275,14 +275,14 @@ fn verify_account_provenance(
     );
 
     ensure!(
-        producer_ufvk == current.canonical_ufvk,
+        producer_ufvk == current.local_ufvk()?,
         "{label}: full producer UFVK differs"
     );
     let params = match current.network {
         NetworkId::Mainnet => Network::MainNetwork,
         NetworkId::Testnet => Network::TestNetwork,
     };
-    let full = UnifiedFullViewingKey::decode(&params, &current.canonical_ufvk)
+    let full = UnifiedFullViewingKey::decode(&params, current.local_ufvk()?)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let transparent = full.p2pkh().context("transparent key")?.serialize();
     ensure!(

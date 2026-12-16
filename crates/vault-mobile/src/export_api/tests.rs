@@ -432,7 +432,8 @@ fn selected_base_and_nfkd_hidden_export_the_current_account() {
     };
 
     assert_eq!(hidden.account_commitment, expected.account_commitment);
-    assert_eq!(hidden.canonical_ufvk, expected.canonical_ufvk);
+    assert!(hidden.profile() == expected.profile());
+    assert!(hidden.local_ufvk().is_err());
     assert_ne!(hidden.account_commitment, base.account_commitment);
 
     let closing = vault_passphrase_context_close_begin();

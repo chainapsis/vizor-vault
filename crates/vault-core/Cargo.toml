@@ -24,7 +24,7 @@ poseidon = { package = "zakura-halo2-poseidon", version = "=7.0.0", default-feat
 # Sinsemilla note commitments in the governance derivation. zakura-core/common; MIT OR Apache-2.0.
 sinsemilla = { package = "zakura-sinsemilla", version = "=7.0.0", default-features = false }
 # Sapling keys, addresses, note decryption and spend signing. zakura-core/common; MIT OR Apache-2.0.
-sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false }
+sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false, features = ["zip32-addresses"] }
 # PCZT parsing with the verifier and signer roles. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer"] }
 # Bounded PCZT preflight and wire projections of upstream PCZT fields. MIT OR Apache-2.0.

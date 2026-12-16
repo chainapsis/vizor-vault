@@ -441,7 +441,7 @@ fn inspect_unified_fixture(
                 vault_protocol::NetworkId::Testnet => "testnet",
             }
             && manifest.account_index == account_export.account_index
-            && manifest.base_account_ufvk == account_export.canonical_ufvk,
+            && manifest.base_account_ufvk == account_export.local_ufvk()?,
         "retained account provenance differs from manifest"
     );
     let expected =
@@ -451,7 +451,7 @@ fn inspect_unified_fixture(
         "captured account differs from the public raw-zero seed"
     );
     ensure!(
-        manifest.canonical_watch_ufvk == account_export.canonical_ufvk,
+        manifest.canonical_watch_ufvk == account_export.local_ufvk()?,
         "manifest full UFVK differs"
     );
     let signing =

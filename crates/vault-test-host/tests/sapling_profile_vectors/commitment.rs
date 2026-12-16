@@ -1,5 +1,4 @@
 //! Candidate account IDs and PQ reissuance for the public synthetic fixture.
-//! This domain is experimental. It is not registered for product use.
 
 use super::{identity_input, public_export};
 use secp256k1::{Message, ecdsa};
@@ -8,7 +7,7 @@ use transparent::keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScop
 use vault_protocol::{AccountCommitment, NetworkId, pq_keys::AccountPqKeys};
 use vault_test_host::fixture::SYNTHETIC_VAULT_SEED;
 
-const DOMAIN: &[u8] = b"vizor-vault/scope-account/v1\0";
+const DOMAIN: &[u8] = vault_protocol::hash_domains::ACCOUNT;
 
 // SHA-256 checksums of the candidate ID and the PQ binding digest, respectively.
 // Cross-checked using Python hashlib and OpenSSL on public fixtures. Neither
@@ -60,7 +59,8 @@ fn candidate_id_binds_network_index_policy_and_both_scope_slots() {
         let export = public_export(network, false);
         let input = identity_input(&export);
         let id = candidate_id(&input);
-        assert_ne!(id, export.account_commitment);
+        assert_eq!(id, export.account_commitment);
+        assert_ne!(id, super::former_id(&export));
         assert!(hex::encode(Sha256::digest(id.as_bytes())) == checksums(network).0);
         // Every byte participates, including both scope tags. This tests
         // commitment coverage only, not the admissibility of modified inputs.
@@ -85,8 +85,8 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
         let input = identity_input(&export);
         let commitment = candidate_id(&input);
         let key = verifier(&input);
-        let old = export.pq_keys.as_ref().unwrap();
-        assert!(verifies(old, &export.account_commitment, &key));
+        let old = &super::admission::issue_for(&export, super::former_id(&export));
+        assert!(verifies(old, &super::former_id(&export), &key));
         assert!(!verifies(old, &commitment, &key));
 
         // Derive the account locally from the public fixture. The PQ API
@@ -103,7 +103,7 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
         let issued = vault_pq::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap();
         assert!(issued.public_keys() == old.public_keys());
         assert!(verifies(&issued, &commitment, &key));
-        assert!(!verifies(&issued, &export.account_commitment, &key));
+        assert!(!verifies(&issued, &super::former_id(&export), &key));
         let binding = issued.binding_digest(&commitment).unwrap();
         assert!(hex::encode(Sha256::digest(binding)) == checksums(network).1);
 

@@ -671,9 +671,14 @@ mod tests {
             Err(TransparentInputError::UnsupportedAccount(1))
         ));
         export.account_index = 1;
-        export.account_commitment =
-            vault_protocol::compute_account_commitment(export.network, 1, &export.canonical_ufvk)
-                .unwrap();
+        assert!(
+            vault_protocol::compute_account_commitment(
+                export.network,
+                1,
+                export.local_ufvk().unwrap()
+            )
+            .is_err()
+        );
         assert!(
             crate::signing_account::SigningAccountContext::from_account_export(&export).is_err()
         );

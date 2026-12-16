@@ -149,7 +149,7 @@ mod tests {
         let mut nsk = [0; 32];
         nsk[0] = byte;
         sapling::ProofGenerationKey {
-            ak: account.sapling_dfvk().fvk().vk.ak.clone(),
+            ak: account.sapling_views().fvk().vk.ak.clone(),
             nsk: Option::from(<_ as PrimeField>::from_repr(nsk)).unwrap(),
         }
     }

@@ -4,13 +4,15 @@
 //! never be serialized through Dart, logged, or stored without authentication.
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use zeroize::Zeroize;
 
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{AccountExport, SeedFingerprint, VaultAccountIndex};
 use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 use zcash_protocol::consensus::Parameters as _;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 #[cfg(test)]
 use crate::zeroize_probe::QuizRandomBytes;
@@ -209,9 +211,9 @@ impl Drop for TemporaryAccountExport {
         let Some(export) = self.0.as_mut() else {
             return;
         };
-        export.canonical_ufvk.zeroize();
+        export.clear_local();
         #[cfg(test)]
-        record_temporary_ufvk_cleanup(export.canonical_ufvk.is_empty());
+        record_temporary_ufvk_cleanup(export.local_ufvk().is_err());
     }
 }
 
@@ -377,8 +379,8 @@ impl PreparedOperationSigningKeys {
         let mut keys = Vec::with_capacity(self.sapling.len());
         for (scope, encoded) in &self.sapling {
             let fvk = match scope {
-                SaplingKeyScope::External => account.sapling_dfvk().fvk().clone(),
-                SaplingKeyScope::Internal => account.sapling_dfvk().to_internal_fvk(),
+                SaplingKeyScope::External => account.sapling_views().fvk().clone(),
+                SaplingKeyScope::Internal => account.sapling_views().to_internal_fvk(),
             };
             keys.push(
                 vault_protocol::ScopedSaplingProofKey::from_parts(
@@ -444,7 +446,9 @@ impl VaultViewingIdentityBinding {
         account.network() == self.network
             && account.account_index() == self.account_index
             && account.orchard_fvk_bytes() == self.orchard_fvk
-            && account.sapling_dfvk().to_bytes() == self.sapling_dfvk
+            && account
+                .local_sapling_dfvk()
+                .is_some_and(|key| key.to_bytes() == self.sapling_dfvk)
             && account.account_commitment() == self.account_commitment
             && account.transparent_account_pubkey() == self.transparent_account_pubkey
     }
@@ -489,7 +493,7 @@ impl VaultProcessViewingIdentity {
             || bound != context.account_commitment()
             || export.network != context.network()
         {
-            export.canonical_ufvk.zeroize();
+            export.clear_local();
             return Err(VaultError::DerivationFailed);
         }
         Ok(export)
@@ -941,7 +945,10 @@ impl VaultMaterial {
             account_index: account.account_index(),
             account_commitment: exported.account_commitment,
             orchard_fvk: account.orchard_fvk_bytes(),
-            sapling_dfvk: account.sapling_dfvk().to_bytes(),
+            sapling_dfvk: account
+                .local_sapling_dfvk()
+                .ok_or(VaultError::DerivationFailed)?
+                .to_bytes(),
             seed_fingerprint: *exported.seed_fingerprint.as_bytes(),
             transparent_account_pubkey,
         };
@@ -1776,9 +1783,11 @@ mod tests {
             let parsed = crate::AccountContext::from_account_export(&export).unwrap();
             assert_ne!(parsed.transparent_account_pubkey(), [0; 65]);
             let params = crate::network_params(network);
-            let decoded =
-                zcash_keys::keys::UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk)
-                    .unwrap();
+            let decoded = zcash_keys::keys::UnifiedFullViewingKey::decode(
+                &params,
+                export.local_ufvk().unwrap(),
+            )
+            .unwrap();
             let (all_receivers, _) = decoded
                 .default_address(UnifiedAddressRequest::AllAvailableKeys)
                 .unwrap();
@@ -1816,9 +1825,11 @@ mod tests {
             let vault = confirmed_for_network(&synthetic_words(), network);
             let export = vault.account_export().unwrap();
             let params = crate::network_params(network);
-            let decoded =
-                zcash_keys::keys::UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk)
-                    .unwrap();
+            let decoded = zcash_keys::keys::UnifiedFullViewingKey::decode(
+                &params,
+                export.local_ufvk().unwrap(),
+            )
+            .unwrap();
             let orchard = Fvk::Orchard(decoded.orchard().unwrap().to_bytes());
             let sapling = Fvk::Sapling(decoded.sapling().unwrap().to_bytes());
             let transparent = Fvk::P2pkh(decoded.p2pkh().unwrap().serialize().try_into().unwrap());
@@ -1875,11 +1886,18 @@ mod tests {
             );
             crate::wire_binding_vectors::assert_vector(
                 &format!("{label}-account-ufvk"),
-                view.account_export().unwrap().canonical_ufvk.as_bytes(),
+                view.account_export()
+                    .unwrap()
+                    .local_ufvk()
+                    .unwrap()
+                    .as_bytes(),
             );
             assert_eq!(view.binding.sapling_dfvk, expected.to_bytes());
             assert_eq!(
-                view.signing_account().account_context().sapling_dfvk(),
+                view.signing_account()
+                    .account_context()
+                    .local_sapling_dfvk()
+                    .unwrap(),
                 &expected
             );
             let context = view.signing_account().account_context().clone();
@@ -2129,13 +2147,14 @@ mod tests {
             );
         }
         assert_ne!(
-            mainnet.account_export().unwrap().canonical_ufvk,
+            mainnet.account_export().unwrap().local_ufvk().unwrap(),
             VerifiedVaultCustody::from_protected_payload(original.as_slice())
                 .unwrap()
                 .derive_network_material(NetworkId::Testnet)
                 .account_export()
                 .unwrap()
-                .canonical_ufvk,
+                .local_ufvk()
+                .unwrap(),
         );
     }
 
@@ -2201,7 +2220,10 @@ mod tests {
             testnet_export.account_commitment,
             mainnet_export.account_commitment
         );
-        assert_ne!(testnet_export.canonical_ufvk, mainnet_export.canonical_ufvk);
+        assert_ne!(
+            testnet_export.local_ufvk().unwrap(),
+            mainnet_export.local_ufvk().unwrap()
+        );
 
         for vault in [testnet, mainnet] {
             let payload = vault.protected_payload().unwrap();

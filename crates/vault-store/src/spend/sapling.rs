@@ -1,5 +1,4 @@
 use super::*;
-use sapling::zip32::DiversifiableFullViewingKey;
 use vault_core::verified_facts::VerifiedShieldedInputFact;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,7 +31,7 @@ fn fact_scope(
 ) -> Result<SaplingKeyScope, SpendError> {
     let address =
         sapling::PaymentAddress::from_bytes(fact.recipient()).ok_or(SpendError::ReviewBinding)?;
-    match scope_for_address(validated.account_context().sapling_dfvk(), &address) {
+    match scope_for_address(validated.account_context().sapling_views(), &address) {
         Some(zip32::Scope::External) => Ok(SaplingKeyScope::External),
         Some(zip32::Scope::Internal) => Ok(SaplingKeyScope::Internal),
         None => Err(SpendError::ReviewBinding),
@@ -40,17 +39,10 @@ fn fact_scope(
 }
 
 fn scope_for_address(
-    key: &DiversifiableFullViewingKey,
+    key: &vault_core::SaplingViews,
     address: &sapling::PaymentAddress,
 ) -> Option<zip32::Scope> {
-    let diversifier = *address.diversifier();
-    if key.diversified_address(diversifier).as_ref() == Some(address) {
-        Some(zip32::Scope::External)
-    } else if key.diversified_change_address(diversifier).as_ref() == Some(address) {
-        Some(zip32::Scope::Internal)
-    } else {
-        None
-    }
+    key.scope_for_address(address)
 }
 
 pub(super) fn sign_prepared(
@@ -78,7 +70,10 @@ pub(super) fn sign_prepared(
         .then(|| keys.sapling_expanded_key(SaplingKeyScope::Internal))
         .transpose()
         .map_err(|_| SpendError::SeedMismatch)?;
-    let internal_fvk = validated.account_context().sapling_dfvk().to_internal_fvk();
+    let internal_fvk = validated
+        .account_context()
+        .sapling_views()
+        .to_internal_fvk();
     let mut signatures = Vec::with_capacity(validated.required_signatures().len());
     let signed = pczt::roles::low_level_signer::Signer::new(pczt)
         .sign_sapling_with::<SpendError, _>(|_, bundle, _| {
@@ -91,7 +86,7 @@ pub(super) fn sign_prepared(
                 let (key, expected) = match fact_scope(validated, fact)? {
                     SaplingKeyScope::External => (
                         external.as_ref(),
-                        validated.account_context().sapling_dfvk().fvk(),
+                        validated.account_context().sapling_views().fvk(),
                     ),
                     SaplingKeyScope::Internal => (internal.as_ref(), &internal_fvk),
                 };

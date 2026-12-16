@@ -130,8 +130,8 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
     let account = SigningAccountContext::from_account_export(&export).unwrap();
     let originals = [
         build_public(network, 2, Destination::Ironwood).unwrap(),
-        transparent_child(&export.canonical_ufvk, 0x51),
-        transparent_child(&export.canonical_ufvk, 0x52),
+        transparent_child(export.local_ufvk().unwrap(), 0x51),
+        transparent_child(export.local_ufvk().unwrap(), 0x52),
     ];
     let children: Vec<_> = originals
         .into_iter()

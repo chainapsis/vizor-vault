@@ -1,10 +1,10 @@
-//! Host-only candidate for comparing independently implemented Wallet encoders.
+//! Product checks for comparing independently implemented Wallet encoders.
 //! These checksums identify public synthetic test vectors. They are neither
-//! account IDs nor authentication. The product wire stays unchanged.
+//! account IDs nor authentication.
 
 use minicbor::{Decoder, Encoder};
 use sha2::{Digest, Sha256};
-use vault_protocol::{AccountExport, Error, Message, NetworkId};
+use vault_protocol::{AccountCommitment, AccountExport, Message, NetworkId};
 use vault_store::native_vault::VaultDraft;
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::Network;
@@ -33,7 +33,7 @@ fn profile(export: &AccountExport) -> Vec<u8> {
         NetworkId::Mainnet => Network::MainNetwork,
         NetworkId::Testnet => Network::TestNetwork,
     };
-    let ufvk = UnifiedFullViewingKey::decode(&network, &export.canonical_ufvk).unwrap();
+    let ufvk = UnifiedFullViewingKey::decode(&network, export.local_ufvk().unwrap()).unwrap();
     let sapling = ufvk.sapling().unwrap();
     let orchard = ufvk.orchard().unwrap().to_bytes();
     let transparent = ufvk.p2pkh().unwrap().serialize();
@@ -70,7 +70,7 @@ fn identity_input(export: &AccountExport) -> Vec<u8> {
 // has the original 128-byte Sapling item. Wallet only needs the two 96-byte slots.
 fn check_layout(export: &AccountExport, input: &[u8]) {
     use zcash_address::unified::{Container, Encoding, Fvk, Ufvk};
-    let (_, _, raw) = Ufvk::decode(&export.canonical_ufvk).unwrap();
+    let (_, _, raw) = Ufvk::decode(export.local_ufvk().unwrap()).unwrap();
     assert_eq!(input.len(), 376);
     assert!(input.starts_with(&[
         0xa3,
@@ -130,12 +130,55 @@ fn candidate_identity_vectors_cover_both_networks_and_scope_order() {
     }
 }
 
-// Measure by substituting only the encoded value. The retained old commitment
-// and PQ signature are fixed-width placeholders, never valid new bindings.
+fn former_id(x: &AccountExport) -> AccountCommitment {
+    let mut e = Encoder::new(Vec::new());
+    e.array(3)
+        .unwrap()
+        .u8(x.network as u8)
+        .unwrap()
+        .u8(0)
+        .unwrap()
+        .str(x.local_ufvk().unwrap())
+        .unwrap();
+    AccountCommitment::new(
+        Sha256::new()
+            .chain_update(b"vizor-vault/account/v1\0")
+            .chain_update(e.into_writer())
+            .finalize()
+            .into(),
+    )
+}
+fn former_body(x: &AccountExport) -> Vec<u8> {
+    let mut e = Encoder::new(Vec::new());
+    e.map(5)
+        .unwrap()
+        .u8(2)
+        .unwrap()
+        .u8(x.network as u8)
+        .unwrap()
+        .u8(3)
+        .unwrap()
+        .u8(0)
+        .unwrap()
+        .u8(4)
+        .unwrap()
+        .bytes(x.seed_fingerprint.as_bytes())
+        .unwrap()
+        .u8(5)
+        .unwrap()
+        .str(x.local_ufvk().unwrap())
+        .unwrap()
+        .u8(6)
+        .unwrap()
+        .bytes(former_id(x).as_bytes())
+        .unwrap();
+    e.into_writer()
+}
+
 fn size_probe(export: AccountExport) -> usize {
     let replacement = profile(&export);
     let message = Message::AccountExport(export);
-    let mut body = message.encode().unwrap();
+    let body = message.encode().unwrap();
     assert!(Message::decode_for_ur_type(message.ur_type(), &body).is_ok());
     let mut d = Decoder::new(&body);
     let mut field = None;
@@ -148,11 +191,7 @@ fn size_probe(export: AccountExport) -> usize {
         }
     }
     assert_eq!(d.position(), body.len());
-    body.splice(field.unwrap(), replacement);
-    assert!(matches!(
-        Message::decode_for_ur_type(message.ur_type(), &body),
-        Err(Error::CborDecode)
-    ));
+    assert!(body[field.unwrap()] == replacement);
     body.len()
 }
 

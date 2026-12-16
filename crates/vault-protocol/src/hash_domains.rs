@@ -2,7 +2,7 @@
 //!
 //! These are independent of transaction consensus, ZIP derivation and QR schemas.
 
-pub const ACCOUNT: &[u8] = b"vizor-vault/account/v1\0";
+pub const ACCOUNT: &[u8] = b"vizor-vault/scope-account/v1\0";
 pub const REQUEST: &[u8] = b"vizor-vault/request/v1\0";
 pub const INDEPENDENT_REQUEST: &[u8] = b"vizor-vault/independent-request/v1\0";
 pub const PQ_REQUEST: &[u8] = b"vizor-vault/pq-transparent-request/v1\0";
@@ -51,7 +51,7 @@ mod tests {
     #[test]
     fn all_vault_hash_domains_use_the_current_namespace_and_one_separator() {
         for (domain, purpose) in [
-            (ACCOUNT, "account"),
+            (ACCOUNT, "scope-account"),
             (REQUEST, "request"),
             (INDEPENDENT_REQUEST, "independent-request"),
             (PQ_REQUEST, "pq-transparent-request"),

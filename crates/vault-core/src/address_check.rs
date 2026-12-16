@@ -493,23 +493,6 @@ fn search_branch<K: IncomingViewingKey>(
     Ok(false)
 }
 
-fn sapling_scope(
-    key: &sapling::zip32::DiversifiableFullViewingKey,
-    address: &sapling::PaymentAddress,
-) -> Option<zip32::Scope> {
-    // Compare the complete reconstructed receiver for each scope. The pinned
-    // dependency remains unmodified, and a diversifier-only lookup is not
-    // sufficient evidence that the incoming address belongs to either scope.
-    let diversifier = *address.diversifier();
-    if key.diversified_address(diversifier).as_ref() == Some(address) {
-        Some(zip32::Scope::External)
-    } else if key.diversified_change_address(diversifier).as_ref() == Some(address) {
-        Some(zip32::Scope::Internal)
-    } else {
-        None
-    }
-}
-
 /// The caller supplies the selected semantic account authority; this function
 /// never selects another context or exports a UFVK. Required transparent material
 /// prevents an Orchard-only fallback, while the adapter owns pairing/session identity.
@@ -579,7 +562,7 @@ pub fn verify_address(
             };
         }
         if let Some(receiver) = parsed.sapling {
-            evidence.sapling_state = match sapling_scope(account.sapling_dfvk(), &receiver) {
+            evidence.sapling_state = match account.sapling_views().scope_for_address(&receiver) {
                 Some(zip32::Scope::External) => ComponentState::OwnedReceive,
                 Some(zip32::Scope::Internal) => ComponentState::OwnedChange,
                 None => ComponentState::Foreign,

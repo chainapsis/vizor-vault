@@ -711,7 +711,7 @@ fn measure_with_views(
     let effects = effect_hash(&original_bytes)?;
     let signed = match views {
         Some(pair) => apply_scoped(pair, original, response)?,
-        None => apply_verified_original(network, &export.canonical_ufvk, original, response)?,
+        None => apply_verified_original(network, export.local_ufvk()?, original, response)?,
     };
     let scopes = response.sapling_proof_keys().len();
     let signature_count = response.children()[0].signatures().len();
@@ -896,7 +896,7 @@ pub fn verify_public_case_response(
     .map_err(debug_error)?;
     let signed = apply_verified_original(
         NetworkId::Testnet,
-        &export.canonical_ufvk,
+        export.local_ufvk()?,
         Pczt::parse(&original).map_err(debug_error)?,
         verified.response(),
     )?;
