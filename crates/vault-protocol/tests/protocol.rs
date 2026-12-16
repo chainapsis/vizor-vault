@@ -391,6 +391,49 @@ fn same_metadata_cannot_replace_a_primary_fragment() {
 }
 
 #[test]
+fn repair_frames_must_agree_on_the_same_source_pieces() {
+    let frame =
+        |sequence, byte| fountain_fragment(UrMessageType::RoundRequest, sequence, 2, 2, 7, &[byte]);
+    // Find both orders of the same two-piece XOR using the receiver's index selection.
+    let sequence_for = |indexes: &[usize]| {
+        (3..=1024)
+            .find(|&sequence| {
+                let (_, encoded) = ur::decode(&frame(sequence, 0)).unwrap();
+                let part: ur::fountain::Part = minicbor::decode(&encoded).unwrap();
+                part.indexes() == indexes
+            })
+            .unwrap()
+    };
+    let first = sequence_for(&[0, 1]);
+    let reversed = sequence_for(&[1, 0]);
+    let mut decoder = UrReassembler::new();
+    for (sequence, count) in [(first, 1), (reversed, 2)] {
+        assert!(matches!(
+            decoder.receive(&frame(sequence, 42), Duration::ZERO),
+            Ok(ReceiveStatus::Incomplete { unique_fragments, .. }) if unique_fragments == count
+        ));
+    }
+    assert!(matches!(
+        decoder.receive(&frame(first, 42), Duration::ZERO),
+        Ok(ReceiveStatus::Duplicate {
+            unique_fragments: 2,
+            ..
+        })
+    ));
+
+    for (original, replacement) in [(first, first), (first, reversed), (1, sequence_for(&[0]))] {
+        let mut decoder = UrReassembler::new();
+        decoder
+            .receive(&frame(original, 42), Duration::ZERO)
+            .unwrap();
+        assert_eq!(
+            decoder.receive(&frame(replacement, 43), Duration::ZERO),
+            Err(Error::MixedSession)
+        );
+    }
+}
+
+#[test]
 fn multipart_headers_and_piece_lengths_are_canonical() {
     let frame = fountain_fragment(UrMessageType::RoundRequest, 1, 3, 7, 7, &[0xaa; 3]);
     let mut decoder = UrReassembler::new();

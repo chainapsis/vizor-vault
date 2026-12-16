@@ -4,7 +4,7 @@
 //! input can therefore claim a very large `Vec` length. This wrapper checks
 //! every sequence/map hint before the derived PCZT deserializer allocates.
 
-use std::cell::Cell;
+use std::{cell::Cell, collections::HashSet};
 use zeroize::{Zeroize, Zeroizing};
 
 use serde::de::{
@@ -493,10 +493,8 @@ where
                 inner: map,
                 state: self.state,
                 global,
-                seen: 0,
-                governance_seen: false,
+                keys: HashSet::new(),
                 governance_value: false,
-                one_time_seen: false,
                 one_time_value: false,
             });
         }
@@ -650,18 +648,16 @@ impl<'de> Deserialize<'de> for MetadataBytes {
     }
 }
 
-struct ProprietaryMap<'limit, A> {
+struct ProprietaryMap<'limit, 'de, A> {
     inner: A,
     state: &'limit PreflightState,
     global: bool,
-    seen: usize,
-    governance_seen: bool,
+    keys: HashSet<&'de str>,
     governance_value: bool,
-    one_time_seen: bool,
     one_time_value: bool,
 }
 
-impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, 'de, A> {
     type Error = A::Error;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(
@@ -669,7 +665,7 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
         seed: K,
     ) -> Result<Option<K::Value>, Self::Error> {
         let key = self.inner.next_key_seed(LimitedSeed {
-            inner: std::marker::PhantomData::<String>,
+            inner: std::marker::PhantomData::<&'de str>,
             sequence_limit: MAX_COLLECTION_ITEMS,
             proprietary_global: None,
             state: self.state,
@@ -677,23 +673,24 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
         let Some(key) = key else {
             return Ok(None);
         };
-        self.seen += 1;
-        check_len::<A::Error>(self.seen, self.state)?;
+        check_len::<A::Error>(self.keys.len() + 1, self.state)?;
+        // Borrow from the bounded postcard input until this map is complete.
+        if !self.keys.insert(key) {
+            return Err(de::Error::custom("duplicate PCZT metadata key"));
+        }
         self.governance_value = false;
         self.one_time_value = false;
         let reserved_prefix = vault_protocol::reserved_pczt_prefix();
         if key == vault_protocol::one_time_ivk_key() {
-            if self.global || self.one_time_seen {
+            if self.global {
                 return Err(de::Error::custom("invalid one-time input metadata"));
             }
-            self.one_time_seen = true;
             self.one_time_value = true;
         }
         if key == vault_protocol::governance_key() {
-            if !self.global || self.governance_seen {
+            if !self.global {
                 return Err(de::Error::custom("invalid reserved PCZT metadata"));
             }
-            self.governance_seen = true;
             self.governance_value = true;
         }
         if key.starts_with(reserved_prefix)
@@ -702,8 +699,10 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
         {
             return Err(de::Error::custom("unknown reserved PCZT metadata"));
         }
-        seed.deserialize(serde::de::value::StringDeserializer::<A::Error>::new(key))
-            .map(Some)
+        seed.deserialize(serde::de::value::BorrowedStrDeserializer::<A::Error>::new(
+            key,
+        ))
+        .map(Some)
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(
@@ -1011,6 +1010,56 @@ mod tests {
             );
             assert!(preflight_spend(&bytes, MAX_PCZT_BYTES).is_err());
         }
+    }
+
+    #[test]
+    fn proprietary_preflight_rejects_nonadjacent_extension_duplicates() {
+        for branch in [BranchId::Nu6, BranchId::Nu6_3] {
+            for last in [1, 3] {
+                let mut bytes = global_metadata(
+                    branch,
+                    &[
+                        ("ext:a", vec![1]),
+                        ("ext:b", vec![2]),
+                        ("ext:c", vec![last]),
+                    ],
+                );
+                preflight_spend(&bytes, MAX_PCZT_BYTES).unwrap();
+                let offset = bytes.windows(5).position(|part| part == b"ext:c").unwrap();
+                bytes[offset..offset + 5].copy_from_slice(b"ext:a");
+                assert!(matches!(
+                    preflight_spend(&bytes, MAX_PCZT_BYTES),
+                    Err(Error::Preflight(_))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn extension_keys_are_local_to_each_proprietary_map() {
+        let source = include_bytes!(
+            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt"
+        );
+        let mut bytes = Updater::new(Pczt::parse(source).unwrap())
+            .update_ironwood_with(|mut bundle| {
+                bundle.update_action_with(0, |mut action| {
+                    action.set_spend_proprietary("ext:a".into(), vec![1]);
+                    action.set_output_proprietary("ext:a".into(), vec![2]);
+                    action.set_output_proprietary("ext:b".into(), vec![3]);
+                    Ok(())
+                })
+            })
+            .unwrap()
+            .finish()
+            .serialize()
+            .unwrap();
+        preflight_spend(&bytes, MAX_PCZT_BYTES).unwrap();
+        let offset = bytes.windows(5).position(|part| part == b"ext:b").unwrap();
+        bytes[offset..offset + 5].copy_from_slice(b"ext:a");
+        assert!(matches!(
+            preflight_spend(&bytes, MAX_PCZT_BYTES),
+            Err(Error::Preflight(_))
+        ));
     }
 
     #[test]
