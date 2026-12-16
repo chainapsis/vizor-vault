@@ -382,6 +382,30 @@ fn retirement_debt_does_not_publish_a_hidden_close_receipt() {
 }
 
 #[test]
+fn faulted_retirement_tracks_the_wallet_worker_until_release() {
+    let _global = crate::global_c_abi_test_guard();
+    let fixture = fixture();
+    let marker = Arc::new(());
+    {
+        let mut owner = owner().lock().unwrap();
+        owner.wallet_worker = Arc::downgrade(&marker);
+        owner.round.set_worker_fault_for_test(true);
+    }
+
+    assert_eq!(wallet_selection::lock(), VaultNativeStatus::Internal);
+    let tracked = owner().lock().unwrap().wallet_worker.clone();
+    assert!(tracked.ptr_eq(&Arc::downgrade(&marker)));
+    assert_eq!(tracked.strong_count(), 1);
+
+    drop(marker);
+    assert_erased(&fixture);
+    let owner = owner().lock().unwrap();
+    assert_eq!(owner.wallet_worker.strong_count(), 0);
+    assert!(owner.round.worker_faulted());
+    assert!(owner.session_control.cleanup_faulted());
+}
+
+#[test]
 fn faulted_retirement_preserves_live_native_admission_accounting() {
     let _global = crate::global_c_abi_test_guard();
     let fixture = fixture();
