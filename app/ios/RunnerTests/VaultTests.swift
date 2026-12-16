@@ -2226,6 +2226,65 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(inspections, 0)
   }
 
+  func testNumericRefusalKeepsDistinctFlutterAndSigningEnvelopes() throws {
+    let failure = try XCTUnwrap(IOSVaultFailure.requestRefusal(33))
+    let diagnostic = ["stage": "review"]
+    let error = NativeBridge.flutterError(failure: failure, message: "Rejected", diagnostic: diagnostic)
+    XCTAssertEqual(error.code, "vault_native_status")
+    XCTAssertEqual(error.message, "Rejected")
+    let details = try XCTUnwrap(error.details as? [String: Any])
+    XCTAssertEqual(Set(details.keys), ["nativeStatus", "diagnostic"])
+    XCTAssertEqual(details["nativeStatus"] as? UInt32, 33)
+    XCTAssertEqual(details["diagnostic"] as? [String: String], diagnostic)
+
+    let reply = NativeBridge.sharedSpendError(id: "fixture", failure: failure, diagnostic: diagnostic)
+    XCTAssertEqual(Set(reply.keys), ["version", "kind", "id", "phase", "result"])
+    XCTAssertEqual(reply["version"] as? Int, 1)
+    XCTAssertEqual(reply["kind"] as? String, "sharedSpend")
+    XCTAssertEqual(reply["id"] as? String, "fixture")
+    XCTAssertEqual(reply["phase"] as? String, "error")
+    let result = try XCTUnwrap(reply["result"] as? [String: Any])
+    XCTAssertEqual(Set(result.keys), ["nativeStatus", "diagnostic"])
+    XCTAssertEqual(result["nativeStatus"] as? UInt32, 33)
+    XCTAssertEqual(result["diagnostic"] as? [String: String], diagnostic)
+  }
+
+  func testLocalFailureCodesKeepOperationSpecificMeaning() throws {
+    XCTAssertNil(IOSVaultFailure.requestRefusal(9))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(9), .storage)
+    XCTAssertEqual(IOSVaultFailure.keychain(errSecItemNotFound).custodyReadFailure, .custodyMissing)
+    XCTAssertEqual(IOSVaultFailure.keychain(errSecDecode).custodyReadFailure, .custodyCorrupt)
+    XCTAssertEqual(NativeBridge.multiWalletChannelCode(.resourceLimit), "vault_wallet_full")
+    let generic = NativeBridge.flutterError(failure: .resourceLimit, message: "Limit")
+    XCTAssertEqual(generic.code, "vault_resource_limit")
+    XCTAssertNil(generic.details)
+    let cases: [(IOSVaultFailure, String)] = [
+      (.resourceLimit, "resource_limit"), (.storage, "storage"),
+      (.oneTimeAddressVerificationDisabled, "one_time_address_verification_disabled"),
+    ]
+    for (failure, expected) in cases {
+      let reply = NativeBridge.sharedSpendError(id: "fixture", failure: failure)
+      XCTAssertEqual(reply["result"] as? [String: String], ["code": expected])
+    }
+    XCTAssertEqual(NativeBridge.inactiveFlutterError().code, "app_inactive")
+  }
+
+  func testSettingsAndDisplayResponsesKeepDistinctFallbacks() throws {
+    let setting = IOSExperimentalPreference.oneTimeAddressVerification
+    let enabled = try XCTUnwrap(NativeBridge.experimentalResponse(.success(false), setting) as? [String: Any])
+    XCTAssertEqual(enabled["version"] as? Int, 1)
+    XCTAssertEqual(enabled["enabled"] as? Bool, false)
+    let busy = NativeBridge.experimentalResponse(.failure(.busy), setting) as? FlutterError
+    let failed = NativeBridge.experimentalResponse(.failure(.storage), setting) as? FlutterError
+    XCTAssertEqual(busy?.code, "vault_busy")
+    XCTAssertEqual(failed?.code, "one_time_address_verification_setting_unavailable")
+    XCTAssertEqual(NativeBridge.wordDisplayFailure("exposure"), .recoveryScreenshotExposure)
+    XCTAssertEqual(NativeBridge.wordDisplayFailure("capture"), .screenCaptureActive)
+    XCTAssertEqual(NativeBridge.wordDisplayFailure("expired"), .expired)
+    XCTAssertEqual(NativeBridge.wordDisplayFailure("cancelled"), .cancelled)
+    XCTAssertEqual(NativeBridge.wordDisplayFailure("unknown"), .recoveryInterrupted)
+  }
+
   func testBiometricSettingsFailureMappingLatchesOnlyStorageCleanupFailure() throws {
     func response(
       _ configured: Result<Void, IOSVaultFailure>
