@@ -524,6 +524,7 @@ fn erase_terminal_owned_state() {
     viewing.wallet_epoch = retired_viewing.wallet_epoch;
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.
+    viewing.wallet_worker = std::mem::take(&mut retired_viewing.wallet_worker);
     viewing.export_worker_claims = retired_viewing.export_worker_claims;
     viewing.round.preserve_work_from(&mut retired_viewing.round);
     drop(session);
