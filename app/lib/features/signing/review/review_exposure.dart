@@ -27,12 +27,6 @@ String? reviewExposure(
     recipientCount++;
     if (output.pool == SpendPool.transparent) publicCount++;
   }
-  // A Sapling to Ironwood move already names its public amount. Keep
-  // other transfers in this member or elsewhere in the batch visible.
-  final otherPoolTransfers = spends.any((spend) {
-    final pools = spend.poolBalances.where((balance) => balance.netZat != 0);
-    return pools.length > (spend.movesSaplingToIronwood ? 2 : 1);
-  });
   return ScreenCopy.reviewDisclosure(
     publicCount: publicCount,
     multipleRecipients: recipientCount > 1,
@@ -41,7 +35,6 @@ String? reviewExposure(
           s.transparentInputs.isNotEmpty ||
           s.internalOutputs.any((o) => o.pool == SpendPool.transparent),
     ),
-    saplingToIronwood: spends.any((s) => s.movesSaplingToIronwood),
-    otherPoolTransfers: otherPoolTransfers,
+    movesBetweenPools: spends.any((spend) => spend.movesBetweenPools),
   );
 }

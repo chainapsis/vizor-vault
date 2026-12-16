@@ -36,66 +36,34 @@ void main() {
     }
   });
 
-  test('public facts form one sentence without repeating a pool amount', () {
-    String? disclosure(int count, bool transparent, bool sapling, bool other) =>
+  test('public facts form one sentence with at most one pool disclosure', () {
+    const cases = {
+      (0, false, false): null,
+      (0, false, true): 'Amounts moving between pools are public.',
+      (0, true, false): 'Transparent addresses and amounts are public.',
+      (0, true, true): 'Transparent addresses and amounts, along with amounts moving between pools, are public.',
+      (1, false, false): 'The recipient’s address and amount are public.',
+      (1, false, true): 'The recipient’s address and amount, along with amounts moving between pools, are public.',
+      (1, true, false): 'Transparent addresses and amounts for this vault and 1 recipient are public.',
+      (1, true, true): 'Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public.',
+      (2, false, false):
+          'The addresses and amounts for 2 recipients are public.',
+      (2, false, true): 'The addresses and amounts for 2 recipients, along with amounts moving between pools, are public.',
+      (2, true, false): 'Transparent addresses and amounts for this vault and 2 recipients are public.',
+      (2, true, true): 'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
+    };
+    for (final entry in cases.entries) {
+      final (count, transparent, moves) = entry.key;
+      expect(
         ScreenCopy.reviewDisclosure(
           publicCount: count,
           multipleRecipients: count > 1,
           transparentFunds: transparent,
-          saplingToIronwood: sapling,
-          otherPoolTransfers: other,
-        );
-    const cases = {
-      (0, false, false, false): null,
-      (0, false, false, true): 'Amounts moving between pools are public.',
-      (0, false, true, false): 'The amount leaving Sapling is public.',
-      (0, false, true, true): 'Amounts moving between pools, including the amount leaving Sapling, are public.',
-      (0, true, false, false): 'Transparent addresses and amounts are public.',
-      (0, true, false, true): 'Transparent addresses and amounts, along with amounts moving between pools, are public.',
-      (1, false, false, false):
-          'The recipient’s address and amount are public.',
-      (2, false, false, false):
-          'The addresses and amounts for 2 recipients are public.',
-      (2, false, true, false): 'The addresses and amounts for 2 recipients, along with the amount leaving Sapling, are public.',
-      (2, true, true, true):
-          'Transparent addresses and amounts for this vault and 2 recipients, '
-          'along with amounts moving between pools (including the amount leaving Sapling), are public.',
-    };
-    for (final entry in cases.entries) {
-      final (count, transparent, sapling, other) = entry.key;
-      expect(
-        disclosure(count, transparent, sapling, other),
+          movesBetweenPools: moves,
+        ),
         entry.value,
         reason: entry.key.toString(),
       );
-    }
-    for (final count in [0, 1, 2]) {
-      for (final transparent in [false, true]) {
-        for (final sapling in [false, true]) {
-          for (final other in [false, true]) {
-            final text = disclosure(count, transparent, sapling, other);
-            if (count == 0 && !transparent && !sapling && !other) {
-              expect(text, isNull);
-              continue;
-            }
-            expect(text, matches(r'^[^.]+ (is|are) public\.$'));
-            final lower = text!.toLowerCase();
-            expect(
-              'amount leaving sapling'.allMatches(lower),
-              hasLength(sapling ? 1 : 0),
-            );
-            expect(
-              'moving between pools'.allMatches(lower),
-              hasLength(other ? 1 : 0),
-            );
-            expect(
-              'transparent'.allMatches(lower),
-              hasLength(transparent ? 1 : 0),
-            );
-            expect('recipient'.allMatches(lower), hasLength(count > 0 ? 1 : 0));
-          }
-        }
-      }
     }
   });
 

@@ -200,9 +200,7 @@ class VerifiedValueFlow extends StatelessWidget {
               ? ScreenCopy.shieldedRecipientPublicSourceDetail
               : ScreenCopy.shieldedRecipientsPublicSourceDetail
         : facts.crossPoolAmountsPublic
-        ? recipients.length == 1
-              ? ScreenCopy.shieldedRecipientCrossPoolDetail
-              : ScreenCopy.shieldedRecipientsCrossPoolDetail
+        ? ScreenCopy.crossPoolDisclosure
         : ScreenCopy.shieldedRecipientUnknownPrivacyDetail;
     return Semantics(
       key: const ValueKey('verified-value-flow'),

@@ -171,7 +171,7 @@ void main() {
       expect(find.text('Private payment'), findsNothing);
       if (cross) {
         expect(
-          find.textContaining('Cross-pool amounts are public.'),
+          find.text('Amounts moving between pools are public.'),
           findsOneWidget,
         );
       }

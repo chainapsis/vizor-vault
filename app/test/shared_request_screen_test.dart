@@ -2620,7 +2620,7 @@ void main() {
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review! as SharedRoundReviewReady;
           expect(frozen.review.disclosesSaplingViewing, isTrue);
-          const saplingAmountWarning = ScreenCopy.saplingOutflow;
+          const poolWarning = 'Amounts moving between pools are public.';
           void expectNoViewingWarning() {
             expect(find.textContaining('Sapling activity'), findsNothing);
           }
@@ -2642,8 +2642,7 @@ void main() {
                 : 'The addresses and amounts for 2 recipients';
             expect(
               find.text(
-                '$recipientsWarning, along with amounts moving between pools '
-                '(including the amount leaving Sapling), are public.',
+                '$recipientsWarning, along with amounts moving between pools, are public.',
               ),
               findsOneWidget,
             );
@@ -2852,15 +2851,11 @@ void main() {
                   ? findsOneWidget
                   : findsNothing,
             );
-            expect(
-              find.textContaining(saplingAmountWarning),
-              output.pool == SpendPool.ironwood ? findsOneWidget : findsNothing,
-            );
+            final disclosure = output.pool == SpendPool.ironwood
+                ? poolWarning
+                : 'The recipient’s address and amount, along with amounts moving between pools, are public.';
+            expect(find.text(disclosure), findsOneWidget);
             if (output.pool == SpendPool.ironwood) {
-              expect(
-                find.text('The amount leaving Sapling is public.'),
-                findsOneWidget,
-              );
               expect(find.byType(VaultCautionCard), findsOneWidget);
               expect(find.byType(BadgeNote), findsNothing);
             }
@@ -2901,6 +2896,7 @@ void main() {
             await tester.pumpAndSettle();
             expectNoViewingWarning();
             expect(find.text('2 notes · Sapling'), findsOneWidget);
+            expect(find.text(disclosure), findsOneWidget);
             expect(find.text('Stays shielded'), findsNothing);
             expect(
               find
@@ -2945,7 +2941,7 @@ void main() {
             expect(find.byType(AmountHero), findsOneWidget);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
-              find.textContaining(saplingAmountWarning),
+              find.text(poolWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
@@ -2999,7 +2995,7 @@ void main() {
               scenario == 'consolidation' ? findsOneWidget : findsNothing,
             );
             expect(
-              find.textContaining(saplingAmountWarning),
+              find.text(poolWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
@@ -3084,11 +3080,7 @@ void main() {
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
           } else {
-            expect(find.textContaining(saplingAmountWarning), findsOneWidget);
-            expect(
-              find.textContaining(ScreenCopy.crossPoolAmounts),
-              findsNothing,
-            );
+            expect(find.text(poolWarning), findsOneWidget);
           }
           await controller.approve();
           await _pumpFrames(tester, count: 12);

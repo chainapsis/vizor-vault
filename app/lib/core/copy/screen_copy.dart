@@ -151,7 +151,7 @@ abstract final class ScreenCopy {
   static const fromPrefix = 'From ';
   static const transparentAmounts = 'Transparent addresses and amounts';
   static const crossPoolAmounts = 'Amounts moving between pools';
-  static const saplingOutflow = 'The amount leaving Sapling';
+  static const crossPoolDisclosure = '$crossPoolAmounts are public.';
   static String publicRecipients(int count, {bool multipleRecipients = false}) {
     if (count == 1) {
       return multipleRecipients
@@ -165,8 +165,7 @@ abstract final class ScreenCopy {
     required int publicCount,
     required bool multipleRecipients,
     required bool transparentFunds,
-    required bool saplingToIronwood,
-    required bool otherPoolTransfers,
+    required bool movesBetweenPools,
   }) {
     final addresses = switch ((transparentFunds, publicCount)) {
       (true, 0) => transparentAmounts,
@@ -180,23 +179,11 @@ abstract final class ScreenCopy {
       ),
     };
     if (addresses == null) {
-      if (!otherPoolTransfers) {
-        return saplingToIronwood ? '$saplingOutflow is public.' : null;
-      }
-      return saplingToIronwood
-          ? '$crossPoolAmounts, including the amount leaving Sapling, are public.'
-          : '$crossPoolAmounts are public.';
+      return movesBetweenPools ? crossPoolDisclosure : null;
     }
-    final transfers = switch ((otherPoolTransfers, saplingToIronwood)) {
-      (true, true) =>
-        'amounts moving between pools (including the amount leaving Sapling)',
-      (true, false) => 'amounts moving between pools',
-      (false, true) => 'the amount leaving Sapling',
-      (false, false) => null,
-    };
-    return transfers == null
-        ? '$addresses are public.'
-        : '$addresses, along with $transfers, are public.';
+    return movesBetweenPools
+        ? '$addresses, along with ${crossPoolAmounts.toLowerCase()}, are public.'
+        : '$addresses are public.';
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';
@@ -454,10 +441,6 @@ abstract final class ScreenCopy {
       'The recipient is shielded. The source address and amount are public.';
   static const shieldedRecipientsPublicSourceDetail =
       'The recipients are shielded. The source address and amount are public.';
-  static const shieldedRecipientCrossPoolDetail =
-      'The recipient is shielded. Cross-pool amounts are public.';
-  static const shieldedRecipientsCrossPoolDetail =
-      'The recipients are shielded. Cross-pool amounts are public.';
   static const shieldedRecipientUnknownPrivacyDetail =
       'The recipient is shielded; the source privacy is not established here.';
   static String sourceSemantics(

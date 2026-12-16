@@ -226,7 +226,7 @@ void main() {
       ),
       isTrue,
     );
-    expect(find.textContaining('Cross-pool amounts are public.'), findsNothing);
+    expect(find.text('Amounts moving between pools are public.'), findsNothing);
     expect(find.text('Request digest'), findsNothing);
 
     expect(find.text('Transaction details'), findsNothing);

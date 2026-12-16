@@ -1414,8 +1414,8 @@ design and keep their recovery presentation.
   and owned transfers. State what is public in one sentence.
   Count only verified final recipients. When only one of several recipients
   is public, say **1 recipient**. Include transparent sources and change.
-  Name the amount leaving Sapling for a transfer to Ironwood.
-  Mention cross-pool amounts once for any other pool transfers.
+  Mention amounts moving between pools once if any transaction crosses
+  pools, including a transfer from Sapling to Ironwood.
   Keep the verified pool direction. Keep fee, connection and change-index
   warnings with their own facts. Leave public transaction facts and Quantum
   storage guidance off the response. The viewing warning belongs on the
