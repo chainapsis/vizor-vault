@@ -11,10 +11,11 @@ ROOT = HERE.parent
 spec = importlib.util.spec_from_file_location('refusal_names', HERE / 'check-native-refusal-names.py')
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
-FILES = (checker.DART, *checker.CONSUMERS)
+FILES = tuple(dict.fromkeys((checker.DART, *checker.CONSUMERS, *(row[0] for row in checker.COPY))))
 ADMISSION = Path('app/lib/core/native/credential_admission_failure.dart')
 SCAN = Path('app/lib/features/scanning/state/unified_scan_controller.dart')
 SIGNING = Path('app/lib/features/signing/native/signing_round_client.dart')
+REQUEST = Path('app/lib/features/signing/state/shared_request_controller.dart')
 
 
 def mutated(path=None, old=None, new=''):
@@ -49,6 +50,17 @@ class RefusalSets(unittest.TestCase):
     def test_hand_written_set_instead_of_generated(self):
         self.assertTrue(mutated(SCAN, '    ...vaultUnifiedScanRefusalNames,\n', "    'orchard_inflow',\n"))
         self.assertTrue(mutated(ADMISSION, '  ...vaultCredentialAdmissionRefusalCodes,\n', ''))
+
+    def test_refusal_without_copy(self):
+        self.assertTrue(mutated(SCAN, "    'orchard_inflow' => SharedRequestController.orchardInflowMessage,\n", ''))
+        self.assertTrue(mutated(REQUEST, 'when _matchesRequestRefusal(failure, VaultNativeStatus.orchardInflow) &&',
+            'when false &&'))
+
+    def test_new_generated_refusal_needs_copy(self):
+        errors = mutated(checker.DART, "  mixedPurpose(30, VaultNativeStatusCategory.refusal, 'mixed_purpose'),",
+            "  mixedPurpose(30, VaultNativeStatusCategory.refusal, 'mixed_purpose'),\n"
+            "  newRefusal(34, VaultNativeStatusCategory.refusal, 'new_refusal'),")
+        self.assertTrue(any('new_refusal' in error and 'shared_request_controller' in error for error in errors), errors)
 
     def test_generated_set_removed(self):
         self.assertTrue(mutated(checker.DART, 'const vaultUnifiedScanRefusalNames = <String>{',

@@ -5,7 +5,9 @@ crates/vault-mobile/src/native_api/status_table.rs generates the table for every
 platform and fails when a Rust status lacks a row or a generated file is stale.
 This check covers the hand-written Dart sets that consume it: each must take its
 refusal names from the generated table and must not spell one itself, with or
-without the general-purpose channel's `vault_` prefix.
+without the general-purpose channel's `vault_` prefix. Copy stays in Dart, and
+each controller that selects refusal copy must name every refusal it can
+receive, so a new refusal cannot fall through to generic copy unnoticed.
 """
 
 import argparse
@@ -28,6 +30,14 @@ CONSUMERS = {
         ('const credentialAdmissionCodes =', 'vaultCredentialAdmissionRefusalCodes'),
 }
 
+# Copy selection by refusal: (path, block marker, how a refusal is named, which refusals).
+COPY = (
+    (Path('app/lib/features/signing/state/shared_request_controller.dart'),
+     'ControllerMessage _failureMessage(', 'VaultNativeStatus.{status}', 'all'),
+    (Path('app/lib/features/scanning/state/unified_scan_controller.dart'),
+     'ControllerMessage _failureMessage(String code) => switch (code)', "'{name}' =>", 'unified'),
+)
+
 
 def body(text: str, marker: str) -> str:
     if text.count(marker) != 1:
@@ -42,14 +52,27 @@ def body(text: str, marker: str) -> str:
     return text[at + 1:end - 1]
 
 
-def refusal_names(text: str) -> set[str]:
+def refusals(text: str) -> dict[str, str]:
+    """Generated enum value name by refusal name."""
     enum = body(text, 'enum VaultNativeStatus {')
-    names = set(re.findall(r"'([a-z_]+)',?\s*\)[,;]", enum))
-    if not names:
+    flat = ''.join(enum.split())
+    found = dict((name, status) for status, name in re.findall(r"(\w+)\(\d+,VaultNativeStatusCategory\.refusal,'([a-z_]+)',?\)", flat))
+    if not found:
         raise ValueError(f'{DART}: no refusal names')
-    for generated in ('vaultUnifiedScanRefusalNames', 'vaultCredentialAdmissionRefusalCodes'):
-        if f'const {generated} = <String>{{' not in text:
-            raise ValueError(f'{DART}: missing {generated}')
+    return found
+
+
+def generated_set(text: str, name: str) -> set[str]:
+    marker = f'const {name} = <String>{{'
+    if marker not in text:
+        raise ValueError(f'{DART}: missing {name}')
+    return set(re.findall(r"'([a-z_]+)'", body(text, marker)))
+
+
+def refusal_names(text: str) -> set[str]:
+    names = set(refusals(text))
+    generated_set(text, 'vaultUnifiedScanRefusalNames')
+    generated_set(text, 'vaultCredentialAdmissionRefusalCodes')
     return names
 
 
@@ -64,6 +87,21 @@ def check(root: Path) -> list[str]:
         duplicated = spellings & set(re.findall(r"'([a-z_]+)'", block))
         if duplicated:
             errors.append(f'{path}: {marker} spells generated refusal names: {sorted(duplicated)}')
+    generated = (root / DART).read_text()
+    statuses = refusals(generated)
+    unified = generated_set(generated, 'vaultUnifiedScanRefusalNames')
+    for path, marker, pattern, scope in COPY:
+        text = (root / path).read_text()
+        if text.count(marker) != 1:
+            errors.append(f'{path}: expected one {marker}')
+            continue
+        # Both copy selectors are class-member switch expressions closed by `  };`.
+        block = text.split(marker, 1)[1].split('\n  };', 1)[0]
+        for name, status in sorted(statuses.items()):
+            if scope == 'unified' and name not in unified:
+                continue
+            if pattern.format(name=name, status=status) not in block:
+                errors.append(f'{path}: {marker} has no copy for refusal {name}')
     return errors
 
 
@@ -77,7 +115,7 @@ def main() -> int:
     if errors:
         print('\n'.join('FAIL: ' + error for error in errors), file=sys.stderr)
         return 1
-    print('PASS: Dart refusal-name sets derive from the generated native status table')
+    print('PASS: Dart refusal sets derive from the generated native status table and every refusal has copy')
     return 0
 
 
