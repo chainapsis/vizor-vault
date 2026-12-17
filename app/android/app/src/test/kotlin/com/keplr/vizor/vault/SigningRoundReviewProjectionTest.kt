@@ -28,6 +28,37 @@ class SigningRoundReviewProjectionTest {
     }
     private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, votingBinding) { "mainnet" }
 
+    @Test fun everyReviewKindRequiresTheSelectedSupportedNetwork() {
+        val captures = listOf(
+            IndependentAdapterCaptures.review("ordinary-send"),
+            IndependentAdapterCaptures.review("pq", "send"),
+            IndependentAdapterCaptures.review("voting", "multi"),
+        )
+        for (capture in captures) {
+            val binding = capture.getValue("review_binding") as String
+            for (network in listOf("mainnet", "testnet", "unknown")) {
+                // Keep the projection internally consistent so only network admission can reject it.
+                val content = (capture.getValue("content") as Map<*, *>).toMutableMap()
+                val members = content["members"] as? List<*>
+                if (members == null) {
+                    content["network"] = network
+                } else {
+                    content["members"] = members.map {
+                        val member = it as Map<*, *>
+                        val review = member["review"] as Map<*, *>
+                        member + ("review" to (review + ("network" to network)))
+                    }
+                }
+                val root = capture + mapOf("network" to network, "content" to content)
+                for (selected in listOf("mainnet", "testnet", "unknown")) {
+                    assertEquals("${capture["purpose"]} on $network, selected $selected",
+                        network != "unknown" && network == selected,
+                        validSigningRoundReview(root, binding) { selected })
+                }
+            }
+        }
+    }
+
     @Test fun unknownPurposeHasNoResponseLimits() {
         for (purpose in listOf(null, "", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting")) {
             assertNull(ResponseLimits.forReview(purpose))
