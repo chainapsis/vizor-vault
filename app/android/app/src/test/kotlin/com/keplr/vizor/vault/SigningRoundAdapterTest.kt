@@ -53,8 +53,6 @@ internal class RoundNativeFake : SigningRoundNative {
     var hiddenStatus = 0
     var nativeId = "11".repeat(32)
     var reviewProjectionOverride: Map<String, Any?>? = null
-    var network = 1
-    override fun selectedNetwork() = network
     var cancellations = 0
     val cancelledScans = mutableListOf<ByteArray>()
     var cancellationCheck: () -> Unit = {}
@@ -534,19 +532,13 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.cancellations)
     }
 
-    @Test fun paymentNetworkAndAccountStayBoundWhileMoneySemanticsBelongToTheProducer() {
+    @Test fun paymentMoneySemanticsBelongToTheProducer() {
         val native = RoundNativeFake().apply { memberCount = 2 }
-        fun valid() = validSigningRoundReview(native.decode(byteArrayOf(1)), native.binding.hex()) { "mainnet" }
-        assertTrue(valid())
-        native.paymentNetworks = listOf("mainnet", "testnet")
-        assertFalse(valid()) // Native context still guards the new common envelope.
-        native.paymentNetworks = listOf("unknown")
-        assertFalse(valid())
-        native.paymentNetworks = listOf("mainnet")
         val root = native.decode(byteArrayOf(1))
+        assertNotNull(signingRoundReviewFacts(root))
         val content = root["content"] as Map<*, *>
-        assertTrue(validSigningRoundReview(root + ("content" to content +
-            ("total_leaving_zat" to 2_100_000_000_000_001L)), native.binding.hex()) { "mainnet" })
+        assertNotNull(signingRoundReviewFacts(root + ("content" to content +
+            ("total_leaving_zat" to 2_100_000_000_000_001L))))
     }
 
     @Test fun productionSigningMetadataFitsTheCredentialEnvelopeWithoutAnyResponseMatrix() {
@@ -2041,7 +2033,7 @@ class SigningRoundAdapterTest {
             val originalBinding = f.native.binding.copyOf()
             val source = IndependentAdapterCaptures.review("ordinary-send")
             val binding = source["review_binding"] as String
-            assertTrue(validSigningRoundReview(source, binding) { "mainnet" })
+            assertNotNull(signingRoundReviewFacts(source))
             val malformed = IndependentAdapterCaptures.review("ordinary-send", id = "wrong_member_schema")
             // Keep c0's schema99 counterexample. The real Rust proof is
             // producer_row_05_payment_schema_booleans; model its prepare refusal here.

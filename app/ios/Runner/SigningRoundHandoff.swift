@@ -610,9 +610,6 @@ extension IOSSigningRoundCoordinator {
       }
       return
     }
-    guard review.pinSigningDetail != nil else {
-      review.close(); round.rollbackStage(current, stage: stage, failure: .native); return
-    }
     guard let reviewId = round.makeAlias(), IOSSharedSpendBytes.isDigest(reviewId),
           replacement == (current.nativeOperationId != nil && current.nativeOperationId != review.operationId) else {
       review.close(); round.rollbackStage(current, stage: stage, failure: .native); return
@@ -738,7 +735,7 @@ extension IOSSigningRoundCoordinator {
     stage.prepared?.close(); stage.prepared = nil
     stage.originalId = nil; stage.replacementId = nil
     var protectedAdmitted = false
-    round.finishProtected(reviewToken.value, review.binding, review.pinSigningDetail, current.storageOwner, diagnostics, {
+    round.finishProtected(reviewToken.value, review.binding, current.storageOwner, diagnostics, {
       guard self.round.operation === current, current.stage === stage, stage.phase == .reviewing,
             !protectedAdmitted else { return }
       protectedAdmitted = true

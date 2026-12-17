@@ -176,36 +176,10 @@ private func validateVerification(_ values: [UInt32], expectedNetwork: UInt32) -
   guard values.count == 10 else { return false }
   let verdict = values[0], kind = values[1], active = values[2], detected = values[3]
   let receivers = values[4], orchard = values[5], sapling = values[6], transparent = values[7]
-  let unsupported = values[8], limit = values[9]
-  // Only verification can identify the selected account's prepared PQ receiver.
-  if receivers == 0x20 {
-    return kind == 1 && (1...2).contains(active) && active == expectedNetwork &&
-      detected == active && verdict == 1 && orchard == 0 && sapling == 0 &&
-      transparent == 1 && unsupported == 0 && limit == 0
-  }
+  // Rust owns the verdict; this keeps every label lookup and the selected network exact.
   guard (1...10).contains(verdict), (1...6).contains(kind), (1...2).contains(active),
-        (1...3).contains(detected), active == expectedNetwork, (1...0x1f).contains(receivers),
-        unsupported == receivers & 0x18, orchard <= 5, sapling <= 5, transparent <= 5,
-        legalAddressKindMask(kind, receivers) else { return false }
-  let hasO = receivers & 1 != 0, hasS = receivers & 4 != 0, hasT = receivers & 2 != 0
-  guard hasO != (orchard == 0), orchard != 4, hasS != (sapling == 0), sapling != 4,
-        hasT != (transparent == 0), transparent != 3 else { return false }
-  if detected == 3 || detected != active {
-    return verdict == (detected == 3 ? 10 : 9) && orchard == (hasO ? 5 : 0) &&
-      sapling == (hasS ? 5 : 0) && transparent == (hasT ? 5 : 0) && limit == 0
-  }
-  guard (!hasO || (1...3).contains(orchard)), (!hasS || (1...3).contains(sapling)),
-        (!hasT || [UInt32(1), 2, 4].contains(transparent)),
-        hasT ? limit == 256 : limit == 0 else { return false }
-  let states = [hasO ? orchard : nil, hasS ? sapling : nil, hasT ? transparent : nil].compactMap { $0 }
-  let reduced: UInt32
-  if unsupported == 0 && states.allSatisfy({ $0 == 1 || $0 == 2 }) {
-    reduced = states.allSatisfy({ $0 == 1 }) ? 1 : (states.allSatisfy({ $0 == 2 }) ? 2 : 3)
-  } else if hasO && orchard == 3 || hasS && sapling == 3 {
-    reduced = receivers == 1 || receivers == 4 ? 4 : 7
-  }
-  else if unsupported != 0 && states.contains(where: { $0 == 1 || $0 == 2 }) { reduced = 6 }
-  else if !hasO && !hasS && !hasT { reduced = 8 }
-  else { reduced = 5 }
-  return verdict == reduced
+        (1...3).contains(detected), active == expectedNetwork,
+        orchard <= 5, sapling <= 5, transparent <= 5 else { return false }
+  // Only verification can identify the selected account's prepared PQ receiver.
+  return legalAddressKindMask(kind, receivers) || (kind == 1 && receivers == 0x20)
 }

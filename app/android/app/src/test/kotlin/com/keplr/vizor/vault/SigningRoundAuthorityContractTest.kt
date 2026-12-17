@@ -12,13 +12,11 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35])
 class SigningRoundAuthorityContractTest {
     private data class PublicReview(
-        val name: String, val review: JSONObject, val binding: ByteArray, val selectedNetwork: Int,
+        val name: String, val review: JSONObject, val binding: ByteArray,
     )
 
     private fun reviews(): List<PublicReview> = listOf("ordinary-send", "batch", "voting", "pq").flatMap { name ->
         val root = IndependentAdapterCaptures.load("$name-review.json")
-        // Pin the fake signer independently of the review supplied to the adapter.
-        val selectedNetwork = if (name == "pq") 2 else 1
         val families = root.optJSONArray("families")?.let { values ->
             (0 until values.length()).map(values::getJSONObject)
         } ?: listOf(root)
@@ -27,13 +25,13 @@ class SigningRoundAuthorityContractTest {
             val valid = (0 until cases.length()).map(cases::getJSONObject).single { it.getString("id") == "valid" }
             val binding = family.getJSONObject("binding_proof").getString("review_binding")
                 .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            PublicReview("$name/${family.optString("family", "single")}", valid.getJSONObject("review"), binding, selectedNetwork)
+            PublicReview("$name/${family.optString("family", "single")}", valid.getJSONObject("review"), binding)
         }
     }
 
     @Test fun foreignReviewCapabilityAndBindingCannotPublishAnyFamily() {
         for (family in reviews()) for (fault in listOf("capability", "binding")) {
-            val native = RoundNativeFake().apply { network = family.selectedNetwork }
+            val native = RoundNativeFake()
             family.binding.copyInto(native.binding)
             val body = family.review.toString().toByteArray()
             val returned = if (fault == "capability") native.terminal else native.review
@@ -65,7 +63,7 @@ class SigningRoundAuthorityContractTest {
 
     @Test fun foreignApprovalAuthorityDoesNotConsumeAnyFamilyReview() {
         for (family in reviews()) {
-            val native = RoundNativeFake().apply { network = family.selectedNetwork }
+            val native = RoundNativeFake()
             family.binding.copyInto(native.binding)
             val body = family.review.toString().toByteArray()
             native.reviewPacketOverride = ByteBuffer.allocate(68 + body.size)

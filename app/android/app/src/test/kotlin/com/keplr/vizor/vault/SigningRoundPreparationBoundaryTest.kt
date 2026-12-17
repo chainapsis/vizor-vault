@@ -156,13 +156,12 @@ class SigningRoundPreparationBoundaryTest {
         val oldNativeId = f.packets.nativeId
         val oldPair = f.packets.pair.copyOf()
         val allocationFailure = OutOfMemoryError("synthetic review construction allocation")
-        var constructionReads = 0
-        // The first access is validation; the second constructs the local Review.
-        // Throw at that consumer allocation boundary, after bounded decode succeeds.
+        // The only access extracts the facts for the local Review. Throw at that
+        // consumer allocation boundary, after bounded decode succeeds.
         f.reviewTransform = { root ->
             object : Map<String, Any?> by root {
                 override fun get(key: String): Any? {
-                    if (key == "member_count" && ++constructionReads == 2) throw allocationFailure
+                    if (key == "member_count") throw allocationFailure
                     return root[key]
                 }
             }

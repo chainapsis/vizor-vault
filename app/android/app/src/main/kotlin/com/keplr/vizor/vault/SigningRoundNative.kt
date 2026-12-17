@@ -16,7 +16,6 @@ internal interface SigningRoundNative {
     fun rollback(lease: ByteArray): ByteArray
     fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
     fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
-    fun selectedNetwork(): Int
     fun cancel(scan: ByteArray): Int
     fun conceal(request: ByteArray): Int
     fun terminate(terminal: ByteArray): Int
@@ -41,7 +40,6 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun rollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement)
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int) = NativeBridge.roundResponseFrame(display, acknowledgement, index)
-    override fun selectedNetwork() = NativeBridge.signerNetwork()
     override fun cancel(scan: ByteArray) = NativeBridge.roundCancelIntake(scan)
     override fun conceal(request: ByteArray) = NativeBridge.roundConcealRequest(request)
     override fun terminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)

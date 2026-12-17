@@ -56,7 +56,6 @@ internal class VaultAddressVerification private constructor(
     companion object {
         private const val PACKET_BYTES = 560
         private const val HEADER_BYTES = 48
-        private const val SEARCH_LIMIT = 256
         private const val PQ_RECEIVE = 0x20
         fun validate(packet: ByteArray, expected: ByteArray, expectedNetwork: Int) {
             parse(packet, expected, expectedNetwork).close()
@@ -76,54 +75,14 @@ internal class VaultAddressVerification private constructor(
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val count = values[10]
             if (verdict !in addressVerdictLabels || kind !in addressKindLabels || active !in 1..2 || detected !in addressNetworkLabels ||
-                active != expectedNetwork || unsupported != (receivers and 0x18) ||
+                active != expectedNetwork ||
                 orchard !in addressComponentStateLabels || sapling !in addressComponentStateLabels || transparent !in addressComponentStateLabels ||
                 !(legalKindMask(kind, receivers) || (kind == 1 && receivers == PQ_RECEIVE)) ||
                 count !in 1..512 || count != expected.size || expected.any { it.toInt() !in 0x21..0x7e } ||
                 (0 until count).any { packet[HEADER_BYTES + it] != expected[it] } ||
                 (HEADER_BYTES + count until PACKET_BYTES).any { packet[it] != 0.toByte() }) failClosed()
-            validateStates(verdict, active, detected, receivers, orchard, sapling, transparent, unsupported, limit)
             return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
                 sapling, transparent, unsupported, limit, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
-        }
-
-        private fun validateStates(verdict: Int, active: Int, detected: Int, receivers: Int,
-            orchard: Int, sapling: Int, transparent: Int, unsupported: Int, limit: Int) {
-            if (receivers == PQ_RECEIVE) {
-                if (active != detected || verdict != 1 || orchard != 0 || sapling != 0 ||
-                    transparent != 1 || unsupported != 0 || limit != 0) failClosed()
-                return
-            }
-            val hasO = receivers and 1 != 0
-            val hasS = receivers and 4 != 0
-            val hasT = receivers and 2 != 0
-            if (hasO == (orchard == 0) || orchard == 4 || hasS == (sapling == 0) || sapling == 4 ||
-                hasT == (transparent == 0) || transparent == 3) failClosed()
-            if (detected == 3 || detected != active) {
-                if (verdict != (if (detected == 3) 10 else 9) ||
-                    orchard != (if (hasO) 5 else 0) ||
-                    sapling != (if (hasS) 5 else 0) ||
-                    transparent != (if (hasT) 5 else 0) || limit != 0) failClosed()
-                return
-            }
-            if (hasO && orchard !in 1..3 || hasS && sapling !in 1..3 ||
-                hasT && transparent !in setOf(1, 2, 4) ||
-                hasT && limit != SEARCH_LIMIT || !hasT && limit != 0) failClosed()
-            val states = listOfNotNull(orchard.takeIf { hasO }, sapling.takeIf { hasS },
-                transparent.takeIf { hasT })
-            val expected = when {
-                unsupported == 0 && states.all { it in 1..2 } -> when {
-                    states.all { it == 1 } -> 1
-                    states.all { it == 2 } -> 2
-                    else -> 3
-                }
-                hasO && orchard == 3 || hasS && sapling == 3 ->
-                    if (receivers == 1 || receivers == 4) 4 else 7
-                unsupported != 0 && states.any { it in 1..2 } -> 6
-                !hasO && !hasS && !hasT -> 8
-                else -> 5
-            }
-            if (verdict != expected) failClosed()
         }
     }
 }

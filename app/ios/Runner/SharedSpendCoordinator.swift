@@ -20,7 +20,7 @@ final class IOSSigningRoundCoordinator {
   typealias DrainIntake = (VaultNativeToken, TimeInterval, @escaping (UInt32) -> Void) -> Void
   typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
                       @escaping (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void) -> Void
-  typealias Finish = (VaultNativeToken, [UInt8], [String: Any]?, IOSVaultStorageGate.Owner,
+  typealias Finish = (VaultNativeToken, [UInt8], IOSVaultStorageGate.Owner,
                       IOSPhraseDiagnosticTrace, @escaping () -> Void,
                       @escaping (IOSSigningRoundFinishOutcome) -> Void) -> Void
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,

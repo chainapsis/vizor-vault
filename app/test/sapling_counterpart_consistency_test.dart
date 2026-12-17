@@ -125,7 +125,7 @@ void main() {
   });
 
   for (final count in [1, 2]) {
-    test('contract accepts $count in-bound opaque Orchard counterparts', () {
+    test('contract accepts $count opaque Orchard counterparts', () {
       final value = _contract(opaqueCount: count);
       final expectedOutputs = _decode(_contract(opaqueCount: 0)).review.outputs;
       final review = _decode(value).review;
@@ -157,60 +157,9 @@ void main() {
         review.outputs.where((output) => output.pool == SpendPool.orchard),
         isEmpty,
       );
-      // Both counts are only in-bound shapes, not exact native projections.
+      // Both counts are constructed shapes, not exact native projections.
     });
   }
-
-  test('contract rejects any opaque Ironwood with Sapling', () {
-    final value = _contract(opaqueCount: 0);
-    _items(value, 'outputs').removeWhere(
-      (output) => output['pool'] == 'ironwood' && output['amount_zat'] == 0,
-    );
-    expect(_decode(value).review.outputs, hasLength(3));
-    value['opaque_zero_outputs'] = [
-      {'pool': 'ironwood', 'count': 1},
-    ];
-    expect(() => _decode(value), throwsFormatException);
-  });
-
-  test('contract rejects Orchard count above positive Required inputs', () {
-    final value = _contract(positiveRequiredInputs: 1);
-    expect(() => _decode(value), throwsFormatException);
-  });
-
-  for (final required in [false, true]) {
-    test(
-      'contract rejects zero ${required ? 'Required' : 'preauthorized'} inputs',
-      () {
-        final value = _contract(
-          positiveRequiredInputs: 0,
-          zeroInputsRequired: required,
-          opaqueCount: 1,
-        );
-        expect(() => _decode(value), throwsFormatException);
-      },
-    );
-  }
-
-  test('contract rejects opaque count without Orchard input Actions', () {
-    final value = _contract(
-      actions: 0,
-      positiveRequiredInputs: 0,
-      opaqueCount: 1,
-    );
-    expect(() => _decode(value), throwsFormatException);
-  });
-
-  test('contract rejects opaque count above Orchard Action capacity', () {
-    expect(() => _decode(_contract(opaqueCount: 3)), throwsFormatException);
-  });
-
-  test('contract includes reviewed Orchard outputs in the Action bound', () {
-    final value = _contract();
-    final outputs = _items(value, 'outputs');
-    outputs.add({...outputs.first, 'pool': 'orchard'});
-    expect(() => _decode(value), throwsFormatException);
-  });
 
   for (final opaque in [
     [

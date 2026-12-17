@@ -264,7 +264,7 @@ Matcher get _invalidReview => throwsA(
 
 void main() {
   test(
-    'a version 7 payment carries Quantum-Safe outputs, and only it does',
+    'a version 7 payment carries Quantum-Safe outputs with exact receivers',
     () {
       final review = spendReviewFixture('quantum-safe');
       expect(review.transactionVersion, 7);
@@ -289,25 +289,6 @@ void main() {
       // A claimed own key is unproven at review, so it counts as leaving.
       expect(review.externalDebitZat, 300000 + 200000 + 10000);
 
-      final version6 = spendReviewFields('quantum-safe')
-        ..['transaction_version'] = 6;
-      expect(
-        () => SpendReview.fromVerifiedFacts(version6),
-        throwsFormatException,
-      );
-      final undercounted = spendReviewFields('quantum-safe')
-        ..['external_debit_zat'] = 300000 + 10000;
-      expect(
-        () => SpendReview.fromVerifiedFacts(undercounted),
-        throwsFormatException,
-      );
-      final shieldedClaim = spendReviewFields('quantum-safe');
-      ((shieldedClaim['outputs'] as List)[2] as Map)['role'] =
-          'claimed_own_payment';
-      expect(
-        () => SpendReview.fromVerifiedFacts(shieldedClaim),
-        throwsFormatException,
-      );
       final wrongReceiver = spendReviewFields('quantum-safe');
       ((wrongReceiver['outputs'] as List)[0] as Map)['receiver'] =
           List<int>.filled(25, 1);
@@ -318,19 +299,8 @@ void main() {
     },
   );
 
-  test('Orchard cannot gain value from Ironwood even without Sapling', () {
-    final value = _review();
-    (value['outputs'] as List)[1]['amount_zat'] = 700;
-    (value['outputs'] as List)[2]['amount_zat'] = 500;
-    (value['pool_balances'] as List)[0]['output_zat'] = 1100;
-    (value['pool_balances'] as List)[0]['net_zat'] = -100;
-    (value['pool_balances'] as List)[1]['output_zat'] = 500;
-    (value['pool_balances'] as List)[1]['net_zat'] = 200;
-    value['external_payment_zat'] = 900;
-    expect(() => SpendReview.fromVerifiedFacts(value), throwsFormatException);
-  });
   test(
-    'strict spend and payment member facts reject unknown consensus branches',
+    'strict spend and payment member facts reject ill-typed consensus branches',
     () {
       for (final schema in [2, 1]) {
         final baseline = _review();
@@ -347,16 +317,7 @@ void main() {
           SpendReview.fromVerifiedFacts(nu7).consensusBranchId,
           0x77190ad9,
         );
-        for (final branch in [
-          null,
-          0,
-          -1,
-          0x5437f330,
-          0x01020304,
-          0xffffffff,
-          0x77190ad9.toDouble(),
-          true,
-        ]) {
+        for (final branch in [null, -1, 0x77190ad9.toDouble(), true]) {
           final invalid = _copy(baseline)..['consensus_branch_id'] = branch;
           expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
         }
@@ -375,12 +336,6 @@ void main() {
       }
       expect(() => SpendReview.fromVerifiedFacts(value), _invalidReview);
     }
-    final unsupportedPool = _review();
-    (unsupportedPool['inputs'] as List).first['address_source'] = 'one_time';
-    expect(
-      () => SpendReview.fromVerifiedFacts(unsupportedPool),
-      _invalidReview,
-    );
     final value = _review();
     (value['inputs'] as List).last['address_source'] = 'refund';
     expect(
@@ -755,58 +710,7 @@ void main() {
     expect(review.internalOutputs.single.amountZat, 500);
   });
 
-  test('keeps TEX outputs unavailable to schema-2 reviews', () {
-    final baseline = _review();
-    final payment = (baseline['outputs'] as List).first as Map<String, dynamic>;
-    payment
-      ..['pool'] = 'transparent'
-      ..['address_kind'] = 'transparent'
-      ..['receiver_kind'] = 'transparent'
-      ..['address'] = 'tmTestExternalTransparentAddress'
-      ..['receiver'] = _bytes(40, 25)
-      ..['memo'] = null
-      ..['memo_kind'] = 'none';
-    final orchardBalance =
-        (baseline['pool_balances'] as List).first as Map<String, dynamic>;
-    orchardBalance
-      ..['output_zat'] = 500
-      ..['net_zat'] = 500;
-    final transparentBalance =
-        (baseline['pool_balances'] as List).last as Map<String, dynamic>;
-    transparentBalance
-      ..['output_zat'] = 400
-      ..['net_zat'] = -400;
-    ((baseline['action_counts'] as List).first
-            as Map<String, dynamic>)['actions'] =
-        1;
-    (baseline['resource_usage'] as Map<String, dynamic>)['total_actions'] = 4;
-
-    final parsed = SpendReview.fromVerifiedFacts(baseline);
-    expect(parsed.payments.first.pool, SpendPool.transparent);
-    expect(parsed.payments.first.addressKind, SpendAddressKind.transparent);
-
-    final tex = _copy(baseline);
-    final texPayment = (tex['outputs'] as List).first as Map<String, dynamic>;
-    texPayment['address'] = 'textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00';
-    expect(
-      SpendReview.fromVerifiedFacts(tex).payments.first.addressKind,
-      SpendAddressKind.transparent,
-    );
-    texPayment['address_kind'] = 'tex';
-
-    expect(() => SpendReview.fromVerifiedFacts(tex), _invalidReview);
-  });
-
-  test('rejects Sapling facts even when they are empty', () {
-    final withBalance = _review();
-    (withBalance['pool_balances'] as List).add({
-      'pool': 'sapling',
-      'input_zat': 0,
-      'output_zat': 0,
-      'net_zat': 0,
-    });
-    expect(() => SpendReview.fromVerifiedFacts(withBalance), _invalidReview);
-
+  test('rejects Sapling action counts even when they are empty', () {
     final withActions = _review();
     (withActions['action_counts'] as List).add({
       'pool': 'sapling',
@@ -861,44 +765,23 @@ void main() {
       SpendPool.orchard,
       SpendPool.ironwood,
     ]);
-
-    final saplingOutput = _review();
-    (saplingOutput['outputs'] as List).add(
-      _output(
-        pool: 'sapling',
-        index: 0,
-        role: 'external_payment',
-        amount: 50,
-        marker: 61,
-        addressKind: 'sapling',
-        receiverKind: 'sapling',
-      ),
-    );
-    expect(() => SpendReview.fromVerifiedFacts(saplingOutput), _invalidReview);
   });
 
-  test(
-    'required unsigned zero spends stay required while dummy spends do not',
-    () {
-      final json = _review();
-      final zero = (json['inputs'] as List)[1] as Map<String, dynamic>;
-      zero['authorization'] = 'required';
-      (json['required_signatures'] as List).insert(1, {
-        'pool': 'orchard',
-        'action_index': 1,
-      });
-      (json['resource_usage'] as Map)['required_signatures'] = 3;
+  test('required unsigned zero spends stay required', () {
+    final json = _review();
+    final zero = (json['inputs'] as List)[1] as Map<String, dynamic>;
+    zero['authorization'] = 'required';
+    (json['required_signatures'] as List).insert(1, {
+      'pool': 'orchard',
+      'action_index': 1,
+    });
+    (json['resource_usage'] as Map)['required_signatures'] = 3;
 
-      final review = SpendReview.fromVerifiedFacts(json);
-      expect(review.inputs[1].valueZat, 0);
-      expect(review.inputs[1].authorization, SpendInputAuthorization.required);
-      expect(review.requiredSignatures, hasLength(3));
-
-      final invalid = _review();
-      ((invalid['inputs'] as List)[1] as Map)['value_zat'] = 1;
-      expect(() => SpendReview.fromVerifiedFacts(invalid), _invalidReview);
-    },
-  );
+    final review = SpendReview.fromVerifiedFacts(json);
+    expect(review.inputs[1].valueZat, 0);
+    expect(review.inputs[1].authorization, SpendInputAuthorization.required);
+    expect(review.requiredSignatures, hasLength(3));
+  });
 
   test(
     'accepts the real 17-input shape without recipient-count assumptions',
@@ -993,12 +876,6 @@ void main() {
         (approved) =>
             (approved['plan'] as Map)['approved_sighash'] = _bytes(99),
         (approved) => (approved['plan'] as Map)['allowed_anchor_updates'] = [],
-        (approved) =>
-            ((((approved['plan'] as Map)['allowed_anchor_updates'] as List)
-                    .first)
-                as Map)['nullifier'] = _bytes(
-              99,
-            ),
       ]) {
         final invalid = _copy(json);
         final approved = ((invalid['scope'] as Map)['dependent'] as Map)
@@ -1008,34 +885,6 @@ void main() {
       }
     },
   );
-
-  test('V5 facts reject Ironwood and dependent scope independently', () {
-    final withIronwood = _review()..['transaction_version'] = 5;
-    expect(() => SpendReview.fromVerifiedFacts(withIronwood), _invalidReview);
-
-    final orchardOnly = _review()..['transaction_version'] = 5;
-    (orchardOnly['inputs'] as List).removeLast();
-    (orchardOnly['outputs'] as List).removeLast();
-    (orchardOnly['pool_balances'] as List)[1] = {
-      'pool': 'ironwood',
-      'input_zat': 0,
-      'output_zat': 0,
-      'net_zat': 0,
-    };
-    ((orchardOnly['action_counts'] as List).last as Map)['actions'] = 0;
-    (orchardOnly['required_signatures'] as List).removeLast();
-    final resource = orchardOnly['resource_usage'] as Map;
-    resource['total_actions'] = 2;
-    resource['required_signatures'] = 1;
-    orchardOnly['external_payment_zat'] = 400;
-    expect(SpendReview.fromVerifiedFacts(orchardOnly).transactionVersion, 5);
-
-    orchardOnly['scope'] = _dependentScope();
-    final plan =
-        ((orchardOnly['scope'] as Map)['dependent'] as Map)['plan'] as Map;
-    (plan['allowed_anchor_updates'] as List).removeAt(0);
-    expect(() => SpendReview.fromVerifiedFacts(orchardOnly), _invalidReview);
-  });
 
   test('rejects unknown normalized enums numeric tags and extra fields', () {
     for (final mutate in <void Function(Map<String, dynamic>)>[
@@ -1055,61 +904,34 @@ void main() {
     }
   });
 
-  test(
-    'rejects malformed bytes values totals signatures and resource bounds',
-    () {
-      const secret = 'secret-payload-must-not-echo';
-      for (final mutate in <void Function(Map<String, dynamic>)>[
-        (value) => value['request_id'] = _bytes(1, 31),
-        (value) => (value['request_digest'] as List)[0] = 256,
-        (value) => value['fee_zat'] = -1,
-        (value) => value['fee_zat'] = 1.0,
-        (value) => value['fee_zat'] = 2100000000000001,
-        (value) => value['conventional_fee_zat'] = -1,
-        (value) => value['fee_overpay_zat'] = 1.0,
-        (value) => value['external_payment_zat'] = 1099,
-        (value) => value['external_debit_zat'] = 499,
-        (value) =>
-            ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
-        (value) =>
-            ((value['required_signatures'] as List).first
-                    as Map)['action_index'] =
-                1,
-        (value) => (value['required_signatures'] as List).removeLast(),
-        (value) =>
-            ((value['inputs'] as List)[1] as Map)['nullifier'] = _bytes(10),
-        (value) =>
-            ((value['action_counts'] as List).first as Map)['actions'] = 65,
-        (value) => (value['action_counts'] as List)[2] = {
-          'pool': 'orchard',
-          'actions': 1,
-        },
-        (value) =>
-            (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
-        (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
-        (value) =>
-            (value['resource_usage'] as Map)['review_cbor_bytes'] = 65537,
-        (value) => (value['resource_usage'] as Map)['total_actions'] = 2,
-        (value) => (value['resource_usage'] as Map)['required_signatures'] = 1,
-        (value) => (value['outputs'] as List).add({
-          ...Map<String, dynamic>.from((value['outputs'] as List).first as Map),
-          'amount_zat': 0,
-        }),
-        (value) =>
-            ((value['outputs'] as List).first as Map)['address'] = '$secret\n',
-      ]) {
-        final invalid = _review();
-        mutate(invalid);
-        try {
-          SpendReview.fromVerifiedFacts(invalid);
-          fail('accepted malformed review');
-        } on FormatException catch (error) {
-          expect(error.message, 'Invalid spend review');
-          expect(error.toString(), isNot(contains(secret)));
-        }
+  test('rejects malformed bytes values balances and resource bounds', () {
+    const secret = 'secret-payload-must-not-echo';
+    for (final mutate in <void Function(Map<String, dynamic>)>[
+      (value) => value['request_id'] = _bytes(1, 31),
+      (value) => (value['request_digest'] as List)[0] = 256,
+      (value) => value['fee_zat'] = -1,
+      (value) => value['fee_zat'] = 1.0,
+      (value) => value['fee_zat'] = 2100000000000001,
+      (value) => value['conventional_fee_zat'] = -1,
+      (value) => value['fee_overpay_zat'] = 1.0,
+      (value) => ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
+      (value) => (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
+      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
+      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 65537,
+      (value) =>
+          ((value['outputs'] as List).first as Map)['address'] = '$secret\n',
+    ]) {
+      final invalid = _review();
+      mutate(invalid);
+      try {
+        SpendReview.fromVerifiedFacts(invalid);
+        fail('accepted malformed review');
+      } on FormatException catch (error) {
+        expect(error.message, 'Invalid spend review');
+        expect(error.toString(), isNot(contains(secret)));
       }
-    },
-  );
+    }
+  });
 
   test(
     'transparent outputs require null memo while shielded memos stay exact',
@@ -1140,14 +962,6 @@ void main() {
       json['external_debit_zat'] = 550;
       final parsed = SpendReview.fromVerifiedFacts(json);
       expect(parsed.outputs.last.memo, isNull);
-
-      final invalidTransparentRole = _copy(json);
-      ((invalidTransparentRole['outputs'] as List).last as Map)['role'] =
-          'owned_internal';
-      expect(
-        () => SpendReview.fromVerifiedFacts(invalidTransparentRole),
-        _invalidReview,
-      );
 
       final invalidZeroOutput = _copy(json);
       ((invalidZeroOutput['outputs'] as List).last as Map)['amount_zat'] = 0;

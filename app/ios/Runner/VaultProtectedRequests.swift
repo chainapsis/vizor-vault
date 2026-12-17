@@ -155,7 +155,7 @@ extension IOSVaultCoordinator {
 
   /// Validate the returned approval lease before credential admission and the
   /// one and only protected read, all on main.
-  func finishSigningRound(review: VaultNativeToken, binding: [UInt8], pinDisplayDetail: [String: Any]?,
+  func finishSigningRound(review: VaultNativeToken, binding: [UInt8],
                           admitted: () -> Void,
                           diagnostics: IOSPhraseDiagnosticTrace,
                           completion: @escaping SigningRoundFinishCompletion) {
@@ -216,7 +216,7 @@ extension IOSVaultCoordinator {
         return .inactive
       }
       admitted()
-      let owner = IOSSigningRoundLeaseOwner(taking: &begun.lease, pinDisplayDetail: pinDisplayDetail)
+      let owner = IOSSigningRoundLeaseOwner(taking: &begun.lease)
       requests.read(ticket: ticket, intent: .signingRoundFinish(owner), custody: custody,
            admissionTicket: admissionTicket,
            diagnostics: diagnostics) { result in

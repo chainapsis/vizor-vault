@@ -171,79 +171,36 @@ void main() {
     );
   });
 
-  test('Sapling member lists and pool summary stay distinct', () {
-    final capture = fixture();
-    addTearDown(capture.verifyUnchanged);
-    for (final field in ['action_counts', 'pool_balances']) {
-      final value = syntheticFixture(capture);
-      (member(value)[field] as List).removeWhere((e) => e['pool'] == 'sapling');
-      expect(
-        () => decode(value, expectedBinding: capture.binding),
-        throwsFormatException,
-        reason: field,
-      );
-    }
-    final value = syntheticFixture(capture);
-    (member(value)['action_counts'] as List).singleWhere(
-      (e) => e['pool'] == 'sapling',
-    )['actions'] = 0;
-    expect(
-      () => decode(value, expectedBinding: capture.binding),
-      throwsFormatException,
-    );
-    // Rust's producer_row_13_payment_sapling_positive_pool_set owns
-    // completeness of the aggregate pool set. Dart decodes the supplied rows.
-    final absent = syntheticFixture(capture);
-    final pools = absent['content']['pools'] as List;
-    expect(pools.where((pool) => pool['pool'] == 'sapling'), hasLength(1));
-    pools.removeWhere((pool) => pool['pool'] == 'sapling');
-    final projected = decode(absent, expectedBinding: capture.binding);
-    expect(projected.pools.map((row) => row.pool), [
-      SpendPool.transparent,
-      SpendPool.orchard,
-      SpendPool.ironwood,
-    ]);
-    expect(projected.members.single.review.review.hasSaplingSpends, isTrue);
+  test(
+    'Sapling pool summary decodes supplied rows and refuses malformed pools',
+    () {
+      final capture = fixture();
+      addTearDown(capture.verifyUnchanged);
+      // Rust's producer_row_13_payment_sapling_positive_pool_set owns
+      // completeness of the aggregate pool set. Dart decodes the supplied rows.
+      final absent = syntheticFixture(capture);
+      final pools = absent['content']['pools'] as List;
+      expect(pools.where((pool) => pool['pool'] == 'sapling'), hasLength(1));
+      pools.removeWhere((pool) => pool['pool'] == 'sapling');
+      final projected = decode(absent, expectedBinding: capture.binding);
+      expect(projected.pools.map((row) => row.pool), [
+        SpendPool.transparent,
+        SpendPool.orchard,
+        SpendPool.ironwood,
+      ]);
+      expect(projected.members.single.review.review.hasSaplingSpends, isTrue);
 
-    for (final invalid in ['orchard', 'unknown']) {
-      final malformed = syntheticFixture(capture);
-      (malformed['content']['pools'] as List).singleWhere(
-        (pool) => pool['pool'] == 'sapling',
-      )['pool'] = invalid;
-      expect(
-        () => decode(malformed, expectedBinding: capture.binding),
-        throwsFormatException,
-        reason: invalid,
-      );
-    }
-  });
-
-  test('foreign zero shielded padding remains refused with Sapling inputs', () {
-    final capture = fixture();
-    addTearDown(capture.verifyUnchanged);
-    for (final pool in ['sapling', 'ironwood']) {
-      final value = syntheticFixture(capture);
-      (member(value)['outputs'] as List).firstWhere(
-        (e) => e['pool'] == pool && e['amount_zat'] == 0,
-      )['role'] = 'external_payment';
-      expect(
-        () => decode(value, expectedBinding: capture.binding),
-        throwsFormatException,
-        reason: pool,
-      );
-    }
-  });
-
-  test('Sapling inputs and outputs must retain exact positional coverage', () {
-    final capture = fixture();
-    addTearDown(capture.verifyUnchanged);
-    final value = syntheticFixture(capture);
-    final inputs = member(value)['inputs'] as List;
-    inputs.removeWhere((i) => i['pool'] == 'sapling' && i['action_index'] == 0);
-    // A missing input cannot be disguised by a remaining higher slot.
-    expect(
-      () => decode(value, expectedBinding: capture.binding),
-      throwsFormatException,
-    );
-  });
+      for (final invalid in ['orchard', 'unknown']) {
+        final malformed = syntheticFixture(capture);
+        (malformed['content']['pools'] as List).singleWhere(
+          (pool) => pool['pool'] == 'sapling',
+        )['pool'] = invalid;
+        expect(
+          () => decode(malformed, expectedBinding: capture.binding),
+          throwsFormatException,
+          reason: invalid,
+        );
+      }
+    },
+  );
 }

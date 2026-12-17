@@ -14,12 +14,6 @@ class IndependentNativePaymentReviewTest {
         val inputs = payment.inputs
         assertEquals(listOf("refund", "one_time", "standard"), inputs.map { it["address_source"] })
         assertTrue(inputs.all { it["pool"] == "ironwood" && it["authorization"] == "required" })
-        for (source in listOf("refund", "one_time")) {
-            val changed = inputs.map { input ->
-                if (input["address_source"] == source) input + ("authorization" to "preauthorized_dummy") else input
-            }
-            assertFalse(source, payment.acceptsTestnetMutation(inputs = changed))
-        }
     }
 
     @Test fun orchardToOwnedExternalIronwoodMainnet() {

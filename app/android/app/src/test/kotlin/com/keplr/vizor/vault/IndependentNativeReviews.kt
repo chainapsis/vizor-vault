@@ -110,11 +110,8 @@ internal object IndependentNativeReviews {
             assertEquals(responseBytes, geometry["canonical_bytes"])
             assertEquals(1, geometry["fragment_count"])
 
-            assertTrue(validSigningRoundReview(root, binding) { network })
-            val opposite = if (network == "mainnet") "testnet" else "mainnet"
-            assertFalse(validSigningRoundReview(root, binding) { opposite })
-            val other = (if (binding.first() == '0') "1" else "0") + binding.drop(1)
-            assertFalse(validSigningRoundReview(root, other) { network })
+            assertEquals(binding, root["review_binding"])
+            assertNotNull(signingRoundReviewFacts(root))
         }
 
         fun assertSapling() {
@@ -124,13 +121,14 @@ internal object IndependentNativeReviews {
             assertTrue(sapling.all { it["authorization"] == "required" && it["address_source"] == "standard" })
         }
 
-        fun acceptsTestnetMutation(
+        /** Rust owns input and pool semantics; native forwards these mutations unchanged. */
+        fun acceptsMutation(
             inputs: List<Map<String, Any?>> = this.inputs,
             pools: List<Map<String, Any?>> = this.pools,
         ): Boolean {
             val changed = member + ("review" to (review + ("inputs" to inputs)))
             val body = content + ("members" to listOf(changed)) + ("pools" to pools)
-            return validSigningRoundReview(root + ("content" to body), binding) { "testnet" }
+            return signingRoundReviewFacts(root + ("content" to body)) != null
         }
     }
 }

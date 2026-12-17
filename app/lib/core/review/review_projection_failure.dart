@@ -1,5 +1,5 @@
 /// A bounded review-decoding reason. It contains no request or wallet data.
-enum ReviewProjectionFailureReason { memberSchema, aggregateFeeFlag }
+enum ReviewProjectionFailureReason { memberSchema }
 
 final class ReviewProjectionFailure extends FormatException {
   const ReviewProjectionFailure(this.reason)

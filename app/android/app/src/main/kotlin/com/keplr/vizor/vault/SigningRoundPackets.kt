@@ -117,7 +117,7 @@ internal sealed class SigningRoundPackets(
                 }
             } finally { packet.fill(0) }
             val snapshot = native.preparedReview(candidate) ?: fail(VaultFailureCode.NATIVE)
-            val root = try {
+            val (root, facts) = try {
                 if (snapshot.size !in 68..(68 + ResponseLimits.maximumReviewBytes)) fail(VaultFailureCode.NATIVE)
                 val snapshotStatus = ByteBuffer.wrap(snapshot).int
                 if (snapshotStatus != 0) {
@@ -129,21 +129,16 @@ internal sealed class SigningRoundPackets(
                 if (snapshot.size != 68 + bytes) fail(VaultFailureCode.NATIVE)
                 if (!(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
                     !(0 until 32).all { snapshot[it + 36] == binding[it] }) fail(VaultFailureCode.NATIVE)
-                decodeObject(snapshot.copyOfRange(68, snapshot.size)).also {
-                    if (!validSigningRoundReview(it, binding.hex()) { VaultNetwork.fromWire(native.selectedNetwork()).label }) fail(VaultFailureCode.NATIVE)
-                }
+                val decoded = decodeObject(snapshot.copyOfRange(68, snapshot.size))
+                decoded to (signingRoundReviewFacts(decoded) ?: fail(VaultFailureCode.NATIVE))
             } finally { snapshot.fill(0) }
-            val nativeId = root["operation_id"] as? String ?: fail(VaultFailureCode.NATIVE)
-            if (nativeId.length != 64 || nativeId.any { it !in "0123456789abcdef" }) fail(VaultFailureCode.NATIVE)
+            val nativeId = facts.operationId
             val replacement = outcome == 3
             if (replacement != (previousNativeId != null && previousNativeId != nativeId)) fail(VaultFailureCode.NATIVE)
             val nextId = if (replacement) randomId() else id
             val review = Review(
-                randomId(), ByteArray(32), retire, binding,
-                root["request_digest"] as String,
-                (root["member_count"] as Number).toInt(),
-                ((root["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
-                ((root["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
+                randomId(), ByteArray(32), retire, binding, facts.requestDigest,
+                facts.memberCount, facts.canonicalBytes, facts.fragmentCount,
             )
             val reply = mapOf("version" to 1, "outcome" to if (replacement) "replaced" else "reviewed",
                 "id" to id, "ownerId" to nextId, "phase" to "reviewing",

@@ -62,6 +62,9 @@ void main() {
         expect(parsed.purpose, NativeSigningRoundPurpose.payment);
         expect(parsed.members, hasLength(1));
         expect(parsed.reviewBinding, proof['review_binding']);
+      } else if (id == 'conflicting_fee_flag') {
+        // The Rust strict readback refuses this before native delivers JSON.
+        expect(parse().members, hasLength(1));
       } else {
         expect(parse, throwsFormatException);
       }

@@ -1122,7 +1122,7 @@ final class UnifiedScanTests: XCTestCase {
           withUnsafeMutableBytes(of: &result.original_address) { $0.copyBytes(from: candidate) }
           try IOSAddressVerificationResult.accept(
             &result, expected: candidate, expectedNetwork: 2).get().close()
-          result.verdict = wrong || mask == 8 ? 1 : 8
+          result.active_network = 1
           XCTAssertThrowsError(try IOSAddressVerificationResult.accept(
             &result, expected: candidate, expectedNetwork: 2).get())
         }

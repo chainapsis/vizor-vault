@@ -82,63 +82,14 @@ final class IOSNativeHandle<Value: BitwiseCopyable> {
   }
 }
 
-enum IOSSigningRoundValidation {
-  private static func integer(_ value: Any?) -> Int? {
-    guard let value = value as? NSNumber,
-          CFGetTypeID(value) != CFBooleanGetTypeID(),
-          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: value.objCType))
-    else { return nil }
-    return value.intValue
-  }
-
-  private static func unsigned(_ value: Any?, maximum: Int) -> Int? {
-    guard let value = integer(value), (0...maximum).contains(value) else { return nil }
-    return value
-  }
-
-  static func validOpaqueZeroOutputs(_ value: Any?) -> Bool {
-    guard let outputs = value as? [[String: Any]], outputs.count <= 2 else { return false }
-    for output in outputs {
-      guard Set(output.keys) == ["pool", "count"],
-            output["pool"] is String,
-            unsigned(output["count"], maximum: Int(UInt32.max)) != nil
-      else { return false }
-    }
-    return true
-  }
-
-  static func validShieldedInputs(_ value: Any?) -> Bool {
-    guard let inputs = value as? [[String: Any]], inputs.count <= IOSSigningRoundLimits.maximumTotalActions else { return false }
-    let fields: Set<String> = [
-      "pool", "action_index", "value_zat", "nullifier",
-      "randomized_key", "authorization", "address_source",
-    ]
-    return inputs.allSatisfy { input in
-      guard Set(input.keys) == fields,
-            let pool = input["pool"] as? String, ReviewCodes.reviewShieldedPools.contains(pool),
-            let index = integer(input["action_index"]), (0...Int(UInt32.max)).contains(index),
-            let amount = integer(input["value_zat"]), (0...IOSSigningRoundLimits.maximumMoney).contains(amount),
-            let nullifier = input["nullifier"] as? String, IOSSharedSpendBytes.isDigest(nullifier),
-            let randomizedKey = input["randomized_key"] as? String, IOSSharedSpendBytes.isDigest(randomizedKey),
-            let authorization = input["authorization"] as? String,
-            ReviewCodes.reviewAuthorizations.contains(authorization),
-            let source = input["address_source"] as? String,
-            ReviewCodes.reviewAddressSources.contains(source)
-      else { return false }
-      return authorization != "preauthorized_dummy" || (amount == 0 && source == "standard")
-    }
-  }
-}
 /// Exact canonical signing-round lease held only across one fresh protected
 /// vault read. Successful finish transfers the response capabilities out.
 final class IOSSigningRoundLeaseOwner {
   private let lock = NSLock()
   private var token: VaultNativeToken
   private var closed = false
-  let pinDisplayDetail: [String: Any]?
 
-  init(taking token: inout VaultNativeToken, pinDisplayDetail: [String: Any]? = nil) {
-    self.pinDisplayDetail = pinDisplayDetail
+  init(taking token: inout VaultNativeToken) {
     self.token = token
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) }
   }
@@ -245,50 +196,42 @@ final class IOSSigningRoundReviewBuffer {
   }
 }
 
-/// Strict public review and the exact 32-byte approval binding returned by the
-/// canonical signing-round ABI.
+/// Rust signing review and the exact 32-byte approval binding returned by the
+/// canonical signing-round ABI. Rust owns the review contract and re-reads it
+/// strictly before export; Flutter decodes it for display. This owner only
+/// bounds the projected response QR and extracts the correlation facts.
 final class IOSSigningRoundReview {
   let review: [String: Any]
   private(set) var binding: [UInt8]
   let operationId: String
   let requestDigest: String
   let memberCount: Int
-
-  /// Freeze the PIN summary with the same network and total as the verified review.
-  let pinSigningDetail: [String: Any]?
+  let canonicalBytes: Int
+  let fragmentCount: Int
 
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
-    let network = IOSVaultNetwork.selected
     guard binding.count == 32, !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumReviewBytes,
           Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
-          let review = object as? [String: Any], Set(review.keys) == SigningReviewKeys.envelope,
-          Self.integer(review["schema_version"]) == 1,
-          review["profile"] as? String == "signing_request",
-          Self.digest(review["operation_id"]), Self.digest(review["request_digest"]),
-          Self.digest(review["account_commitment"]),
-          review["network"] as? String == network.label,
-          Self.digest(review["review_binding"]),
-          review["review_binding"] as? String == IOSSharedSpendBytes.hex(binding),
-          let count = Self.uint(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers), count > 0,
+          let review = object as? [String: Any],
+          let operationId = review["operation_id"] as? String,
+          let requestDigest = review["request_digest"] as? String,
+          let memberCount = Self.positive(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers),
           let purpose = review["purpose"] as? String,
           let responseLimits = IOSSigningRoundLimits.forReview(purpose),
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == SigningReviewKeys.projectedResponseGeometry,
-          Self.uint(geometry["canonical_bytes"], maximum: responseLimits.bytes)
-            .map({ $0 > 0 }) == true,
-          Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= responseLimits.frames }) == true,
-          geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
-          let content = review["content"] as? [String: Any],
-          Self.validContent(content, purpose: purpose, count: count,
-            network: network.label, account: review["account_commitment"] as! String)
+          let canonicalBytes = Self.positive(geometry["canonical_bytes"], maximum: responseLimits.bytes),
+          let fragmentCount = Self.positive(geometry["fragment_count"], maximum: responseLimits.frames),
+          geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull
     else { return nil }
     self.review = review
     self.binding = binding
-    self.operationId = review["operation_id"] as! String
-    self.requestDigest = review["request_digest"] as! String
-    self.memberCount = count
-    self.pinSigningDetail = Self.pinSigningDetail(purpose: purpose, content: content, network: network)
+    self.operationId = operationId
+    self.requestDigest = requestDigest
+    self.memberCount = memberCount
+    self.canonicalBytes = canonicalBytes
+    self.fragmentCount = fragmentCount
   }
 
   /// Foundation may normalize an integral JSON decimal such as `1.0` to an
@@ -326,26 +269,6 @@ final class IOSSigningRoundReview {
 
   deinit { close() }
 
-  static func pinSigningDetail(
-    purpose: String, content: [String: Any], network: IOSVaultNetwork
-  ) -> [String: Any]? {
-    if purpose == ReviewCodes.reviewVotingPurpose { return ["kind": "vote"] }
-    guard purpose == ReviewCodes.reviewPaymentPurpose || purpose == ReviewCodes.reviewPqPurpose,
-          let total = Self.uint(content["total_leaving_zat"]),
-          let fee = Self.uint(content["fee_zat"]),
-          total >= fee else { return nil }
-    let fraction = String(format: "%08d", total % 100_000_000)
-      .replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
-    let whole = String(total / 100_000_000)
-    let amount = fraction.isEmpty ? whole : whole + "." + fraction
-    let unit: String
-    switch network {
-    case .mainnet: unit = "ZEC"
-    case .testnet: unit = "TAZ"
-    }
-    return ["kind": "amount", "display": amount + " " + unit]
-  }
-
   var bindingHex: String { IOSSharedSpendBytes.hex(binding) }
 
   func close() {
@@ -353,127 +276,11 @@ final class IOSSigningRoundReview {
     binding.removeAll(keepingCapacity: false)
   }
 
-  private static func digest(_ value: Any?) -> Bool {
-    guard let value = value as? String else { return false }
-    return IOSSharedSpendBytes.isDigest(value)
-  }
-
-  private static func boolean(_ value: Any?) -> Bool? {
-    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
-    return value.boolValue
-  }
-
-  private static func integer(_ value: Any?) -> Int? {
+  private static func positive(_ value: Any?, maximum: Int) -> Int? {
     guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-          !["f", "d"].contains(String(cString: value.objCType)) else { return nil }
-    return Int(value.stringValue)
-  }
-
-  private static func uint(_ value: Any?, maximum: Int = IOSSigningRoundLimits.maximumMoney) -> Int? {
-    guard let value = integer(value), value >= 0, value <= maximum else { return nil }; return value
-  }
-
-  private static func validContent(
-    _ content: [String: Any], purpose: String, count: Int, network: String, account: String
-  ) -> Bool {
-    if purpose == ReviewCodes.reviewPqPurpose {
-      return count == 1 && content["network"] as? String == network &&
-        content["account_commitment"] as? String == account &&
-        Set(content.keys) == PqReviewKeys.content &&
-        uint(content["fee_zat"]) != nil && uint(content["total_leaving_zat"]) != nil
-    }
-    let memberFields: Set<String> = purpose == ReviewCodes.reviewPaymentPurpose
-      ? ["ordinal", "change_index_unusual", "review"]
-      : ["ordinal", "review"]
-    guard let members = content["members"] as? [[String: Any]],
-          members.count == count,
-          members.enumerated().allSatisfy({ index, member in
-            Set(member.keys) == memberFields && uint(member["ordinal"], maximum: 0xffff_ffff) == index &&
-              (member["review"] as? [String: Any])?["network"] as? String == network &&
-              (member["review"] as? [String: Any])?["account_commitment"] as? String == account &&
-              (purpose != ReviewCodes.reviewPaymentPurpose || boolean(member["change_index_unusual"]) != nil)
-          }) else { return false }
-    switch purpose {
-    case ReviewCodes.reviewPaymentPurpose:
-      guard Set(content.keys) == SigningReviewKeys.paymentContent,
-            uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
-            Self.boolean(content["change_index_unusual"]) != nil,
-            Self.boolean(content["fee_above_standard"]) != nil,
-            let pools = content["pools"] as? [[String: Any]], (1...4).contains(pools.count), pools.allSatisfy(validPool),
-            members.allSatisfy({ envelope in
-              guard let member = envelope["review"] as? [String: Any],
-                    Self.uint(member["schema_version"], maximum: 0xffff_ffff) != nil,
-                    Self.boolean(member["fee_above_standard"]) != nil,
-                    Self.boolean(member["change_index_unusual"]) != nil,
-                    IOSSigningRoundValidation.validOpaqueZeroOutputs(member["opaque_zero_outputs"]) else { return false }
-              return IOSSigningRoundValidation.validShieldedInputs(member["inputs"])
-            }),
-            let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= IOSSigningRoundLimits.maximumIntermediates, intermediates.allSatisfy(validIntermediate)
-      else { return false }; return true
-    case ReviewCodes.reviewVotingPurpose: return validVotingContent(content, members: members)
-    default: return false
-    }
-  }
-
-  private static func validVotingContent(_ content: [String: Any], members: [[String: Any]]) -> Bool {
-    guard Set(content.keys) == SigningReviewKeys.votingContent, digest(content["round_id"]),
-          let title = content["round_name"] as? String, (1...IOSSigningRoundLimits.maximumRoundNameBytes).contains(title.utf8.count),
-          title.utf8.elementsEqual(title.precomposedStringWithCanonicalMapping.utf8),
-          !title.unicodeScalars.contains(where: { scalar in
-            let properties = scalar.properties
-            return properties.isDefaultIgnorableCodePoint || properties.isNoncharacterCodePoint ||
-              [.control, .format, .privateUse, .lineSeparator, .paragraphSeparator].contains(properties.generalCategory)
-          }), uint(content["snapshot_height"], maximum: 0xffff_ffff) != nil,
-          let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= IOSSigningRoundLimits.maximumRoundAddressBytes,
-          let receiver = content["hotkey_receiver"] as? String, receiver.count == 86, receiver.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-          boundedVotingAmounts(content) else { return false }
-    var branch: Int?
-    for envelope in members {
-      guard let member = envelope["review"] as? [String: Any], Set(member.keys) == SigningReviewKeys.votingMember,
-            integer(member["schema_version"]) == 1, member["network"] as? String == IOSVaultNetwork.selected.label,
-            ["request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest"].allSatisfy({ digest(member[$0]) }),
-            let memberBranch = uint(member["consensus_branch_id"], maximum: 0xffff_ffff),
-            member["round_id"] as? String == content["round_id"] as? String, member["round_name"] as? String == title,
-            integer(member["snapshot_height"]) == integer(content["snapshot_height"]), member["hotkey_address"] as? String == address, member["hotkey_receiver"] as? String == receiver,
-            boundedVotingAmounts(member),
-            let signatures = member["required_signatures"] as? [[String: Any]], signatures.count == 1,
-            Set(signatures[0].keys) == ["pool", "action_index"],
-            knownPool(signatures[0]["pool"]), uint(signatures[0]["action_index"], maximum: 0xffff_ffff) != nil
-      else { return false }
-      if let branch, branch != memberBranch { return false }
-      branch = memberBranch
-    }
-    return true
-  }
-
-  // Rust verifies quantization, totals and signature positions before export.
-  private static func boundedVotingAmounts(_ value: [String: Any]) -> Bool {
-    uint(value["raw_amount_zat"]) != nil && uint(value["delegated_amount_zat"]) != nil &&
-      (uint(value["ballot_count"], maximum: IOSSigningRoundLimits.maximumBallots) ?? 0) > 0
-  }
-
-  private static func knownPool(_ value: Any?) -> Bool {
-    guard let pool = value as? String else { return false }
-    return ReviewCodes.reviewPools.contains(pool)
-  }
-
-  private static func validPool(_ value: [String: Any]) -> Bool {
-    guard Set(value.keys) == ["pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat"],
-          knownPool(value["pool"]),
-          integer(value["input_zat"]) != nil, integer(value["owned_output_zat"]) != nil,
-          integer(value["external_output_zat"]) != nil,
-          let net = value["net_zat"] as? String, !net.isEmpty,
-          Int64(net) != nil else { return false }
-    return true
-  }
-
-  private static func validIntermediate(_ value: [String: Any]) -> Bool {
-    guard Set(value.keys) == ["parent_ordinal", "pool", "action_index", "value_zat"],
-          integer(value["parent_ordinal"]) != nil,
-          integer(value["action_index"]) != nil,
-          integer(value["value_zat"]) != nil,
-          knownPool(value["pool"]) else { return false }
-    return true
+          !["f", "d"].contains(String(cString: value.objCType)),
+          let integer = Int(value.stringValue), (1...maximum).contains(integer) else { return nil }
+    return integer
   }
 }
 
@@ -557,9 +364,8 @@ final class IOSSigningRoundMetadata {
     guard !isClosed, operationId == review.operationId, identity.requestDigest == review.requestDigest,
       identity.aggregateReviewHash == review.bindingHex,
       review.memberCount == identity.itemCount,
-      let geometry = review.review["projected_response_geometry"] as? [String: Any],
-      Self.integer(geometry["canonical_bytes"]) == identity.canonicalBytes,
-      Self.integer(geometry["fragment_count"]) == count else { return false }
+      review.canonicalBytes == identity.canonicalBytes,
+      review.fragmentCount == count else { return false }
     return true
   }
 

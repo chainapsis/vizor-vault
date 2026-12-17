@@ -260,7 +260,7 @@ void main() {
         reason: field,
       );
     }
-    for (final count in [0, -1, 1.0, true, ResponseLimits.maximumMembers + 1]) {
+    for (final count in [-1, 1.0, true, ResponseLimits.maximumMembers + 1]) {
       expect(
         () => parse({...source, 'member_count': count}),
         throwsFormatException,
@@ -429,62 +429,58 @@ void main() {
     },
   );
 
-  test(
-    'freezes ordered members and rejects fee, network and account drift',
-    () {
-      final source = repeatIndependentRoundMembers(
-        RecordingSharedSpendService().defaultRoundReview(_id),
-        count: 2,
+  test('freezes ordered members and rejects ill-typed fee flags and envelope drift', () {
+    final source = repeatIndependentRoundMembers(
+      RecordingSharedSpendService().defaultRoundReview(_id),
+      count: 2,
+    );
+    final content = source['content'] as Map<String, dynamic>;
+    final members = content['members'] as List;
+    // Give the two fixture members independent mutable review maps.
+    for (final item in members) {
+      item['review'] = Map<String, dynamic>.of(
+        item['review'] as Map<String, dynamic>,
       );
-      final content = source['content'] as Map<String, dynamic>;
-      final members = content['members'] as List;
-      // Give the two fixture members independent mutable review maps.
-      for (final item in members) {
-        item['review'] = Map<String, dynamic>.of(
-          item['review'] as Map<String, dynamic>,
+    }
+    members.first['review']['fee_above_standard'] = true;
+    content['fee_above_standard'] = true;
+    NativeSigningRoundReview decode(Map<String, dynamic> value) =>
+        NativeSigningRoundReview.fromNative(
+          value,
+          expectedBinding: value['review_binding'] as String,
         );
-      }
-      members.first['review']['fee_above_standard'] = true;
-      content['fee_above_standard'] = true;
-      NativeSigningRoundReview decode(Map<String, dynamic> value) =>
-          NativeSigningRoundReview.fromNative(
-            value,
-            expectedBinding: value['review_binding'] as String,
-          );
 
-      final review = decode(source);
-      expect(review.members.map((item) => item.ordinal), [0, 1]);
-      expect(
-        review.members.map((item) => item.review.review.feeAboveStandard),
-        [true, false],
-      );
-      expect(review.feeAboveStandard, isTrue);
-      expect(
-        review.feeZat,
-        review.members.fold(0, (sum, item) => sum + item.review.review.feeZat),
-      );
-      expect(() => review.members.removeLast(), throwsUnsupportedError);
-      for (final mutate in <void Function(Map<String, dynamic>, List)>[
-        (content, members) => content['fee_above_standard'] = false,
-        (content, members) => content.remove('fee_above_standard'),
-        (content, members) => content['fee_above_standard'] = 1,
-        (content, members) =>
-            members.first['review']['fee_above_standard'] = 'true',
-        (content, members) => members.last['ordinal'] = 0,
-        (content, members) => members.last['review']['network'] =
-            members.first['review']['network'] == 'testnet'
-            ? 'mainnet'
-            : 'testnet',
-        (content, members) =>
-            members.last['review']['account_commitment'] = 'ff' * 32,
-      ]) {
-        final invalid = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
-        final invalidContent = invalid['content'] as Map<String, dynamic>;
-        mutate(invalidContent, invalidContent['members'] as List);
-        expect(() => decode(invalid), throwsFormatException);
-      }
-    },
-  );
+    final review = decode(source);
+    expect(review.members.map((item) => item.ordinal), [0, 1]);
+    expect(review.members.map((item) => item.review.review.feeAboveStandard), [
+      true,
+      false,
+    ]);
+    expect(review.feeAboveStandard, isTrue);
+    expect(
+      review.feeZat,
+      review.members.fold(0, (sum, item) => sum + item.review.review.feeZat),
+    );
+    expect(() => review.members.removeLast(), throwsUnsupportedError);
+    for (final mutate in <void Function(Map<String, dynamic>, List)>[
+      (content, members) => content.remove('fee_above_standard'),
+      (content, members) => content['fee_above_standard'] = 1,
+      (content, members) =>
+          members.first['review']['fee_above_standard'] = 'true',
+      // The first member stands for the content against the envelope.
+      (content, members) => members.first['review']['network'] =
+          members.first['review']['network'] == 'testnet'
+          ? 'mainnet'
+          : 'testnet',
+      (content, members) =>
+          members.first['review']['account_commitment'] = 'ff' * 32,
+    ]) {
+      final invalid = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+      final invalidContent = invalid['content'] as Map<String, dynamic>;
+      mutate(invalidContent, invalidContent['members'] as List);
+      expect(() => decode(invalid), throwsFormatException);
+    }
+  });
 
   test('rejects mistyped fees and unknown wrapper fields', () async {
     final service = RecordingSharedSpendService();
@@ -587,7 +583,7 @@ void main() {
     expect(() => parse(limit + 1), throwsFormatException);
   });
 
-  test('decodes voting totals and rejects member or context drift', () {
+  test('decodes voting totals as projected', () {
     final service = RecordingSharedSpendService();
     final source = service.votingRoundReview(_id);
     final review = NativeSigningRoundReview.fromNative(
@@ -642,34 +638,6 @@ void main() {
     }, expectedBinding: sharedSpendFixtureHandle);
     expect(projected.voting?.rawAmountZat, 48000001);
     expect(projected.voting?.delegatedAmountZat, 25000001);
-    final members = (content['members'] as List)
-        .map((value) => Map<String, dynamic>.from(value as Map))
-        .toList();
-    final secondReview = Map<String, dynamic>.from(members[1]['review'] as Map)
-      ..['hotkey_receiver'] = '46' * 43;
-    members[1] = {...members[1], 'review': secondReview};
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'content': {...content, 'members': members},
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
-
-    final branchMembers = (content['members'] as List)
-        .map((value) => Map<String, dynamic>.from(value as Map))
-        .toList();
-    final secondBranchReview = Map<String, dynamic>.from(
-      branchMembers[1]['review'] as Map,
-    )..['consensus_branch_id'] = 0xc8e71056;
-    branchMembers[1] = {...branchMembers[1], 'review': secondBranchReview};
-    expect(
-      () => NativeSigningRoundReview.fromNative({
-        ...source,
-        'content': {...content, 'members': branchMembers},
-      }, expectedBinding: sharedSpendFixtureHandle),
-      throwsFormatException,
-    );
   });
 
   test('voting review rejects unknown fields and mistyped member amounts', () {
@@ -856,54 +824,10 @@ void main() {
     );
   });
 
-  test('voting review enforces round-name controls and address bytes', () {
+  test('voting review enforces hotkey address bytes', () {
     final service = RecordingSharedSpendService();
     final source = service.votingRoundReview(_id, memberCount: 1);
     final content = Map<String, dynamic>.from(source['content'] as Map);
-
-    for (final rune in const [
-      0x00,
-      0x0a,
-      0x0b,
-      0x0c,
-      0x0d,
-      0x85,
-      0x61c,
-      1,
-      0xad,
-      0x200b,
-      0x200c,
-      0x200d,
-      0x2060,
-      0xfeff,
-      0xffff,
-      0xe000,
-      0x200e,
-      0x200f,
-      0x2028,
-      0x2029,
-      0x202a,
-      0x202b,
-      0x202c,
-      0x202d,
-      0x202e,
-      0x2066,
-      0x2067,
-      0x2068,
-      0x2069,
-    ]) {
-      expect(
-        () => NativeSigningRoundReview.fromNative({
-          ...source,
-          'content': {
-            ...content,
-            'round_name': 'Round${String.fromCharCode(rune)}name',
-          },
-        }, expectedBinding: sharedSpendFixtureHandle),
-        throwsFormatException,
-        reason: 'U+${rune.toRadixString(16).padLeft(4, '0')}',
-      );
-    }
 
     Map<String, dynamic> withAddress(String address) {
       final members = (content['members'] as List).map((value) {

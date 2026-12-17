@@ -75,7 +75,6 @@ class OrdinarySendAdapterContractTest {
     @Test fun capturedOrdinarySendPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false,
         producerTest = "producer_row_05_payment_schema_booleans")
-    @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun missingOwnershipClaimIsForwardedForDartToReject() = runCase("missing_ownership_claim", true)
     @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false,
         producerTest = "producer_row_09_payment_fee_warning")

@@ -177,6 +177,9 @@ void main() {
             expect(parsed.outputs[index].amountZat, output['amount_zat']);
             expect(parsed.outputs[index].headline, output['headline']);
           }
+        } else if (id == 'member_count') {
+          // The Rust strict readback refuses this before native delivers JSON.
+          expect(parse().pqTransparent, isNotNull);
         } else {
           expect(parse, throwsFormatException);
         }

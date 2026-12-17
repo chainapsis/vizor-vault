@@ -82,6 +82,13 @@ void main() {
           parsed.requestDigest,
           (value['review'] as Map)['request_digest'],
         );
+      } else if (const {
+        'member_count',
+        'member_order',
+        'conflicting_fee_flag',
+      }.contains(id)) {
+        // The Rust strict readback refuses these before native delivers JSON.
+        expect(parse().purpose, NativeSigningRoundPurpose.payment);
       } else {
         expect(parse, throwsFormatException);
       }

@@ -18,36 +18,27 @@ class SaplingRoundReviewTest {
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
         val source = IndependentNativeReviews.decode(bytes)
         assertEquals(2, source["schema_version"])
-        assertFalse(validSigningRoundReview(source, source["review_binding"] as String) { "testnet" })
+        assertNull(signingRoundReviewFacts(source))
     }
 
-    @Test fun actualRustSaplingReviewRetainsPendingInputSourceChecksWithoutRepeatingPoolProofs() {
+    @Test fun actualRustSaplingReviewLeavesInputSourcesToRust() {
         val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
         payment.assertSapling()
-        assertTrue(payment.acceptsTestnetMutation())
+        assertTrue(payment.acceptsMutation())
         for ((index, input) in payment.inputs.withIndex()) {
             if (input["pool"] != "sapling") continue
-            fun accepts(replacement: Map<String, Any?>): Boolean =
-                payment.acceptsTestnetMutation(inputs = payment.inputs.mapIndexed { i, original ->
-                    if (i == index) replacement else original
-                })
-
-            assertFalse(accepts(input - "address_source"))
-            for (invalid in listOf(null, 1, "unknown")) {
-                assertFalse(accepts(input + ("address_source" to invalid)))
-            }
-            // Android checks the closed source and required authorization. Rust rejects
-            // these sources on Sapling before publication (producer_row_07_payment_sapling_input_sources).
+            // Rust rejects these sources on Sapling before publication
+            // (producer_row_07_payment_sapling_input_sources).
             for (source in listOf("one_time", "refund")) {
                 val changed = input + ("address_source" to source)
-                assertTrue(accepts(changed))
-                assertFalse(accepts(changed - "authorization"))
-                assertFalse(accepts(changed + ("authorization" to "preauthorized_dummy")))
+                assertTrue(payment.acceptsMutation(inputs = payment.inputs.mapIndexed { i, original ->
+                    if (i == index) changed else original
+                }))
             }
         }
     }
 
-    @Test fun actualRustSaplingReviewChecksClosedTypesWithoutRepeatingPoolProofs() {
+    @Test fun actualRustSaplingReviewLeavesPoolProofsToRust() {
         val payment = IndependentNativeReviews.payment("sapling-self.json", "testnet", 20_000, 422)
         payment.assertSapling()
         assertEquals(listOf("ironwood", "ironwood", "sapling", "sapling"), payment.outputs.map { it["pool"] })
@@ -61,12 +52,9 @@ class SaplingRoundReviewTest {
             val changed = inputs.mapIndexed { i, input ->
                 if (i == saplingInput) input + ("address_source" to addressSource) else input
             }
-            assertTrue(payment.acceptsTestnetMutation(inputs = changed))
+            assertTrue(payment.acceptsMutation(inputs = changed))
         }
-        val unknownInputs = inputs.map { input -> if (input["pool"] == "sapling") input + ("pool" to "sprout") else input }
         val withoutSapling = pools.filter { it["pool"] != "sapling" }
-        assertFalse(payment.acceptsTestnetMutation(inputs = unknownInputs))
-        assertFalse(payment.acceptsTestnetMutation(inputs = unknownInputs, pools = withoutSapling))
 
         // Rust owns the pool proof (producer_row_13_payment_sapling_positive_pool_set).
         // These post-producer changes leave all inputs intact.
@@ -76,6 +64,6 @@ class SaplingRoundReviewTest {
             pools.mapIndexed { index, pool -> if (index == 2) pool + ("pool" to "sapling") else pool },
             pools.mapIndexed { index, pool -> if (index == 1) pool + ("pool" to "sprout") else pool },
         )
-        for (changed in invalid) assertTrue(payment.acceptsTestnetMutation(pools = changed))
+        for (changed in invalid) assertTrue(payment.acceptsMutation(pools = changed))
     }
 }
