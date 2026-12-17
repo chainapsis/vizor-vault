@@ -1,9 +1,4 @@
-//! Value that a payment shields, which must stay in the account.
-//!
-//! Upstream checks the values a request states against the commitments that the
-//! signature covers. It does not know whose address an output pays. So the account's own
-//! viewing key must open every note that holds value, as a wallet that scans the chain
-//! will. That proves the note ours, and that a restored wallet finds it.
+//! Ironwood payments and verified returns funded by post-quantum coins.
 
 use orchard::{
     Address, Note,
@@ -19,7 +14,6 @@ use zcash_note_encryption::{
 use zcash_protocol::{
     consensus::{NetworkType, Parameters},
     memo::MemoBytes,
-    value::Zatoshis,
 };
 
 use super::{PqAccount, PqError, PqOutputKind, PqReviewOutput, map_parse};
@@ -66,7 +60,7 @@ impl SealedNote<'_> {
     }
 }
 
-/// Reviews what an Ironwood bundle shields, and refuses a bundle that does anything else.
+/// Check each ciphertext against its own action, retaining the order of funded outputs.
 pub(super) fn check(
     account: &PqAccount,
     pczt: &Pczt,
@@ -78,39 +72,59 @@ pub(super) fn check(
     let key =
         FullViewingKey::from_bytes(&account.orchard_viewing_key).ok_or(PqError::WrongAccount)?;
     let keys = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope).prepare());
-    let mut ours = Vec::new();
-    for (note, recipient, memo) in notes.iter().filter_map(|note| note.open(&keys)) {
-        // The review shows no memo, so there must be none, even where there is no value.
-        if memo != *MemoBytes::empty().as_array() {
-            return Err(PqError::Unsupported);
-        }
-        let value = note.value().inner();
-        // Padding.
-        if value == 0 {
-            continue;
-        }
-        ours.push(IronwoodOutput {
-            recipient,
-            value: Zatoshis::from_u64(value).map_err(|_| PqError::Amounts)?,
-        });
-    }
-    // Anything more that upstream finds pays someone else.
-    if ours.is_empty() || ours != pczt.ironwood_outputs().map_err(map_parse)? {
-        return Err(PqError::Unsupported);
-    }
-    verify_dummy_spends(pczt)?;
-    let network = account.params().network_type();
-    ours.iter()
-        .map(|output| reviewed(output, network))
-        .collect()
-}
-
-/// Padding has its own identity, independent of the account receiving the notes.
-fn verify_dummy_spends(pczt: &Pczt) -> Result<(), PqError> {
+    // The same verify_cv_net and verify_note_commitment checks as ordinary
+    // Ironwood, plus ciphertext authentication for every funded output.
+    let outputs = pczt.ironwood_outputs().map_err(map_parse)?;
     let bundle = pczt
         .ironwood_bundle()
         .map_err(map_parse)?
         .ok_or(PqError::Unsupported)?;
+    if outputs.is_empty() || bundle.actions().len() != notes.len() {
+        return Err(PqError::Unsupported);
+    }
+    let network = account.params().network_type();
+    let mut funded = outputs.iter();
+    let mut review = Vec::with_capacity(outputs.len());
+    for (action, sealed) in bundle.actions().iter().zip(notes) {
+        let value = action.output().value().ok_or(PqError::Unsupported)?.inner();
+        let opened = sealed.open(&keys);
+        if let Some((note, _, memo)) = &opened {
+            // Even a zero-value note opened by this account must have no memo.
+            if note.value().inner() != value || memo != MemoBytes::empty().as_array() {
+                return Err(PqError::Unsupported);
+            }
+        }
+        if value == 0 {
+            continue;
+        }
+        let output = funded.next().ok_or(PqError::Unsupported)?;
+        let kind = if key.scope_for_address(&output.recipient).is_some() {
+            // A failed scan of our own address cannot become a payment.
+            let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
+            if recipient != output.recipient {
+                return Err(PqError::Unsupported);
+            }
+            PqOutputKind::Shielded
+        } else {
+            let memo = crate::spend::recover_output_memo(action)
+                .map_err(|_| PqError::Unsupported)?
+                .ok_or(PqError::Unsupported)?;
+            if *memo != *MemoBytes::empty().as_array() {
+                return Err(PqError::Unsupported);
+            }
+            PqOutputKind::ShieldedPayment
+        };
+        review.push(reviewed(output, network, kind)?);
+    }
+    if funded.next().is_some() {
+        return Err(PqError::Unsupported);
+    }
+    verify_dummy_spends(pczt, &bundle)?;
+    Ok(review)
+}
+
+/// Padding has its own identity, independent of the account receiving the notes.
+fn verify_dummy_spends(pczt: &Pczt, bundle: &orchard::pczt::Bundle) -> Result<(), PqError> {
     for (index, action) in bundle.actions().iter().enumerate() {
         let spend = action.spend();
         spend
@@ -130,12 +144,16 @@ fn verify_dummy_spends(pczt: &Pczt) -> Result<(), PqError> {
     Ok(())
 }
 
-fn reviewed(output: &IronwoodOutput, network: NetworkType) -> Result<PqReviewOutput, PqError> {
+fn reviewed(
+    output: &IronwoodOutput,
+    network: NetworkType,
+    kind: PqOutputKind,
+) -> Result<PqReviewOutput, PqError> {
     let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
     let address = unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
         .map_err(|_| PqError::Unsupported)?;
     Ok(PqReviewOutput {
-        kind: PqOutputKind::Shielded,
+        kind,
         address: address.encode(&network),
         value: output.value.into_u64(),
         claimed_own_key: false,

@@ -143,6 +143,7 @@ enum NativePqTransparentOutputKind {
 
   /// Becomes a shielded note that native code proved ours.
   shielded,
+  shieldedPayment,
 }
 
 enum PqReviewAction { send, moveIn, moveOut, shielding, texPayment }
@@ -166,7 +167,9 @@ final class NativePqTransparentOutput {
   final bool headline;
 
   bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
-  bool get isShielded => kind == NativePqTransparentOutputKind.shielded;
+  bool get isShielded =>
+      kind == NativePqTransparentOutputKind.shielded ||
+      kind == NativePqTransparentOutputKind.shieldedPayment;
 }
 
 final class NativePqTransparentContent extends NativeSigningRoundContent {
@@ -775,6 +778,7 @@ NativePqTransparentOutput _pqOutput(Object? value) {
       'ephemeral' => NativePqTransparentOutputKind.ephemeral,
       'transparent_change' => NativePqTransparentOutputKind.transparentChange,
       'shielded' => NativePqTransparentOutputKind.shielded,
+      'shielded_payment' => NativePqTransparentOutputKind.shieldedPayment,
       _ => throw const FormatException(),
     },
     address: address,

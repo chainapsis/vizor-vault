@@ -2,13 +2,33 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
 
-String quantumExposure(PqReviewAction action) => switch (action) {
-  PqReviewAction.texPayment => ScreenCopy.texPaymentNote,
-  PqReviewAction.send => ScreenCopy.quantumSafeFundsPaymentNote,
-  PqReviewAction.shielding => ScreenCopy.quantumSafeFundsShieldNote,
-  PqReviewAction.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
-  PqReviewAction.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
-};
+String quantumExposure(NativePqTransparentContent review) {
+  if (review.outputs.any(
+    (o) => o.kind == NativePqTransparentOutputKind.shieldedPayment,
+  )) {
+    final publicCount = review.outputs
+        .where((o) => o.headline && !o.isShielded)
+        .length;
+    if (publicCount == 0) {
+      return review.recipientCount == 1
+          ? ScreenCopy.shieldedRecipientPublicSourceDetail
+          : ScreenCopy.shieldedRecipientsPublicSourceDetail;
+    }
+    return ScreenCopy.reviewDisclosure(
+      publicCount: publicCount,
+      multipleRecipients: true,
+      transparentFunds: true,
+      movesBetweenPools: true,
+    )!;
+  }
+  return switch (review.action) {
+    PqReviewAction.texPayment => ScreenCopy.texPaymentNote,
+    PqReviewAction.send => ScreenCopy.quantumSafeFundsPaymentNote,
+    PqReviewAction.shielding => ScreenCopy.quantumSafeFundsShieldNote,
+    PqReviewAction.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
+    PqReviewAction.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
+  };
+}
 
 /// Summarize the whole review once. A linked output is not a final payee.
 String? reviewExposure(

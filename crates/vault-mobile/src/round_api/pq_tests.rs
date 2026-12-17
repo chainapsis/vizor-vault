@@ -846,6 +846,7 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     let good = unsigned();
     let mut ironwood = wallet.payment().unwrap();
     ironwood.outputs[0].to = Receiver::Ironwood;
+    ironwood.memo = b"not displayed".to_vec();
     let mut foreign_origin = wallet.payment().unwrap();
     foreign_origin.inputs[0].origin = Some(PqWallet::public("other").unwrap().origin(0).unwrap());
     let mut unfunded = wallet.payment().unwrap();

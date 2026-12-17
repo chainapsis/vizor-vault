@@ -389,7 +389,7 @@ pub fn validate_delegation(
                 .verify_note_commitment(spend)
                 .map_err(|_| custom("governance output commitment"))?;
             if encrypted {
-                let memo = crate::spend::recover_zero_output_memo(action)
+                let memo = crate::spend::recover_output_memo(action)
                     .map_err(custom)?
                     .ok_or_else(|| custom("unrecoverable governance memo"))?;
                 if *memo != *expected {

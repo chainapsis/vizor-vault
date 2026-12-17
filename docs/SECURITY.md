@@ -1441,11 +1441,19 @@ So no signature exists for a review that showed a false label. A host can make t
 user approve a request that is then refused; it cannot make the vault sign one whose
 labels are false.
 
-A payment can shield value only to its own account. Review proves that without the
-seed, so a shielded output may be labeled as verified. The account's Orchard viewing key
-must open the encrypted note, as a wallet that scans the chain does. So the note is the
-account's, holds the value shown, and is found again after a restore. Every spend in the
-bundle must be proven to hold nothing.
+A payment from Quantum-Safe coins may pay an external Ironwood receiver and
+return value to this account. Review checks each action's value commitment
+and recomputes the note commitment from its recipient, value, rseed and the
+spend nullifier. Every funded ciphertext must authenticate as that version 3
+note with the canonical empty memo. For an external receiver, Vault recovers
+the memo using the note-derived encryption key, displays the full single-receiver
+UA and amount, and counts the payment and fee as leaving. The public inputs
+and net amount entering Ironwood remain visible on chain.
+
+Only a note the account's external or internal Orchard viewing key opens
+at the committed address and value counts as kept. A failed opening for
+an owned address refuses the request. Even zero-value notes opened by the
+account must have the canonical empty memo. All spends must be zero-value.
 
 The post-quantum signature covers the fee and the whole Ironwood bundle except its
 anchor, proof and signatures. The wallet supplies the dummy spend signatures.

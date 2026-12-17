@@ -4,7 +4,7 @@
 //! A transaction spends a few post-quantum coins, or spends ordinary transparent coins
 //! of the account to its own post-quantum key or to another wallet's post-quantum
 //! address. Spent post-quantum coins can also move to the account's own transparent or
-//! shielded balance.
+//! shielded balance, or pay another wallet's Ironwood receiver.
 //!
 //! Review and signing use the selected account's network and require the request,
 //! transaction and account key origins to agree with it.
@@ -147,6 +147,8 @@ pub enum PqOutputKind {
     Shielded = 4,
     /// The intermediate output of A, owned by the account and spent by B.
     Ephemeral = 5,
+    /// An authenticated Ironwood payment outside the selected account.
+    ShieldedPayment = 6,
 }
 
 /// What the user approves. A transparent-funded request moves in unless it pays
@@ -216,7 +218,9 @@ impl PqReviewOutput {
                 PqOutputKind::TransparentChange | PqOutputKind::Shielded => {
                     PqOutputRole::VerifiedReturn
                 }
-                PqOutputKind::Transparent | PqOutputKind::PqTransparent => PqOutputRole::Recipient,
+                PqOutputKind::Transparent
+                | PqOutputKind::PqTransparent
+                | PqOutputKind::ShieldedPayment => PqOutputRole::Recipient,
             }
         }
     }

@@ -1,8 +1,10 @@
-//! A post-quantum coin to another balance of the same account: request to signature to
+//! A post-quantum coin to an owned balance or another wallet: request to signature to
 //! completed transaction, and every refusal. Each refusal is asserted for review and,
 //! separately, for signing.
 
-use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
+use vault_core::bonsai::{
+    PqAccount, PqAction, PqError, PqOutputKind, PqOutputRole, PqSpend, review, sign,
+};
 use vault_protocol::{
     NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
@@ -122,10 +124,10 @@ fn mainnet_move_out_proves_the_path_and_shielding_returns_a_scannable_note() {
         orchard_viewing_key: test.orchard_viewing_key,
         ..account
     };
-    assert_eq!(
-        review(wrong_view, &request).unwrap_err(),
-        PqError::Unsupported
-    );
+    let foreign = review(wrong_view, &request).unwrap();
+    assert_eq!(foreign.outputs()[0].role(), PqOutputRole::Recipient);
+    assert_eq!(foreign.kept_value(), 0);
+    assert_ne!(shown.hash(), foreign.hash());
 }
 
 #[test]
@@ -369,34 +371,102 @@ fn shielding_beside_other_outputs_is_reviewed_in_full() {
 }
 
 #[test]
-fn a_shielded_output_to_anyone_else_is_refused() {
+fn external_ironwood_payment_is_reviewed_signed_and_received() {
+    use zcash_address::unified::{self, Encoding, Revision, Uitem};
+    use zcash_protocol::consensus::NetworkType;
+
+    let wallet = wallet();
+    let other = other_wallet();
+    let to = other.own_shielded(Scope::External, 0).unwrap();
+    let Receiver::IronwoodAddress(raw) = to else {
+        panic!("Ironwood")
+    };
+    let address = unified::Address::try_from_items(
+        Revision::R0,
+        vec![Uitem::Data(unified::Receiver::Orchard(raw))],
+    )
+    .unwrap()
+    .encode(&NetworkType::Test);
+    let mut payment = wallet.shield().unwrap();
+    payment.outputs[0].to = to;
+    let unsigned = wallet.build(&payment).unwrap();
+    let shown = accept(&export(&unsigned));
+    assert_eq!(shown.action(), PqAction::Send);
+    assert_eq!(shown.recipient_count(), 1);
+    let [paid] = shown.outputs() else {
+        panic!("one recipient")
+    };
+    assert_eq!(paid.kind(), PqOutputKind::ShieldedPayment);
+    assert_eq!(paid.role(), PqOutputRole::Recipient);
+    assert_eq!(paid.address(), address);
+    assert_eq!(paid.value(), COIN_VALUE - unsigned.fee);
+    assert_eq!(shown.headline_value(), paid.value());
+    assert_eq!(shown.total_leaving(), COIN_VALUE);
+    let mut empty = [0; 512];
+    empty[0] = 0xf6;
+    assert_eq!(
+        other.received(&completed(&unsigned)).unwrap(),
+        [(to, paid.value(), empty)]
+    );
+}
+
+#[test]
+fn external_ironwood_rejects_mismatched_ciphertext_and_hidden_memo() {
+    let mut payment = wallet().shield().unwrap();
+    let to = other_wallet().own_shielded(Scope::External, 0).unwrap();
+    payment.outputs[0].to = to;
+    let unsigned = wallet().build(&payment).unwrap();
+    let Receiver::IronwoodAddress(raw) = to else {
+        panic!("Ironwood")
+    };
+    let at = find(&unsigned.pczt, &raw);
+    // The same wire offsets as a_misstated_bundle_is_refused.
+    for offset in [728, 696, 662, 610, 83] {
+        let mut pczt = unsigned.pczt.clone();
+        pczt[at - offset] ^= 1;
+        assert_eq!(
+            refusal_for(&request(&pczt, &unsigned.funding)),
+            PqError::Unsupported
+        );
+    }
+    payment.memo = b"hidden".to_vec();
+    assert_eq!(refusal(&payment), PqError::Unsupported);
+}
+
+#[test]
+fn external_ironwood_counts_only_verified_change_as_kept() {
+    let wallet = wallet();
+    let other = other_wallet();
+    let to = other.own_shielded(Scope::External, 0).unwrap();
+    let mut payment = wallet.shield().unwrap();
+    payment.outputs.push(pay(to, Some(SEND_VALUE)));
+    let unsigned = wallet.build(&payment).unwrap();
+    let shown = accept(&export(&unsigned));
+    let change = COIN_VALUE - SEND_VALUE - unsigned.fee;
+    assert_eq!(shown.action(), PqAction::Send);
+    assert_eq!(shown.recipient_count(), 1);
+    assert_eq!(shown.headline_value(), SEND_VALUE);
+    assert_eq!(shown.kept_value(), change);
+    assert_eq!(shown.total_leaving(), SEND_VALUE + unsigned.fee);
+    assert_eq!(shown.outputs().len(), 2);
+    for output in shown.outputs() {
+        if output.stays_in_account() {
+            assert_eq!(output.kind(), PqOutputKind::Shielded);
+            assert_eq!(output.value(), change);
+        } else {
+            assert_eq!(output.kind(), PqOutputKind::ShieldedPayment);
+            assert_eq!(output.value(), SEND_VALUE);
+        }
+    }
+    let tx = completed(&unsigned);
+    assert_eq!(wallet.received(&tx).unwrap()[0].1, change);
+    assert_eq!(other.received(&tx).unwrap()[0].1, SEND_VALUE);
+}
+
+#[test]
+fn shielding_is_bounded_to_two_actions() {
     let wallet = wallet();
     let own = |index| wallet.own_shielded(Scope::External, index).unwrap();
-    let stranger = other_wallet();
-    for to in [
-        Receiver::Ironwood,
-        stranger.own_shielded(Scope::Internal, 0).unwrap(),
-        stranger.own_shielded(Scope::External, 0).unwrap(),
-    ] {
-        let mut payment = wallet.shield().unwrap();
-        payment.outputs[0].to = to;
-        assert_eq!(refusal(&payment), PqError::Unsupported);
-        // Beside one of ours.
-        payment.outputs[0].value = Some(SEND_VALUE);
-        payment.outputs.push(pay(own(0), None));
-        assert_eq!(refusal(&payment), PqError::Unsupported);
-    }
-    // Viewing data says whose it is.
-    let (unsigned, _) = shielding();
-    let other = PqAccount {
-        orchard_viewing_key: stranger.orchard_viewing_key().unwrap(),
-        ..account()
-    };
-    assert_eq!(
-        review(other, &export(&unsigned)).unwrap_err(),
-        PqError::Unsupported
-    );
-
     // Two of ours fill the two actions.
     let mut payment = wallet.shield().unwrap();
     payment.outputs.push(pay(own(0), Some(SEND_VALUE)));

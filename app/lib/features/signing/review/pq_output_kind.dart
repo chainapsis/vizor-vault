@@ -6,6 +6,7 @@ String pqOutputKindLabel(NativePqTransparentOutputKind kind) => switch (kind) {
   NativePqTransparentOutputKind.quantumSafe => ScreenCopy.quantumSafeAddress,
   NativePqTransparentOutputKind.transparent => ScreenCopy.transparentAddress,
   NativePqTransparentOutputKind.shielded => ScreenCopy.shieldedYours,
+  NativePqTransparentOutputKind.shieldedPayment => ScreenCopy.shieldedAddress,
   NativePqTransparentOutputKind.transparentChange =>
     ScreenCopy.transparentYours,
 };

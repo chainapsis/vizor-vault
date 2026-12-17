@@ -1265,7 +1265,7 @@ fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<[u8; 512]>> {
 /// Reads the already commitment-checked note without changing the PCZT. Mirrors
 /// the pinned PCZT memo-recovery construction, using its public read-only API.
 /// Structural failures are errors, never evidence of unrecoverable ciphertext.
-pub(crate) fn recover_zero_output_memo(
+pub(crate) fn recover_output_memo(
     action: &orchard::pczt::Action,
 ) -> Result<Option<Zeroizing<[u8; 512]>>, &'static str> {
     use orchard::{
@@ -1542,7 +1542,7 @@ fn analyze_pool(
                     if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
                         // All note, input, cv_net, cmx and same-expanded-receiver
                         // checks above precede this bounded read-only attempt.
-                        recovered_memo = recover_zero_output_memo(action).map_err(custom)?;
+                        recovered_memo = recover_output_memo(action).map_err(custom)?;
                         if let Some(memo) = recovered_memo.as_ref() {
                             if !matches!(classify_memo(**memo), Ok(MemoKind::Empty)) {
                                 return Err(custom(format!(

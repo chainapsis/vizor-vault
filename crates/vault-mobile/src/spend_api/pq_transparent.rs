@@ -86,6 +86,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                         PqOutputKind::PqTransparent => "pq_transparent",
                         PqOutputKind::TransparentChange => "transparent_change",
                         PqOutputKind::Shielded => "shielded",
+                        PqOutputKind::ShieldedPayment => "shielded_payment",
                     },
                     address: output.address(),
                     amount_zat: output.value(),

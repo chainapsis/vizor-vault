@@ -70,6 +70,7 @@ fn output_kind(kind: PqOutputKind) -> &'static str {
         PqOutputKind::TransparentChange => "transparent_change",
         PqOutputKind::PqTransparent => "pq_transparent",
         PqOutputKind::Shielded => "shielded",
+        PqOutputKind::ShieldedPayment => "shielded_payment",
     }
 }
 
