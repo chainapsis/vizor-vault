@@ -5113,6 +5113,43 @@ fn signing_display_grace_preserves_review_and_response_only_until_lock() {
 }
 
 #[test]
+fn signing_display_grace_excludes_hidden_review_and_response() {
+    for signed in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_nfkd_hidden_selection();
+        let begun = prepare_request(
+            final_one_child_round(nfkd_hidden_request(&selection)),
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let binding = review(begun.review()).unwrap().review_binding();
+        if signed {
+            let approval = approve(begun.review(), binding).unwrap();
+            let result = finish(approval.lease, &selection.payload).unwrap();
+            drop(redisplay(&result.response).unwrap());
+        }
+
+        assert!(!can_retain_display(&viewing_api::owner().lock().unwrap()));
+        let ticket = crate::vault_work_begin(crate::VAULT_WORK_SIGNING_ROUND);
+        assert_eq!(
+            crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
+            VaultNativeStatus::Ok
+        );
+        let background = crate::vault_auto_lock_event(3, 100, 1, 30, 0);
+        assert_eq!(background.lock, 0);
+        assert_eq!(background.timer_ms, 30_000);
+        assert_eq!(
+            crate::vault_work_retirement(ticket),
+            crate::VAULT_WORK_RETIRE_BACKGROUND,
+            "hidden display must retire during grace (signed={signed})"
+        );
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
 fn signing_display_grace_excludes_actual_sapling_proof_keys() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_one_time_testnet_selection();
