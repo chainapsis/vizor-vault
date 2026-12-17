@@ -1,0 +1,44 @@
+{
+  "display": {
+    "all_members_internal_move": true,
+    "all_members_shielding": false,
+    "change_index_unusual": false,
+    "discloses_sapling_viewing": true,
+    "external_outgoing_zat": 0,
+    "fee_above_standard": false,
+    "fee_zat": 10000,
+    "has_external_payment": false,
+    "has_payment_recipient": false,
+    "internal_output_zat": 1990000,
+    "members": [
+      {
+        "change_index_unusual": false,
+        "external_debit_zat": 10000,
+        "external_payment_zat": 1990000,
+        "fee_above_standard": false,
+        "fee_zat": 10000,
+        "internal_outputs": [],
+        "moves_between_pools": false,
+        "orchard_to_ironwood_zat": null,
+        "ordinal": 0,
+        "recipients": [
+          {
+            "action_index": 0,
+            "address": "ztestsapling1fmq2ufux3gm0v8qf7x585wj56le4wjfsqsj27zprjghntrerntggg507hxh2ydcdkn7sxcjds0x",
+            "address_kind": "sapling",
+            "amount_zat": 1990000,
+            "memo_kind": "empty",
+            "pool": "sapling",
+            "role": "owned_external_payment"
+          }
+        ],
+        "sapling_move": true,
+        "sapling_spends": true
+      }
+    ],
+    "payment_output_zat": 1990000,
+    "shielded_value_increase_zat": 0,
+    "total_leaving_zat": 10000
+  },
+  "review_path": "independent-native-reviews/sapling-consolidation.json"
+}

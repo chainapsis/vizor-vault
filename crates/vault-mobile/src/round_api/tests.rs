@@ -24,6 +24,9 @@ mod independent_native_reviews;
 #[path = "tests/review_keys.rs"]
 mod review_keys;
 
+#[path = "tests/review_display.rs"]
+mod review_display;
+
 #[path = "tests/voting_contract.rs"]
 mod voting_contract;
 
@@ -224,6 +227,8 @@ fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
 struct CapturedRoundReview {
     parsed: serde_json::Value,
     review: Vec<u8>,
+    /// Presented values projected from the typed review, not from `parsed`.
+    display: serde_json::Value,
     proof: serde_json::Value,
     account: Vec<u8>,
     request: Vec<u8>,
@@ -301,7 +306,7 @@ fn capture_live_payment(
     assert!(projected["max_qr_side"].is_null() && projected["qr_payload_bytes"].is_null());
     // Assert the live owner, original request and validator-owned member hashes
     // before exporting any values. No volatile field is substituted here.
-    let proof = {
+    let (proof, display) = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!("round owner")
@@ -401,16 +406,26 @@ fn capture_live_payment(
                 "ordinal": ordinal, "request_id": id, "request_digest": digest, "review_hash": hash
             }));
         }
-        serde_json::json!({"review_binding": hex::encode(review.review_binding().as_bytes()),
+        let display = review_display::project(
+            aggregate,
+            prepared
+                .member_reviews_with_hashes()
+                .map(|(ordinal, facts, _)| (ordinal, facts)),
+        );
+        (
+            serde_json::json!({"review_binding": hex::encode(review.review_binding().as_bytes()),
             "operation_id": hex::encode(request_identity.operation_id.as_bytes()),
             "request_digest": hex::encode(request_identity.request_digest.as_bytes()),
             "member_count": request_identity.member_count,
             "account_commitment": hex::encode(request_identity.account_commitment.as_bytes()),
-            "members": commitments})
+            "members": commitments}),
+            display,
+        )
     };
     CapturedRoundReview {
         parsed,
         review: review.review_json().to_vec(),
+        display,
         proof,
         account: vault_protocol::Message::AccountExport(account)
             .encode()

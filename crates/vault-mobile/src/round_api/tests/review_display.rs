@@ -1,0 +1,370 @@
+//! Values the Flutter payment review presents, derived from the typed Rust
+//! review model rather than from the JSON it projects. The Flutter decoder
+//! does not recompute review topology or arithmetic; its display test compares
+//! each decoded review with these files. A stale, missing or unlisted file
+//! fails `cargo test -p vault-mobile`. Regenerate with
+//! VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib round_api::tests
+
+use super::*;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use vault_core::signing_round_verification::{SigningMemberReview, SigningRoundReview};
+use vault_core::spend::{
+    AddressKind, InputAuthorization, OutputRole, ReviewPool, SpendMemoKind, SpendOutput,
+};
+
+/// Independent native reviews, by their path in that corpus.
+pub(super) const REFERENCED: [&str; 10] = [
+    "mixed.json",
+    "owned-external.json",
+    "owned-transparent.json",
+    "payments/external-ironwood.json",
+    "payments/owned-transparent.json",
+    "payments/transparent-script-hash.json",
+    "payments/transparent.json",
+    "plain-t-mainnet.json",
+    "sapling-consolidation.json",
+    "sapling-self.json",
+];
+
+/// Cases outside that corpus carry their review in the display file.
+const EMBEDDED: [&str; 1] = ["linked-transparent-parent.json"];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-display")
+}
+
+/// Writes or checks the display file of one independent native review.
+pub(super) fn check_referenced(path: &str, capture: &CapturedRoundReview) {
+    assert!(
+        REFERENCED.contains(&path),
+        "unlisted review display: {path}"
+    );
+    let file = json!({
+        "review_path": format!("independent-native-reviews/{path}"),
+        "display": capture.display,
+    });
+    write(path, file);
+}
+
+fn check_embedded(path: &str, capture: &CapturedRoundReview) {
+    assert!(EMBEDDED.contains(&path), "unlisted review display: {path}");
+    let file = json!({
+        "review": capture.parsed,
+        "display": capture.display,
+    });
+    write(path, file);
+}
+
+fn write(path: &str, mut file: Value) {
+    file.sort_all_objects();
+    let mut bytes = serde_json::to_vec_pretty(&file).unwrap();
+    bytes.push(b'\n');
+    crate::adapter_contracts::check_file(&root().join(path), &bytes);
+}
+
+fn pool_name(pool: ReviewPool) -> &'static str {
+    match pool {
+        ReviewPool::Transparent => "transparent",
+        ReviewPool::Sapling => "sapling",
+        ReviewPool::Orchard => "orchard",
+        ReviewPool::Ironwood => "ironwood",
+    }
+}
+
+fn role_name(role: OutputRole) -> &'static str {
+    match role {
+        OutputRole::ExternalPayment => "external_payment",
+        OutputRole::OwnedExternalPayment => "owned_external_payment",
+        OutputRole::OwnedInternal => "owned_internal",
+        OutputRole::ClaimedOwnPayment => "claimed_own_payment",
+    }
+}
+
+fn address_kind_name(kind: AddressKind) -> &'static str {
+    match kind {
+        AddressKind::Unified => "unified",
+        AddressKind::Sapling => "sapling",
+        AddressKind::Transparent => "transparent",
+        AddressKind::Tex => "tex",
+        AddressKind::QuantumSafe => "quantum_safe",
+    }
+}
+
+fn memo_kind_name(kind: SpendMemoKind) -> &'static str {
+    match kind {
+        SpendMemoKind::None => "none",
+        SpendMemoKind::Empty => "empty",
+        SpendMemoKind::Text => "text",
+        SpendMemoKind::Arbitrary => "arbitrary",
+    }
+}
+
+fn output_row(output: &SpendOutput) -> Value {
+    json!({
+        "pool": pool_name(output.pool),
+        "action_index": output.action_index,
+        "role": role_name(output.role),
+        "address_kind": address_kind_name(output.address_kind),
+        "address": output.address,
+        "amount_zat": output.amount_zat,
+        "memo_kind": memo_kind_name(output.memo_kind),
+    })
+}
+
+/// Projects the presented payment values from the approved aggregate and the
+/// validator-owned member reviews.
+pub(super) fn project<'a>(
+    aggregate: &SigningRoundReview,
+    members: impl Iterator<Item = (u32, SigningMemberReview<'a>)>,
+) -> Value {
+    let intermediates = aggregate.verified_intermediates();
+    let is_intermediate = |ordinal: u32, output: &SpendOutput| {
+        intermediates.iter().any(|link| {
+            link.parent_ordinal() == ordinal
+                && link.pool() == PoolId::from(output.pool)
+                && link.action_index() == output.action_index
+        })
+    };
+    let terminal = aggregate.member_change_index_reviews();
+    let mut rows = Vec::new();
+    let mut payment_output = 0u64;
+    let mut internal_output = 0u64;
+    let mut shielded_increase = 0u64;
+    let mut has_external_payment = false;
+    let mut has_payment_recipient = false;
+    let mut all_shielding = true;
+    let mut all_internal_move = true;
+    let mut discloses_sapling_viewing = false;
+    for (index, (ordinal, member)) in members.enumerate() {
+        let review = member.payment().expect("payment member");
+        let sapling_spends = review
+            .required_signatures
+            .iter()
+            .any(|signature| signature.pool == ReviewPool::Sapling);
+        discloses_sapling_viewing |= sapling_spends;
+        // Owned zero Sapling padding is not a payment destination.
+        let destinations: Vec<&SpendOutput> = review
+            .outputs
+            .iter()
+            .filter(|output| output.role != OutputRole::OwnedInternal)
+            .filter(|output| !sapling_spends || output.amount_zat > 0)
+            .collect();
+        let internal: Vec<&SpendOutput> = review
+            .outputs
+            .iter()
+            .filter(|output| output.role == OutputRole::OwnedInternal && output.amount_zat > 0)
+            .collect();
+        let sapling_move = review
+            .action_counts
+            .iter()
+            .any(|count| count.pool == ReviewPool::Sapling)
+            && review
+                .outputs
+                .iter()
+                .all(|output| output.role != OutputRole::ExternalPayment)
+            && !destinations
+                .iter()
+                .any(|output| output.pool == ReviewPool::Transparent);
+        let increase = review
+            .pool_balances
+            .iter()
+            .filter(|balance| matches!(balance.pool, ReviewPool::Orchard | ReviewPool::Ironwood))
+            .map(|balance| i128::from(balance.output_zat) - i128::from(balance.input_zat))
+            .sum::<i128>()
+            .max(0);
+        let increase = u64::try_from(increase).unwrap();
+        shielded_increase += increase;
+        let recipients: Vec<&SpendOutput> = destinations
+            .iter()
+            .copied()
+            .filter(|output| !is_intermediate(ordinal, output))
+            .collect();
+        payment_output += if intermediates.is_empty() {
+            review.external_payment_zat
+        } else {
+            recipients.iter().map(|output| output.amount_zat).sum()
+        };
+        has_external_payment |= recipients.iter().any(|output| {
+            matches!(
+                output.role,
+                OutputRole::ExternalPayment | OutputRole::ClaimedOwnPayment
+            )
+        });
+        has_payment_recipient |= sapling_spends
+            && recipients
+                .iter()
+                .any(|output| output.pool == ReviewPool::Transparent);
+        all_shielding &= !sapling_move
+            && review
+                .transparent_inputs
+                .iter()
+                .any(|input| input.value_zat > 0)
+            && increase > 0
+            && destinations.is_empty()
+            && internal
+                .iter()
+                .any(|output| matches!(output.pool, ReviewPool::Orchard | ReviewPool::Ironwood));
+        all_internal_move &= sapling_move || (destinations.is_empty() && !internal.is_empty());
+        let kept: Vec<&SpendOutput> = if sapling_move {
+            review
+                .outputs
+                .iter()
+                .filter(|output| {
+                    matches!(
+                        output.role,
+                        OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal
+                    )
+                })
+                .collect()
+        } else {
+            internal.clone()
+        };
+        internal_output += kept
+            .iter()
+            .filter(|output| !is_intermediate(ordinal, output))
+            .map(|output| output.amount_zat)
+            .sum::<u64>();
+        let moves_between_pools = review
+            .pool_balances
+            .iter()
+            .filter(|balance| balance.net_zat != 0)
+            .count()
+            > 1;
+        rows.push(json!({
+            "ordinal": ordinal,
+            "change_index_unusual": terminal[index].unusual(),
+            "fee_zat": review.fee_zat,
+            "fee_above_standard": review.fee_above_standard(),
+            "external_payment_zat": review.external_payment_zat,
+            "external_debit_zat": review.external_debit_zat,
+            "sapling_spends": sapling_spends,
+            "sapling_move": sapling_move,
+            "moves_between_pools": moves_between_pools,
+            "orchard_to_ironwood_zat": orchard_to_ironwood(review),
+            "recipients": recipients.iter().map(|output| output_row(output)).collect::<Vec<_>>(),
+            "internal_outputs": internal.iter().map(|output| output_row(output)).collect::<Vec<_>>(),
+        }));
+    }
+    let has_payment_recipient = has_external_payment || has_payment_recipient;
+    json!({
+        "fee_zat": aggregate.fee_zat(),
+        "total_leaving_zat": aggregate.total_leaving_zat(),
+        "fee_above_standard": aggregate.fee_above_standard(),
+        "change_index_unusual": aggregate.change_index_unusual(),
+        "external_outgoing_zat": aggregate
+            .pools()
+            .iter()
+            .map(|pool| pool.external_output_zat())
+            .sum::<u64>(),
+        "payment_output_zat": payment_output,
+        "internal_output_zat": internal_output,
+        "shielded_value_increase_zat": shielded_increase,
+        "has_external_payment": has_external_payment,
+        "has_payment_recipient": has_payment_recipient,
+        "all_members_shielding": !rows.is_empty() && all_shielding,
+        "all_members_internal_move": !rows.is_empty() && all_internal_move,
+        "discloses_sapling_viewing": discloses_sapling_viewing,
+        "members": rows,
+    })
+}
+
+/// The single owned Ironwood destination of an Orchard-only migration, if the
+/// member is one.
+fn orchard_to_ironwood(review: &vault_core::spend::SpendReview) -> Option<u64> {
+    let mut destinations = review.outputs.iter().filter(|output| output.amount_zat > 0);
+    let destination = destinations.next()?;
+    let required = review
+        .inputs
+        .iter()
+        .filter(|input| input.authorization == InputAuthorization::Required);
+    if review.transaction_version != 6
+        || destinations.next().is_some()
+        || destination.role != OutputRole::OwnedInternal
+        || destination.pool != ReviewPool::Ironwood
+        || review
+            .outputs
+            .iter()
+            .any(|output| output.role != OutputRole::OwnedInternal)
+        || review.external_payment_zat != 0
+        || review.external_debit_zat != review.fee_zat
+        || required.clone().next().is_none()
+        || required
+            .clone()
+            .any(|input| input.pool != ReviewPool::Orchard || input.value_zat == 0)
+        || review.inputs.iter().any(|input| {
+            input.authorization == InputAuthorization::PreauthorizedDummy && input.value_zat != 0
+        })
+    {
+        return None;
+    }
+    review
+        .pool_balances
+        .iter()
+        .all(|balance| match balance.pool {
+            ReviewPool::Orchard => balance.input_zat > 0 && balance.output_zat == 0,
+            ReviewPool::Ironwood => {
+                balance.input_zat == 0 && balance.output_zat == destination.amount_zat
+            }
+            ReviewPool::Transparent | ReviewPool::Sapling => {
+                balance.input_zat == 0 && balance.output_zat == 0
+            }
+        })
+        .then_some(destination.amount_zat)
+}
+
+/// The linked transparent graph is the corpus case with a verified
+/// intermediate, whose output Flutter excludes from payments and change.
+#[test]
+fn linked_transparent_parent_display_matches_live_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
+    let begun = prepare_request(
+        fixture.request.clone(),
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    assert_eq!(snapshot.verified_intermediates().len(), 1);
+    let capture = capture_live_payment(&fixture.request, &snapshot);
+    assert_eq!(capture.display["fee_zat"], fixture.fee_zat);
+    assert_eq!(
+        capture.display["total_leaving_zat"],
+        fixture.total_leaving_zat
+    );
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    check_embedded(EMBEDDED[0], &capture);
+}
+
+#[test]
+fn review_display_directory_lists_only_generated_cases() {
+    let root = root();
+    let mut actual = Vec::new();
+    let mut pending = vec![root.clone()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                actual.push(
+                    path.strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    actual.sort();
+    let mut expected: Vec<String> = REFERENCED
+        .iter()
+        .chain(EMBEDDED.iter())
+        .map(|path| (*path).to_owned())
+        .collect();
+    expected.sort();
+    assert_eq!(actual, expected);
+}

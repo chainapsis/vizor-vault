@@ -88,6 +88,7 @@ pub(super) fn check(path: &str, capture: &CapturedRoundReview) {
     let root = root();
     crate::adapter_contracts::check_file(&root.join(path), &capture.review);
     check_manifest(&root);
+    super::review_display::check_referenced(path, capture);
 }
 
 /// Consumer constants that pin the manifest bytes, by app-relative path and
