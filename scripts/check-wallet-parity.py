@@ -17,6 +17,9 @@ commits directly, read from Git objects and not from any working tree:
 
     python3 scripts/check-wallet-parity.py --wallet-repo <path> \\
         --vault-commit <full-sha> --wallet-commit <full-sha>
+
+Wallet's SDK refresh adds --refresh: the Vault matrix is about to replace the
+one Wallet imported, so row differences are listed and do not fail.
 """
 
 import copy
@@ -247,11 +250,58 @@ def wallet_exceptions(source):
     return set(closed), set(re.findall(entry, body))
 
 
-def row_differences(vault_rows, wallet_rows, closed, pending):
-    """Yield (row id, difference) between Vault's matrix and the one Wallet imported."""
+def closes_a_gap(row):
+    """Whether the row lists a gap that Wallet can close by building the request."""
+    gap = row["known_gap"]
+    return gap is not None and not gap["wallet_creates"] and row["vault"]["processes"]
+
+
+def dropped_gap(row):
+    return row["known_gap"] is None and row["vault"]["processes"]
+
+
+def exception_problems(wallet_rows, closed, pending):
+    """Yield Wallet's listed exceptions that do not fit the matrix Wallet imported."""
     for row_id in sorted(closed | pending):
         if row_id not in wallet_rows:
             yield row_id, "listed as a Wallet exception but not in Wallet's imported matrix"
+    for row_id in sorted(closed & wallet_rows.keys()):
+        if not closes_a_gap(wallet_rows[row_id]):
+            yield row_id, "in CLOSED_GAPS but Wallet's imported matrix has no such gap to close"
+
+
+def incoming_exception_problems(vault_rows, closed, pending):
+    """Yield listed exceptions the incoming matrix contradicts.
+
+    Vault dropping a gap is how a CLOSED_GAPS entry is expected to end, and the
+    entry can only be removed together with the import, so that is not one.
+    """
+    for row_id in sorted(closed | pending):
+        row = vault_rows.get(row_id)
+        if row is None:
+            yield row_id, "listed as a Wallet exception but not in Vault's matrix"
+        elif row_id in closed and not (closes_a_gap(row) or dropped_gap(row)):
+            yield row_id, "in CLOSED_GAPS but Vault's matrix has no such gap to close"
+
+
+def imported_rows(vault_rows, wallet_rows, closed):
+    """Yield the rows a refresh adds, removes or changes in Wallet's imported matrix."""
+    for row_id in sorted(vault_rows.keys() | wallet_rows.keys()):
+        new, old = vault_rows.get(row_id), wallet_rows.get(row_id)
+        if old is None:
+            yield row_id, "added"
+        elif new is None:
+            yield row_id, "removed"
+        else:
+            changed = [field for field in (*ROW_FIELDS, "known_gap") if new.get(field) != old.get(field)]
+            if changed:
+                remove = row_id in closed and dropped_gap(new)
+                yield row_id, (f"{', '.join(changed)} changed"
+                               + ("; remove from CLOSED_GAPS with this import" if remove else ""))
+
+
+def row_differences(vault_rows, wallet_rows, closed, pending):
+    """Yield (row id, difference) between Vault's matrix and the one Wallet imported."""
     for row_id in sorted(vault_rows.keys() | wallet_rows.keys()):
         vault, wallet = vault_rows.get(row_id), wallet_rows.get(row_id)
         if vault is None or wallet is None:
@@ -263,10 +313,8 @@ def row_differences(vault_rows, wallet_rows, closed, pending):
             yield row_id, f"{', '.join(changed)} differ"
         builds = wallet_builds(wallet)
         if row_id in closed:
-            gap = wallet["known_gap"]
-            if gap is None or gap["wallet_creates"] or not wallet["vault"]["processes"]:
-                yield row_id, "in CLOSED_GAPS but Wallet's imported matrix has no such gap to close"
-                continue
+            if not closes_a_gap(wallet):
+                continue  # exception_problems reports it
             builds = True
             # Vault may still list the gap Wallet closed, or have dropped it.
             listed = vault["known_gap"]
@@ -277,7 +325,18 @@ def row_differences(vault_rows, wallet_rows, closed, pending):
                            f"Vault records that it {'does' if wallet_builds(vault) else 'does not'}")
 
 
-def cross_problems(matrix, parity, files, vault_commit, wallet_commit):
+def rows_by_id(matrix):
+    return {row["id"]: row for row in matrix["rows"]}
+
+
+def row_line(parity, row_id, difference):
+    names = sorted({feature["capability"] for feature in parity["features"]
+                    if feature.get("capability") and row_id in feature["rows"] + feature.get("refused", [])})
+    owner = ", ".join(names) or "none in Vault's record"
+    return f"row {row_id} (capability {owner}): {difference}"
+
+
+def cross_problems(matrix, parity, files, vault_commit, wallet_commit, refresh=False):
     """Differences between Vault's record and matrix and what Wallet holds."""
     fixture = json.loads(files[WALLET_FIXTURE])
     live = fixture["capabilities"]
@@ -297,17 +356,13 @@ def cross_problems(matrix, parity, files, vault_commit, wallet_commit):
         found.append(f"capability {name}: {wallet_state} for Vault in Wallet, "
                      f"{vault_state} in Vault's record")
     closed, pending = wallet_exceptions(files[WALLET_GAPS])
-    wallet_matrix = json.loads(files[WALLET_MATRIX])
-    owners = {}
-    for feature in parity["features"]:
-        for row_id in feature["rows"] + feature.get("refused", []):
-            if feature.get("capability"):
-                owners.setdefault(row_id, set()).add(feature["capability"])
-    for row_id, difference in row_differences(
-            {row["id"]: row for row in matrix["rows"]},
-            {row["id"]: row for row in wallet_matrix["rows"]}, closed, pending):
-        names = ", ".join(sorted(owners.get(row_id, ()))) or "none in Vault's record"
-        found.append(f"row {row_id} (capability {names}): {difference}")
+    vault_rows, wallet_rows = rows_by_id(matrix), rows_by_id(json.loads(files[WALLET_MATRIX]))
+    rows = list(exception_problems(wallet_rows, closed, pending))
+    if refresh:
+        rows += incoming_exception_problems(vault_rows, closed, pending)
+    else:
+        rows += row_differences(vault_rows, wallet_rows, closed, pending)
+    found += [row_line(parity, row_id, difference) for row_id, difference in rows]
     # The same status rules as the page, against Wallet's table instead of the record.
     current = {**parity, "wallet": {**parity["wallet"], "capabilities": live,
                                     "vault_capabilities": sorted(enabled)}}
@@ -325,15 +380,20 @@ def read_at(repo, commit, path):
     return shown.stdout
 
 
-def cross_check(vault_repo, vault_commit, wallet_repo, wallet_commit):
+def cross_check(vault_repo, vault_commit, wallet_repo, wallet_commit, refresh=False):
     matrix = json.loads(read_at(vault_repo, vault_commit, MATRIX.as_posix()))
     parity = json.loads(read_at(vault_repo, vault_commit, PARITY.as_posix()))
     files = {path: read_at(wallet_repo, wallet_commit, path) for path in WALLET_FILES}
-    found = cross_problems(matrix, parity, files, vault_commit, wallet_commit)
+    found = cross_problems(matrix, parity, files, vault_commit, wallet_commit, refresh)
     closed, pending = wallet_exceptions(files[WALLET_GAPS])
     summary = (f"compared {len(json.loads(files[WALLET_FIXTURE])['capabilities'])} capabilities and "
                f"{len(matrix['rows'])} rows of Vault {vault_commit} with Wallet {wallet_commit}; "
                f"{len(closed)} CLOSED_GAPS and {len(pending)} PENDING exceptions applied")
+    if refresh:
+        changes = [row_line(parity, row_id, difference) for row_id, difference in imported_rows(
+            rows_by_id(matrix), rows_by_id(json.loads(files[WALLET_MATRIX])), closed)]
+        summary += "".join([f"\n{len(changes)} row changes this refresh imports (reported, not blocking):",
+                            *(f"\n  {line}" for line in changes)])
     return found, summary
 
 
@@ -431,6 +491,43 @@ class CrossCommit(unittest.TestCase):
             with self.subTest(path=path, text=text), self.assertRaises(ValueError):
                 cross_problems(self.matrix, self.parity, {**files, path: text},
                                self.VAULT_SHA, self.WALLET_SHA)
+
+    def refresh_found(self):
+        return cross_problems(self.matrix, self.parity, self.files(), self.VAULT_SHA, self.WALLET_SHA, True)
+
+    def changes(self):
+        return list(imported_rows(rows_by_id(self.matrix), rows_by_id(self.imported), set(self.closed)))
+
+    def test_refresh_reports_row_changes_without_failing(self):
+        self.matrix["rows"].append(self.row("new"))
+        self.parity["features"][0]["rows"].append("new")
+        self.matrix["rows"][0]["vault"]["review"] = "voting_delegation"
+        self.imported["rows"].append(self.row("old"))
+        self.assertEqual(self.refresh_found(), [])
+        self.assertEqual(self.changes(), [
+            ("closed", "known_gap changed; remove from CLOSED_GAPS with this import"),
+            ("new", "added"), ("old", "removed"), ("send", "vault changed")])
+        self.assertTrue(self.found())
+
+    def test_refresh_still_fails_on_a_capability_difference(self):
+        self.enabled, self.table = [], "Other,"
+        self.assertTrue(any("capability send" in line for line in self.refresh_found()))
+
+    def test_refresh_still_fails_on_an_exception_that_no_longer_matches(self):
+        def refused_by_vault():
+            self.matrix["rows"][1]["vault"] = {"processes": False, "review": None, "refusal": "x"}
+
+        for change, text in (
+                (lambda: self.closed.append("gone"), "not in Wallet's imported matrix"),
+                (lambda: setattr(self, "pending", '("gone", "lane"),'), "not in Vault's matrix"),
+                (lambda: self.imported["rows"][1].update(known_gap=None), "Wallet's imported matrix has no such gap"),
+                (lambda: self.matrix["rows"].pop(1), "not in Vault's matrix"),
+                (refused_by_vault, "Vault's matrix has no such gap")):
+            with self.subTest(text=text):
+                self.setUp()
+                change()
+                found = self.refresh_found()
+                self.assertTrue(any(text in line for line in found), found)
 
     def test_reads_the_named_commits_not_the_working_trees(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -572,11 +669,15 @@ class WalletParity(unittest.TestCase):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         unittest.main(argv=sys.argv[:1])
-    options = dict(zip(sys.argv[1::2], sys.argv[2::2]))
-    if len(sys.argv) == 7 and set(options) == CROSS_OPTIONS:
+    arguments = sys.argv[1:]
+    refresh = "--refresh" in arguments
+    if refresh:
+        arguments.remove("--refresh")
+    options = dict(zip(arguments[::2], arguments[1::2]))
+    if len(arguments) == 6 and set(options) == CROSS_OPTIONS:
         try:
             found, summary = cross_check(Path(__file__).resolve().parents[1], options["--vault-commit"],
-                                         options["--wallet-repo"], options["--wallet-commit"])
+                                         options["--wallet-repo"], options["--wallet-commit"], refresh)
         except ValueError as error:
             sys.exit(str(error))
         print(summary)
