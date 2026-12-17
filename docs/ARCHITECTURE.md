@@ -177,8 +177,9 @@ flowchart TD
   Approve --> Auth[Native credential authorization, optional OS biometrics and one-use read grant]
   Auth --> Sign[Fresh identity check and signing]
   Sign --> Response[Native response publication fence]
-  Response --> Retained[Retained response and accepted prefix]
-  Retained -->|continuation or verified replay| Scan
+  Response --> Retained[Retained signed response]
+  Retained -->|redisplay: same response, no new approval| Response
+  Retained -->|next scan| Scan
   Retained -->|Done or terminal exit| Retire[Revoke, hide, acknowledge and drain]
   Lifecycle[Background, Lock or selection replacement] --> Retire
 ```
@@ -186,6 +187,13 @@ flowchart TD
 - Flutter's presentation lease follows opening, native ownership, closing and
   exact child cleanup. Unknown cleanup blocks replacement. A retained response
   settles presentation while its native session remains owned.
+- Each scanned request is independent: it has its own review and approval, and
+  the app carries no accepted prefix or approval from one request to the next.
+  Redisplaying a retained response reopens the already signed response from its
+  native owner without approval or signing; the Flutter retention state keeps
+  the review it was published with and accepts no caller-supplied response
+  kind. Scanning the exact same request again also replays that response. Any
+  other scan is a new request that needs a new approval.
 - Native camera and response owners require actual capture stop, publication
   fences and rendered-hidden acknowledgements; see [QR transport](QR_TRANSPORT.md).
 - `ViewingOwner` owns selected identity and continuation authority;
@@ -807,8 +815,9 @@ persistence, second seed derivation, cached PQ key or cached QR.
 `revealQuantumSafeAddress` uses viewing export kind 3 and the existing private
 account operation envelope, completing without a credential step. Counted
 selected-context claims retain origin/network/activation/generation ownership
-through rendering and reject stale publication. The explicit seal, display
-concealment and hidden-frame ACK remain. The former purpose-5 read ABI and
+through rendering and reject stale publication. Choosing the Quantum-Safe
+address reveals it directly, with no seal or second tap. Display concealment
+and the hidden-frame ACK remain. The former purpose-5 read ABI and
 signing setting are removed; raw status 32 is unknown. See the
 [viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
 

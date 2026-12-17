@@ -81,9 +81,13 @@ QR screens stay open until Done, Cancel, Back, Lock, background, replacement
 or process death retires their exact owner. Elapsed display time does not close
 an exchange. Review and QR display retain no seed or spending key.
 
-Retained responses, replay and dependent continuations preserve exact request,
-round and account bindings. Complete final-candidate classification selects the
-original replay or fresh replacement owner before ready/hidden publication.
+Retained responses and replay preserve exact request, round and account
+bindings. Redisplaying a retained response reopens the same signed response
+without approval or signing. Every other scanned request is independent and
+needs its own review and approval. Complete final-candidate classification
+selects the original replay or fresh replacement owner before ready/hidden
+publication. A signed response's preparing placeholder and its player share one
+playback profile: up to 219 frames at 167 ms each.
 The temporary intake role never reaches review, response or protected action.
 No closed or retired owner can be revived by redisplay, retry, privacy
 cover or frame activity. Cleanup and hidden-frame barriers settle before another
@@ -250,8 +254,9 @@ key. On both networks, base and hidden accounts offer the Quantum-Safe keys
 variant under fresh purpose-6 authorization and the plain variant under its
 existing verification-only authorization.
 Ordinary receive addresses use only Orchard. The Quantum-Safe address
-is prepared with its viewing identity and shown after an explicit seal tap,
-without fresh authentication or protected retrieval. Its export kind 3 renders
+is prepared with its viewing identity and shown as soon as Quantum-Safe is
+selected on My address, with no seal tap, fresh authentication or protected
+retrieval. Its export kind 3 renders
 only the selected paired address, with the same private publication and cleanup
 rules; the cache contains no QR. See the
 [viewing lifetime](SECURITY.md#one-custody-record-and-derived-networks).

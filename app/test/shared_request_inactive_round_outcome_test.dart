@@ -62,10 +62,8 @@ final class _HeldRoundService implements SigningRoundClient {
   Future<void> concealResponse(String id, String displayId) =>
       native.concealResponse(id, displayId);
   @override
-  Future<SharedSpendResponse> redisplayResponse(
-    String id, {
-    required bool signingRound,
-  }) => native.redisplayResponse(id, signingRound: signingRound);
+  Future<SharedSpendResponse> redisplayResponse(String id) =>
+      native.redisplayResponse(id);
   @override
   Future<bool> cancelReview(String id, SharedRoundBinding binding) =>
       native.cancelReview(id, binding);
