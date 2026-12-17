@@ -1331,30 +1331,30 @@ class SigningRoundAdapterTest {
 
     @Test fun `metadata finish is lazy and permits the maximum response cycle`() {
         val f = Fixture()
-        f.native.responseCount = 219
-        f.native.responseRepair = 279
+        f.native.responseCount = ResponseLimits.ordinaryResponseFrames
+        f.native.responseRepair = 406
         f.native.memberCount = ResponseLimits.maximumMembers
         f.native.responseSide = 117
         val response = f.response()
-        assertEquals(219, response["frameCount"])
+        assertEquals(ResponseLimits.ordinaryResponseFrames, response["frameCount"])
         assertFalse(response.containsKey("frames"))
         assertEquals(0, f.native.frameCalls)
         val display = response["displayId"] as String
-        // Slots 219 to 497 are the primary playback's repair tail.
-        for (index in listOf(0, 15, 218, 219, 497)) {
+        // Slots 96 to 501 are the primary playback's repair tail.
+        for (index in listOf(0, 15, 95, 96, 501)) {
             val modules = f.frame(display, index)!!
             assertEquals(117 * 117, modules.size)
             assertEquals(0x31.toByte(), modules[0])
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         }
-        assertNull(f.frame(display, 498))
+        assertNull(f.frame(display, 502))
         assertEquals(5, f.native.frameCalls)
         assertEquals(1, f.protected.reads)
     }
 
     @Test fun `round-only frame edges preserve one approval and exact display ownership`() {
         // The primary playback's repair tail follows the cycles; one frame has none.
-        for ((count, repair) in listOf(1 to 0, 12 to 500, 13 to 498, 219 to 279)) {
+        for ((count, repair) in listOf(1 to 0, 12 to 500, 13 to 498, 96 to 406)) {
             val f = Fixture()
             f.native.responseCount = count
             f.native.responseRepair = repair
@@ -1532,9 +1532,9 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.native.rollbacks)
     }
 
-    @Test fun `one frame over the maximum rejects before approval`() {
+    @Test fun `one frame over the ordinary maximum rejects before approval`() {
         val f = Fixture()
-        f.native.responseCount = ResponseLimits.maximumFrames + 1
+        f.native.responseCount = ResponseLimits.ordinaryResponseFrames + 1
         val reviewed = runCatching { f.reviewed() }
         assertEquals(VaultFailureCode.NATIVE, (reviewed.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.native.approvals)

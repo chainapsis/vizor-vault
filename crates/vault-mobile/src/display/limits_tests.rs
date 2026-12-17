@@ -26,7 +26,7 @@ fn response_limits_fixture_matches_rust() {
     // can be longer than the first of a pair (e.g. a three-signature response).
     let mut first_of_pair = 0;
     let mut slots_per_fragment = 0;
-    for bytes in 1..=ordinary.bytes {
+    for bytes in 1..=ordinary.bytes.max(pq.bytes) {
         let schedule = ResponseSchedule::new(bytes).unwrap();
         let originals = schedule.primary + schedule.coarser_frame_counts().sum::<usize>();
         assert!(originals + schedule.repair_frames <= vault_protocol::MAX_SIGNING_RESPONSE_SLOTS);
@@ -78,7 +78,7 @@ fn response_limits_fixture_matches_rust() {
         "pq": {"frames": pq.frames, "bytes": pq.bytes},
         "coarserPieceBytes": COARSER_PIECE_BYTES,
         "platform": {
-            "maximumFrames": ordinary.frames,
+            "maximumFrames": ordinary.frames.max(pq.frames),
             "maximumMembers": vault_protocol::MAX_SIGNING_ROUND_MEMBERS,
             "maximumSide": MAX_SIDE,
             "maximumEnvelopeBytes": vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,

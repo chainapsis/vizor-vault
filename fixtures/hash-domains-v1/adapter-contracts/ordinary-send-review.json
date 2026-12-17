@@ -1233,7 +1233,7 @@
         "profile": "signing_request",
         "projected_response_geometry": {
           "canonical_bytes": 284,
-          "fragment_count": 220,
+          "fragment_count": 97,
           "max_qr_side": null,
           "qr_payload_bytes": null
         },

@@ -1530,7 +1530,7 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseVotingRound(wrongNetwork))
   }
 
-  func testSigningRoundReviewByteLimitAlsoBoundsVotingMembers() {
+  func testSigningRoundReviewEnforcesTheRustMemberLimit() {
     func projection(memberCount: Int) -> [String: Any] {
       var value = votingRoundProjection()
       var content = value["content"] as! [String: Any]
@@ -1548,10 +1548,7 @@ final class SharedSpendTests: XCTestCase {
       return value
     }
 
-    XCTAssertNotNil(parseVotingRound(projection(memberCount: 64)))
-    let full = projection(memberCount: IOSSigningRoundLimits.maximumMembers)
-    XCTAssertGreaterThan(try! JSONSerialization.data(withJSONObject: full).count, IOSSigningRoundLimits.maximumReviewBytes)
-    XCTAssertNil(parseVotingRound(full))
+    XCTAssertNotNil(parseVotingRound(projection(memberCount: IOSSigningRoundLimits.maximumMembers)))
     XCTAssertNil(parseVotingRound(projection(memberCount: IOSSigningRoundLimits.maximumMembers + 1)))
   }
 

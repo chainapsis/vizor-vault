@@ -59,7 +59,8 @@ pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
     UNIFIED_TRANSPORT.cumulative_ur_bytes;
 pub const MAX_SIGNING_ENVELOPE_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes;
 pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = 130_843;
-/// Shared transport ceilings for ordinary and post-quantum responses.
+/// Shared transport ceilings for ordinary and post-quantum responses. An ordinary
+/// response envelope is further bounded by [signing_limits::ORDINARY_RESPONSE].
 pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
 pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
 /// Counts every displayed slot, including repeated originals.
@@ -126,25 +127,81 @@ pub struct ResponseLimit {
     pub bytes: usize,
 }
 
-const UNIFIED_RESPONSE: ResponseLimit = ResponseLimit {
-    bytes: UNIFIED_TRANSPORT.envelope_bytes,
-    frames: UNIFIED_TRANSPORT
-        .envelope_bytes
-        .div_ceil(signing_limits::RESPONSE_FRAGMENT_BYTES),
+const PQ_RESPONSE_LIMIT: ResponseLimit = response_limit(UNIFIED_TRANSPORT.envelope_bytes);
+
+const fn response_limit(bytes: usize) -> ResponseLimit {
+    ResponseLimit {
+        bytes,
+        frames: bytes.div_ceil(signing_limits::RESPONSE_FRAGMENT_BYTES),
+    }
+}
+
+/// Canonical CBOR head length of an unsigned value.
+const fn cbor_head_bytes(value: usize) -> usize {
+    if value < 24 {
+        1
+    } else if value < 256 {
+        2
+    } else if value < 65_536 {
+        3
+    } else {
+        5
+    }
+}
+
+/// Largest canonical round response that the member and signature caps admit.
+///
+/// Every signature takes the widest action index a reviewed PCZT can carry,
+/// as many members as possible take a two-byte signature count, and both
+/// Sapling proof keys are present. The response map fields are fixed size.
+const fn max_round_response_bytes(members: usize, signatures: usize) -> usize {
+    const FIXED_MAP: usize = 144;
+    const SIGNATURE_WITHOUT_INDEX: usize = 68;
+    const SAPLING_PROOF_KEYS: usize = 2 + 2 * 68;
+    let widest_index = if signing_limits::MAX_ACTIONS_PER_POOL > MAX_ACTION_SIGNATURES {
+        signing_limits::MAX_ACTIONS_PER_POOL
+    } else {
+        MAX_ACTION_SIGNATURES
+    } - 1;
+    // A count of 24 or more takes a two-byte head; every other member keeps one signature.
+    let mut wide_counts = (signatures - members) / 23;
+    if wide_counts > members {
+        wide_counts = members;
+    }
+    FIXED_MAP
+        + cbor_head_bytes(members)
+        + members
+        + wide_counts
+        + signatures * (SIGNATURE_WITHOUT_INDEX + cbor_head_bytes(widest_index))
+        + SAPLING_PROOF_KEYS
+}
+
+/// Display and receive ceiling of an ordinary round response, derived from the
+/// member and signature caps.
+const ORDINARY_RESPONSE: ResponseLimit = response_limit(max_round_response_bytes(
+    MAX_SIGNING_ROUND_MEMBERS,
+    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
+));
+
+const ROUND_RESPONSE_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
+    envelope_bytes: ORDINARY_RESPONSE.bytes,
+    ..UNIFIED_TRANSPORT
 };
 
 /// Shared signing policy for SDK consumers and the generated mobile adapters.
 pub mod signing_limits {
-    use super::{ResponseLimit, UNIFIED_RESPONSE};
+    use super::{PQ_RESPONSE_LIMIT, ResponseLimit};
 
     pub use super::{
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
         pq_transparent::MAX_PQ_INPUTS,
     };
     /// All originals in a Wallet plan, possibly split across multiple requests.
-    pub const MAX_PLAN_ORIGINALS: usize = MEMBERS;
+    pub const MAX_PLAN_ORIGINALS: usize = 64;
+    const _: () = assert!(MEMBERS <= MAX_PLAN_ORIGINALS);
 
-    // Independent up-front reservation. Do not scale with structural member counts.
+    // Independent up-front reservations, unchanged through the device runs that
+    // measured the member and signature caps. Do not scale them with those counts.
     pub const FACTS: usize = 5_120;
     pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
     pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
@@ -156,8 +213,8 @@ pub mod signing_limits {
     pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
     pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
     pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
-    pub const ORDINARY_RESPONSE: ResponseLimit = UNIFIED_RESPONSE;
-    pub const PQ_RESPONSE: ResponseLimit = UNIFIED_RESPONSE;
+    pub const ORDINARY_RESPONSE: ResponseLimit = super::ORDINARY_RESPONSE;
+    pub const PQ_RESPONSE: ResponseLimit = PQ_RESPONSE_LIMIT;
     pub const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
     pub const MAX_SIDE: usize = 117;
     pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
@@ -215,9 +272,8 @@ pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Resu
 impl UrMessageType {
     fn admission(self) -> UrAdmissionLimits {
         match self {
-            Self::RoundRequest | Self::RoundResponse | Self::PqRequest | Self::PqResponse => {
-                UNIFIED_TRANSPORT
-            }
+            Self::RoundRequest | Self::PqRequest | Self::PqResponse => UNIFIED_TRANSPORT,
+            Self::RoundResponse => ROUND_RESPONSE_TRANSPORT,
             Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
         }
     }
@@ -240,10 +296,12 @@ pub enum ReassemblyLifetime {
 /// budgets. Production SDK fixtures already require 17 signatures; the final
 /// supported-device bound remains subject to physical performance measurement.
 pub const MAX_ACTION_SIGNATURES: usize = 64;
-/// Maximum number of child transactions in one logical signing round.
-pub const MAX_SIGNING_ROUND_MEMBERS: usize = 1_683;
-/// Maximum number of action signatures across one logical signing-round response.
-pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 1_896;
+/// Maximum number of child transactions in one logical signing round: the
+/// largest member count measured on devices.
+pub const MAX_SIGNING_ROUND_MEMBERS: usize = 64;
+/// Maximum number of action signatures across one logical signing-round
+/// response: the largest signature count measured on devices.
+pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 817;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
@@ -2063,7 +2121,7 @@ mod boundary_tests {
 
     #[test]
     fn response_capacity_uses_actual_direct_body_bytes_at_each_density() {
-        for (piece, bytes, cap) in [(600, 131_072, 219), (200, 51_200, 256), (100, 25_600, 256)] {
+        for (piece, bytes, cap) in [(600, 57_570, 96), (200, 51_200, 256), (100, 25_600, 256)] {
             let encode = |size| {
                 UrFragmentEncoder::from_sensitive_envelope(
                     Zeroizing::new(vec![0x5a; size]),
@@ -2074,7 +2132,7 @@ mod boundary_tests {
             let mut encoder = encode(bytes).unwrap();
             assert_eq!(encoder.fragment_count(), cap);
             let frame = Zeroizing::new(encoder.next_fragment().unwrap());
-            let parsed = preflight(&frame, UNIFIED_TRANSPORT).unwrap();
+            let parsed = preflight(&frame, ROUND_RESPONSE_TRANSPORT).unwrap();
             assert_eq!(parsed.metadata.unwrap().message_length as usize, bytes);
             let expected = if piece == 600 {
                 Error::EnvelopeTooLarge(bytes + 1)

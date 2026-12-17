@@ -14,13 +14,15 @@ fn ordinary_signing_stays_within_product_limits() {
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
         MAX_PQ_INPUTS,
     );
-    assert_eq!(actual, (131_072, 130_843, 1_683, 1_896, 16));
+    // Members and signatures equal the measured device maxima; the response
+    // ceiling is the widest encoding those counts admit.
+    assert_eq!(actual, (131_072, 130_843, 64, 817, 16));
     let response = vault_protocol::signing_limits::ORDINARY_RESPONSE;
-    assert_eq!((response.bytes, response.frames), (131_072, 219));
+    assert_eq!((response.bytes, response.frames), (57_570, 96));
 }
 
 #[test]
-fn pq_uses_the_same_transport_and_response_budget() {
+fn pq_uses_the_same_transport_and_its_own_response_budget() {
     use vault_protocol::signing_limits as limits;
     assert_eq!((MAX_PQ_INPUTS, limits::MAX_PQ_OUTPUTS), (16, 16));
     assert_eq!(limits::RESPONSE_FRAGMENT_BYTES, 600);
@@ -29,5 +31,6 @@ fn pq_uses_the_same_transport_and_response_budget() {
     assert_eq!(limits::PQ_UNIQUE_FRAGMENTS, 512);
     assert_eq!(limits::PQ_INGEST_ATTEMPTS, 1_024);
     assert_eq!(limits::PQ_CUMULATIVE_UR_BYTES, 1_572_864);
-    assert_eq!(limits::PQ_RESPONSE, limits::ORDINARY_RESPONSE);
+    let response = limits::PQ_RESPONSE;
+    assert_eq!((response.bytes, response.frames), (131_072, 219));
 }

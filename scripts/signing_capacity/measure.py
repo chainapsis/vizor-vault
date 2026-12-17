@@ -40,9 +40,9 @@ def ordinary(children):
 
 
 def ordinary_cases():
-    for n in (40, 41, 64, 65, 987, 988, 1683, 1684):
+    for n in (40, 41, 64, 65):
         yield f"members{n}", [model.Child(1)] * n
-    for n in (96, 97, 1110, 1111, 1896, 1897):
+    for n in (96, 97, 817, 818):
         yield f"signatures{n}", vectors.packed_signatures(n)
     for n in (76571, 76572, 130843, 130844):
         yield f"compact{n}", [model.Child(n // 2), model.Child(n - n // 2)]

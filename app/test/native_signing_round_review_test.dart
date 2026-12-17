@@ -573,7 +573,7 @@ void main() {
     },
   );
 
-  test('voting review is bounded independently of the wire member limit', () {
+  test('voting review enforces the round member limit', () {
     final service = RecordingSharedSpendService();
     NativeSigningRoundReview parse(int count) =>
         NativeSigningRoundReview.fromNative(
@@ -582,8 +582,7 @@ void main() {
         );
 
     const limit = ResponseLimits.maximumMembers;
-    expect(parse(64).voting?.members, hasLength(64));
-    expect(() => parse(limit), throwsFormatException);
+    expect(parse(limit).voting?.members, hasLength(limit));
     expect(() => parse(limit + 1), throwsFormatException);
   });
 

@@ -11,7 +11,7 @@ enum IOSSigningRoundLimits {
   static let maximumFrames = 219
   static let maximumIntermediates = 64
   static let maximumMemberJsonBytes = 131072
-  static let maximumMembers = 1683
+  static let maximumMembers = 64
   static let maximumMetadataBytes = 4096
   static let maximumMoney = 2100000000000000
   static let maximumPlaybackFrames = 219
@@ -27,11 +27,11 @@ enum IOSSigningRoundLimits {
   static let maximumRoundNameBytes = 384
   static let maximumSequenceNumber = 1024
   static let maximumSide = 117
-  static let maximumSignatures = 1896
+  static let maximumSignatures = 817
   static let maximumSignerPcztBytes = 65536
   static let maximumTotalActions = 128
-  static let ordinaryResponseBytes = 131072
-  static let ordinaryResponseFrames = 219
+  static let ordinaryResponseBytes = 57570
+  static let ordinaryResponseFrames = 96
   static let pqResponseBytes = 131072
   static let pqResponseFrames = 219
   static let repairSlotsPerFragment = 2

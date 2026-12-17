@@ -11,7 +11,7 @@ abstract final class ResponseLimits {
   static const maximumFrames = 219;
   static const maximumIntermediates = 64;
   static const maximumMemberJsonBytes = 131072;
-  static const maximumMembers = 1683;
+  static const maximumMembers = 64;
   static const maximumMetadataBytes = 4096;
   static const maximumMoney = 2100000000000000;
   static const maximumPlaybackFrames = 219;
@@ -27,11 +27,11 @@ abstract final class ResponseLimits {
   static const maximumRoundNameBytes = 384;
   static const maximumSequenceNumber = 1024;
   static const maximumSide = 117;
-  static const maximumSignatures = 1896;
+  static const maximumSignatures = 817;
   static const maximumSignerPcztBytes = 65536;
   static const maximumTotalActions = 128;
-  static const ordinaryResponseBytes = 131072;
-  static const ordinaryResponseFrames = 219;
+  static const ordinaryResponseBytes = 57570;
+  static const ordinaryResponseFrames = 96;
   static const pqResponseBytes = 131072;
   static const pqResponseFrames = 219;
   static const repairSlotsPerFragment = 2;

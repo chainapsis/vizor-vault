@@ -71,7 +71,8 @@ choose their own piece sizes and playback interval. Account transport allows
 128 source fragments, sequence number 1024, 256 unique fragments, 512
 receive attempts and 512 KiB cumulative UR text. All signing requests and
 responses allow 256 source fragments, sequence number 1024, 512 unique
-fragments, 1024 attempts and 1,572,864 bytes of cumulative UR text.
+fragments, 1024 attempts and 1,572,864 bytes of cumulative UR text. A round
+response message is further limited to the ordinary response bytes below.
 One receive session admits exactly
 one UR type and one message. For account and response families, a validated
 fragment with the same message length and CRC32 and a different piece size
@@ -81,8 +82,10 @@ session-wide unique-fragment budgets carry over. A matching single-part frame
 may finish a partial multipart scan. A different message is still a mixed
 session. Signing requests retain one geometry for the entire scan.
 
-All signing responses use 600-byte primary pieces and allow at most
-131,072 canonical bytes and 219 primary frames.
+All signing responses use 600-byte primary pieces. An ordinary round's response
+is at most 57,570 canonical bytes and 96 primary frames; a
+[post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
+131,072 bytes and 219 primary frames.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
 when both are present the 200-byte cycle has at most 64. A cycle with the same
 frame count as the preceding cycle is omitted; generation stops at the first
@@ -218,7 +221,7 @@ operation ID for each request and retains its own operation/step mapping. The Va
 has no manifest, continuation index, request count, final marker or prefix state.
 Keys 5/6/7/8/10 are invalid, including null values.
 
-Children number 1 to 1,683, with exact local ordinals `0..n-1` in array order:
+Children number 1 to 64, with exact local ordinals `0..n-1` in array order:
 
 `{1:ordinal u32, 2:request_id b32, 3:pczt bstr, 4:request_hash b32}`.
 
@@ -269,7 +272,7 @@ arrays in exact request order, without repeated IDs or ordinals:
 Child count equals request count. Recompute Hreq and Hreview from the exact
 retained originals and verified current-request reviews, then verify every
 signature at its exact member and coordinate. Each child has 1 to 64 signatures;
-the request has at most 1,896 total. Missing, extra, swapped, duplicate or foreign
+the request has at most 817 total. Missing, extra, swapped, duplicate or foreign
 members cannot pass. There is no cross-request response authority.
 
 For each member, derive required coordinates from verified ownership in the
@@ -329,7 +332,7 @@ The SDK setter is not an ownership validator: it currently only stores a key.
 All operation, network, account, independent-request and aggregate-review bindings remain mandatory. Recompute them from the retained
 request and original PCZTs, not a modified working copy. Sapling signatures
 use pool 2 and the original Sapling **spend** index. Child order, exact required
-coordinate set, 64 signatures per child, 1,896 per round, and original-PCZT
+coordinate set, 64 signatures per child, 817 per round, and original-PCZT
 signature verification remain unchanged. No hash definition below changes.
 Sapling signatures do not authenticate the serialized proof-key field itself;
 its semantic binding is the exact required scope set and scoped-FVK relation,
@@ -417,11 +420,12 @@ authentication and signing keep their separate 120-second action cap.
 **Capacity.** With six required response fields, adding key 11 with one entry costs
 exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
 and 64-byte strings included). Vault projects that cost and the actual
-signature coordinates before approval, without deriving keys. The complete
-response, including both scopes when required, must fit in 131,072 bytes
-and 219 primary frames. Member, signature and byte ceilings are independent.
-Wider indices or proof keys can put a structurally valid signature count
-over the byte limit. Changing density never increases that limit. Unknown information
+signature coordinates before approval, without deriving keys. The 64-member
+and 817-signature caps equal the largest counts measured on devices. The
+complete response must fit in 57,570 bytes and 96 primary frames: the widest
+response those caps admit, with action indices below 64, 32 two-byte
+signature counts and both scopes. A wider action index can put a structurally
+valid response over the byte limit. Changing density never increases that limit. Unknown information
 metadata is not emitted as native response padding. An over-cap response is
 refused before protected key access, never truncated or split into an
 unreviewed extra operation.

@@ -75,10 +75,13 @@ fn canonical_capacity_responses_cover_current_action_index_widths() {
         (SigningRoundCapacityShape::LowIndices, 6_810, 12),
         (SigningRoundCapacityShape::HighIndices, 6_906, 12),
         (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
-        (SigningRoundCapacityShape::MaximumResponse, 131_072, 219),
+        (SigningRoundCapacityShape::MaximumResponse, 57_570, 96),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
-        assert_eq!(fixture.response.encode().unwrap().len(), canonical_bytes);
+        assert_eq!(
+            fixture.response.encode_sensitive().unwrap().len(),
+            canonical_bytes
+        );
         assert_eq!(
             UrFragmentEncoder::for_signing_round_response(
                 &fixture.response,

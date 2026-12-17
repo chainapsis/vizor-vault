@@ -1196,10 +1196,12 @@ The required Rust checks compare the same bytes used by Kotlin, Swift and Dart.
 Dart receives only the response schedule and opaque aliases from native.
 
 Ordinary and post-quantum signing use one [transport budget](QR_TRANSPORT.md#bounds).
-The [signing limits](../crates/vault-protocol/src/lib.rs) cap a round review
-at 5,120 facts and 2,787,347 accounted bytes. Reserve that fixed byte budget
-before writing private reviews. Never multiply it by the member or signature
-ceiling. The [serialized review limits](QR_TRANSPORT.md#bounds)
+A round admits at most 64 members and 817 signatures, the largest counts
+measured on devices; an ordinary response is bounded by the widest encoding
+of those counts. The [signing limits](../crates/vault-protocol/src/lib.rs) cap a round review
+at 5,120 facts and 2,787,347 accounted bytes, the values the measured runs
+used. Reserve that fixed byte budget before writing private reviews. Never
+multiply it by the member or signature ceiling. The [serialized review limits](QR_TRANSPORT.md#bounds)
 apply separately to individual payment reviews and the complete envelope.
 The [response schedule](QR_TRANSPORT.md#native-signed-response-qr-conversion)
 shares the receiver's unique-fragment and ingest-attempt budgets across

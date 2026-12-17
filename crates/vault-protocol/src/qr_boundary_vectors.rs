@@ -185,12 +185,12 @@ fn generated_fixture() -> String {
             hex(&request_bytes(&[65_535, size - 65_535])),
         );
     }
-    for count in [1683, 1684] {
+    for count in [signing_limits::MEMBERS, signing_limits::MEMBERS + 1] {
         row(
             &format!("children-{count}"),
             "children",
             count,
-            if count == 1683 {
+            if count == signing_limits::MEMBERS {
                 "complete"
             } else {
                 "resource_limit"
@@ -349,10 +349,9 @@ fn combined_pczt_and_child_count_boundaries() {
         for row in rows {
             assert_eq!(row.expected_preflight, "not_applicable");
             let bytes = unhex(&row.data);
-            assert_eq!(
-                bytes.len() <= MAX_SIGNING_ENVELOPE_BYTES,
-                row.expected_decode == "complete"
-            );
+            // Every child-count row fits the envelope; the member cap refuses it.
+            let oversized = kind == "combined_pczt" && row.expected_decode != "complete";
+            assert_eq!(bytes.len() > MAX_SIGNING_ENVELOPE_BYTES, oversized);
             let result = SigningRoundRequest::decode(&bytes);
             if row.expected_decode == "complete" {
                 let request = result.unwrap();
@@ -374,23 +373,26 @@ fn combined_pczt_and_child_count_boundaries() {
                 } else {
                     assert_eq!(request.children().len(), row.size);
                 }
-            } else {
+            } else if oversized {
                 assert_eq!(
                     result,
                     Err(Error::EnvelopeTooLarge(bytes.len())),
                     "{}",
                     row.id
                 );
+            } else {
+                assert_eq!(result, Err(Error::ResourceLimit), "{}", row.id);
             }
             let received = receive_round_body(&bytes);
             match row.expected_public_receiver.as_str() {
                 "complete" => assert_eq!(received, Ok(()), "{}", row.id),
-                "resource_limit" => assert_eq!(
+                "resource_limit" if oversized => assert_eq!(
                     received,
                     Err(Error::ClaimedMessageLength(bytes.len() as u32)),
                     "{}",
                     row.id
                 ),
+                "resource_limit" => assert_eq!(received, Err(Error::ResourceLimit), "{}", row.id),
                 _ => panic!("unknown public receiver expectation"),
             }
         }

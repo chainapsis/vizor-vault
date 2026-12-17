@@ -396,7 +396,7 @@ void main() {
   for (final (primaryCount, coarseCounts, repairFrames) in [
     (32, <int>[64, 128], 285),
     (32, <int>[128], 350),
-    (ResponseLimits.ordinaryResponseFrames, <int>[], 279),
+    (ResponseLimits.ordinaryResponseFrames, <int>[], 406),
   ]) {
     testWidgets(
       'round screen completes $primaryCount frames with one help step for $coarseCounts',

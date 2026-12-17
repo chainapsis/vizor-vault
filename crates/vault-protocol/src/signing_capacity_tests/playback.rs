@@ -13,7 +13,7 @@ fn request_cycle(mut encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
 fn response_cycle(encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
     let k = encoder.fragment_count();
     // Both large responses exceed the 128-part limit at either coarser density.
-    assert!(matches!(k, 209 | 219));
+    assert!(matches!(k, 96 | 209));
     let budget = signing_response_repair_budget(k, &[]).unwrap();
     (1..=k as u32)
         .chain(encoder.repair_tail(budget).unwrap())
@@ -129,7 +129,7 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
         );
     }
     // This independent structural response has a different member set.
-    let reply = response(1896, 42).unwrap();
+    let reply = widest_response().unwrap();
     let tx = UrFragmentEncoder::for_signing_round_response(&reply, 600).unwrap();
     playback(
         UrMessageType::RoundResponse,

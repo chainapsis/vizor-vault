@@ -27,8 +27,13 @@ pub(crate) use vault_protocol::signing_limits::{
 };
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
-pub(crate) const MAX_PLAYBACK_FRAMES: usize = SIGNING_ROUND_RESPONSE_LIMIT.frames;
-const _: () = assert!(MAX_PLAYBACK_FRAMES >= vault_protocol::MAX_FRAGMENT_COUNT as usize);
+pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
+    let coarse = vault_protocol::MAX_FRAGMENT_COUNT as usize;
+    let primary = SIGNING_ROUND_RESPONSE_LIMIT.frames;
+    let pq = PQ_TRANSPARENT_RESPONSE_LIMIT.frames;
+    let larger = if primary > pq { primary } else { pq };
+    if larger > coarse { larger } else { coarse }
+};
 const _: () =
     assert!(MAX_PLAYBACK_FRAMES <= vault_protocol::MAX_SIGNING_RESPONSE_SOURCE_PARTS as usize);
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;

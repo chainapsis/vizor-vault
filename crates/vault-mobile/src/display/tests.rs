@@ -321,7 +321,7 @@ fn response_metadata_carries_the_slot_schedule() {
 
 /// The schedules that native code and Dart test their slot lookups against. Each shape is a
 /// response Rust shows: one frame; an ordinary round of 13 frames with both coarser cycles
-/// and the largest three-cycle response, the shared byte limit, and post-quantum responses of one, two, three and sixteen
+/// and the largest three-cycle response, the post-quantum byte limit, and post-quantum responses of one, two, three and sixteen
 /// signatures. A slot not listed shows the count of the listed slot before it.
 #[test]
 fn the_schedule_fixture_is_what_rust_shows() {
@@ -664,17 +664,17 @@ fn maximum_ordinary_response_plays_through_the_last_repair_slot() {
     let response =
         signing_round_capacity_fixture(SigningRoundCapacityShape::MaximumResponse).response;
     let geometry = signing_round_response_geometry(&response).unwrap();
-    assert_eq!(geometry.canonical_bytes, 131_072);
-    assert_eq!(geometry.fragment_count, 219);
+    assert_eq!(geometry.canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT.bytes);
+    assert_eq!(geometry.fragment_count, 96);
     assert!(geometry.max_side <= MAX_SIDE);
     let schedule = ResponseSchedule::new(geometry.canonical_bytes).unwrap();
     assert_eq!(schedule.coarser_frame_counts().count(), 0);
-    assert_eq!(schedule.repair_frame_count(), 279);
-    for slot in [0, 218, 219, 497] {
+    assert_eq!(schedule.repair_frame_count(), 406);
+    for slot in [0, 95, 96, 501] {
         let frame = signing_round_response_frame(&response, geometry, slot).unwrap();
         assert!(frame.side <= geometry.max_side);
     }
-    assert!(signing_round_response_frame(&response, geometry, 498).is_err());
+    assert!(signing_round_response_frame(&response, geometry, 502).is_err());
 }
 
 #[test]

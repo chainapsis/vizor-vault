@@ -132,6 +132,8 @@ Home inventory refresh. Stale cancellation or results preserve a successor.
 The [protocol encoding limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
 and `vault-protocol/src/lib.rs` constants are authoritative. These are software
 caps, not measured device capacity; do not raise them from fixture success.
+The ordinary member and signature caps equal the largest counts measured on
+devices, and every ordinary response bound is derived from them.
 
 | Limit | Ordinary and PQ signing, both directions | Account transport |
 | --- | ---: | ---: |
@@ -141,7 +143,7 @@ caps, not measured device capacity; do not raise them from fixture success.
 | Accepted unique fragments | 512 | 256 |
 | Ingest attempts, including duplicates | 1,024 | 512 |
 | Cumulative UR text | 1.5 MiB | 512 KiB |
-| Envelope | 128 KiB | 70 KiB |
+| Envelope | 128 KiB; an ordinary response 57,570 bytes | 70 KiB |
 
 Within these envelopes, ordinary rounds allow 64 KiB per signer PCZT and
 130,843 bytes across all signer PCZTs. A PQ PCZT is at most 8 KiB. The
@@ -273,18 +275,23 @@ response bytes; raw CBOR stays native. EC M, square binary modules and explicit
 white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercase.
 
 Round responses are lazy metadata plus one regenerated indexed frame, with
-600-byte fragment data and 117-module sides. Both signing families allow at most
-131,072 bytes and 219 primary frames. Rust checks these limits before review.
-Kotlin, Swift and Dart bound metadata to the same limits. Kotlin and Swift show only the
+600-byte fragment data and 117-module sides. An ordinary round's response is at
+most 57,570 bytes (96 primary frames). A post-quantum response is at most
+131,072 bytes (219 primary frames). Rust applies each family's limit before
+review. Kotlin, Swift and Dart bound shared metadata at 219 frames and classified
+reviews at their family's limit. Kotlin and Swift show only the
 response whose geometry was reviewed. A 16-input payment produces 209 primary
 frames and no coarser cycle. A 200-byte cycle fits through 25,600 bytes and
 a 100-byte cycle through 12,800 bytes.
 
-A round allows up to 1,683 members and 1,896 aggregate signatures, with
-at most 64 signatures per child. Wallet should pack the fewest requests that
-fit the encoded request, projected response, review and action budgets.
-The actual encoder frame count is authoritative. Structural maxima need
-not fit together in one round.
+A round allows up to 64 members and 817 aggregate signatures, with at most
+64 signatures per child. These equal the largest counts measured on devices:
+64 members, and 817 signatures in a 96-frame response. The 57,570-byte response
+limit is the widest response those counts admit: two-byte action indices below
+64, the most two-byte signature counts and both Sapling proof keys. Wallet
+should pack the fewest requests that fit the encoded request, projected
+response, review and action budgets. The actual encoder frame count is
+authoritative.
 
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame
 count. Finish encodes real signatures, requires those two counts to match,
@@ -299,8 +306,8 @@ The Rust SDK exposes `vault_protocol::signing_limits`. Wallet plans use
 bounds serialization. The SDK generates the [response limits](../fixtures/mobile/response-limits.json)
 and the Kotlin, Swift and Dart constants compiled into the app and test targets.
 The same [Rust generator](../crates/vault-mobile/src/display/limits_tests.rs)
-maps the emitted review purposes to these constants. Payment, voting
-delegation and PQ transparent use the same response bounds. Unknown
+maps the emitted review purposes to these constants. Payment and voting
+delegation use ordinary limits. PQ transparent uses PQ limits. Unknown
 purposes fail closed. Unclassified response metadata keeps its structural ceilings.
 The ABI and signing UI scripts read the same fixture. After a limit changes, run
 `VAULT_WRITE_RESPONSE_LIMITS_FIXTURE=1 cargo test -p vault-mobile response_limits_fixture_matches_rust`

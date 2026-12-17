@@ -13,7 +13,7 @@ object ResponseLimits {
     const val maximumFrames = 219
     const val maximumIntermediates = 64
     const val maximumMemberJsonBytes = 131072
-    const val maximumMembers = 1683
+    const val maximumMembers = 64
     const val maximumMetadataBytes = 4096
     const val maximumMoney = 2100000000000000
     const val maximumPlaybackFrames = 219
@@ -29,11 +29,11 @@ object ResponseLimits {
     const val maximumRoundNameBytes = 384
     const val maximumSequenceNumber = 1024
     const val maximumSide = 117
-    const val maximumSignatures = 1896
+    const val maximumSignatures = 817
     const val maximumSignerPcztBytes = 65536
     const val maximumTotalActions = 128
-    const val ordinaryResponseBytes = 131072
-    const val ordinaryResponseFrames = 219
+    const val ordinaryResponseBytes = 57570
+    const val ordinaryResponseFrames = 96
     const val pqResponseBytes = 131072
     const val pqResponseFrames = 219
     const val repairSlotsPerFragment = 2

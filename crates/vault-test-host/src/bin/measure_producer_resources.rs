@@ -828,7 +828,7 @@ fn measure_round(
     if request_transport.0 > MAX_COMPANION_REQUEST_FRAMES {
         failures.push("request-primary-frames");
     }
-    if response_bytes.len() > MAX_SIGNING_ENVELOPE_BYTES {
+    if response_bytes.len() > vault_protocol::signing_limits::ORDINARY_RESPONSE.bytes {
         failures.push("response-envelope-bytes");
     }
     if response_transport.0 > MAX_VAULT_RESPONSE_FRAMES {
