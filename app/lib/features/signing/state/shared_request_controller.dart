@@ -169,6 +169,9 @@ final class SharedRequestController extends ChangeNotifier {
   static const captureMessage = ControllerMessage(
     ControllerMessageCode.requestCaptureActive,
   );
+  static const approvalTimedOutMessage = ControllerMessage(
+    ControllerMessageCode.approvalTimedOut,
+  );
   static const expiredMessage = ControllerMessage(
     ControllerMessageCode.requestExpired,
   );
@@ -1196,15 +1199,19 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
-        final retryable =
+        final timedOut =
             failure is NativeFailure &&
-            (failure.code == 'cancelled' || failure.code == 'inactive');
+            NativeFailureInfo(failure).kind == NativeFailureKind.expired;
+        final retryable =
+            timedOut ||
+            failure is NativeFailure &&
+                (failure.code == 'cancelled' || failure.code == 'inactive');
         if (retryable &&
             identical(_review, frozen) &&
             current.cleanup == null) {
           _approvalAttempt++;
           phase = RequestPhase.reviewing;
-          message = null;
+          message = timedOut ? approvalTimedOutMessage : null;
           _notify();
           return;
         }
@@ -1842,12 +1849,26 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
+  // Native owns the grace deadline and revokes the exact operation on Lock.
+  // Keep only settled presentation state behind the privacy cover.
+  bool get canRetainDisplay {
+    final review = _review;
+    if (review is! SharedRoundReviewReady || !hasOwner || presentationPending) {
+      return false;
+    }
+    return phase == RequestPhase.reviewing ||
+        (phase == RequestPhase.responded &&
+            _responseSource?.isClosed == false &&
+            !review.review.disclosesSaplingViewing);
+  }
+
   void onLifecycle(
     AppLifecycleState state, {
     bool preservePermissionPrompt = false,
   }) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
+      _responseSource?.resume();
       _wake();
 
       final deferred = _inactiveEvent;
@@ -1856,10 +1877,9 @@ final class SharedRequestController extends ChangeNotifier {
         scheduleMicrotask(() => _acceptEvent(deferred));
       }
       _notify();
-    } else if (state == AppLifecycleState.inactive) {
+    } else if (state == AppLifecycleState.inactive ||
+        (state != AppLifecycleState.detached && canRetainDisplay)) {
       _responseSource?.cover();
-      // A transient system interruption keeps the exact native owner. The
-      // app-level privacy cover hides its contents until resume.
       _notify();
     } else if (preservePermissionPrompt &&
         phase == RequestPhase.permission &&

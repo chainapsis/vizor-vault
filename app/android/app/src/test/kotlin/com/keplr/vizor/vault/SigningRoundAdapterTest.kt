@@ -1321,6 +1321,7 @@ class SigningRoundAdapterTest {
         }
         f.scheduler.drain()
         assertEquals(VaultFailureCode.EXPIRED, code)
+        assertEquals(1, f.native.rollbacks)
         assertEquals(0, f.protected.reads)
         assertEquals(0, f.native.terminals)
         assertFalse(f.events.any { it["phase"] in listOf("revoked", "error") })

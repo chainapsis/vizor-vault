@@ -190,8 +190,8 @@ void main() {
     rig.onHiddenFrame = () => hiddenFrame.future;
     final inspections = rig.vault.inspections;
 
-    // Actual background within grace closes the request but cannot finish
-    // its exact cleanup before the app returns.
+    // An explicit exit already in flight must still complete during grace.
+    unawaited(rig.app.closeRequestReview());
     rig.app.onLifecycle(AppLifecycleState.hidden);
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await _settle();
@@ -294,34 +294,35 @@ void main() {
 
   for (final phase in [RequestPhase.reviewing, RequestPhase.responded]) {
     test(
-      'grace-period background from ${phase.name} returns Home after exact request cleanup',
+      'grace-period background preserves the same ${phase.name} until native lock',
       () async {
         await rig.openAt(phase);
-        final id = rig.app.requests.operationId!;
-        final inspections = rig.vault.authenticatedInspections;
-        final hiddenFrame = Completer<void>();
-        addTearDown(() {
-          if (!hiddenFrame.isCompleted) hiddenFrame.complete();
-        });
-        rig.onHiddenFrame = () => hiddenFrame.future;
-
-        // Actual background retires the request, but Rust keeps the base wallet
-        // selected during grace. No invented selection-retirement snapshot.
+        final requests = rig.app.requests;
+        final id = requests.operationId!;
+        final review = requests.review;
+        final response = requests.response;
+        final approvals = rig.request.approvals.length;
+        rig.app.onLifecycle(AppLifecycleState.hidden);
         rig.app.onLifecycle(AppLifecycleState.paused);
         await _settle();
+        expect(requests.covered, isTrue);
+        expect(requests.canApprove, isFalse);
         rig.app.onLifecycle(AppLifecycleState.resumed);
         await _settle();
         expect(rig.app.stage, AppStage.requestReview);
-        expect(rig.app.requests.hasOwner, isTrue);
-        expect(rig.request.terminated, [id]);
+        expect(requests.operationId, id);
+        expect(requests.review, same(review));
+        expect(requests.response, same(response));
+        expect(requests.canApprove, phase == RequestPhase.reviewing);
+        expect(rig.request.approvals, hasLength(approvals));
+        expect(rig.request.terminated, isEmpty);
 
-        hiddenFrame.complete();
-        await _settleUntil(() => !rig.app.requests.hasOwner);
-        expect(rig.app.stage, AppStage.shell);
-        expect(rig.app.section, AppSection.home);
-        expect(rig.app.hasViewingContext, isTrue);
-        expect(rig.vault.walletLocks, 0);
-        expect(rig.vault.authenticatedInspections, inspections);
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        rig.walletSelections.retire(1);
+        await _settleUntil(() => !requests.hasOwner);
+        expect(requests.review, isNull);
+        expect(requests.response, isNull);
+        expect(rig.request.terminated, [id]);
       },
     );
   }

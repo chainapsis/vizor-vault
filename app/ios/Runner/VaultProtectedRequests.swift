@@ -212,6 +212,7 @@ extension IOSVaultCoordinator {
       }
       guard requests.now() < actionDeadline else {
         diagnostics.fail("expired", nativeStatus: 0)
+        guard requests.sessions.rollbackRound(begun.lease) == 0 else { return .native }
         approvalLeaseExpired = true
         return .expired
       }

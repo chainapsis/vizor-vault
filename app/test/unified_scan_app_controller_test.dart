@@ -738,7 +738,7 @@ void main() {
   });
 
   testWidgets(
-    'inactive pending request presentation closes visibly without restarting',
+    'pending scan survives transient cover until native revocation closes the request',
     (tester) async {
       final rig = _Rig(selectionKind: 'request');
       rigs.add(rig);
@@ -760,12 +760,18 @@ void main() {
       await tester.pump();
 
       expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.scanning);
+      expect(rig.app.requests.operationId, id);
+      expect(rig.request.cancellations, isEmpty);
+      rig.request.emitRevoked(id);
+      await tester.pump();
+      await tester.pump();
       expect(rig.app.requests.phase, RequestPhase.idle);
       expect(
         controllerMessageText(rig.app.requests.message!),
         'Request closed. Start a new scan when you are ready.',
       );
-      expect(rig.app.requests.responseFailureCode, 'inactive');
+      expect(rig.app.requests.responseFailureCode, isNull);
       expect(rig.request.cancellations, [id]);
       expect(rig.request.terminated, isEmpty);
       expect(rig.request.starts, isEmpty);

@@ -6,6 +6,17 @@ extension IOSSigningRoundCoordinator {
   struct HandoffAccess { fileprivate init() {} }
   private var round: HandoffContext { handoffContext(HandoffAccess()) }
 
+  var hasSigningDisplay: Bool {
+    guard !hasCleanupFault, let current = round.operation, current.retained else { return false }
+    if let stage = current.stage { return stage.phase == .reviewing && stage.review != nil }
+    return current.response?.displayId != nil
+  }
+
+  func reportBackgroundDisplay() {
+    precondition(Thread.isMainThread)
+    if hasSigningDisplay { _ = round.operation?.storageOwner.privateWork?.phase(.signingDisplay) }
+  }
+
   func adopt(id: String, begin: VaultRoundScanResult,
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
@@ -760,9 +771,6 @@ extension IOSSigningRoundCoordinator {
       }
       if !protectedAdmitted {
         if case .approvalLeaseExpired = result {
-          // Keep the exact review owner for cancelSharedSpendReview. That
-          // request concealment, rather than terminal cancel, preserves a
-          // previously accepted round while Dart presents ordinary expiry.
           diagnostics.fail("expired")
           completion(.failure(.expired)); return
         }
@@ -775,7 +783,7 @@ extension IOSSigningRoundCoordinator {
         completion(.failure(.native)); self.round.terminateCurrent(.native)
       case .failure(let failure):
         diagnostics.fail(failure.diagnosticReason)
-        if failure == .cancelled {
+        if failure == .cancelled || (protectedAdmitted && failure == .expired) {
           guard current.retained else {
             let terminalFailure: IOSVaultFailure = current.storageOwner.isCurrent ? .cancelled : .storage
             completion(.failure(terminalFailure)); self.round.terminateCurrent(terminalFailure)

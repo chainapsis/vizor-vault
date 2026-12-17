@@ -313,6 +313,12 @@ final class IOSCredentialOperationOwner {
     if !cleanupSettled { terminal = Self.failure(id, "cleanupUncertain") }
     operation.work = nil
     operation.terminal = terminal
+    // The parent deadline can settle before the open keypad's own timer.
+    if payload?["kind"] as? String == "sharedSpend", purposeError == "expired",
+       operation.reply == nil, !operation.revocationNotified {
+      operation.revocationNotified = true
+      sendRevoked(operation.id, "expired")
+    }
     let reply = operation.reply; operation.reply = nil
     let waiters = operation.revocationWaiters; operation.revocationWaiters.removeAll()
     active = nil

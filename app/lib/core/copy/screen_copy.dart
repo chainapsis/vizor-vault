@@ -617,6 +617,8 @@ abstract final class ScreenCopy {
   static const scanARequest = 'Scan a request';
   static const signedResponseUnavailable = 'Signed response unavailable';
   static const reviewExpired = 'Review expired';
+  static const reviewExpiredDetail =
+      'Scan the request again to start a new review.';
   static const wrongNetwork = 'Wrong network';
   static const cameraAccessNeeded = 'Camera access needed';
   static const allowCameraToScan = 'Allow the camera to scan';

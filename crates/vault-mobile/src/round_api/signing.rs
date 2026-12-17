@@ -932,9 +932,8 @@ pub fn approve(
 }
 
 pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus> {
-    if expire_round_if_needed()? {
-        return Err(VaultNativeStatus::Expired);
-    }
+    // Exact rollback is cleanup, including after the action deadline. It
+    // consumes the lease without granting a read or extending authorization.
     let viewing = viewing_api::healthy_lock()?;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1004,9 +1003,6 @@ pub fn finish(
     lease: RoundLease,
     protected_record: &[u8],
 ) -> Result<RoundFinishResult, VaultNativeStatus> {
-    if expire_round_if_needed()? {
-        return Err(VaultNativeStatus::Expired);
-    }
     let acknowledgement = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let (operation, marker, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
@@ -1032,6 +1028,8 @@ pub fn finish(
         if value.lease != lease.0 {
             return Err(VaultNativeStatus::InvalidLease);
         }
+        // Leave an expired, unusable lease available only for exact rollback.
+        not_expired(value.deadline)?;
         value.binding.experimental.check()?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);

@@ -150,7 +150,7 @@ SIGNING_TESTS = [
     "SharedSpendTests/testSigningRoundActualSaplingReviewKeepsBoundFieldsAndInputSourceChecks()",
     "SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()",
     "SharedSpendTests/testExplicitSigningCredentialRevokeWaitsForDrainAndRetriesTheSameReview()",
-    "SharedSpendTests/testNativeExpiredSigningCredentialRevokeRetiresWithoutReviewRetry()",
+    "SharedSpendTests/testNativeExpiredSigningCredentialRequiresNewApprovalForSameReview()",
     "SharedSpendTests/testCapturedSigningCredentialRevokeDrainsThenRetiresWithoutRetry()",
     "SharedSpendTests/testSigningRoundCancelledFinalCandidateRestoresRetainedPredecessor()",
     "SharedSpendTests/testSigningRoundCancellingInterruptRetainsScanThroughDrain()",

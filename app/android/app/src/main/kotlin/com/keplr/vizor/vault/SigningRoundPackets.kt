@@ -212,9 +212,12 @@ internal sealed class SigningRoundPackets(
             requireTokenAt(packet, 4)
             val deadline = protectedActionDeadline(scheduler.now(), value.int.toLong())
                 ?: fail(VaultFailureCode.NATIVE)
-            // A valid budget can elapse between validation and the lease copy.
-            if (scheduler.now() >= deadline) return null
-            return packet.copyOfRange(4, 36) to deadline
+            val lease = packet.copyOfRange(4, 36)
+            if (scheduler.now() >= deadline) {
+                try { rollbackApproval(lease) } finally { lease.fill(0) }
+                return null
+            }
+            return lease to deadline
         } finally { packet.fill(0) }
     }
 

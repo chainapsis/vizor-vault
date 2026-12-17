@@ -176,7 +176,7 @@ internal interface PrivateWork {
     val faulted: Boolean
 }
 
-internal enum class PrivateWorkPhase(val raw: Int) { PRIVATE(1), RETAINED(2) }
+internal enum class PrivateWorkPhase(val raw: Int) { PRIVATE(1), RETAINED(2), SIGNING_DISPLAY(3) }
 internal enum class PrivateWorkRetirement { LIVE, INACTIVE, BACKGROUND, LOCK, UNKNOWN }
 
 /// A bridge failure reads as faulted; the same library serves every call.

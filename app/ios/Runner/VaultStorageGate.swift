@@ -232,7 +232,7 @@ protocol IOSPrivateWork: AnyObject {
   var faulted: Bool { get }
 }
 
-enum IOSPrivateWorkPhase: UInt32 { case privateContent = 1, retained = 2 }
+enum IOSPrivateWorkPhase: UInt32 { case privateContent = 1, retained = 2, signingDisplay = 3 }
 enum IOSPrivateWorkRetirement { case live, inactive, background, lock, unknown }
 
 final class IOSRustPrivateWork: IOSPrivateWork {

@@ -651,11 +651,15 @@ final class _ScreenRig {
     final frames? => frames[index % frames.length],
     null => null,
   };
+  bool expireFirstApproval = false;
   int finishCalls = 0;
   Completer<void>? frameGate;
 
   Future<Map<String, dynamic>> _finish(String operationId) async {
     finishCalls++;
+    if (expireFirstApproval && finishCalls == 1) {
+      throw PlatformException(code: 'vault_expired');
+    }
     if (cancelFirstPasscode && finishCalls == 1) {
       throw PlatformException(code: 'vault_cancelled');
     }
@@ -3223,6 +3227,10 @@ void main() {
             expect(warning, findsOneWidget);
             expect(find.text(ScreenCopy.responseInstruction), findsNothing);
             await checkResponseLayout();
+            controller.onLifecycle(AppLifecycleState.paused);
+            await _pumpFrames(tester);
+            expect(controller.response, isNull);
+            expect(service.terminated, hasLength(1));
           }
           await _closeController(tester, controller);
         },
@@ -3414,6 +3422,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(PaymentDetailsScreen), findsNothing);
         expect(find.text('Review expired'), findsOneWidget);
+        expect(
+          find.text('Scan the request again to start a new review.'),
+          findsOneWidget,
+        );
         expect(value.finishCalls, 0);
       });
     }
@@ -6073,6 +6085,26 @@ void main() {
       },
     );
   }
+
+  testWidgets('approval timeout requires another slide on the frozen review', (
+    tester,
+  ) async {
+    final value = rig()..expireFirstApproval = true;
+    await _reachReview(tester, value);
+    final review = value.controller.review;
+    await _completeApprovalSlide(tester, pointer: 41);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Approval timed out. Slide to sign again.'),
+      findsOneWidget,
+    );
+    expect(value.controller.review, same(review));
+    expect(value.finishCalls, 1);
+    await _completeApprovalSlide(tester, pointer: 42);
+    expect(value.finishCalls, 2);
+    expect(value.controller.phase, RequestPhase.responded);
+    await _closeController(tester, value.controller);
+  });
 
   testWidgets(
     'review cancellation restores the same review for a fresh slide',

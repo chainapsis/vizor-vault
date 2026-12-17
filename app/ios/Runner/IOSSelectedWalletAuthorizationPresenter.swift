@@ -222,7 +222,12 @@ final class IOSSelectedWalletAuthorizationPresenter {
       guard let self, let next, self.flow === next else { return }
       if !current() {
         self.currentnessWatch?.cancel(); self.currentnessWatch = nil
-        next.cancel()
+        if case .protectedRead(let read) = request, read.purpose == .signingRoundFinish,
+           IOSMonotonicClock.now() >= deadline {
+          next.expireSigningApproval()
+        } else {
+          next.cancel()
+        }
       }
     }
     watch.resume()

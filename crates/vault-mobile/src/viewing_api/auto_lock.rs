@@ -238,7 +238,13 @@ pub extern "C" fn vault_auto_lock_event(
                         owner.private_work.active()
                     }
                     AutoLockEvent::Inactive => owner.private_work.inactive(),
-                    AutoLockEvent::Background { .. } => owner.private_work.background(),
+                    AutoLockEvent::Background { .. } => {
+                        let keep_display = !decision.lock
+                            && decision.background
+                            && !owner.session_control.admission_blocked()
+                            && crate::round_api::can_retain_display(&owner);
+                        owner.private_work.background(keep_display);
+                    }
                     _ => {}
                 }
                 if decision.lock {

@@ -196,7 +196,7 @@ extension NativeBridge {
     case "finishSharedSpend":
       // The credential result rolls back its exact signing lease before the
       // review resumes. Terminal exits keep the parent until that callback drains.
-      if !allowRewind || reason != nil { signingRounds.interrupt() }
+      if reason != "expired" && (!allowRewind || reason != nil) { signingRounds.interrupt() }
     case "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount":
       guard let parentID else { return false }
       handlePurpose(FlutterMethodCall(

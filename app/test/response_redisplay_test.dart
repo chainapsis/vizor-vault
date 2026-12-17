@@ -1012,7 +1012,7 @@ void main() {
     expect(service.terminated, hasLength(1));
   });
 
-  testWidgets('background retires the response kept open by Back', (
+  testWidgets('background grace replays the same response kept open by Back', (
     tester,
   ) async {
     late RecordingSharedSpendService service;
@@ -1069,10 +1069,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Cancel remaining requests?'), findsNothing);
-    // Approved request retirement returns Home during grace after exact cleanup.
-    expect(app.stage, AppStage.shell);
-    expect(app.requests.hasOwner, isFalse);
-    expect(service.terminated, [id]);
+    expect(app.requests.covered, isTrue);
+    expect(
+      vaultControl(VaultSemanticIds.responseDone).hitTestable(),
+      findsNothing,
+    );
+    app.onLifecycle(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(app.stage, AppStage.requestReview);
+    expect(app.requests.response, same(response));
+    expect(service.approvals, hasLength(1));
+    expect(service.terminated, isEmpty);
+    expect(
+      vaultControl(VaultSemanticIds.responseDone).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
   });
   for (final viewport in captureViewports) {
     for (final completed in [true, false]) {

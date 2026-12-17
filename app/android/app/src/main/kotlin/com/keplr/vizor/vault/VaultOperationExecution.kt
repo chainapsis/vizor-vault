@@ -84,7 +84,7 @@ internal sealed class VaultOperationExecution(
         (current.intent as? Intent.Wallet)?.let { intent ->
             if (runCatching(intent.concealExpired).isFailure) cleanupFault = true
         }
-        if (protectedAction) retireForInactivity()
+        if (protectedAction && current.intent !is Intent.RoundSign) retireForInactivity()
     }
 
     private fun runAccountDisclosure(current: Operation) {
@@ -219,8 +219,10 @@ internal sealed class VaultOperationExecution(
                                 current.phase == Phase.AUTHENTICATING &&
                                 current.reservation.credential?.isExplicitRevoke == true &&
                                 current.reservation.owner.isCurrent && activeFailure(current.ticket) == null
-                            retire(current, VaultFailure(VaultFailureCode.CANCELLED), done,
-                                preserveNative = preserveFrozenReview)
+                            val expired = current.intent is Intent.RoundSign &&
+                                current.reservation.credential?.approvalExpired == true
+                            retire(current, VaultFailure(if (expired) VaultFailureCode.EXPIRED
+                                else VaultFailureCode.CANCELLED), done, preserveNative = preserveFrozenReview)
                         }
                         else if (cleanupsPending != 0) cleanupWaiters += done
                         else done(cleanupResult())
