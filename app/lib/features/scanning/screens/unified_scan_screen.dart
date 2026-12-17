@@ -148,7 +148,9 @@ final class UnifiedScanScreen extends StatelessWidget {
             0.0,
             0.95,
           );
-    final message = verifying
+    final message = selected.cleanupDelayed
+        ? ScreenCopy.closingTakingLonger
+        : verifying
         ? 'Checking request…'
         : estimate == null
         ? 'Point your camera at the request'
@@ -156,6 +158,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     return SharedScanPresentation(
       connectionStatus: connectionStatus,
       requestViewfinder: true,
+      viewfinderNotice: selected.cleanupDelayed,
       camera: receiving
           ? _EntryCamera(
               handle: handle,

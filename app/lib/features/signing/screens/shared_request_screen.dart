@@ -355,7 +355,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             0.0,
             0.95,
           );
-    final scanMessage = verifying
+    final scanMessage = controller.cleanupDelayed
+        ? ScreenCopy.closingTakingLonger
+        : verifying
         ? ScreenCopy.checkingRequest
         : completing || nativeVerifying
         ? ScreenCopy.receivingRequest(100)
@@ -371,6 +373,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         child: SharedScanPresentation(
           connectionStatus: widget.connectionStatus,
           requestViewfinder: true,
+          viewfinderNotice: controller.cleanupDelayed,
           permissionPending: controller.phase == RequestPhase.permission,
           key: ValueKey(visual?.owner ?? id),
           camera: receiving && !nativeVerifying && !completing

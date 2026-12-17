@@ -926,6 +926,18 @@ forcibly end that call or terminate the process to enforce an erasure deadline.
 This is a residual memory-lifetime risk, not successful cleanup; the admission
 fence/fault continues to block replacement custody work.
 
+A waiting close still has a visible end. Android signing cleanup arms one
+notice deadline per cleanup at the 120-second protected-action cap, the budget
+of the native work it waits behind. Cleanup still draining at that deadline
+sends one `sharedSpendEvent` with phase `cleanupDelayed` and an empty result,
+and repeats it to each caller that joins later. The notice is not a cleanup
+result. The owner stays installed and refuses new requests. The response stays
+hidden, and Flutter shows that closing is taking longer than expected and
+advises closing and reopening the app. Only the real settlement completes the
+close: late success recovers without a fault, and failure latches the existing
+cleanup fault. iOS bounds its drain polls by the same deadline and treats
+expiry as a cleanup fault.
+
 ## Bootstrap inventory and custody faults
 
 Dart's [WalletSessionProjectionOwner](../app/lib/features/wallet/state/wallet_session_projection_owner.dart)

@@ -274,6 +274,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 
   void emitRevoked(String id) => _emit(id, 'revoked', <String, dynamic>{});
 
+  void emitCleanupDelayed(String id) =>
+      _emit(id, 'cleanupDelayed', <String, dynamic>{});
+
   void emitError(String id, String code) =>
       _emit(id, 'error', <String, dynamic>{'code': code});
 

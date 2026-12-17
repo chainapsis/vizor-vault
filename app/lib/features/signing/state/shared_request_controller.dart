@@ -77,6 +77,7 @@ final class _SharedRequestOperation {
   String? displayId;
   Future<void>? cleanup;
   int? cleanupGeneration;
+  bool cleanupDelayed = false;
   bool awaitingNativeFailure = false;
   bool revokedWhileSigning = false;
   CustodyFault? terminalFault;
@@ -290,6 +291,11 @@ final class SharedRequestController extends ChangeNotifier {
   PrivateCloseOutcome? get settledOutcome => _settledOutcome;
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
+
+  /// Native reported that this close is still draining past its deadline.
+  /// The owner stays blocked and hidden until the real cleanup reply.
+  bool get cleanupDelayed =>
+      phase == RequestPhase.closing && _operation?.cleanupDelayed == true;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   Object? get unconfirmedAttentionOccurrence =>
       _hasUnconfirmedResponse ? _unconfirmedAttentionOccurrence : null;
@@ -784,6 +790,15 @@ final class SharedRequestController extends ChangeNotifier {
   void _acceptEvent(SharedSpendEvent event) {
     final current = _operation;
     if (_disposed || current == null || event.id != current.id) return;
+    if (event is SharedSpendCleanupDelayed) {
+      // Only a close that is waiting can be delayed. Native repeats the
+      // notice when a later close joins the same overdue cleanup.
+      if (current.cleanup != null && !current.cleanupDelayed) {
+        current.cleanupDelayed = true;
+        _notify();
+      }
+      return;
+    }
     if (current.cleanup != null) {
       if (event is SharedSpendRevoked && current.canonicalRound) {
         current.terminalCleanup = true;
@@ -855,6 +870,7 @@ final class SharedRequestController extends ChangeNotifier {
         unawaited(_acceptScanReady(current, event));
       case SharedSpendRevoked():
       case SharedSpendError():
+      case SharedSpendCleanupDelayed():
         break;
     }
   }

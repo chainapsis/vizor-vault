@@ -51,6 +51,7 @@ internal sealed class SigningRoundLifecycle(
         val frameDrain = mutableListOf<() -> Unit>()
         var lease: ByteArray? = null
         val cleanup = mutableListOf<(Result<Boolean>) -> Unit>()
+        var cleanupWatch: SigningCleanupWatch? = null
     }
     protected var operation: Operation? = null
         private set
@@ -58,6 +59,8 @@ internal sealed class SigningRoundLifecycle(
     protected final override fun latchCleanupFault() { fault = true }
     val hasOwner get() = synchronized(this) { operation != null }
     val hasCleanupFault get() = synchronized(this) { fault }
+    /** Cleanup passed its notice deadline and is still draining; never a cleanup result. */
+    val cleanupOverdue get() = synchronized(this) { operation?.cleanupWatch?.overdue == true }
     fun owns(id: String) = synchronized(this) { operation?.id == id }
     @Synchronized fun scanCleanupOwner(id: String, alias: String): String? = operation?.let { current ->
         if ((current.id == id && current.stage?.alias == alias) ||
@@ -464,6 +467,7 @@ internal sealed class SigningRoundLifecycle(
             val waiter = queued[index++]
             if (current.id != originalId) waiter(Result.success(false)) else terminate(originalId, waiter)
         }
+        settleCleanupWatchIfIdle(current)
     }
 
     protected fun afterFrame(current: Operation, done: () -> Unit) {
@@ -573,6 +577,7 @@ internal sealed class SigningRoundLifecycle(
         val current = operation?.takeIf { it.id == id } ?: return completion(Result.success(false))
         val review = current.review?.takeIf { it.id == reviewId } ?: return completion(Result.success(false))
         current.phase = Phase.CLOSING
+        watchCleanup(current)
         drain({ native.conceal(review.retire) }) { cleanup ->
             protectedAccess.cancel { protectedCleanup ->
                 synchronized(this) {
@@ -591,6 +596,8 @@ internal sealed class SigningRoundLifecycle(
 
     @Synchronized fun terminate(id: String, completion: (Result<Boolean>) -> Unit = {}) {
         val current = operation?.takeIf { it.id == id } ?: return completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(false))
+        // Every caller that joins below waits on this one bounded notice.
+        watchCleanup(current)
         val pendingStage = current.stage
         if (pendingStage?.phase == Phase.CLOSING && current.phase != Phase.CLOSING) {
             // Adoption rejection may already be draining this exact scan.
@@ -615,6 +622,7 @@ internal sealed class SigningRoundLifecycle(
         current.abortedScan = null
         current.phase = Phase.CLOSING
         current.terminating = true
+        watchCleanup(current)
         scheduler.main { synchronized(this) {
             if (operation !== current) return@synchronized
             endKeepAwake(current.id)
@@ -680,6 +688,7 @@ internal sealed class SigningRoundLifecycle(
             return
         }
         stage.cancelWaiters.add(completion)
+        watchCleanup(current)
         if (stage.phase == Phase.CLOSING) {
             finishStageCancellation(current, stage)
         } else stage.phase = Phase.CLOSING
@@ -729,6 +738,7 @@ internal sealed class SigningRoundLifecycle(
             if (operation === current) terminate(current.id, it)
             else it(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true))
         }
+        settleCleanupWatchIfIdle(current)
     }
 
     protected fun responseReply(current: Operation): Map<String, Any?> {
@@ -810,9 +820,35 @@ internal sealed class SigningRoundLifecycle(
         if (status == 4) scheduler.timeout(20) { drain(action, done) }
         else done(status in setOf(0, 2, 5))
     }
+
+    /**
+     * Arms the cleanup notice once per cleanup. A caller that joins after the
+     * deadline is told again, so a late waiter sees the delayed state too.
+     */
+    private fun watchCleanup(current: Operation) {
+        val watch = current.cleanupWatch ?: SigningCleanupWatch(scheduler, this).also { current.cleanupWatch = it }
+        if (watch.overdue) reportOverdue(current, watch)
+        else watch.arm({ operation === current && cleanupPending(current) }) { reportOverdue(current, watch) }
+    }
+    private fun reportOverdue(current: Operation, watch: SigningCleanupWatch) {
+        val id = current.id
+        // Like the terminal event, deliver after the caller leaves; a settled
+        // cleanup must not be followed by a stale delayed notice.
+        scheduler.main { synchronized(this) {
+            if (operation === current && current.cleanupWatch === watch && watch.overdue) {
+                event(SigningCleanupWatch.delayedEvent(id))
+            }
+        } }
+    }
+    private fun cleanupPending(current: Operation) = current.terminating || current.phase == Phase.CLOSING ||
+        current.stage?.let { it.phase == Phase.CLOSING || it.cancelWaiters.isNotEmpty() || it.terminalWaiters.isNotEmpty() } == true
+    private fun settleCleanupWatchIfIdle(current: Operation) {
+        if (operation !== current || !cleanupPending(current)) current.cleanupWatch?.settle()
+    }
     protected fun live(current: Operation) = retained(current) && foreground()
     protected fun retained(current: Operation) = operation === current && current.phase != Phase.CLOSING
     private fun erase(current: Operation) {
+        current.cleanupWatch?.settle()
         current.abortedScan = null
         current.handoff?.erase(); current.handoff = null
         current.exactCandidateCleanup?.fill(0); current.exactCandidateCleanup = null
