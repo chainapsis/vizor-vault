@@ -1811,6 +1811,7 @@ void main() {
     await value.controller.approve();
     final source = value.controller.responseSource!;
     value.controller.onLifecycle(AppLifecycleState.inactive);
+    value.controller.onLifecycle(AppLifecycleState.paused);
     await value.emit(_event(value.id!, 'revoked', {'cause': 'capture'}));
     await value.waitForClosed();
     value.controller.onLifecycle(AppLifecycleState.resumed);
@@ -2713,7 +2714,7 @@ void main() {
   });
 
   for (final (code, expected) in <(Object, ControllerMessage)>[
-    ('expired', SharedRequestController.expiredMessage),
+    ('expired', SharedRequestController.approvalTimedOutMessage),
     (
       'denied',
       const ControllerMessage(ControllerMessageCode.signingNotApproved),
@@ -2797,6 +2798,12 @@ void main() {
         expect(controller.supportDiagnostic?.nativeStatus, 33);
       }
       expect(controller.hasCleanupFault, code == 'cleanupUncertain');
+      if (code == 'expired') {
+        expect(controller.phase, RequestPhase.reviewing);
+        expect(controller.canApprove, isTrue);
+        expect(controller.approvalAttempt, 1);
+        return;
+      }
       expect(
         controller.phase,
         code == 'cleanupUncertain' ? RequestPhase.blocked : RequestPhase.idle,
@@ -2862,26 +2869,39 @@ void main() {
     );
   }
 
-  test('native approval expiry reports expiry and retires the owner', () async {
-    final (service, controller) = fixtureController();
-    service.onFinish = (_, _) async {
-      throw const NativeFailure('expired');
-    };
+  test(
+    'approval timeout restores the frozen review until a fresh approval',
+    () async {
+      final (service, controller) = fixtureController();
+      service.onFinish = (_, _) async {
+        throw const NativeFailure('expired');
+      };
 
-    await controller.start();
-    final id = controller.operationId!;
-    service.emitScanReady(id);
-    await flush();
-    await service.emitReview(id);
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      await service.emitReview(id);
 
-    await controller.approve();
-    await flush();
+      final review = controller.review;
+      await controller.approve();
+      await flush();
 
-    expect(controller.phase, RequestPhase.idle);
-    expect(controller.review, isNull);
-    expect(controller.message, SharedRequestController.expiredMessage);
-    expect(controller.hasOwner, isFalse);
-  });
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.review, same(review));
+      expect(
+        controller.message,
+        SharedRequestController.approvalTimedOutMessage,
+      );
+      expect(controller.approvalAttempt, 1);
+      expect(controller.response, isNull);
+      expect(service.terminated, isEmpty);
+      service.onFinish = null;
+      await controller.approve();
+      expect(controller.response?.id, id);
+      expect(controller.message, isNull);
+    },
+  );
 
   test(
     'response failure visibility fences identity and bounds support fields',

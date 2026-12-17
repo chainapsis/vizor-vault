@@ -821,6 +821,14 @@ extension IOSVaultCoordinator {
       ready.closePresentation(Self.operationStoreAccess)
     }
     operation.ready = nil
+    // Restore only a still-authorizing lease. A consumed signing operation
+    // cannot be retried, even if its result crossed the deadline in flight.
+    var terminalFailure = failure
+    if failure == .expired, case .read(.signingRoundFinish(let owner)) = operation.intent {
+      if !resources.admission.transition({ owner.rollback(resources.sessions.rollbackRound) }) {
+        terminalFailure = .signingFailed
+      }
+    }
     let released = resources.admission.transition { releaseNative(operation.intent) }
     // A fresh custody fault invalidates the process view only after the exact
     // request/install owner has been retired. Invalidating first can collide
@@ -836,12 +844,12 @@ extension IOSVaultCoordinator {
       resources.latchCleanupFault(operation.custody)
     }
     let callback = operation.completion
+    let settledFailure = terminalFailure
     operation.completion = nil
     // Never wait for the C-ABI confirmation lock on the lifecycle/main thread.
     // The serial worker erases borrowed answers after in-flight derivation.
     resources.worker.async {
       if case .create(_, let answers, _) = operation.intent { answers.erase() }
-      let rollbackReleased = true
       if case .read(.signingRoundFinish(let owner)) = operation.intent {
         owner.close()
       }
@@ -858,7 +866,7 @@ extension IOSVaultCoordinator {
       } else {
         exactReleased = true
       }
-      let verifiedRelease = exactReleased && released && rollbackReleased && viewingReleased
+      let verifiedRelease = exactReleased && released && viewingReleased
       DispatchQueue.main.async {
         self.resources.lifetime.finishCleanup(released: verifiedRelease)
         operation.custody.close(released: verifiedRelease && !self.hasCleanupFault)
@@ -873,7 +881,7 @@ extension IOSVaultCoordinator {
           self.operationState.retiringPassphraseId = nil
         }
         self.notifyCleanupWaiters()
-        if let failure {
+        if let failure = settledFailure {
           callback?(.failure(self.hasCleanupFault ? .storage : failure))
         }
       }

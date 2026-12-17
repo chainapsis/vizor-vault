@@ -83,7 +83,7 @@ const _scenarios = <_Scenario>[
   ),
   (
     id: 'v11-remaining-requests-cancelled',
-    caption: 'Background retires wallet selection and does not reuse an old round notice.',
+    caption: 'Returning during grace and finishing the response leaves Home free of stale notices.',
     controls: [],
   ),
   (
@@ -488,7 +488,8 @@ Future<void> _prepare(
       await tester.runAsync(app.requests.approve);
       await _pump(tester);
       expect(app.requests.phase, RequestPhase.responded);
-      expect(app.requests.response, isNotNull);
+      final response = app.requests.response;
+      expect(response, isNotNull);
       await tester.runAsync(() async {
         app.onLifecycle(AppLifecycleState.paused);
         await Future<void>.delayed(Duration.zero);
@@ -496,6 +497,11 @@ Future<void> _prepare(
         await Future<void>.delayed(Duration.zero);
       });
       await _pump(tester);
+      expect(app.stage, AppStage.requestReview);
+      expect(app.requests.response, same(response));
+      expect(service.approvals, hasLength(1));
+      await tester.tap(vaultControl(VaultSemanticIds.responseDone));
+      await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
       expect(app.recoveryMessage, isNull);
       await tester.pumpWidget(

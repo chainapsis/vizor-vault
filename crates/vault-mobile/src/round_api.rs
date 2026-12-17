@@ -1954,6 +1954,38 @@ fn independent_owner_is_current(viewing: &viewing_api::ViewingOwner) -> bool {
         && !viewing_api::selection_mutation_pending(viewing)
 }
 
+/// Called under Viewing -> Session at actual background. Native must also
+/// report a settled display on the exact signing (or transferred scan) ticket.
+pub(super) fn can_retain_display(viewing: &viewing_api::ViewingOwner) -> bool {
+    if viewing_api::selected_origin(viewing) != Some(viewing_api::SelectedOrigin::Base)
+        || viewing_api::selection_mutation_pending(viewing)
+        || viewing.round.closing.is_some()
+    {
+        return false;
+    }
+    let Some(session) = OWNER.get().and_then(|owner| owner.lock().ok()) else {
+        return false;
+    };
+    let SessionState::Round(round) = &session.state else {
+        return false;
+    };
+    match round.as_ref() {
+        RoundSession::Active(active) => {
+            active.is_current(viewing)
+                && matches!(&active.phase, ActiveRoundPhase::Reviewing(review) if review.generation == viewing.generation)
+        }
+        RoundSession::Responded(response) => {
+            viewing.round.accepted.as_ref().is_some_and(|accepted| {
+                accepted.is_current(viewing) && Arc::ptr_eq(&accepted.accepted, &response.published)
+            }) && match &response.value.response.response {
+                RoundResponse::Round(signed) => signed.response().sapling_proof_keys().is_empty(),
+                RoundResponse::Pq(_) => true,
+            }
+        }
+        _ => false,
+    }
+}
+
 fn remaining_ms(deadline: Instant) -> u32 {
     u32::try_from(
         deadline
@@ -1983,7 +2015,9 @@ impl RoundSession {
     fn is_expired(&self, now: Instant) -> bool {
         matches!(self, Self::Active(active) if match &active.phase {
             ActiveRoundPhase::Approving(value) => value.deadline <= now,
-            ActiveRoundPhase::Authorizing(value) => value.deadline <= now,
+            // Only the exact lease owner may roll back an expired approval.
+            // finish checks its deadline before admitting any signing work.
+            ActiveRoundPhase::Authorizing(_) => false,
             ActiveRoundPhase::Signing(value) => value.deadline <= now,
             ActiveRoundPhase::Preparing(_) | ActiveRoundPhase::Reviewing(_) => false,
         })

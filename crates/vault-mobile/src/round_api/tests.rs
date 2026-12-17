@@ -5066,6 +5066,147 @@ fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
 }
 
 #[test]
+fn signing_display_grace_preserves_review_and_response_only_until_lock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let begun = prepare_request(
+        retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let ticket = crate::vault_work_begin(crate::VAULT_WORK_UNIFIED_SCAN);
+    let background = |now| {
+        assert_eq!(
+            crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
+            VaultNativeStatus::Ok
+        );
+        let decision = crate::vault_auto_lock_event(3, now, 1, 30, 0);
+        assert_eq!(decision.lock, 0);
+        assert_eq!(crate::vault_work_retirement(ticket), 0);
+    };
+    let binding = review(begun.review()).unwrap().review_binding();
+    background(100);
+    assert_eq!(crate::vault_auto_lock_event(1, 200, 1, 0, 0).lock, 0);
+    let approval = approve(begun.review(), binding).unwrap();
+    let signed = finish(approval.lease, &selection.payload).unwrap();
+    background(300);
+    assert_eq!(crate::vault_auto_lock_event(1, 400, 1, 0, 0).lock, 0);
+    drop(redisplay(&signed.response).unwrap());
+    background(500);
+    assert_eq!(crate::vault_auto_lock_event(1, 30_500, 1, 0, 0).lock, 1);
+    assert_eq!(
+        crate::vault_work_retirement(ticket),
+        crate::VAULT_WORK_RETIRE_LOCK
+    );
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn signing_display_grace_excludes_hidden_review_and_response() {
+    for signed in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_nfkd_hidden_selection();
+        let begun = prepare_request(
+            final_one_child_round(nfkd_hidden_request(&selection)),
+            SpendPolicy::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let binding = review(begun.review()).unwrap().review_binding();
+        if signed {
+            let approval = approve(begun.review(), binding).unwrap();
+            let result = finish(approval.lease, &selection.payload).unwrap();
+            drop(redisplay(&result.response).unwrap());
+        }
+
+        assert!(!can_retain_display(&viewing_api::owner().lock().unwrap()));
+        let ticket = crate::vault_work_begin(crate::VAULT_WORK_SIGNING_ROUND);
+        assert_eq!(
+            crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
+            VaultNativeStatus::Ok
+        );
+        let background = crate::vault_auto_lock_event(3, 100, 1, 30, 0);
+        assert_eq!(background.lock, 0);
+        assert_eq!(background.timer_ms, 30_000);
+        assert_eq!(
+            crate::vault_work_retirement(ticket),
+            crate::VAULT_WORK_RETIRE_BACKGROUND,
+            "hidden display must retire during grace (signed={signed})"
+        );
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn signing_display_grace_excludes_actual_sapling_proof_keys() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_one_time_testnet_selection();
+    let request = vault_test_host::round_fixture::retained_public_request(include_bytes!(
+        "../../../../fixtures/sapling-self-only/ironwood/round-request.cbor"
+    ));
+    let (begun, response) = publish_round_zero_predecessor(&selection, request);
+    drop(redisplay(&response).unwrap());
+    let ticket = crate::vault_work_begin(crate::VAULT_WORK_SIGNING_ROUND);
+    assert_eq!(
+        crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(crate::vault_auto_lock_event(3, 100, 1, 60, 0).lock, 0);
+    assert_eq!(
+        crate::vault_work_retirement(ticket),
+        crate::VAULT_WORK_RETIRE_BACKGROUND
+    );
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn expired_authorization_only_allows_rollback_and_fresh_approval() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let begun = prepare_request(
+        retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let binding = review(begun.review()).unwrap().review_binding();
+    let first = approve(begun.review(), binding).unwrap();
+    {
+        let mut session = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut session.state else {
+            panic!("round")
+        };
+        let RoundSession::Active(active) = round.as_mut() else {
+            panic!("active")
+        };
+        let ActiveRoundPhase::Authorizing(value) = &mut active.phase else {
+            panic!("authorizing")
+        };
+        value.deadline = Instant::now();
+    }
+    assert!(!expire_round_if_needed().unwrap());
+    let stale = RoundLease(first.lease.0.clone());
+    assert_eq!(
+        finish(RoundLease(stale.0.clone()), &selection.payload).err(),
+        Some(VaultNativeStatus::Expired)
+    );
+    rollback_authorization(first.lease).unwrap();
+    assert_eq!(review(begun.review()).unwrap().review_binding(), binding);
+    let retry = approve(begun.review(), binding).unwrap();
+    assert!((1..=120_000).contains(&retry.action_remaining_ms));
+    assert_eq!(
+        finish(stale, &selection.payload).err(),
+        Some(VaultNativeStatus::InvalidLease)
+    );
+    finish(retry.lease, &selection.payload).unwrap();
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
 fn untimed_round_uses_one_finite_deadline_for_the_signing_action() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();

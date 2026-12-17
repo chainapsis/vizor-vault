@@ -587,6 +587,10 @@ radius and a 3-point stroke.
   address-prefix grouping. Human-readable block heights use grouped decimal
   formatting; displayed memo bytes retain their exact source values.
   Approval appearance variants share the same binding and lifecycle logic.
+  On approval timeout show the retry message above a reset slider on the
+  same review. Conceal review and response QR on inactivity and clear all
+  matrices. Restore only [eligible displays](docs/SECURITY.md#auto-lock-and-background-privacy)
+  after the cover lifts.
   Use the canonical QR layout for every [signing response](#scan-review-and-response).
 - **Round details.** The shared read-only content groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and

@@ -63,6 +63,7 @@ internal class AndroidSharedSpendCoordinator(
     )
 
     val hasOwner get() = rounds.hasOwner
+    fun hasSigningDisplay(id: String) = rounds.hasSigningDisplay(id)
     val hasCleanupFault get() = rounds.hasCleanupFault
 
     fun ownsRound(id: String) = rounds.owns(id)

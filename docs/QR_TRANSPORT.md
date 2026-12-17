@@ -77,9 +77,10 @@ too late to preserve an already replaced owner or erased predecessor response.
 
 ## QR presentation lifetime
 
-QR screens stay open until an available exit action, Lock, background,
-replacement or process death retires their exact owner. See
-[signing response actions](SECURITY.md#qr-presentation-and-protected-actions).
+QR screens stay open until a completion or exit action, Lock, replacement
+or process death retires their exact owner. Actual background retires all
+except [eligible signing displays](SECURITY.md#auto-lock-and-background-privacy).
+See [signing response actions](SECURITY.md#qr-presentation-and-protected-actions).
 Elapsed display time does not close an exchange. Review and QR display
 retain no seed or spending key.
 

@@ -16,7 +16,6 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
-import 'package:vizor_vault/features/home/state/home_attention.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -215,7 +214,7 @@ void main() {
   }
 
   testWidgets(
-    'real app pause closes visible shared requests and resume reopens a fresh scanner',
+    'real app pause closes scanning but replays the same published QR during grace',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -318,12 +317,26 @@ void main() {
       await _pumpSharedRoute(tester);
       await _expectResponseFrames(tester, service);
 
+      final controller = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      final response = controller.requests.response;
+      final reads = service.frameRequests.length;
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await _pumpSharedRoute(tester);
-      expect(service.terminated, [scanningId, responseId]);
+      binding.scheduleForcedFrame();
+      await tester.pump();
+      expect(_visibleQr, findsNothing);
+      expect(service.terminated, [scanningId]);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await _pumpUntilRequestRouteCloses(tester);
+      await _pumpSharedRoute(tester);
+      await _expectResponseFrames(tester, service);
+      expect(service.frameRequests.length, greaterThan(reads));
+      expect(controller.requests.response, same(response));
+      expect(service.approvals, [responseId]);
+      await tester.tap(vaultControl(VaultSemanticIds.responseDone));
+      await tester.pumpAndSettle();
+      expect(service.terminated, [scanningId, responseId]);
       await _pumpSharedRoute(tester);
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(_visibleQr, findsNothing);
@@ -338,26 +351,8 @@ void main() {
         calls.where((call) => call.method == 'endQrPresentation'),
         hasLength(2),
       );
-      final controller = tester
-          .widget<ProductShell>(find.byType(ProductShell))
-          .controller;
-      // The native-selected session can survive Auto-lock's grace period.
-      // Its interrupted response still requires a visible notice before Scan.
-      expect(
-        controller.pendingHomeAttention?.kind,
-        HomeAttentionKind.unconfirmed,
-      );
-      await _pumpSharedRoute(tester);
-      expect(
-        find.byKey(const ValueKey('home-attention-sheet')),
-        findsOneWidget,
-      );
-      await tester.tap(
-        vaultControl(VaultSemanticIds.actionClose).hitTestable(),
-      );
-      await _pumpSharedRoute(tester);
       expect(controller.pendingHomeAttention, isNull);
-      expect(controller.requests.hasUnconfirmedResponse, isTrue);
+      expect(controller.requests.hasUnconfirmedResponse, isFalse);
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.actionScanRequest),
       );

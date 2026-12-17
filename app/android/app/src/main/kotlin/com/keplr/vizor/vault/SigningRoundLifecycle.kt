@@ -56,6 +56,14 @@ internal sealed class SigningRoundLifecycle(
         private set
     @Volatile private var fault = false
     protected final override fun latchCleanupFault() { fault = true }
+    // Only a settled review or published display can request grace. Rust
+    // checks the selection, deadline and actual response proof-key set.
+    @Synchronized fun hasSigningDisplay(id: String): Boolean = operation?.let {
+        !fault && it.id == id && !it.terminating && it.stage == null &&
+            (it.phase == Phase.REVIEW && it.review != null ||
+                it.phase == Phase.IDLE && it.response?.displayId != null)
+    } == true
+
     val hasOwner get() = synchronized(this) { operation != null }
     val hasCleanupFault get() = synchronized(this) { fault }
     fun owns(id: String) = synchronized(this) { operation?.id == id }

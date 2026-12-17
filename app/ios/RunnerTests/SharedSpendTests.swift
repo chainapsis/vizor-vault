@@ -2599,8 +2599,9 @@ final class SharedSpendTests: XCTestCase {
       var deliver: ((Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void)?
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
+      let work = IOSTestPrivateWork()
       let coordinator = IOSSigningRoundCoordinator(
-        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        workEffects: IOSPrivateWorkEffects { _ in work }, retireRoot: { _ in },
         now: { 100 }, foreground: { foreground },
         acknowledge: { _, done in done(self.roundReviewed(12)) },
         review: { _, _, _, done in
@@ -2618,11 +2619,17 @@ final class SharedSpendTests: XCTestCase {
         clearCamera: { _ in }, event: { events.append($0) })
       let stage = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
       foreground = false
+      coordinator.reportBackgroundDisplay()
+      XCTAssertTrue(work.phases.isEmpty)
       XCTAssertNotNil(coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: stage.handle))
       XCTAssertTrue(coordinator.cameraStopped(handle: stage.handle, result: roundHidden(11), completeCamera: { true }))
       var review: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: stage.handle) { review = try? $0.get() }
       guard let review else { return XCTFail("Lost the retained review") }
+      coordinator.reportBackgroundDisplay()
+      XCTAssertEqual(work.phases.values.first, .signingDisplay)
+      let ticket = owner.privateWork!.ticket
+      XCTAssertTrue(owner.privateWork!.phase(.retained))
       var response: [String: Any]?
       var failure: IOSVaultFailure?
       func finish() {
@@ -2640,6 +2647,8 @@ final class SharedSpendTests: XCTestCase {
       foreground = true
       finish()
       guard let display = response?["displayId"] as? String else { return XCTFail("Lost the response") }
+      coordinator.reportBackgroundDisplay()
+      XCTAssertEqual(work.phases[ticket], .signingDisplay)
       var frame: [String: Any]?
       func load() {
         coordinator.frame(id: id, displayId: display, index: 0) {
@@ -3252,7 +3261,7 @@ final class SharedSpendTests: XCTestCase {
     checkSigningCredentialRevoke("explicit")
   }
 
-  func testNativeExpiredSigningCredentialRevokeRetiresWithoutReviewRetry() {
+  func testNativeExpiredSigningCredentialRequiresNewApprovalForSameReview() {
     checkSigningCredentialRevoke("expired")
   }
 
@@ -3304,7 +3313,9 @@ final class SharedSpendTests: XCTestCase {
       let request: [String: Any] = ["version": 1, "id": id,
         "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]
       var cancelled: Any?
+      XCTAssertTrue(rounds.hasSigningDisplay)
       peer.call("finishSharedSpend", arguments: request) { cancelled = $0 }
+      XCTAssertFalse(rounds.hasSigningDisplay)
       XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")
       if exit == "capture" { bridge.revokePrivatePresentation() }
       else { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
@@ -3314,10 +3325,13 @@ final class SharedSpendTests: XCTestCase {
       drain?(); drain = nil
       XCTAssertNotNil(cancelled, "The purpose callback must settle the credential operation")
       XCTAssertNil(bridge.testCredentialPrompt)
-      let retryable = exit == "explicit"
+      let retryable = exit != "capture"
       XCTAssertEqual(nativeTerminations, retryable ? 0 : 1)
       if retryable {
-        XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+        XCTAssertTrue(rounds.hasSigningDisplay)
+        if exit == "explicit" {
+          XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+        }
         peer.call("finishSharedSpend", arguments: request) { _ in }
         XCTAssertEqual(finishAttempts, 2)
         XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")

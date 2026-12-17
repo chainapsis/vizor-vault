@@ -1291,6 +1291,20 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   : showingReview && id != null
                   ? ReviewApprovalDock(
                       showCancel: false,
+                      summary:
+                          controller.message ==
+                              SharedRequestController.approvalTimedOutMessage
+                          ? Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                controllerMessageText(
+                                  SharedRequestController
+                                      .approvalTimedOutMessage,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            )
+                          : null,
                       binding:
                           '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                       enabled: presentationReady && controller.canApprove,

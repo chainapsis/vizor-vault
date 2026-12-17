@@ -35,6 +35,8 @@ String controllerMessageText(
     'Request closed. Start a new scan when you are ready.',
   ControllerMessageCode.requestCaptureActive =>
     ScreenCopy.screenRecordingOrMirroringIsOn,
+  ControllerMessageCode.approvalTimedOut =>
+    'Approval timed out. Slide to sign again.',
   ControllerMessageCode.requestExpired =>
     'Request expired. Scan it again to start a new review.',
   ControllerMessageCode.requestCleanupUnconfirmed => 'Private request cleanup could not be confirmed. Close and reopen the app before continuing.',

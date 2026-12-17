@@ -125,6 +125,7 @@ uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
 #define VAULT_WORK_SETUP 6u
 #define VAULT_WORK_PHASE_PRIVATE 1u
 #define VAULT_WORK_PHASE_RETAINED 2u
+#define VAULT_WORK_PHASE_SIGNING_DISPLAY 3u
 #define VAULT_WORK_RETIRE_INACTIVE 1u
 #define VAULT_WORK_RETIRE_BACKGROUND 2u
 #define VAULT_WORK_RETIRE_LOCK 3u

@@ -57,7 +57,7 @@ internal class AndroidSigningRoundAdapter(
                     result.getOrNull()?.fill(0); completion(failure(VaultFailureCode.CANCELLED)); return@synchronized
                 }
                 val failure = (result.exceptionOrNull() as? VaultFailure)?.code
-                if (failure == VaultFailureCode.CANCELLED && retained(current)) {
+                if (failure in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.EXPIRED) && retained(current)) {
                     val rolledBack = runCatching { rollbackApproval(lease) }
                     if (rolledBack.isSuccess) {
                         current.lease?.fill(0)
