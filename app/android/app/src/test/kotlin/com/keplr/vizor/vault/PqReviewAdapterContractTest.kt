@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 internal val PQ_REVIEW_FAMILIES = listOf("send", "move_in", "move_out", "shielding", "transparent_send", "transparent_mixed_send")
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35], shadows = [IndependentPqNetworkBridge::class])
+@Config(manifest = Config.NONE, sdk = [35])
 class PqReviewAdapterContractTest {
     private fun runCase(id: String) {
         val corpus = IndependentAdapterCaptures.load("pq-review.json")
