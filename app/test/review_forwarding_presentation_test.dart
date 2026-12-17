@@ -69,18 +69,28 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
-  for (final caseId in ['wrong_member_schema', 'conflicting_fee_flag']) {
-    test('$caseId forwarding preserves the visible terminal outcome', () async {
-      final nativeRejection = await observe(caseId, forward: false);
-      final downstreamRejection = await observe(caseId, forward: true);
-      debugPrint(
-        jsonEncode({
-          'case': 'ordinary-send/$caseId',
-          'native': nativeRejection,
-          'forwarded': downstreamRejection,
-        }),
-      );
-      expect(downstreamRejection, nativeRejection);
-    });
-  }
+  const caseId = 'wrong_member_schema';
+  test('$caseId forwarding preserves the visible terminal outcome', () async {
+    final nativeRejection = await observe(caseId, forward: false);
+    final downstreamRejection = await observe(caseId, forward: true);
+    debugPrint(
+      jsonEncode({
+        'case': 'ordinary-send/$caseId',
+        'native': nativeRejection,
+        'forwarded': downstreamRejection,
+      }),
+    );
+    expect(downstreamRejection, nativeRejection);
+  });
+  // Rust's strict readback owns the aggregate fee flag (producer row 09), so
+  // native refuses this review and Dart does not re-derive the flag.
+  test(
+    'conflicting_fee_flag native refusal shows the terminal outcome',
+    () async {
+      final refusal = await observe('conflicting_fee_flag', forward: false);
+      expect(refusal, await observe(caseId, forward: false));
+      expect(refusal['hasReview'], isFalse);
+      expect(refusal['approvals'], 0);
+    },
+  );
 }
