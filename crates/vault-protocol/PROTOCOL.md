@@ -597,7 +597,9 @@ and shielded returns count as kept. Total leaving is spent value less those prov
 returns, including own-address post-quantum payments and the fee. The fee itself
 is spent value less outputs on each leg. A linked TEX review shows
 B's output as the headline, adds both fees, and excludes the intermediate
-from recipients, kept and terminal outputs. The output list is A then B. Move-in remains its own action and shows
+from recipients, kept and terminal outputs. Its review content carries
+`linked_tex: {intermediate_zat, transfer_fee_zat, payment_fee_zat}`, which is
+null for every other action, so no reader derives a fee from the outputs. The output list is A then B. Move-in remains its own action and shows
 the own-address payment in its headline, unless a post-quantum output pays another
 wallet: then the action is send and the headline counts every recipient and
 own-address payment.

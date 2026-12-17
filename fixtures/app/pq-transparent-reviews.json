@@ -12,6 +12,7 @@
         "input_kind": "transparent",
         "input_zat": 3000000,
         "kept_zat": 500000,
+        "linked_tex": null,
         "network": "testnet",
         "outputs": [
           {
@@ -64,6 +65,7 @@
         "input_kind": "pq_transparent",
         "input_zat": 1500000,
         "kept_zat": 1450000,
+        "linked_tex": null,
         "network": "testnet",
         "outputs": [
           {
@@ -109,6 +111,7 @@
         "input_kind": "pq_transparent",
         "input_zat": 1500000,
         "kept_zat": 0,
+        "linked_tex": null,
         "network": "testnet",
         "outputs": [
           {
@@ -161,6 +164,7 @@
         "input_kind": "pq_transparent",
         "input_zat": 1500000,
         "kept_zat": 1440000,
+        "linked_tex": null,
         "network": "testnet",
         "outputs": [
           {

@@ -117,7 +117,7 @@ void main() {
             'content': fields,
           }, expectedBinding: proof['review_binding'] as String);
 
-      expect(content, hasLength(14));
+      expect(content, hasLength(15));
       expect(parse(content).pqTransparent, isNotNull);
       for (final key in content.keys) {
         final changed = {...content}..remove(key);

@@ -56,6 +56,8 @@ fn changed_paths(before: &Value, after: &Value, path: &str, changes: &mut Vec<St
 
 fn changed(value: &Value) -> Value {
     match value {
+        // An absent record, such as a non-TEX review's linked TEX fees.
+        Value::Null => json!(0),
         Value::Bool(v) => json!(!v),
         Value::Number(v) => json!(v.as_u64().unwrap().checked_add(1).unwrap()),
         Value::String(v)
@@ -266,8 +268,10 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "change_index_unusual",
             "total_leaving_zat",
             "kept_zat",
+            "linked_tex",
             "outputs",
         ],
+        &["intermediate_zat", "transfer_fee_zat", "payment_fee_zat"],
         &["kind", "address", "amount_zat", "role", "headline"],
     ];
     fn visit(value: &Value, path: &str, cases: &mut Vec<Mutation>) {

@@ -100,6 +100,11 @@ pub(super) fn check(
     // The review hash commits to this digest, so it is computed before any approval.
     let input = move_in::tex_input(key, &child)?;
     review.fee_above_standard |= fee > conventional_fee(&child, params, target, 0)?;
+    review.linked_tex = Some(PqLinkedTexFees {
+        intermediate: edge.value_zat,
+        transfer_fee: review.fee,
+        payment_fee: fee,
+    });
     review.fee = review.fee.checked_add(fee).ok_or(PqError::Amounts)?;
     review.intermediate = Some(intermediate);
     review.outputs[0].kind = PqOutputKind::Ephemeral;
