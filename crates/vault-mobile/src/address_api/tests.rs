@@ -8,11 +8,7 @@ fn compute_payload(
     let identity = vault_api::selected_material(payload)?
         .into_process_viewing_identity()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    compute(
-        identity.signing_account().account_context(),
-        address,
-        |_| true,
-    )
+    compute(&identity, address, |_| true)
 }
 
 fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {

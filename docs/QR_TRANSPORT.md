@@ -122,7 +122,11 @@ inline guidance; malformed input retrieves no key.
 Freeze natively, release the source frame and await capture stop before the
 version/id-only viewing verification. No credential/protected read is needed.
 Check scoped Orchard/Sapling and bounded external/internal P2PKH/TEX membership
-independently. P2SH, Sprout and unknown receivers remain unsupported, bounded
+independently. Recognition keeps Quantum-Safe receivers in the other category.
+Only an [exact prepared address match](SECURITY.md#receive-address-verification)
+produces verification mask `0x20` alone, with a same-network UA, transparent
+state and verdict both owned receive, other states absent, no unsupported
+receivers and no search. P2SH, Sprout and unknown receivers remain unsupported, bounded
 transparent misses are inconclusive, and whole-address ownership requires every
 present receiver category to be supported and owned. Peer identity is unproven.
 

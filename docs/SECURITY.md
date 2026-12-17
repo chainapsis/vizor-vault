@@ -1526,9 +1526,14 @@ Reserve a separate one-use owner before capture. Use the bounded recognizer and
 512-byte candidate cap in [QR transport](QR_TRANSPORT.md#plain-receive-address-scan);
 guide larger valid input without truncation. Release source frames and
 acknowledge camera shutdown before checking against the current Orchard,
-Sapling and transparent viewing account, without a protected read. Dart cannot
-select purpose or replace the frozen candidate. Recheck owner and viewing
-generation after derivation. Only a fully supported owned address is verified;
+Sapling and transparent viewing account, without a protected read.
+For a Quantum-Safe-only UA, confirm ownership only on an exact same-network
+match to the [prepared key-0 address](#quantum-safe-receive-address) of that
+same selected base or hidden identity. No lookup, key generation or derivation
+is needed. Missing or different addresses, mixed receivers and metadata retain
+their existing verdicts. Apply the same cancellation and publication checks.
+Dart cannot select purpose or replace the frozen candidate. Recheck owner
+and viewing generation after verification. Only a fully supported owned address is verified;
 a bounded transparent miss is inconclusive. Address verification neither
 authorizes spending nor authenticates Vizor or the QR source. Revoke, hide and
 ACK the exact presentation on every terminal path; unknown cancellation faults

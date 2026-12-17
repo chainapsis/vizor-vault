@@ -57,6 +57,9 @@ enum AddressComponentState {
 }
 
 class AddressVerification {
+  static const _pqReceive = 0x20;
+  bool get isQuantumSafe => receiverMask == _pqReceive;
+
   AddressVerification._({
     required this.handle,
     required this.verdict,
@@ -172,7 +175,7 @@ class AddressVerification {
         transparent == null ||
         receivers is! int ||
         receivers < 1 ||
-        receivers > 0x1f ||
+        receivers > _pqReceive ||
         unsupported is! int ||
         unsupported != (receivers & 0x18) ||
         limit is! int ||
@@ -221,7 +224,9 @@ T? _enumValue<T extends Enum>(List<T> values, Object? raw) {
 }
 
 bool _legalKindMask(AddressKind kind, int mask) => switch (kind) {
-  AddressKind.ua => mask >= 1 && mask <= 0x1f && mask & 0x0a != 0x0a,
+  AddressKind.ua =>
+    mask == AddressVerification._pqReceive ||
+        (mask >= 1 && mask <= 0x1f && mask & 0x0a != 0x0a),
   AddressKind.p2pkh || AddressKind.tex => mask == 2,
   AddressKind.p2sh => mask == 8,
   AddressKind.sapling => mask == 4,
@@ -239,6 +244,16 @@ bool _validStates(
   int unsupported,
   int limit,
 ) {
+  if (receivers == AddressVerification._pqReceive) {
+    return active != AddressNetwork.regtest &&
+        active == detected &&
+        verdict == AddressVerdict.ownedReceive &&
+        orchard == AddressComponentState.absent &&
+        sapling == AddressComponentState.absent &&
+        transparent == AddressComponentState.ownedReceive &&
+        unsupported == 0 &&
+        limit == 0;
+  }
   final hasO = receivers & 1 != 0,
       hasT = receivers & 2 != 0,
       hasS = receivers & 4 != 0;

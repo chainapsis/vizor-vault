@@ -188,6 +188,12 @@ private func validateVerification(_ values: [UInt32], expectedNetwork: UInt32) -
   let verdict = values[0], kind = values[1], active = values[2], detected = values[3]
   let receivers = values[4], orchard = values[5], sapling = values[6], transparent = values[7]
   let unsupported = values[8], limit = values[9]
+  // Only verification can identify the selected account's prepared PQ receiver.
+  if receivers == 0x20 {
+    return kind == 1 && (1...2).contains(active) && active == expectedNetwork &&
+      detected == active && verdict == 1 && orchard == 0 && sapling == 0 &&
+      transparent == 1 && unsupported == 0 && limit == 0
+  }
   guard (1...10).contains(verdict), (1...6).contains(kind), (1...2).contains(active),
         (1...3).contains(detected), active == expectedNetwork, (1...0x1f).contains(receivers),
         unsupported == receivers & 0x18, orchard <= 5, sapling <= 5, transparent <= 5,

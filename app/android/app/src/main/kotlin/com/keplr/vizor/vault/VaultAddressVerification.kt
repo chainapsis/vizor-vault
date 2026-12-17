@@ -57,6 +57,7 @@ internal class VaultAddressVerification private constructor(
         private const val PACKET_BYTES = 560
         private const val HEADER_BYTES = 48
         private const val SEARCH_LIMIT = 256
+        private const val PQ_RECEIVE = 0x20
         private val VERDICTS = mapOf(1 to "ownedReceive", 2 to "ownedChange", 3 to "ownedMixed",
             4 to "foreign", 5 to "inconclusive", 6 to "partial", 7 to "mixedMismatch",
             8 to "unsupported", 9 to "wrongNetwork", 10 to "unavailableNetwork")
@@ -89,8 +90,9 @@ internal class VaultAddressVerification private constructor(
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val count = values[10]
             if (verdict !in VERDICTS || kind !in KINDS || active !in 1..2 || detected !in NETWORKS ||
-                active != expectedNetwork || receivers !in 1..0x1f || unsupported != (receivers and 0x18) ||
-                orchard !in STATES || sapling !in STATES || transparent !in STATES || !legalKindMask(kind, receivers) ||
+                active != expectedNetwork || unsupported != (receivers and 0x18) ||
+                orchard !in STATES || sapling !in STATES || transparent !in STATES ||
+                !(legalKindMask(kind, receivers) || (kind == 1 && receivers == PQ_RECEIVE)) ||
                 count !in 1..512 || count != expected.size || expected.any { it.toInt() !in 0x21..0x7e } ||
                 (0 until count).any { packet[HEADER_BYTES + it] != expected[it] } ||
                 (HEADER_BYTES + count until PACKET_BYTES).any { packet[it] != 0.toByte() }) failClosed()
@@ -101,6 +103,11 @@ internal class VaultAddressVerification private constructor(
 
         private fun validateStates(verdict: Int, active: Int, detected: Int, receivers: Int,
             orchard: Int, sapling: Int, transparent: Int, unsupported: Int, limit: Int) {
+            if (receivers == PQ_RECEIVE) {
+                if (active != detected || verdict != 1 || orchard != 0 || sapling != 0 ||
+                    transparent != 1 || unsupported != 0 || limit != 0) failClosed()
+                return
+            }
             val hasO = receivers and 1 != 0
             val hasS = receivers and 4 != 0
             val hasT = receivers and 2 != 0
