@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 class OrdinarySendAdapterContractTest {
     private fun runCase(id: String, accepted: Boolean,
         packetMutation: ((ByteArray) -> ByteArray)? = null, expectedFailure: VaultFailureCode? = null,
-        producerTest: String? = null) {
+        producerTest: String? = null, expectedStatus: Long? = null) {
         val corpus = IndependentAdapterCaptures.load("ordinary-send-review.json")
         assertTrue(corpus.getBoolean("public_fixture"))
         assertEquals(0, corpus.getJSONArray("normalized_fields").length())
@@ -57,7 +57,7 @@ class OrdinarySendAdapterContractTest {
         } else {
             val expected = expectedFailure ?: VaultFailureCode.NATIVE
             assertEquals(id, expected, (completed.exceptionOrNull() as VaultFailure).code)
-            assertEquals(id, if (producerTest != null) 8L else if (id == "status_33" && expectedFailure == null) 33L else null,
+            assertEquals(id, expectedStatus ?: if (producerTest != null) 8L else if (id == "status_33" && expectedFailure == null) 33L else null,
                 (completed.exceptionOrNull() as VaultFailure).nativeStatus)
             assertTrue(events.none { it["phase"] == "reviewing" || it["phase"] == "response" })
         }
@@ -87,14 +87,18 @@ class OrdinarySendAdapterContractTest {
     @Test fun successWithoutReviewIsMalformed() = runCase("valid", false,
         packetMutation = { it.copyOf(68) }, expectedFailure = VaultFailureCode.NATIVE)
 
-    private fun otherRefusalKeepsParentResult(status: Int) = runCase("status_33", false,
-        packetMutation = { it.also { bytes -> ByteBuffer.wrap(bytes).putInt(status) } },
-        expectedFailure = VaultFailureCode.NATIVE)
+    // A prepared-review refusal follows the Rust roundReviewFailure site: the same
+    // outcome as iOS, never a published review and never a cleanup fault.
+    private fun preparedReviewRefusal(status: Int, code: VaultFailureCode, nativeStatus: Long? = null) =
+        runCase("status_33", false,
+            packetMutation = { it.also { bytes -> ByteBuffer.wrap(bytes).putInt(status) } },
+            expectedFailure = code, expectedStatus = nativeStatus)
 
-    @Test fun status4KeepsParentNativeFailure() = otherRefusalKeepsParentResult(4)
-    @Test fun status5KeepsParentNativeFailure() = otherRefusalKeepsParentResult(5)
-    @Test fun status9KeepsParentNativeFailureWithoutCleanupFault() = otherRefusalKeepsParentResult(9)
-    @Test fun status11KeepsParentNativeFailure() = otherRefusalKeepsParentResult(11)
-    @Test fun status13KeepsParentNativeFailure() = otherRefusalKeepsParentResult(13)
-    @Test fun status32KeepsParentNativeFailure() = otherRefusalKeepsParentResult(32)
+    @Test fun status4ReportsBusy() = preparedReviewRefusal(4, VaultFailureCode.BUSY)
+    @Test fun status5ReportsExpired() = preparedReviewRefusal(5, VaultFailureCode.EXPIRED)
+    @Test fun status9ReportsStorageWithoutCleanupFault() = preparedReviewRefusal(9, VaultFailureCode.STORAGE)
+    @Test fun status11KeepsItsNetworkRefusal() = preparedReviewRefusal(11, VaultFailureCode.NATIVE, 11L)
+    @Test fun status13KeepsItsResourceRefusal() = preparedReviewRefusal(13, VaultFailureCode.NATIVE, 13L)
+    @Test fun status32KeepsParentNativeFailure() = preparedReviewRefusal(32, VaultFailureCode.NATIVE)
+    @Test fun status34KeepsItsMultipleRecipientRefusal() = preparedReviewRefusal(34, VaultFailureCode.NATIVE, 34L)
 }

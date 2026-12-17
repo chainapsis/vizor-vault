@@ -78,6 +78,35 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
         VaultNativeStatus::Ok
     );
 
+    // Only the exact prepared bytes are ours: a changed form of the same
+    // address is refused before it can reach a verdict.
+    let altered = [
+        address.to_ascii_uppercase(),
+        format!("{address} "),
+        format!(" {address}"),
+        format!("zcash:{address}"),
+        address[..address.len() - 1].to_owned(),
+        format!(
+            "{}{}",
+            &address[..address.len() - 1],
+            if address.ends_with('q') { 'p' } else { 'q' }
+        ),
+    ];
+    for candidate in &altered {
+        let neutral = vault_unified_scan_begin();
+        assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        // SAFETY: The borrowed candidate remains readable throughout adoption.
+        let adopted = unsafe {
+            vault_unified_scan_adopt_address(
+                neutral.lease.clone(),
+                candidate.as_ptr(),
+                candidate.len(),
+            )
+        };
+        assert_ne!(adopted.status, VaultNativeStatus::Ok, "{candidate:?}");
+        let _ = crate::vault_native_cancel_handle(neutral.lease);
+    }
+
     let stale = adopt(address);
     viewing_api::owner().lock().unwrap().generation += 1;
     assert_eq!(

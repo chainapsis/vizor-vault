@@ -839,7 +839,8 @@ projection names. Regenerate with `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test
 from the generated table, and copy stays in Dart. Stage-specific rollback,
 viewing invalidation, local errors and display remain with their callers.
 Status 33 is a signing refusal and stays outside the unified scan failure
-vocabulary.
+vocabulary. Status 34, a second external recipient, is a review refusal: the
+unified scan and round review sites keep it as its own typed failure.
 
 On both networks, Connect preserves both Quantum-Safe keys and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes

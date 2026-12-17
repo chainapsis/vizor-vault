@@ -1468,12 +1468,9 @@ at the committed address and value counts as kept. A failed opening for
 an owned address refuses the request. Even zero-value notes opened by the
 account must have the canonical empty memo. All spends must be zero-value.
 
-For a payment to an external Ironwood receiver, Vault allows only one
-external output across all pools. A transparent-funded move-in likewise
-allows at most one unclaimed Quantum-Safe output. Count outputs even when
-addresses repeat. Verified returns, dummy padding and own-key claims do
-not use this allowance. Signing still proves every claim. A second external
-output refuses review and signing with `MultipleExternalRecipients` (`34`).
+An external Ironwood payment is the
+[one external recipient](#one-external-recipient-per-quantum-safe-payment)
+of its request.
 
 The post-quantum signature covers the fee and the whole Ironwood bundle except its
 anchor, proof and signatures. The wallet supplies the dummy spend signatures.
@@ -1507,6 +1504,27 @@ network refuses it for the real coins. An external post-quantum payment does not
 change this: its address and amount are in the signed transaction, and a misstated
 input value yields signatures that cannot be mined.
 
+#### One external recipient per Quantum-Safe payment
+
+A transaction that spends Quantum-Safe coins or pays a Quantum-Safe output pays
+at most one other wallet. The rule covers every such path:
+
+- a `vv-pq-request` payment from Quantum-Safe coins, whether it pays a
+  transparent address, another wallet's Quantum-Safe address or an external
+  Ironwood receiver;
+- a transparent-funded move-in, where each Quantum-Safe output without a claim
+  on this account is a recipient;
+- a version 7 [shielded payment to a Quantum-Safe address](#shielded-payment-to-a-quantum-safe-address),
+  counting external Ironwood and Quantum-Safe outputs together.
+
+Count outputs even when addresses repeat. Verified returns, dummy padding and
+own-key claims do not use this allowance; signing still proves every claim. A
+second external output refuses review with `MultipleExternalRecipients` (`34`).
+A `vv-pq-request` repeats every review check at signing and refuses with the
+same status. A version 7 round member is refused while the round is prepared,
+so no review or approval exists for it. Ordinary version 5 and 6 rounds, which
+pay no Quantum-Safe output, keep their multi-recipient payments.
+
 #### Shielded payment to a Quantum-Safe address
 
 An ordinary [`vv-round-request`](../crates/vault-protocol/PROTOCOL.md#quantum-safe-outputs-version-7)
@@ -1521,10 +1539,12 @@ member and shows each Quantum-Safe output with its full address and amount. An
 output whose key origin names this account's receiving key (key 0) is the
 host's claim and is labeled as such. It counts as leaving in the total, like an
 own-address post-quantum payment, and the review notes that signing checks it.
-After authorization and before any member of the round signs, Vault derives
-each claimed key from the seed; one false claim refuses the whole round with
-`PqTransparentNotOwned` (`33`). A claim whose origin names a key the output does
-not pay is refused at review.
+Review refuses a claim whose origin lists a key other than the one the
+output pays. A claim that lists the paid key is shown as claimed: after
+authorization and before any member of the round signs, Vault derives each
+claimed key from the seed, and one false claim refuses the whole round with
+`PqTransparentNotOwned` (`33`). A member pays at most
+[one external recipient](#one-external-recipient-per-quantum-safe-payment).
 
 ### Receive-address verification
 

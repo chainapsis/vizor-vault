@@ -440,8 +440,10 @@ unreviewed extra operation.
 One approval for an experimental post-quantum transparent transaction, available on
 [Mainnet and Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 [`vault_core::bonsai`](../vault-core/src/bonsai/mod.rs) reviews and signs the request.
-A *payment* spends 1 to 16 post-quantum coins, and may shield value to the account
-itself.
+A *payment* spends 1 to 16 post-quantum coins. It may shield value to the account
+itself and pays at most
+[one external recipient](../../docs/SECURITY.md#one-external-recipient-per-quantum-safe-payment)
+in any pool: a transparent, Quantum-Safe or Ironwood address (status `34`).
 A *move-in* spends 1 to 20 ordinary transparent coins of the account. Its transparent
 outputs return only to the account; its post-quantum outputs pay the account's key 0,
 another wallet's post-quantum address, or both. One that pays another wallet is
@@ -780,7 +782,8 @@ the unsupported-address error, which Flutter handles as `unsupported_address`.
 These statuses are local only.
 Status 32 is retired and rejected as unknown; other statuses keep their values.
 `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
-does not own a claimed post-quantum key.
+does not own a claimed post-quantum key. `MultipleExternalRecipients` (`34`)
+refuses a Quantum-Safe payment with a second external recipient.
 
 Account and request admission supports account index 0 only. Shielded and
 transparent ownership is re-derived from the selected account. Transparent
@@ -963,11 +966,16 @@ parser runs, and the parsed fields must re-encode to the exact request bytes.
 - Each Quantum-Safe output is a nonzero Transparent-pool output with the
   Quantum-Safe address and receiver kinds. Its receiver is the 32-byte key
   commitment and its address the single-receiver Quantum-Safe encoding. An
-  output whose key origin carries this account's seed fingerprint must name
-  the account's receiving key 0 and the key the output pays. Its role is
+  output with a ZIP 333 key origin carrying this account's seed fingerprint
+  must name the account's receiving key 0 and list the key the output pays;
+  review refuses it otherwise. Origins of another seed or another ZIP are
+  ignored, so such an output is an external payment. A claimed output's role is
   claimed own payment, which counts in external payment and external debit.
   Signing derives every claimed key from the seed before the round's first
   signature and refuses a false claim with `PqTransparentNotOwned` (`33`).
+- At most one output, Ironwood or Quantum-Safe, has the external payment
+  role; a second is refused before review with `MultipleExternalRecipients`
+  (`34`), as for [Quantum-Safe funds](../../docs/SECURITY.md#one-external-recipient-per-quantum-safe-payment).
 - The review's effect hash is the V7 transaction ID, its shielded sighash the
   Ironwood binding digest, and its conventional fee the pinned NU8 rule;
   logical actions are that fee over the 5,000-zatoshi marginal fee. Each

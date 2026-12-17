@@ -730,14 +730,10 @@ fn check_pq_coins(
     let (mut outputs, change) = outputs(pczt, account, highest.ok_or(PqError::InputCount)?)?;
     if let Some(notes) = ironwood {
         outputs.extend(shielding::check(account, pczt, notes)?);
-        // Include public recipients beside an external Ironwood payment.
-        if outputs
-            .iter()
-            .any(|output| output.kind == PqOutputKind::ShieldedPayment)
-        {
-            require_single_external(&outputs)?;
-        }
     }
+    // Quantum-Safe funds pay one other wallet, whatever its pool: public
+    // recipients and an external Ironwood payment count together.
+    require_single_external(&outputs)?;
 
     // Covers the Ironwood bundle too, except what the wallet adds after signing.
     let messages = signing_messages(pczt)?;
