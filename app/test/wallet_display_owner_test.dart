@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_context.dart';
 import 'package:vizor_vault/core/wallet/wallet_display_identity.dart';
@@ -105,6 +106,46 @@ void main() {
     expect(app.homeWalletName, 'Valiant Pioneer');
     expect(app.walletDisplayIdentity!.shortId, 'ABCD EF01');
     expect(names.saves, 0);
+  });
+
+  testWidgets('background Home retains a saved base alias', (t) async {
+    create();
+    await app.refreshInventory();
+    await t.pump();
+    expect(app.homeWalletName, 'Main');
+    app.onLifecycle(AppLifecycleState.paused);
+    await t.pump();
+    expect(app.walletDisplayIdentity, isNull);
+    expect(app.displayOwner.hasHomePresentation, isTrue);
+    expect(app.homeWalletName, 'Main');
+    expect(
+      app.displayOwner.homeAccountLabel,
+      AccountDisplayName.fromLocalInput('Main').homeLabel,
+    );
+  });
+
+  testWidgets('background Home never retains a derived hidden persona', (
+    t,
+  ) async {
+    create();
+    await app.refreshInventory();
+    await t.pump();
+    lookup.reply = const DisplayProjectionFixture.hidden();
+    await app.openPassphraseWallet();
+    await t.pump();
+    expect(app.homeWalletName, 'Valiant Pioneer');
+    app.onLifecycle(AppLifecycleState.paused);
+    await t.pump();
+    // Only the retained presentation can paint Home once the live identity
+    // is discarded; it keeps the hidden badge but not the derived name.
+    expect(app.walletDisplayIdentity, isNull);
+    expect(app.displayOwner.hasHomePresentation, isTrue);
+    expect(app.displayOwner.homeShowsPassphraseBadge, isTrue);
+    expect(app.homeWalletName, isNot(contains('Valiant Pioneer')));
+    expect(
+      app.displayOwner.homeAccountLabel,
+      AccountDisplayName.defaultAccount0.homeLabel,
+    );
   });
 
   testWidgets(
