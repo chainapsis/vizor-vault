@@ -1397,7 +1397,8 @@ keys; the extra word itself is not included in the QR
 Connect warns that Quantum-Safe payments are public on chain. The
 [`AccountScreen`](../app/lib/features/account/screens/account_screen.dart) warning
 ([`ScreenCopy.accountQrAccessCaution`](../app/lib/core/copy/screen_copy.dart))
-explains that anyone who scans the QR can see the vault's activity.
+explains that anyone who scans the QR can see the vault's activity and that
+this access cannot be revoked.
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
