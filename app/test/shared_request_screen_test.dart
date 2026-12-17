@@ -1260,8 +1260,8 @@ void main() {
     ),
     (
       'unsupported_address',
-      ScreenCopy.saplingRefusal,
-      ScreenCopy.saplingRefusalDetail,
+      ScreenCopy.saplingNewFundsRefusal,
+      ScreenCopy.saplingNewFundsRefusalDetail,
       false,
     ),
     (
@@ -5150,9 +5150,9 @@ void main() {
         ),
         (
           SharedRequestController.unsupportedAddressMessage,
-          ScreenCopy.saplingRefusal,
+          ScreenCopy.saplingNewFundsRefusal,
           ResultTone.neutral,
-          ScreenCopy.saplingRefusalDetail,
+          ScreenCopy.saplingNewFundsRefusalDetail,
         ),
       ]) {
     testWidgets('failure status presents $title for its visible cause', (
@@ -6573,7 +6573,7 @@ void main() {
       expect(value.controller.hasCleanupFault, isFalse);
       expect(value.controller.hasOwner, isFalse);
       expect(
-        find.text('Some of these funds are in the older Sapling pool.'),
+        find.text(ScreenCopy.saplingNewFundsRefusalDetail),
         findsOneWidget,
       );
       expect(find.textContaining('shield or move them first'), findsNothing);
@@ -6594,7 +6594,7 @@ void main() {
           'physicalDeviceTested': false,
           'failureCode': 'unsupported_address',
           'failureCodeVisible': false,
-          'nextAction': ScreenCopy.saplingRefusalDetail,
+          'nextAction': ScreenCopy.saplingNewFundsRefusalDetail,
         },
       );
       await _closeController(tester, value.controller);

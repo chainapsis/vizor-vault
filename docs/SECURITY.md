@@ -1064,8 +1064,11 @@ compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
-payment child. Ordinary receive addresses use only Orchard. The separate
-Quantum-Safe address is available on Mainnet and Testnet.
+payment child. On NU8 also enforce the [Sapling source
+restriction](../crates/vault-protocol/PROTOCOL.md#pool-policy) during
+preparation and fresh validation of each child. Ordinary receive addresses
+use only Orchard. The separate Quantum-Safe address is available on Mainnet
+and Testnet.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to

@@ -2108,7 +2108,7 @@ void main() {
       await value.waitForClosed();
       expect(
         controllerMessageText(value.controller.message!),
-        'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
+        "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.",
       );
       expect(value.controller.review, isNull);
       expect(
