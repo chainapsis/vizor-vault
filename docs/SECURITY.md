@@ -192,9 +192,14 @@ an Android window-focus loss without `onPause`, and show only the torch state
 native reports after return.
 
 Nothing continues automatically. Approval needs a fresh gesture after the
-cover is released. Every original monotonic deadline, including the 120-second
-protected-action cap and request lifetimes, is rechecked on return and never
-renewed. Actual background (Android `onStop`, iOS `didEnterBackground`)
+cover is released. A setup step's action that arrives under transient cover,
+including an Android window-focus loss without `onPause`, is refused with
+`vault_inactive` before the setup parent changes and needs a fresh tap. Every
+original monotonic deadline, including the 120-second protected-action cap and
+request lifetimes, is rechecked on return and never renewed. A new approval
+attempt is not a renewal: it opens its own window, as
+[signing approval](#authorization-and-shared-attempt-budget) describes. Actual
+background (Android `onStop`, iOS `didEnterBackground`)
 erases response matrices and keeps the cover in place. Only the
 [eligible signing display](#auto-lock-and-background-privacy) may resume
 after native foreground checks and cover release. Restore the same review
@@ -293,7 +298,10 @@ input presentation and a bounded submission, not Dart authorization or custody.
   passwords by default. Users can disable either option in Settings or turn
   off PIN shuffling during initial vault creation.
 - A failed [password keyboard read](ARCHITECTURE.md#password-keyboard-preference)
-  must neither block password entry nor attach a system text client. In Vault
+  must neither block password entry nor attach a system text client on its
+  own. The prompt opens on the Vault keyboard; only the user's explicit
+  per-prompt switch to the system keyboard, which clears typed text and saves
+  nothing, may attach one, as it may after a successful read. In Vault
   keyboard mode, focused hardware input uses the same bounded visible-ASCII
   editor as the panel. It grants no additional submission or authorization rights.
 - App-password fields are obscured by default. An explicit Show/Hide action may
@@ -662,7 +670,10 @@ approval asks once for all members it covers. Closing the prompt before
 submission returns to the same immutable review without a signature.
 If the 120-second approval window expires before signing, drain credential
 work and grants and roll back only the exact authorization lease. Require a
-new slide, fresh credentials and a new 120-second window. A consumed lease
+new slide, fresh credentials and a new 120-second window. Every approval
+attempt, including one after the prompt was closed before submission, opens
+its own 120-second window; the review stays the same immutable request, and
+its request lifetime and expiry are never extended. A consumed lease
 or unconfirmed rollback cannot authorize a retry. Network-switch and hidden-passphrase tokens permit only their narrow
 reads and cannot authorize signing or phrase display.
 
@@ -872,9 +883,11 @@ material was erased.
 Native coordinators and Rust share the same request/session owner. Every
 operation binds an exact opaque ID, generation, selected vault and foreground
 owner. Deadline-bearing requests retain the original captured monotonic
-deadline; authorization cannot renew it. Untimed setup, recovery/passphrase
-input, retry-ready authentication and successful phrase display instead retain
-their explicit finite action and cleanup budgets. Custody admission invalidates
+deadline; authorization cannot renew it. Each signing approval attempt has its
+own protected-action window under the
+[signing approval rule](#authorization-and-shared-attempt-budget). Untimed
+setup, recovery/passphrase input, retry-ready authentication and successful
+phrase display instead retain their explicit finite action and cleanup budgets. Custody admission invalidates
 older camera/generic ownership without changing the immutable review being
 signed. Stale callbacks, handles, receipts and cleanup cannot affect a
 successor.
@@ -1407,7 +1420,9 @@ the seed before the review would mean authenticating twice. Instead:
   a change address. Proven transparent and shielded returns count as kept.
   An own-address post-quantum payment counts as a recipient and in the payment
   headline; a move-in remains a move-in and includes that payment in its
-  headline. The full address is shown for every output. Review warns when a
+  headline. A transparent-funded request that also pays another wallet's
+  post-quantum address is reviewed as a payment, and its headline counts every
+  recipient and own-address payment. The full address is shown for every output. Review warns when a
   returning transparent output's index is unusually high.
 - The version 1 approved review hash commits to the whole request, spend kind,
   input value, fee, expiry, each output's kind, role, value and address, and the
@@ -1441,10 +1456,15 @@ that still holds a dummy spending key. The network checks the anchor and
 proof. Review ignores outputs proven to hold nothing, which only pad the bundle.
 
 A move-in spends ordinary transparent coins without the checks of an ordinary
-payment, so this path cannot pay anyone else. Review proves from the account's public
-key that every input is ours and that every transparent output returns to the address
-of an input. Every post-quantum output must claim the account's first key, and signing
-proves each claim before it signs any input.
+payment. Review proves from the account's public key that every input is ours and that
+every transparent output returns to the address of an input, so no transparent output
+pays anyone else. A post-quantum output may pay another wallet. One that carries a key
+origin of this seed must name the account's first key, and signing proves each such
+claim before it signs any input. One without such an origin is an external payment,
+exactly as for a [shielded payment to a Quantum-Safe address](#shielded-payment-to-a-quantum-safe-address):
+review shows its full Quantum-Safe address and amount, labels it a recipient and
+counts it as leaving. Every input signs with SIGHASH_ALL, so each signature commits to
+every output and pays only what review showed.
 
 Amounts are assured differently. A payment carries the transactions that created its
 coins, so the value and fee shown are true. Their signatures may be missing, because the
@@ -1453,7 +1473,9 @@ payment carries none: requiring them would put a parser for every old transactio
 version before untrusted bytes. So a signature can exist for a move-in review that
 showed a false input value, and with it a false fee. It cannot be mined: each signature
 commits to the value and script of every ordinary coin spent and to the fee, so the
-network refuses it for the real coins.
+network refuses it for the real coins. An external post-quantum payment does not
+change this: its address and amount are in the signed transaction, and a misstated
+input value yields signatures that cannot be mined.
 
 #### Shielded payment to a Quantum-Safe address
 

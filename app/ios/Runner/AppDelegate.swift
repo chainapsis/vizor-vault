@@ -10,6 +10,15 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    // UI tests that type through the system keyboard run as an installation
+    // that explicitly turned the Vault password keyboard off, before Flutter
+    // reads the preference. Fresh installations default it on.
+    if ProcessInfo.processInfo.arguments.contains("--vault-system-password-keyboard-e2e") {
+      precondition((try? IOSVaultPresentationStore.forApp().passwordKeyboard(writing: false)) == false,
+        "The system-keyboard UI test preference must be stored")
+    }
+    #endif
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

@@ -220,6 +220,37 @@ class MainActivityRecoveryEntryTest {
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
     }
 
+    @Test fun focusOnlyCoverPausesSetupContinueWithoutChangingTheStep() {
+        val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
+        activity.setContentView(FrameLayout(activity))
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
+        val begin = Reply()
+        activity.handleSetupFlow("beginSetupFlow", mapOf("version" to 1, "id" to "ab".repeat(32),
+            "mode" to "restore", "profile" to "android-tee"), begin)
+        await(begin)
+        val snapshot = begin.value as Map<*, *>
+        assertEquals("lockChoice", snapshot["phase"])
+        // Window focus loss without onPause, as a system sheet over the app.
+        activity.onWindowFocusChanged(false)
+        val paused = Reply()
+        activity.handleSetupFlow("continueSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
+            "generation" to snapshot["generation"], "revision" to snapshot["revision"],
+            "method" to "pin", "useBiometrics" to false), paused)
+        await(paused)
+        assertEquals("vault_inactive", paused.error)
+        val read = Reply()
+        activity.handleSetupFlow("readSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
+            "generation" to snapshot["generation"]), read)
+        await(read)
+        val current = read.value as Map<*, *>
+        assertEquals("lockChoice", current["phase"])
+        assertEquals(snapshot["revision"], current["revision"])
+        val cancel = Reply()
+        activity.handleSetupFlow("cancelSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
+            "generation" to snapshot["generation"]), cancel)
+        await(cancel)
+    }
+
     @Test fun failedRetryIssuanceRevokesAndReportsStorage() {
         val activity = testMainActivityController(PublicSetupEntryActivity::class.java).get()
         activity.setContentView(FrameLayout(activity))

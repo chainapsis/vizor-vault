@@ -348,7 +348,8 @@ fn pq(case: &str, network: NetworkId) -> Outcome {
         case => {
             let unsigned = match case {
                 "send" => paying(&|_| {}),
-                // Move-in coins paying another wallet's Quantum-Safe key.
+                // Ordinary coins paying another wallet's Quantum-Safe key: a
+                // payment, reviewed as a send.
                 "move_in_external" => {
                     let other = PqWallet::public_on(network, "other").unwrap();
                     let mut payment = wallet.move_in(2).unwrap();

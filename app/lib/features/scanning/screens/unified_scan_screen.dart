@@ -140,15 +140,20 @@ final class UnifiedScanScreen extends StatelessWidget {
     }
     final id = selected.operationId;
     final handle = selected.stableScanHandle;
-    final receiving = id != null && handle != null;
-    final verifying = selected.phase == RequestPhase.verifying;
-    final estimate = selected.expectedFragments == 0
+    // A close still draining past its deadline says so, as the direct request
+    // screen does; the owner stays hidden until the real cleanup reply.
+    final delayed = selected.cleanupDelayed;
+    final receiving = !delayed && id != null && handle != null;
+    final verifying = !delayed && selected.phase == RequestPhase.verifying;
+    final estimate = delayed || selected.expectedFragments == 0
         ? null
         : (selected.uniqueFragments / selected.expectedFragments).clamp(
             0.0,
             0.95,
           );
-    final message = verifying
+    final message = delayed
+        ? ScreenCopy.closingTakingLonger
+        : verifying
         ? 'Checking request…'
         : estimate == null
         ? 'Point your camera at the request'
@@ -156,6 +161,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     return SharedScanPresentation(
       connectionStatus: connectionStatus,
       requestViewfinder: true,
+      viewfinderNotice: delayed,
       camera: receiving
           ? _EntryCamera(
               handle: handle,
@@ -175,7 +181,7 @@ final class UnifiedScanScreen extends StatelessWidget {
       verifying: verifying,
       cancelIdentifier: cancelIdentifier,
       onCancel: onExit,
-      cancelEnabled: selected.phase != RequestPhase.closing,
+      cancelEnabled: !delayed && selected.phase != RequestPhase.closing,
     );
   }
 }

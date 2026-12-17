@@ -829,7 +829,10 @@ final class AppFlowUITests: XCTestCase {
     }
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.keplr.vizor.vault.e2e")
-    app.launchArguments = ["--vault-app-e2e"]
+    // Password helpers below type through the actual system keyboard. Since the
+    // Vault password keyboard became the fresh-install default, run as an
+    // installation that explicitly turned it off; host tests cover the default.
+    app.launchArguments = ["--vault-app-e2e", "--vault-system-password-keyboard-e2e"]
     if ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_DIAGNOSIS"] == "1",
        signingRoundProfile == "voting-single" ||
          name.contains("testCanonicalSigningRoundOrdinaryDone") {
