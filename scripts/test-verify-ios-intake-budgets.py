@@ -147,7 +147,7 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
         self.assertIn('owners.reduce(0) { $0 + $1.eventCount })', source)
 
     def test_runtime_event_aggregate_drift_is_rejected(self):
-        for delta in (-1, 1, 592 - 710 if "intake-budgets" == "byte-boundaries" else 1452 - 2737):
+        for delta in (-1, 1, 1452 - 2737):
             value = evidence(self.manifest, self.review)
             value["deltas"]["runtimeEvents"] += delta
             value["totals"]["runtimeEvents"] += delta

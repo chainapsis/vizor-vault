@@ -157,7 +157,7 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
         self.assertIn('owners.reduce(0) { $0 + $1.eventCount })', source)
 
     def test_runtime_event_aggregate_drift_is_rejected(self):
-        for delta in (-1, 1, 592 - 710 if "byte-boundaries" == "byte-boundaries" else 1452 - 2737):
+        for delta in (-1, 1, 592 - 710):
             value = evidence(self.manifest, self.boundary_review, self.recovery_review)
             value["deltas"]["runtimeEvents"] += delta
             value["totals"]["runtimeEvents"] += delta

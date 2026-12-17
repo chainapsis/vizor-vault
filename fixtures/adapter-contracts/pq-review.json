@@ -3624,7 +3624,7 @@
   "normalized_fields": [],
   "provenance": {
     "builder": "vault_test_host::pq_wallet::PqWallet::public",
-    "builder_sha256": "035f6d1d90d9c77dd1d74b7dbe65413ce7d8801aa26edbfa0740cd45e9e77dc7",
+    "builder_sha256": "8dbee3da6aa1940713bd97c48dd41573e01dc46308fa2d5c585b410e6a61922e",
     "families": [
       "send",
       "move_in",

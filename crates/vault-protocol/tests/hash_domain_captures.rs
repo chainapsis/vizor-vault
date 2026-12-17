@@ -171,6 +171,22 @@ fn rebinding_a_linked_request_keeps_the_tex_child() {
 }
 
 #[test]
+fn rebinding_the_checked_in_linked_request_is_byte_identical() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/tex_payment.request.cbor",
+    );
+    let bytes = fs::read(path).unwrap();
+    let old = PqTransparentRequest::decode(&bytes).unwrap();
+    assert!(
+        old.tex_child().is_some(),
+        "the fixture must be a linked request"
+    );
+    let rebuilt = rebind_request(&old, old.account_commitment());
+    assert_eq!(rebuilt.encode().unwrap().as_slice(), bytes.as_slice());
+    assert_eq!(rebuilt.tex_child(), old.tex_child());
+}
+
+#[test]
 #[ignore = "exports public account and request bindings to a new directory"]
 fn export_hash_domain_captures() {
     let output = PathBuf::from(std::env::var_os("VAULT_DOMAIN_CAPTURE_DIR").unwrap());
