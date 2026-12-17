@@ -107,12 +107,39 @@ class SharedRequestScreen extends StatefulWidget {
 /// Noninteractive response chrome for the exit. The QR and its playback state
 /// cannot be rebuilt here, even while the native owner is still draining.
 class ResponseExitSurface extends StatelessWidget {
-  const ResponseExitSurface({super.key, required this.plateBounds});
+  const ResponseExitSurface({
+    super.key,
+    required this.plateBounds,
+    this.cleanupDelayed = false,
+  });
 
   final Rect? plateBounds;
+  final bool cleanupDelayed;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
+  Widget build(BuildContext context) {
+    if (!cleanupDelayed) return _exitChrome(context);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(VaultSpacing.lg),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                ScreenCopy.closingTakingLonger,
+                style: context.type.body,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _exitChrome(BuildContext context) => ExcludeSemantics(
     child: IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
