@@ -54,7 +54,7 @@ pub(super) fn reference(request_id: vault_protocol::RequestId) -> R<(PqTranspare
         None,
         None,
         V7Fields::default(),
-        Some(PqParts::from_parts(vec![], vec![coin.clone()])),
+        Some(PqParts::from_parts(vec![], vec![coin])),
     )
     .map_err(|_| DENY)?
     .freeze()
