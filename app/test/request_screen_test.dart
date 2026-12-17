@@ -46,17 +46,20 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  for (final (size, scale, brightness, reducedMotion) in [
-    (const Size(393, 852), 1.0, Brightness.light, false),
-    (const Size(393, 852), 1.0, Brightness.dark, false),
-    (const Size(390, 844), 1.0, Brightness.dark, false),
-    (const Size(320, 740), 1.6, Brightness.dark, false),
-    (const Size(320, 740), 2.0, Brightness.dark, false),
-    (const Size(320, 568), 2.0, Brightness.light, false),
-    (const Size(390, 844), 1.0, Brightness.light, true),
+  for (final (size, scale, brightness, reducedMotion, :delayed) in [
+    (const Size(393, 852), 1.0, Brightness.light, false, delayed: false),
+    (const Size(393, 852), 1.0, Brightness.dark, false, delayed: false),
+    (const Size(390, 844), 1.0, Brightness.dark, false, delayed: false),
+    (const Size(320, 740), 1.6, Brightness.dark, false, delayed: false),
+    (const Size(320, 740), 2.0, Brightness.dark, false, delayed: false),
+    (const Size(320, 568), 2.0, Brightness.light, false, delayed: false),
+    (const Size(390, 844), 1.0, Brightness.light, true, delayed: false),
+    (const Size(320, 568), 2.0, Brightness.light, false, delayed: true),
   ]) {
     testWidgets(
-      'production route auto-starts and completes shared signing at $size/$scale/$brightness reducedMotion=$reducedMotion',
+      delayed
+          ? 'product shell Done shows delayed hide and close notices until each settles'
+          : 'production route auto-starts and completes shared signing at $size/$scale/$brightness reducedMotion=$reducedMotion',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -333,7 +336,45 @@ void main() {
         final plate = find.byKey(const ValueKey('qr-plate-square'));
         final responseBounds = tester.getRect(plate);
         if (verifyMotion) await captureExit('before', null);
+        final hide = Completer<void>();
+        final close = Completer<void>();
+        if (delayed) {
+          service.onConceal = (_) => hide.future;
+          service.onTerminate = (_) => close.future;
+        }
         await tester.tap(vaultControl(VaultSemanticIds.responseDone));
+        if (delayed) {
+          final exit = find.byType(ResponseExitSurface);
+          final notice = find.text(ScreenCopy.closingTakingLonger);
+          void expectConcealed() {
+            expect(exit, findsOneWidget);
+            expect(
+              find.byType(LazyQrFramePlayer, skipOffstage: false),
+              findsNothing,
+            );
+            expect(service.redisplays, isEmpty);
+          }
+
+          for (final wait in [hide, close]) {
+            await _pumpSharedRoute(tester);
+            expectConcealed();
+            expect(notice, findsNothing);
+            expect(service.terminated, wait == hide ? isEmpty : [firstId]);
+            service.emitCleanupDelayed(firstId);
+            await tester.pump();
+            expectConcealed();
+            expect(
+              find.descendant(of: exit, matching: notice).hitTestable(),
+              findsOneWidget,
+            );
+            wait.complete();
+            // Let the native reply settle, then render before the exit fades.
+            await tester.pump();
+            await tester.pump();
+            expectConcealed();
+            expect(notice, findsNothing);
+          }
+        }
         if (verifyMotion) {
           await tester.pump();
           expect(find.byType(ResponseExitSurface), findsOneWidget);
@@ -359,6 +400,9 @@ void main() {
             .controller;
         expect(app.recoveryMessage, isNull);
         await tester.pumpAndSettle();
+        expect(find.byType(ResponseExitSurface), findsNothing);
+        expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
+        expect(find.byType(LazyQrFramePlayer), findsNothing);
         expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
         // Done settles its owner and returns directly to a usable Home.
         expect(

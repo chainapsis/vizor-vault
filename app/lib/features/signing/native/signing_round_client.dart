@@ -214,6 +214,7 @@ sealed class SharedSpendEvent {
         'scanReady' => _scanReady(id, result),
         'revoked' => _revoked(id, result),
         'error' => _error(id, result),
+        'cleanupDelayed' => _cleanupDelayed(id, result),
         _ => throw const FormatException(),
       };
     } catch (failure) {
@@ -312,6 +313,12 @@ enum SharedSpendRevocationCause { capture, other }
 final class SharedSpendRevoked extends SharedSpendEvent {
   const SharedSpendRevoked._(super.id, this.cause);
   final SharedSpendRevocationCause cause;
+}
+
+/// Native cleanup is still draining past its notice deadline. This is not a
+/// cleanup result: the terminal reply still settles the close.
+final class SharedSpendCleanupDelayed extends SharedSpendEvent {
+  const SharedSpendCleanupDelayed._(super.id);
 }
 
 final class SharedSpendError extends SharedSpendEvent {
@@ -790,6 +797,11 @@ SharedSpendError _error(String id, Object? value) {
     CustodyFault.fromCode('vault_$code', diagnostic: diagnostic) ??
         NativeFailure(code, diagnostic: diagnostic),
   );
+}
+
+SharedSpendCleanupDelayed _cleanupDelayed(String id, Object? value) {
+  if (value is! Map || value.isNotEmpty) throw const FormatException();
+  return SharedSpendCleanupDelayed._(id);
 }
 
 SharedSpendRevoked _revoked(String id, Object? value) {

@@ -108,7 +108,12 @@ internal class AndroidSigningRoundAdapter(
         val response = current?.response
         if (current == null || response == null || response.displayId != displayId) { completion(false); return }
         response.displayId = null
-        afterFrame(current) { completion(true) }
+        // Hiding waits behind a running frame worker; give that wait the same notice.
+        if (current.frameRunning) watchCleanup(current)
+        afterFrame(current) {
+            completion(true)
+            settleCleanupWatchIfIdle(current)
+        }
     }
 
     @Synchronized fun redisplay(id: String): Result<Map<String, Any?>> = runCatching {
