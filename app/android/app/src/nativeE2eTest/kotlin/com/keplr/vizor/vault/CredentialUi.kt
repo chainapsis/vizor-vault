@@ -102,7 +102,7 @@ internal class CredentialUi(private val actor: Instrumentation) {
         actor.waitForIdleSync()
     }
 
-    private fun node(id: String, includeHidden: Boolean = false) =
+    fun node(id: String, includeHidden: Boolean = false) =
         find(visibleOnly = !includeHidden) { it.viewIdResourceName == id }
     private fun find(visibleOnly: Boolean = true, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         fun visit(value: AccessibilityNodeInfo): AccessibilityNodeInfo? {
