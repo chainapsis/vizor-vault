@@ -172,6 +172,24 @@ void main() {
   );
 
   test(
+    'a picture-only write paints the new picture with the same name',
+    () async {
+      // Not stale: the native projection avatar is derived from the account,
+      // and the stored picture paints through the avatar controller.
+      await start();
+      final reads = projectionReads;
+      await app.accountAvatars.beginEdit()(AccountAvatar.profile02);
+      await settle();
+      expect(avatars.stored, AccountAvatar.profile02);
+      expect(app.homeAvatar, AccountAvatar.profile02);
+      expect(app.accountAvatar, AccountAvatar.profile02);
+      expect(app.homeWalletName, 'Alice');
+      expect(app.signingAccountLabel, 'Alice');
+      expect(projectionReads, reads);
+    },
+  );
+
+  test(
     'a failed identity read after a write never keeps the old name',
     () async {
       await start();
