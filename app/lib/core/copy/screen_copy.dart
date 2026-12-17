@@ -460,6 +460,13 @@ abstract final class ScreenCopy {
   static const recipientPool = 'Recipient pool';
   static const destinationPool = 'Destination pool';
   static const texAddress = 'TEX address';
+  static const texPaymentNote =
+      'Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.';
+  static const temporaryAddress = 'Temporary address';
+  static const paymentRoute = 'Payment route';
+  static const combinedFee = 'Combined fee';
+  static const texFundingFee = '1. Transfer fee';
+  static const texPaymentFee = '2. Payment fee';
   static String poolSemantics(String label, String pool) => '$label, $pool';
   static const shieldedPayment = 'Shielded payment';
   static const toRecipient = 'To recipient';

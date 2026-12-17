@@ -1293,6 +1293,40 @@ account-key formats. `vault_core::bonsai` keeps its upstream cryptographic types
 private. `vault-store` and `vault-mobile` use the vault crates' own types
 for custody and signing.
 
+#### Linked Bonsai payment to TEX
+
+A [linked TEX payment](../crates/vault-protocol/PROTOCOL.md#linked-tex-payment)
+is one request carrying the Bonsai payment A and the transparent payment B
+that spends its intermediate. It requires one review, one independent lease
+and fresh protected access, and returns both transactions' signatures in one
+response, as the members of an ordinary linked-TEX round do. Vault keeps no
+continuation, receipt or authority between scans.
+
+Review runs the same transparent dependency check as an ordinary linked
+round, and the edge is mandatory here. Reconstruct A's ID from its v7
+effects. Require a single scope-2 output and the same owned child key,
+script, outpoint, value and expiry. Reject unrelated inputs, additional
+payees and shielded bundles. Derive the canonical network TEX address from
+B's sole P2PKH script and require exact agreement with its declaration.
+B's signing digest is computed during review, and the review hash commits
+to A's Bonsai digests followed by it, so the approval covers exactly the
+pair that was shown. Signing repeats every check, proves every ownership
+claim, signs and verifies both transactions, and returns nothing unless
+both succeed. A changed link, expiry or recipient declaration is a binding
+mismatch (3); a different but valid B is a different review that the
+earlier approval cannot sign. Unsupported shapes use 22 and bounds use 13.
+
+The review uses the whole route's PQ input, final TEX amount and combined
+fee. The intermediate has its own role and never counts as kept or as a
+recipient. Preserve own-address PQ payments in the recipient count and
+total leaving. Warn if either fee exceeds its standard. Wallet must refuse a
+response to a linked request that lacks B's signature, and must not present
+an unrelated ordinary spend of the intermediate as part of this payment. An
+independently approved ordinary spend of an owned transparent coin remains
+possible, as it is outside this flow.
+
+#### Quantum-Safe account and output ownership
+
 The account QR with Quantum-Safe keys spends nothing. It carries the selected
 account export's network, account index 0, ZIP 32 seed fingerprint, canonical
 Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in

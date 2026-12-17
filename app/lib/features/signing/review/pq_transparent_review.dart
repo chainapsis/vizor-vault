@@ -70,12 +70,16 @@ class PqTransparentReview extends StatelessWidget {
     final headline = review.outputs.where((output) => output.headline).toList();
     final ordered = [
       ...headline,
-      ...review.outputs.where((output) => !output.headline),
+      ...review.outputs.where(
+        (output) =>
+            !output.headline && output.role != PqOutputRole.intermediate,
+      ),
     ];
     return SigningReviewLayout(
       value: _QuantumSafeFundsHeadline(
         action: switch (review.action) {
-          PqReviewAction.send => ScreenCopy.youSend,
+          PqReviewAction.send ||
+          PqReviewAction.texPayment => ScreenCopy.youSend,
           PqReviewAction.shielding => ScreenCopy.youShield,
           PqReviewAction.moveIn || PqReviewAction.moveOut => ScreenCopy.youMove,
         },
@@ -94,7 +98,9 @@ class PqTransparentReview extends StatelessWidget {
               review.outputs.indexOf(output),
             ),
             child: PayeeCard(
-              kind: output.role == PqOutputRole.ownAddressPayment
+              kind: review.linkedTex && output.headline
+                  ? ScreenCopy.texAddress
+                  : output.role == PqOutputRole.ownAddressPayment
                   ? ScreenCopy.paymentToOwnAddress
                   : pqOutputKindLabel(output.kind),
               address: output.address,
@@ -107,6 +113,8 @@ class PqTransparentReview extends StatelessWidget {
                   ? null
                   : DetailRow(
                       label: switch (output.role) {
+                        PqOutputRole.intermediate =>
+                          ScreenCopy.temporaryAddress,
                         PqOutputRole.recipient => ScreenCopy.toRecipient,
                         PqOutputRole.ownAddressPayment =>
                           ScreenCopy.toOwnAddress,
@@ -127,7 +135,7 @@ class PqTransparentReview extends StatelessWidget {
               ),
             ReviewFactWithWarning(
               fact: DetailRow(
-                label: 'Tx fee',
+                label: review.linkedTex ? ScreenCopy.combinedFee : 'Tx fee',
                 value: review.network.amount(review.feeZat),
               ),
               warning: review.feeAboveStandard

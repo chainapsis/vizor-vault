@@ -29,7 +29,7 @@ impl Schema {
             Self::RoundRequest => 10,
             Self::RoundResponse => 11,
             Self::RoundChild => 4,
-            Self::PqRequest => 6,
+            Self::PqRequest => 7,
             Self::PqResponse => 5,
         }
     }

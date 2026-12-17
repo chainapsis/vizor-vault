@@ -143,6 +143,24 @@ pub struct SigningRoundVerifiedIntermediate {
 }
 
 impl SigningRoundVerifiedIntermediate {
+    /// A two-leg payment has exactly one possible parent, at ordinal zero.
+    pub fn linked_transparent(
+        parent: &crate::transparent_inputs::TransparentDependency<'_>,
+        txid: [u8; 32],
+        index: u32,
+        value_zat: u64,
+        pubkey: &[u8; 33],
+    ) -> Option<Self> {
+        parent
+            .spent_by(txid, index, value_zat, pubkey)
+            .then_some(Self {
+                parent_ordinal: 0,
+                pool: PoolId::Transparent,
+                action_index: parent.index,
+                value_zat,
+            })
+    }
+
     pub const fn parent_ordinal(&self) -> u32 {
         self.parent_ordinal
     }

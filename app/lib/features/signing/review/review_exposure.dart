@@ -3,6 +3,7 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
 
 String quantumExposure(PqReviewAction action) => switch (action) {
+  PqReviewAction.texPayment => ScreenCopy.texPaymentNote,
   PqReviewAction.send => ScreenCopy.quantumSafeFundsPaymentNote,
   PqReviewAction.shielding => ScreenCopy.quantumSafeFundsShieldNote,
   PqReviewAction.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,

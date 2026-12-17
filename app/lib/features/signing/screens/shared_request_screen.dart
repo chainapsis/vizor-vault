@@ -685,7 +685,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final internalMove = pqTransparent != null
-          ? pqTransparent.action != PqReviewAction.send
+          ? !pqTransparent.linkedTex &&
+                pqTransparent.action != PqReviewAction.send
           : roundReview?.allMembersInternalMove ?? false;
       final linkedInternalMove =
           roundReview?.isPayment == true &&
@@ -784,7 +785,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqTransparent != null
                 ? switch (pqTransparent.action) {
-                    PqReviewAction.send => ScreenCopy.sendFromQuantumSafeFunds,
+                    PqReviewAction.send || PqReviewAction.texPayment =>
+                      ScreenCopy.sendFromQuantumSafeFunds,
                     PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
                     PqReviewAction.moveOut || PqReviewAction.shielding =>
                       ScreenCopy.withdrawFromQuantumSafeFunds,

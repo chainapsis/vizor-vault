@@ -48,8 +48,8 @@ and invalid on account and round-response bodies. Round children and
 post-quantum messages reject all information keys.
 
 Ordinary and post-quantum signing share a 128 KiB body limit in both
-directions. An ordinary PCZT is at most 64 KiB and a post-quantum PCZT
-at most 8 KiB. A parser
+directions. Each ordinary PCZT is at most 64 KiB. A post-quantum request
+allows 8 KiB across both PCZTs when linked, or 8 KiB for a single PCZT. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
@@ -432,7 +432,7 @@ unreviewed extra operation.
 
 ### `vv-pq-request` and `vv-pq-response`
 
-One experimental post-quantum transparent transaction, available on
+One approval for an experimental post-quantum transparent transaction, available on
 [Mainnet and Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 [`vault_core::bonsai`](../vault-core/src/bonsai/mod.rs) reviews and signs the request.
 A *payment* spends 1 to 16 post-quantum coins, and may shield value to the account
@@ -445,10 +445,11 @@ in the same role, so a request takes the round's native route and a response is
 refused as a round response is.
 
 Request: `{2:request_id b32, 3:network u8, 4:account_id b32, 5:pczt bstr,
-6:funding [bstr]}`. `pczt` is an unsigned ZIP 374 version 3 PCZT of at most 8 KiB.
+6:funding [bstr], 7?:tex_child bstr}`. `pczt` is an unsigned ZIP 374 version 3 PCZT of at most 8 KiB.
 For a payment, `funding` holds the consensus-encoded transactions that created the spent coins, of
 at most 56 KiB each: every one once, in the order in which the inputs first spend
-from them. For a move-in it is empty. Every key is required.
+from them. For a move-in it is empty. Keys 2–6 are required. Key 7 appears only
+in a [linked TEX payment](#linked-tex-payment).
 
 A wallet may empty the `scriptSig` of every input of a funding transaction. Its
 transaction ID still proves what it created, because a version 7 ID covers no
@@ -458,7 +459,7 @@ may exceed the selected QR profile even with fewer than 16 inputs.
 Response: `{2:request_id b32, 3:request_hash b32,
 4?:[[input_index u32, signature b7812]],
 5?:[[pool u8, input_index u32, signature b64]]}`. It has key 4 for a payment or
-key 5 for a move-in, never both, and never carries the PCZT.
+key 5 for a move-in, and both only for a linked TEX payment. It never carries a PCZT.
 
 - Key 4 has one entry per input, in input order. The canonical body is 7,890 bytes for
   one input, 15,707 for two and 23,524 for three. At the round response's 600 and
@@ -472,6 +473,36 @@ key 5 for a move-in, never both, and never carries the PCZT.
   Flutter selects 3 then 8. The one-input response generates 1 then 2 frames:
   the duplicate 1-frame 200-byte cycle is omitted, so its coarser cycle uses
   100-byte pieces.
+
+#### Linked TEX payment
+
+A payment A from post-quantum coins to a TEX address goes through an
+intermediate output that a transparent payment B then spends. Wallet sends
+both as one request, and Vault returns both transactions' signatures after
+one review and one approval, like the members of an ordinary linked-TEX
+round.
+
+- Keep keys 2–6 of the payment A unchanged. Key 7 is the exact unsigned
+  PCZT of B. Both PCZTs are ZIP 374 version 3 for NU8, with the same nonzero
+  expiry, and together at most 8 KiB. Wallet must explicitly select
+  `TxVersion::V7` for B, which has only transparent value. Both transactions
+  together have at most 16 outputs, the intermediate included.
+- A spends post-quantum coins to one owned ephemeral P2PKH (scope 2) at
+  output 0. Any other output of A must be a post-quantum payment claiming
+  this account's keys. B has exactly one ordinary `SIGHASH_ALL` input that
+  spends A's v7 effects ID at index 0, with the same derivation, script and
+  value. Its sole output pays a positive amount to the P2PKH script of its
+  canonical TEX `user_address`. Anything else is refused before review.
+- The response has key 4 for A's inputs and key 5 with exactly one entry,
+  B's input 0. B's signature adds 71 bytes: 7,961 bytes for one Bonsai input
+  and 125,216 for sixteen. One input takes 14, 40 and 80 frames at 600,
+  200 and 100-byte pieces. Sixteen inputs take 209 primary frames with
+  no coarser cycle.
+- A linked response binds only its linked request, and a request with key 7
+  is answered only by a response with both keys. Wallet verifies each
+  signature against its retained PCZTs, completes both transactions, and
+  submits A before B. On interruption Wallet resends the same request, which
+  requires a new review and approval.
 
 Both families use the post-quantum transport limits. A request keeps one
 fragment geometry for the entire scan.
@@ -548,7 +579,9 @@ output with its address and amount. An output claiming this account's external
 verified return. It counts as a recipient and in total leaving; proven transparent
 and shielded returns count as kept. Total leaving is spent value less those proven
 returns, including own-address post-quantum payments and the fee. The fee itself
-remains spent value less every output. Move-in remains its own action and shows
+is spent value less outputs on each leg. A linked TEX review shows
+B's output as the headline, adds both fees, and excludes the intermediate
+from recipients, kept and terminal outputs. The output list is A then B. Move-in remains its own action and shows
 the own-address payment in its headline.
 
 Vault currently admits only account 0 / scope 0 origins and re-derives only
@@ -602,19 +635,22 @@ domain version 1 is independent of the message and review schema versions.
 - **Post-quantum request hash**:
   `SHA256("vizor-vault/pq-transparent-request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
+  For a linked TEX payment append B's exact PCZT bytes to this array.
 - **Post-quantum review**:
   `SHA256("vizor-vault/pq-transparent-review/v1" || NUL ||
   request_hash || spend_kind_u8 || digest_count_u32_be || signature_digests ||
   input_value_u64_be || fee_u64_be ||
   expiry_u32_be || action_u8 || headline_value_u64_be || recipient_count_u32_be ||
   kept_value_u64_be || total_leaving_u64_be || output_count_u32_be || outputs)`.
-  Spend kind is `1` for post-quantum inputs or `2` for a transparent move-in,
-  with one 32-byte signature digest per input, in input order. Action is `0` send,
-  `1` move-in, `2` move-out or `3` shielding. Each output is
+  Spend kind is `1` for post-quantum inputs, `2` for a transparent move-in
+  or `3` for a linked TEX payment,
+  with one 32-byte signature digest per input, in input order; kind `3` lists A's
+  inputs, then B's one input. Action is `0` send,
+  `1` move-in, `2` move-out, `3` shielding or `4` TEX payment. Each output is
   `kind_u8 || role_u8 || value_u64_be || address_length_u32_be || address_utf8`,
   with kind `1` transparent, `2` post-quantum, `3` a transparent address proven
-  the account's own or `4` shielded to the account. Role is `0` recipient,
-  `1` own-address payment or `2` verified return; the address length counts UTF-8
+  the account's own, `4` shielded to the account or `5` ephemeral. Role is `0` recipient,
+  `1` own-address payment, `2` verified return or `3` intermediate. The address length counts UTF-8
   bytes. This hash stays on the device.
 - **Spend review**: `SHA256("vizor-vault/spend-review/v1" || NUL ||
   encode_review_cbor(review))`. The spend review schema is 1. The hash domain is independent of the schema number.
@@ -755,7 +791,7 @@ claim may commit. Discard partial results on failure.
 For Bonsai, reconstruct each signing message via the original PCZT's
 `sign_bonsai` callback. Check the input index, funding key commitment and
 public key and require `bonsai::is_canonical` for that key, digest and
-signing context, including the smallest qualifying counters. For move-in,
+signing context, including the smallest qualifying counters. For move-in and B of a linked TEX payment,
 rebuild the NU8 V7 effects with transparent delta equal to the fee and fee
 delta its negative. Use `V7SignatureHashes` with each indexed transparent
 signable input and verify the low-S compact SIGHASH_ALL signature against

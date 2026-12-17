@@ -7,10 +7,11 @@ use vault_protocol::{
     AccountCommitment, ActionSignature, Error, Message, NetworkId, PoolId, ReassemblyLifetime,
     RequestId, UrFragmentEncoder, UrMessageType, UrReassembler,
     pq_transparent::{
-        MAX_PQ_FUNDING_BYTES, MAX_PQ_PCZT_BYTES, MAX_PQ_TRANSPARENT_INPUTS, PQ_SIGNATURE_BYTES,
-        PqInputSignature, PqTransparentReassembler, PqTransparentReceiveStatus,
+        MAX_PQ_FUNDING_BYTES, MAX_PQ_INPUTS, MAX_PQ_PCZT_BYTES, MAX_PQ_TRANSPARENT_INPUTS,
+        PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentReassembler, PqTransparentReceiveStatus,
         PqTransparentRequest, PqTransparentResponse,
     },
+    signing_limits::{PQ_ENVELOPE_BYTES, PQ_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::SigningRoundRequestReassembler,
     ur_message_type,
 };
@@ -214,6 +215,24 @@ fn only_the_defined_request_keys_are_admitted() {
     ];
     PqTransparentRequest::decode(&map(&valid)).unwrap();
 
+    // Key 7 carries the linked TEX payment, and the request digest commits to it.
+    let child = byte_string(&[7; 4]);
+    let mut linked = valid.to_vec();
+    linked.push((7, &child));
+    let tex = PqTransparentRequest::decode(&map(&linked)).unwrap();
+    assert_eq!(tex.tex_child(), Some(&[7; 4][..]));
+    assert_ne!(
+        tex.request_digest(),
+        PqTransparentRequest::decode(&map(&valid))
+            .unwrap()
+            .request_digest()
+    );
+    let empty = byte_string(&[]);
+    linked[5] = (7, &empty);
+    assert_eq!(
+        PqTransparentRequest::decode(&map(&linked)),
+        Err(Error::EmptyPczt)
+    );
     for missing in 0..valid.len() {
         let mut entries = valid.to_vec();
         entries.remove(missing);
@@ -223,7 +242,7 @@ fn only_the_defined_request_keys_are_admitted() {
         );
     }
     // Information keys, which other families skip, are refused as well.
-    for extra in [0, 1, 7, 19, 20, 21, 63, 64, 255] {
+    for extra in [0, 1, 8, 19, 20, 21, 63, 64, 255] {
         let mut entries = valid.to_vec();
         entries.push((extra, &testnet));
         entries.sort_by_key(|(key, _)| *key);
@@ -351,10 +370,7 @@ fn sizes_and_counts_are_bounded() {
         Err(Error::ResourceLimit)
     );
     assert!(matches!(
-        PqTransparentRequest::decode(&vec![
-            0;
-            vault_protocol::signing_limits::PQ_ENVELOPE_BYTES + 1
-        ]),
+        PqTransparentRequest::decode(&vec![0; PQ_ENVELOPE_BYTES + 1]),
         Err(Error::EnvelopeTooLarge(_))
     ));
 }
@@ -422,7 +438,7 @@ fn a_response_holds_one_exact_signature_for_each_input() {
 }
 
 #[test]
-fn a_response_signs_post_quantum_or_ordinary_inputs_but_not_both() {
+fn a_response_signs_post_quantum_or_ordinary_inputs_or_a_linked_pair() {
     let id = byte_string(&[1; 32]);
     let digest = byte_string(&[6; 32]);
     let pq: &dyn Fn(&mut Encoder<&mut Vec<u8>>) = &|e| {
@@ -433,15 +449,29 @@ fn a_response_signs_post_quantum_or_ordinary_inputs_but_not_both() {
     let decode = |entries: &[Entry<'_>]| PqTransparentResponse::decode(&map(entries));
     decode(&[(2, &id), (3, &digest), (4, pq)]).unwrap();
     decode(&[(2, &id), (3, &digest), (5, &ordinary)]).unwrap();
+    // A linked TEX response: A's post-quantum inputs and B's single ordinary input.
+    let linked = decode(&[(2, &id), (3, &digest), (4, pq), (5, &ordinary)]).unwrap();
+    assert_eq!(
+        (
+            linked.signatures().len(),
+            linked.transparent_signatures().len()
+        ),
+        (1, 1)
+    );
+    let two = pool_signatures(&[(1, 0, 64), (1, 1, 64)]);
+    assert_eq!(
+        decode(&[(2, &id), (3, &digest), (4, pq), (5, &two)]),
+        Err(Error::ActionSignatureCount(2))
+    );
     let refused: [&[Entry<'_>]; 7] = [
         &[(2, &id), (3, &digest)],
-        &[(2, &id), (3, &digest), (4, pq), (5, &ordinary)],
         // One kind under the key of the other.
         &[(2, &id), (3, &digest), (4, &ordinary)],
         &[(2, &id), (3, &digest), (5, pq)],
         // Undefined keys.
         &[(1, &id), (2, &id), (3, &digest), (5, &ordinary)],
         &[(2, &id), (3, &digest), (5, &ordinary), (6, &id)],
+        &[(2, &id), (3, &digest), (4, pq), (5, &ordinary), (6, &id)],
         &[(2, &id), (3, &digest), (5, &ordinary), (20, &id)],
     ];
     for entries in refused {
@@ -722,4 +752,102 @@ fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
     let mut repairs: Vec<u32> = all.iter().copied().filter(|s| *s > 20).collect();
     repairs.sort_unstable();
     assert_eq!(repairs, (21..=1024).collect::<Vec<_>>());
+}
+
+fn linked_request(
+    parent: &[u8],
+    funding: &[&[u8]],
+    child: &[u8],
+) -> Result<PqTransparentRequest, Error> {
+    PqTransparentRequest::linked_tex(
+        RequestId::new([1; 32]),
+        NetworkId::Testnet,
+        AccountCommitment::new([2; 32]),
+        parent,
+        funding,
+        child,
+    )
+}
+
+fn child_signature() -> Vec<ActionSignature> {
+    vec![ActionSignature {
+        pool: PoolId::Transparent,
+        action_index: 0,
+        signature: [6; 64],
+    }]
+}
+
+#[test]
+fn linked_pair_shares_the_pczt_budget_and_the_envelope() {
+    let parent = vec![0; MAX_PQ_PCZT_BYTES - 1];
+    let alone = linked_request(&parent, &[], &[1]).unwrap();
+    assert!(matches!(
+        linked_request(&parent, &[], &[1, 2]),
+        Err(Error::PcztTooLarge(_))
+    ));
+    let full = vec![0; MAX_PQ_FUNDING_BYTES];
+    let rest = vec![0; PQ_ENVELOPE_BYTES - 2 * full.len() - alone.encode().unwrap().len() - 9];
+    let fits = linked_request(&parent, &[&full, &full, &rest], &[1]).unwrap();
+    assert_eq!(fits.encode().unwrap().len(), PQ_ENVELOPE_BYTES);
+    let mut extra = rest;
+    extra.push(0);
+    assert!(matches!(
+        linked_request(&parent, &[&full, &full, &extra], &[1]),
+        Err(Error::EnvelopeTooLarge(_))
+    ));
+}
+
+#[test]
+fn one_linked_response_signs_both_and_binds_only_a_linked_request() {
+    let linked = linked_request(&[3; 300], &[&[4; 290]], &[7; 200]).unwrap();
+    let pq = |count: u32| -> Vec<_> {
+        (0..count)
+            .map(|index| PqInputSignature::new(index, &[5; PQ_SIGNATURE_BYTES]).unwrap())
+            .collect()
+    };
+    // B's signature adds 71 bytes to A's response: 7,961 for one Bonsai input and
+    // 125,216 for the most, within the post-quantum envelope.
+    for (inputs, bytes, frames) in [(1, 7_890, 14), (MAX_PQ_INPUTS as u32, 125_145, 209)] {
+        let standalone = PqTransparentResponse::new(&request(), pq(inputs)).unwrap();
+        assert_eq!(standalone.encode().unwrap().len(), bytes);
+        let response =
+            PqTransparentResponse::for_linked_tex(&linked, pq(inputs), child_signature()).unwrap();
+        let encoded = response.encode().unwrap();
+        assert_eq!(encoded.len(), bytes + 71);
+        assert!(encoded.len() <= PQ_RESPONSE.bytes);
+        let encoder =
+            UrFragmentEncoder::for_pq_transparent_response(&response, RESPONSE_FRAGMENT_BYTES)
+                .unwrap();
+        assert_eq!(encoder.fragment_count(), frames);
+        assert!(frames <= PQ_RESPONSE.frames);
+        assert_eq!(PqTransparentResponse::decode(&encoded).unwrap(), response);
+        response.verify_binding(&linked).unwrap();
+        assert_eq!(
+            response.verify_binding(&request()),
+            Err(Error::RequestBindingMismatch)
+        );
+    }
+    // A response that signs only A, or only B, does not answer the linked request.
+    for partial in [
+        PqTransparentResponse::new(&linked, pq(1)).unwrap(),
+        PqTransparentResponse::for_transparent_inputs(&linked, child_signature()).unwrap(),
+    ] {
+        assert_eq!(
+            partial.verify_binding(&linked),
+            Err(Error::RequestBindingMismatch)
+        );
+    }
+    assert_eq!(
+        PqTransparentResponse::for_linked_tex(&request(), pq(1), child_signature()),
+        Err(Error::CborShape)
+    );
+    let mut two = child_signature();
+    two.extend(child_signature().into_iter().map(|mut value| {
+        value.action_index = 1;
+        value
+    }));
+    assert_eq!(
+        PqTransparentResponse::for_linked_tex(&linked, pq(1), two),
+        Err(Error::ActionSignatureCount(2))
+    );
 }

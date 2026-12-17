@@ -13,10 +13,7 @@ use crate::inline_key_slot::InlineKeySlot;
 use pczt::v3::Pczt;
 use secp256k1::{Message, ecdsa};
 use transparent::{address::Script, bundle::EffectsOnly, keys::AccountPrivKey};
-use vault_protocol::{
-    ActionSignature, PoolId,
-    pq_transparent::{PqTransparentRequest, PqTransparentResponse},
-};
+use vault_protocol::{ActionSignature, PoolId, pq_transparent::PqTransparentRequest};
 use zakura_pq_keys::PqKeyIndex;
 use zcash_primitives::transaction::{
     Authorization, Authorized, TransactionData,
@@ -130,7 +127,7 @@ fn keep(
 
 /// The transaction without proofs or signatures. It has no shielded bundle, so the
 /// shielded types only fill their places.
-struct Effects;
+pub(super) struct Effects;
 
 impl Authorization for Effects {
     type TransparentAuth = EffectsOnly;
@@ -141,6 +138,32 @@ impl Authorization for Effects {
 /// What each input signs. Upstream keeps its own assembly of the same parts private;
 /// tests hold the two equal.
 fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
+    let effects = transparent_effects(pczt)?;
+    let hashes = V7SignatureHashes::new(&effects, &[]).map_err(|_| PqError::Unsupported)?;
+    pczt.transparent()
+        .inputs()
+        .iter()
+        .enumerate()
+        .map(|(index, input)| {
+            input
+                .with_signable_input(index, |signable| {
+                    hashes.signature_hash(&SignableInput::Transparent(signable))
+                })
+                .map(|digest| *digest.as_ref())
+                .map_err(|_| PqError::Unsupported)
+        })
+        .collect()
+}
+
+pub(super) fn tex_input(key: Key, child: &Pczt) -> Result<Input, PqError> {
+    let [digest] = digests(child)?
+        .try_into()
+        .map_err(|_| PqError::InputCount)?;
+    Ok(Input { key, digest })
+}
+
+/// Both linked legs and move-ins have only transparent value and the fee.
+pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects>, PqError> {
     // Nothing is shielded, so the fee is all that the coins hold beyond the outputs.
     let fee = ZatBalance::from(pczt.fee().map_err(|_| PqError::Amounts)?);
     // Preflight refuses a lock time and a ZIP 233 amount, so both are zero here.
@@ -164,20 +187,7 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
     effects
         .check_v7_transaction_rules()
         .map_err(|_| PqError::Unsupported)?;
-    let hashes = V7SignatureHashes::new(&effects, &[]).map_err(|_| PqError::Unsupported)?;
-    pczt.transparent()
-        .inputs()
-        .iter()
-        .enumerate()
-        .map(|(index, input)| {
-            input
-                .with_signable_input(index, |signable| {
-                    hashes.signature_hash(&SignableInput::Transparent(signable))
-                })
-                .map(|digest| *digest.as_ref())
-                .map_err(|_| PqError::Unsupported)
-        })
-        .collect()
+    Ok(effects)
 }
 
 // zakura-transparent 7.0.0 AccountPrivKey wraps bip32 0.6.0
@@ -214,9 +224,8 @@ impl AccountKeySlot {
 pub(super) fn sign(
     seed: &[u8],
     selected: &PqAccount,
-    request: &PqTransparentRequest,
     inputs: &[Input],
-) -> Result<PqTransparentResponse, PqError> {
+) -> Result<Vec<ActionSignature>, PqError> {
     let mut slot = AccountKeySlot::new();
     let account = slot.derive(seed, selected)?;
     // Growing the vector would leave copies of its signatures behind.
@@ -238,7 +247,7 @@ pub(super) fn sign(
             signature: signature.serialize_compact(),
         });
     }
-    PqTransparentResponse::for_transparent_inputs(request, signatures).map_err(|_| PqError::Signing)
+    Ok(signatures)
 }
 
 #[cfg(test)]
@@ -349,13 +358,12 @@ mod tests {
 
     #[test]
     fn the_account_key_is_erased_when_signing_stops_midway() {
-        let (wallet, request, mut inputs) = move_in();
+        let (wallet, _, mut inputs) = move_in();
         // The second coin's path with the first coin's key: the first input signs,
         // then the second is not ours.
         let first = inputs[0].key.public_key;
         inputs[1].key.public_key = first;
-        let (signed, held, erased) =
-            slots(|| sign(wallet.seed(), &account(&wallet), &request, &inputs));
+        let (signed, held, erased) = slots(|| sign(wallet.seed(), &account(&wallet), &inputs));
         assert_eq!(signed.unwrap_err(), PqError::NotOwned);
         assert_eq!((held, erased), (1, 1));
     }

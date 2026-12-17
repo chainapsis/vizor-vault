@@ -503,6 +503,13 @@ radius and a 3-point stroke.
   public on chain; the review's info note under the amount says so. The note at
   the end that Vault checks the address at signing appears only for
   Quantum-Safe outputs claimed as this vault's, since signing checks no others.
+  A Quantum-Safe payment to a TEX address is one review and one approval,
+  like an ordinary linked-TEX payment. It uses the Send title and approval
+  verb, and leads with the amount the recipient gets, the full TEX address
+  and “Combined fee”. Its info note says that funds pass through a
+  temporary address in this vault and that the payment is public. Details
+  shows the temporary address in the payment route and itemizes both fees.
+  Never label the intermediate “Back to you” or add it to the total.
   Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with

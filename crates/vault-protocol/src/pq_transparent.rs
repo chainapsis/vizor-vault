@@ -59,6 +59,7 @@ pub struct PqTransparentRequest {
     account_commitment: AccountCommitment,
     pczt: Vec<u8>,
     funding: Vec<Vec<u8>>,
+    child: Option<Zeroizing<Vec<u8>>>,
     request_digest: RequestDigest,
 }
 
@@ -85,8 +86,9 @@ fn write_request<'a, W: Write>(
     account: AccountCommitment,
     pczt: &[u8],
     funding: impl ExactSizeIterator<Item = &'a [u8]>,
+    child: Option<&[u8]>,
 ) -> Result<(), Error> {
-    start(e, 5)?;
+    start(e, 5 + u64::from(child.is_some()))?;
     digest(e, 2, id.as_bytes())?;
     uint(e, 3, network as u64)?;
     digest(e, 4, account.as_bytes())?;
@@ -96,6 +98,9 @@ fn write_request<'a, W: Write>(
         .map_err(|_| Error::CborEncode)?;
     for tx in funding {
         e.bytes(tx).map_err(|_| Error::CborEncode)?;
+    }
+    if let Some(child) = child {
+        digest(e, 7, child)?;
     }
     Ok(())
 }
@@ -108,11 +113,36 @@ impl PqTransparentRequest {
         pczt: &[u8],
         funding: &[&[u8]],
     ) -> Result<Self, Error> {
-        if pczt.is_empty() {
+        Self::build(request_id, network, account_commitment, pczt, funding, None)
+    }
+
+    /// Freezes a Bonsai payment A and the unsigned TEX payment B that spends its
+    /// intermediate output. One approval signs both.
+    pub fn linked_tex(
+        id: RequestId,
+        network: NetworkId,
+        account: AccountCommitment,
+        parent: &[u8],
+        funding: &[&[u8]],
+        child: &[u8],
+    ) -> Result<Self, Error> {
+        Self::build(id, network, account, parent, funding, Some(child))
+    }
+
+    fn build(
+        request_id: RequestId,
+        network: NetworkId,
+        account_commitment: AccountCommitment,
+        pczt: &[u8],
+        funding: &[&[u8]],
+        child: Option<&[u8]>,
+    ) -> Result<Self, Error> {
+        if pczt.is_empty() || child.is_some_and(<[u8]>::is_empty) {
             return Err(Error::EmptyPczt);
         }
-        if pczt.len() > MAX_PQ_PCZT_BYTES {
-            return Err(Error::PcztTooLarge(pczt.len()));
+        let size = pczt.len().saturating_add(child.map_or(0, <[u8]>::len));
+        if size > MAX_PQ_PCZT_BYTES {
+            return Err(Error::PcztTooLarge(size));
         }
         if funding.len() > MAX_PQ_INPUTS || funding.iter().any(|tx| tx.len() > MAX_PQ_FUNDING_BYTES)
         {
@@ -122,7 +152,7 @@ impl PqTransparentRequest {
             return Err(Error::CborShape);
         }
         // Measure the full map on borrowed slices before retaining any payload.
-        // The digest preimage alone omits five map keys.
+        // The digest preimage omits the map keys.
         let mut counter = Encoder::new(CountingWriter::default());
         write_request(
             &mut counter,
@@ -131,6 +161,7 @@ impl PqTransparentRequest {
             account_commitment,
             pczt,
             funding.iter().copied(),
+            child,
         )?;
         let length = counter.into_writer().len();
         if length > UrMessageType::PqRequest.admission().envelope_bytes {
@@ -143,6 +174,7 @@ impl PqTransparentRequest {
             account_commitment,
             pczt: copy_bytes(pczt)?,
             funding: Vec::new(),
+            child: child.map(copy_bytes).transpose()?.map(Zeroizing::new),
             request_digest: RequestDigest::new([0; 32]),
         };
         request
@@ -181,10 +213,15 @@ impl PqTransparentRequest {
         self.request_digest
     }
 
+    /// The unsigned TEX payment of a linked request.
+    pub fn tex_child(&self) -> Option<&[u8]> {
+        self.child.as_ref().map(|bytes| bytes.as_slice())
+    }
+
     fn compute_digest(&self) -> Result<RequestDigest, Error> {
         let preimage = encode_exact(|e| {
             (|| {
-                e.array(5)?
+                e.array(5 + u64::from(self.child.is_some()))?
                     .bytes(self.request_id.as_bytes())?
                     .u8(self.network as u8)?
                     .bytes(self.account_commitment.as_bytes())?
@@ -192,6 +229,9 @@ impl PqTransparentRequest {
                     .array(self.funding.len() as u64)?;
                 for tx in &self.funding {
                     e.bytes(tx)?;
+                }
+                if let Some(child) = self.tex_child() {
+                    e.bytes(child)?;
                 }
                 Ok(())
             })()
@@ -212,6 +252,7 @@ impl PqTransparentRequest {
                 self.account_commitment,
                 &self.pczt,
                 self.funding(),
+                self.tex_child(),
             )
         })
     }
@@ -223,12 +264,13 @@ impl PqTransparentRequest {
         for raw in array_values(f.require(6)?, MAX_PQ_INPUTS)? {
             funding.push(Decoder::new(raw).bytes().map_err(|_| Error::CborDecode)?);
         }
-        Self::new(
+        Self::build(
             RequestId::new(fixed(&f, 2)?),
             NetworkId::try_from(small(&f, 3)?)?,
             AccountCommitment::new(fixed(&f, 4)?),
             bytes(&f, 5)?,
             &funding,
+            f.get(7).map(|_| bytes(&f, 7)).transpose()?,
         )
     }
 }
@@ -281,40 +323,52 @@ impl Drop for PqInputSignature {
 }
 
 /// A request spends one kind of coin, so its response signs one kind of input.
+/// A linked TEX request is the exception: it signs A's post-quantum inputs and the
+/// single ordinary input of B together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Signatures {
     Pq(Vec<PqInputSignature>),
     Transparent(Vec<ActionSignature>),
+    LinkedTex(Vec<PqInputSignature>, Vec<ActionSignature>),
+}
+
+fn validate_pq(values: &[PqInputSignature]) -> Result<(), Error> {
+    if values.is_empty() || values.len() > MAX_PQ_INPUTS {
+        return Err(Error::ActionSignatureCount(values.len()));
+    }
+    let indices = values.iter().map(|value| value.input_index as usize);
+    if !indices.eq(0..values.len()) {
+        return Err(Error::NonCanonicalActionOrder);
+    }
+    Ok(())
+}
+
+fn validate_transparent(values: &[ActionSignature], limit: usize) -> Result<(), Error> {
+    if values.is_empty() || values.len() > limit {
+        return Err(Error::ActionSignatureCount(values.len()));
+    }
+    for (index, value) in values.iter().enumerate() {
+        if value.pool != PoolId::Transparent {
+            return Err(Error::UnsupportedPool(value.pool as u8));
+        }
+        if value.action_index as usize != index {
+            return Err(Error::NonCanonicalActionOrder);
+        }
+    }
+    Ok(())
 }
 
 impl Signatures {
     /// Every input is signed, so each entry is for the input at its place.
     fn validate(&self) -> Result<(), Error> {
         match self {
-            Self::Pq(values) => {
-                if values.is_empty() || values.len() > MAX_PQ_INPUTS {
-                    return Err(Error::ActionSignatureCount(values.len()));
-                }
-                let indices = values.iter().map(|value| value.input_index as usize);
-                if !indices.eq(0..values.len()) {
-                    return Err(Error::NonCanonicalActionOrder);
-                }
-            }
-            Self::Transparent(values) => {
-                if values.is_empty() || values.len() > MAX_PQ_TRANSPARENT_INPUTS {
-                    return Err(Error::ActionSignatureCount(values.len()));
-                }
-                for (index, value) in values.iter().enumerate() {
-                    if value.pool != PoolId::Transparent {
-                        return Err(Error::UnsupportedPool(value.pool as u8));
-                    }
-                    if value.action_index as usize != index {
-                        return Err(Error::NonCanonicalActionOrder);
-                    }
-                }
+            Self::Pq(values) => validate_pq(values),
+            Self::Transparent(values) => validate_transparent(values, MAX_PQ_TRANSPARENT_INPUTS),
+            Self::LinkedTex(parent, child) => {
+                validate_pq(parent)?;
+                validate_transparent(child, 1)
             }
         }
-        Ok(())
     }
 }
 
@@ -351,6 +405,23 @@ impl PqTransparentResponse {
         )
     }
 
+    /// Answers a linked TEX request: A's post-quantum inputs, then B's only input.
+    /// Entry `n` of each is for input `n` of its transaction.
+    pub fn for_linked_tex(
+        request: &PqTransparentRequest,
+        parent: Vec<PqInputSignature>,
+        child: Vec<ActionSignature>,
+    ) -> Result<Self, Error> {
+        if request.child.is_none() {
+            return Err(Error::CborShape);
+        }
+        Self::from_parts(
+            request.request_id,
+            request.request_digest,
+            Signatures::LinkedTex(parent, child),
+        )
+    }
+
     fn from_parts(
         request_id: RequestId,
         request_digest: RequestDigest,
@@ -375,21 +446,27 @@ impl PqTransparentResponse {
     /// The signatures of post-quantum inputs; none if the request spends ordinary coins.
     pub fn signatures(&self) -> &[PqInputSignature] {
         match &self.signatures {
-            Signatures::Pq(values) => values,
+            Signatures::Pq(values) | Signatures::LinkedTex(values, _) => values,
             Signatures::Transparent(_) => &[],
         }
     }
 
-    /// The signatures of ordinary inputs; none if the request spends post-quantum coins.
+    /// The signatures of ordinary inputs; none if the request spends only post-quantum
+    /// coins. For a linked TEX request, the one signature of B's input.
     pub fn transparent_signatures(&self) -> &[ActionSignature] {
         match &self.signatures {
             Signatures::Pq(_) => &[],
-            Signatures::Transparent(values) => values,
+            Signatures::Transparent(values) | Signatures::LinkedTex(_, values) => values,
         }
     }
 
+    /// A linked request is answered only with both transactions' signatures, and an
+    /// unlinked request never with both.
     pub fn verify_binding(&self, request: &PqTransparentRequest) -> Result<(), Error> {
-        if self.request_id != request.request_id || self.request_digest != request.request_digest {
+        if self.request_id != request.request_id
+            || self.request_digest != request.request_digest
+            || matches!(self.signatures, Signatures::LinkedTex(..)) != request.child.is_some()
+        {
             return Err(Error::RequestBindingMismatch);
         }
         Ok(())
@@ -397,40 +474,54 @@ impl PqTransparentResponse {
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         encode_exact(|e| {
-            start(e, 3)?;
+            let (pq, transparent) = match &self.signatures {
+                Signatures::Pq(values) => (&values[..], &[][..]),
+                Signatures::Transparent(values) => (&[][..], &values[..]),
+                Signatures::LinkedTex(parent, child) => (&parent[..], &child[..]),
+            };
+            start(
+                e,
+                2 + u64::from(!pq.is_empty()) + u64::from(!transparent.is_empty()),
+            )?;
             digest(e, 2, self.request_id.as_bytes())?;
             digest(e, 3, self.request_digest.as_bytes())?;
-            let values = match &self.signatures {
-                Signatures::Pq(values) => values,
-                Signatures::Transparent(values) => {
-                    key(e, 5)?;
-                    return write_signatures(e, values);
-                }
-            };
-            key(e, 4)?;
-            (|| {
-                e.array(values.len() as u64)?;
-                for value in values {
-                    e.array(2)?
-                        .u32(value.input_index)?
-                        .bytes(&value.signature)?;
-                }
-                Ok(())
-            })()
-            .map_err(|_: minicbor::encode::Error<()>| Error::CborEncode)
+            if !pq.is_empty() {
+                key(e, 4)?;
+                (|| {
+                    e.array(pq.len() as u64)?;
+                    for value in pq {
+                        e.array(2)?
+                            .u32(value.input_index)?
+                            .bytes(&value.signature)?;
+                    }
+                    Ok(())
+                })()
+                .map_err(|_: minicbor::encode::Error<()>| Error::CborEncode)?;
+            }
+            if !transparent.is_empty() {
+                key(e, 5)?;
+                write_signatures(e, transparent)?;
+            }
+            Ok(())
         })
     }
 
     pub fn decode(body: &[u8]) -> Result<Self, Error> {
         check_envelope(body)?;
         let f = fields(body, Schema::PqResponse)?;
+        let transparent = |raw, limit| {
+            crate::map_codec::signature_count(raw, limit)?;
+            read_signatures(raw)
+        };
         let signatures = match (f.get(4), f.get(5)) {
             (Some(raw), None) => Signatures::Pq(read_pq_signatures(raw)?),
             (None, Some(raw)) => {
-                crate::map_codec::signature_count(raw, MAX_PQ_TRANSPARENT_INPUTS)?;
-                Signatures::Transparent(read_signatures(raw)?)
+                Signatures::Transparent(transparent(raw, MAX_PQ_TRANSPARENT_INPUTS)?)
             }
-            _ => return Err(Error::CborShape),
+            (Some(pq), Some(raw)) => {
+                Signatures::LinkedTex(read_pq_signatures(pq)?, transparent(raw, 1)?)
+            }
+            (None, None) => return Err(Error::CborShape),
         };
         Self::from_parts(
             RequestId::new(fixed(&f, 2)?),
