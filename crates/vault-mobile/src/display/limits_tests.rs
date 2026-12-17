@@ -18,6 +18,33 @@ fn pin(path: &str, expected: &str) -> String {
     actual
 }
 
+/// The limits Kotlin and Swift read, including the response selector's
+/// constants. Flutter receives the whole platform table.
+const NATIVE_LIMITS: [&str; 19] = [
+    "maximumCoarserCycles",
+    "maximumCycleFrames",
+    "maximumEnvelopeBytes",
+    "maximumFirstOfPair",
+    "maximumFrames",
+    "maximumMembers",
+    "maximumMetadataBytes",
+    "maximumResponseSlots",
+    "maximumReviewBytes",
+    "maximumSide",
+    "ordinaryResponseBytes",
+    "ordinaryResponseFrames",
+    "pqResponseBytes",
+    "pqResponseFrames",
+    "repairSlotsPerFragment",
+    "requestSourceParts",
+    "requestUniqueFragments",
+    "responseUniqueFragments",
+    "votingUnitZat",
+];
+
+/// Only the iOS shared-spend tests read the response fragment size.
+const SWIFT_LIMITS: [&str; 1] = ["responseFragmentBytes"];
+
 #[test]
 fn response_limits_fixture_matches_rust() {
     let ordinary = SIGNING_ROUND_RESPONSE_LIMIT;
@@ -139,13 +166,19 @@ fn response_limits_fixture_matches_rust() {
     swift.push_str("    default: return nil\n    }\n  }\n");
     dart.push_str("    _ => throw const FormatException(),\n  };\n");
 
-    for (path, header, declaration, suffix, selector) in [
+    for key in NATIVE_LIMITS.iter().chain(&SWIFT_LIMITS) {
+        assert!(platform.contains_key(*key), "unknown native limit {key}");
+    }
+    let swift_limits: Vec<&str> = NATIVE_LIMITS.iter().chain(&SWIFT_LIMITS).copied().collect();
+    let all: Vec<&str> = platform.keys().map(String::as_str).collect();
+    for (path, header, declaration, suffix, selector, keys) in [
         (
             "app/android/app/src/main/kotlin/com/keplr/vizor/vault/ResponseLimits.kt",
             "package com.keplr.vizor.vault\n\nobject ResponseLimits",
             "    const val",
             "",
             kotlin,
+            NATIVE_LIMITS.as_slice(),
         ),
         (
             "app/ios/Runner/ResponseLimits.swift",
@@ -153,6 +186,7 @@ fn response_limits_fixture_matches_rust() {
             "  static let",
             "",
             swift,
+            swift_limits.as_slice(),
         ),
         (
             "app/lib/core/qr/response_limits.dart",
@@ -160,12 +194,16 @@ fn response_limits_fixture_matches_rust() {
             "  static const",
             ";",
             dart,
+            all.as_slice(),
         ),
     ] {
         let mut source = format!(
             "// Generated from fixtures/mobile/response-limits.json by response_limits_fixture_matches_rust.\n{header} {{\n"
         );
-        for (key, value) in &platform {
+        for (key, value) in platform
+            .iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+        {
             source.push_str(&format!("{declaration} {key} = {value}{suffix}\n"));
         }
         source.push_str(&selector);

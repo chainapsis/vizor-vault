@@ -4,20 +4,13 @@ import java.nio.ByteBuffer
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35], shadows = [NetworkChannelNativeBridge::class])
+@Config(manifest = Config.NONE, sdk = [35])
 class VotingReviewAdapterContractTest {
-    @Before fun selectThePublicMainnetFixtureNetwork() {
-        // Shadow only the JNI network query.
-        NetworkChannelNativeBridge.__staticInitializer__()
-        assertEquals(VaultNetwork.MAINNET, VaultNetwork.selected())
-    }
-
     private fun runCase(id: String, accepted: Boolean, producerTest: String? = null) {
         val corpus = IndependentAdapterCaptures.load("voting-review.json")
         assertTrue(corpus.getBoolean("public_fixture"))

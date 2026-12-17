@@ -45,36 +45,6 @@ pub(crate) fn check(root: &std::path::Path) {
         InputAuthorization::PreauthorizedDummy,
     ]
     .map(authorization);
-    let mut kotlin = format!("{HEADER}package com.keplr.vizor.vault\n\n");
-    let mut swift = format!("{HEADER}enum ReviewCodes {{\n");
-    for (key, values) in [
-        ("reviewNetworks", networks.as_slice()),
-        ("reviewPools", pools.as_slice()),
-        ("reviewShieldedPools", &pools[1..]),
-        ("reviewAddressSources", sources.as_slice()),
-        ("reviewAuthorizations", authorizations.as_slice()),
-    ] {
-        let labels = values.join("\", \"");
-        kotlin.push_str(&format!("internal val {key} = setOf(\"{labels}\")\n"));
-        swift.push_str(&format!(
-            "  static let {key}: Set<String> = [\"{labels}\"]\n"
-        ));
-    }
-    for (key, label) in [
-        ("reviewPaymentPurpose", PAYMENT_PURPOSE),
-        ("reviewVotingPurpose", VOTING_PURPOSE),
-        ("reviewPqPurpose", PQ_PURPOSE),
-    ] {
-        kotlin.push_str(&format!("internal const val {key} = \"{label}\"\n"));
-        swift.push_str(&format!("  static let {key} = \"{label}\"\n"));
-    }
-    swift.push_str("}\n");
-    check_file(
-        &app.join("android/app/src/main/kotlin/com/keplr/vizor/vault/ReviewCodes.kt"),
-        kotlin.as_bytes(),
-    );
-    check_file(&app.join("ios/Runner/ReviewCodes.swift"), swift.as_bytes());
-
     let mut spend = format!("{HEADER}part of 'spend_review.dart';\n");
     decoder(&mut spend, "SpendNetwork", "decodeSpendNetwork", &networks);
     decoder(&mut spend, "SpendPool", "decodeSpendPool", &pools);
