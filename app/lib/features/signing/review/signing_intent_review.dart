@@ -400,6 +400,9 @@ class SigningIntentReview extends StatelessWidget {
             child: PayeeCard(
               kind: recipient.owned
                   ? ScreenCopy.verifiedThisAccount
+                  // The card names a claimed own address; signing proves the claim.
+                  : recipient.claimedOwn
+                  ? ScreenCopy.paymentToOwnAddress
                   : recipient.addressKind == SpendAddressKind.quantumSafe
                   ? ScreenCopy.quantumSafeAddress
                   : recipient.addressKind == SpendAddressKind.tex
@@ -499,6 +502,9 @@ class SigningIntentReview extends StatelessWidget {
               child: PayeeCard(
                 kind: recipient.owned
                     ? ScreenCopy.verifiedThisAccount
+                    // The card names a claimed own address; signing proves the claim.
+                    : recipient.claimedOwn
+                    ? ScreenCopy.paymentToOwnAddress
                     : recipient.addressKind == SpendAddressKind.quantumSafe
                     ? ScreenCopy.quantumSafeAddress
                     : recipient.addressKind == SpendAddressKind.tex
@@ -520,6 +526,8 @@ class SigningIntentReview extends StatelessWidget {
                   DetailRow(
                     label: recipient.owned
                         ? ScreenCopy.backToYou
+                        : recipient.claimedOwn
+                        ? ScreenCopy.toOwnAddress
                         : ScreenCopy.toRecipient,
                     value: network.amount(value),
                   ),
