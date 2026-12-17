@@ -225,6 +225,15 @@ W exception below. Recovery input has a separate one-way index submission;
 extra-word input has its bounded transient exception. Roots, seed bytes
 and Rust read grants never cross this boundary.
 
+The [PIN shuffle preference](../DESIGN.md#unlock-method-and-optional-vault-keyboard)
+is independent of native admission and attempt accounting. Keep keys empty
+during a read (up to 1.5 seconds). A failed refresh retains a confirmed choice.
+Without one, a failed or timed-out read gives one prompt a shuffled keypad
+that accepts input. Never save that choice. The next active prompt silently
+reads again. If a write and its readback both fail, discard the previous
+choice and read afresh on the next prompt without replaying the write.
+A prompt keeps its layout through edits and rebuilds.
+
 Use the existing `com.keplr.vizor.vault/secret` channel and StandardMethodCodec.
 Cap every request, reply and incoming event at 4 KiB **before decoding**. Reject
 unknown fields/types/enums. Do not decode native error-envelope details or echo

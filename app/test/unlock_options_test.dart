@@ -38,6 +38,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
           final saved = {'pinShuffle': false, 'passwordKeyboard': false};
+          var failRead = !password;
           final writes = <String>[];
           final messenger = tester.binding.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(channel, (call) async {
@@ -46,6 +47,9 @@ void main() {
             }
             if (call.method == 'pinShuffleSetupRead') {
               return {'version': 1, 'enabled': true};
+            }
+            if (failRead && call.method == 'pinShuffleRead') {
+              throw PlatformException(code: 'read_failed');
             }
             final key = saved.keys.singleWhere(call.method.startsWith);
             if (call.method.endsWith('Write')) {
@@ -153,9 +157,28 @@ void main() {
             );
           }
 
+          if (!password) {
+            expect(rig.app.pinShuffle.confirmed, isNull);
+            await show(pin);
+            check(pin, true);
+            await capture('unknown', pin);
+            await tap(pin);
+            expect(saved['pinShuffle'], isFalse);
+            expect(rig.app.pinShuffle.confirmed, isFalse);
+            expect(writes, ['pinShuffle']);
+            failRead = false;
+          }
           check(first, false);
           await tap(first);
           check(first, true);
+          if (!password) {
+            failRead = true;
+            expect(await rig.app.pinShuffle.load(), isFalse);
+            await tester.pumpAndSettle();
+            await show(pin);
+            check(pin, true);
+            await capture('refresh', pin);
+          }
           await tap(option(other));
           check(other, false);
           await tap(other);
@@ -183,7 +206,10 @@ void main() {
             findsOneWidget,
           );
           expect(saved.values, everyElement(isTrue));
-          expect(writes, unorderedEquals(saved.keys));
+          expect(
+            writes,
+            unorderedEquals([...saved.keys, if (!password) 'pinShuffle']),
+          );
         },
       );
     }

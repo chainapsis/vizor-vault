@@ -58,7 +58,82 @@ void main() {
     expect(restart.ready, isTrue);
     expect(restart.enabled, isTrue);
     expect(restart.error, PinShuffleCopy.readError);
+    expect(restart.confirmed, isTrue);
+    expect(await restart.set(false), isFalse);
+    expect(restart.confirmed, isNull);
+    expect(writes, 3);
+    fail = false;
+    expect(await restart.load(), isTrue);
+    expect(restart.confirmed, isTrue);
+    expect(writes, 3);
   });
+
+  testWidgets(
+    'only active prompts consume a failed read and retry after an uncertain write',
+    (tester) async {
+      var malformed = true;
+      var reads = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (call) async {
+          if (call.method == 'pinShuffleRead') reads++;
+          if (call.method == 'pinShuffleWrite') {
+            throw PlatformException(code: 'lost_reply');
+          }
+          return {'version': 1, 'enabled': malformed ? 1 : false};
+        },
+      );
+      final pin = PinShuffleController();
+      addTearDown(pin.dispose);
+      Future<void> mount(bool enabled) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: PinShuffleScope(
+              controller: pin,
+              child: Scaffold(
+                body: VaultPinKeypad(
+                  enabled: enabled,
+                  autofocus: true,
+                  onDigit: (_) => fail('Unexpected PIN input'),
+                  onDelete: () => fail('Unexpected deletion'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(await pin.load(), isFalse);
+      await mount(false);
+      final shuffled = find.bySemanticsLabel('PIN keypad, digits shuffled.');
+      expect(find.text('1'), findsNothing);
+      expect(reads, 1);
+      await mount(true);
+      expect(shuffled, findsOneWidget);
+      expect(reads, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await mount(true);
+      expect(shuffled, findsOneWidget);
+      expect(reads, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+      malformed = false;
+      expect(await pin.load(), isTrue);
+      malformed = true;
+      expect(await pin.set(true), isFalse);
+      expect(pin.confirmed, isNull);
+      expect(reads, 4);
+      malformed = false;
+      await mount(false);
+      expect(reads, 4);
+      await mount(true);
+      expect(reads, 5);
+      expect(pin.confirmed, isFalse);
+      expect(shuffled, findsNothing);
+      expect(find.text('1'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'slots settle on first touch and actions keep their digit identity',

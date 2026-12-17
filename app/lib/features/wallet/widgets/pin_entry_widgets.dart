@@ -94,8 +94,18 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
   void _admit() {
     if (!widget.enabled || _digits != null) return;
     final preference = PinShuffleScope.of(context);
-    if (preference == null || !preference.enabled) {
+    final shuffle = preference?.takePromptChoice();
+    if (preference == null || shuffle == false) {
       _digits = _standard;
+      return;
+    }
+    if (shuffle == null) {
+      if (!preference.busy) {
+        // Loading notifies the app, so start it outside the build.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.enabled && _digits == null) preference.load();
+        });
+      }
       return;
     }
     try {
@@ -137,7 +147,9 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
     canRequestFocus: enabled,
     includeSemantics: false,
     onKeyEvent: (_, event) {
-      if (!enabled || event is! KeyDownEvent) return KeyEventResult.ignored;
+      if (!enabled || _digits == null || event is! KeyDownEvent) {
+        return KeyEventResult.ignored;
+      }
       if (HardwareKeyboard.instance.isControlPressed ||
           HardwareKeyboard.instance.isMetaPressed ||
           HardwareKeyboard.instance.isAltPressed) {
@@ -181,8 +193,10 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
       builder: (context, box) {
         final side = ((box.maxWidth - 48) / 3).clamp(44.0, 76.0);
         final shuffled = _digits != null && !identical(_digits, _standard);
+        final preference = PinShuffleScope.of(context);
         final blank =
-            _digits == null && (PinShuffleScope.of(context)?.enabled ?? false);
+            _digits == null &&
+            (enabled || (preference != null && preference.confirmed != false));
         return Listener(
           onPointerDown: (_) => _finish(),
           child: Semantics(

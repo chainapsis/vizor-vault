@@ -1040,6 +1040,10 @@ Viewing another option never changes the credential or its change flow.
 Converting an enrolled PIN to a password or vice versa requires a separate
 authentication contract across Rust, Android and iOS.
 
+The PIN view keeps **Shuffle PIN keypad** usable even after a read failure.
+With no confirmed choice, the switch reflects the shuffled layout. Changing
+it writes the preference directly.
+
 The Password view offers **Vault keyboard for passwords**.
 The installation preference defaults off. Wait for a pending read before
 opening an editor. If the read fails, use the built-in keyboard for that
@@ -1128,7 +1132,12 @@ a background or capsule. At enlarged text sizes, wrap and grow vertically
 within the screen margins.
 
 **Shuffle PIN keypad** is an installation preference, off by default. Read it
-before unlocking. Offer it under **Extra security** only for PIN on first vault
+before unlocking. Show empty key shapes while the read is pending. If the read
+fails or times out without a confirmed choice, shuffle and accept input for
+this prompt. Leave the preference unchanged and read again silently on the
+next PIN prompt.
+
+Offer it under **Extra security** only for PIN on first vault
 creation, independently of biometric availability. Remember completed first
 setup separately across vault removal, including password setup and recovery.
 Cancellation leaves the offer available. The PIN view in Unlock method

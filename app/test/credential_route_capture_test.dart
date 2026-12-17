@@ -327,12 +327,8 @@ void main() {
                           'signing',
                         ].contains(scenario.flow)
                         ? null
-                        : CredentialVaultLabel(
-                            layout.name == '393' || layout.name == 'duo'
-                                ? 'Public fixture vault'
-                                : 'Public fixture vault long',
-                            1,
-                          ),
+                        // Use the full 20-character limit even on narrow prompts.
+                        : CredentialVaultLabel('Public fixture vault', 1),
                   ),
                 );
                 addTearDown(() async {

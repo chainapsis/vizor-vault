@@ -1,6 +1,6 @@
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/widgets.dart';
 
 import '../native/app_appearance_client.dart';
@@ -8,7 +8,26 @@ import 'app_appearance_controller.dart';
 
 /// Installation-wide, public presentation preference. Never holds a keypad.
 final class PinShuffleController extends ChangeNotifier {
-  bool enabled = false;
+  // The first-run offer reflects the saved choice, never a prompt fallback.
+  bool? _confirmed;
+  bool? get confirmed => _confirmed;
+  bool get enabled => _confirmed ?? false;
+
+  @visibleForTesting
+  set enabled(bool value) => _confirmed = value;
+
+  // A failed read covers one prompt, including a read completed at startup.
+  // The next prompt must read again without changing the saved choice.
+  bool _fallbackAvailable = false;
+
+  bool? takePromptChoice() {
+    if (busy) return null;
+    if (_confirmed != null) return _confirmed;
+    if (!_fallbackAvailable) return null;
+    _fallbackAvailable = false;
+    return true;
+  }
+
   bool _setupComplete = false;
   bool get setupComplete => _setupComplete;
   bool ready = false;
@@ -71,6 +90,7 @@ final class PinShuffleController extends ChangeNotifier {
   Future<bool> _update(bool? value) async {
     if (busy || _disposed) return false;
     busy = true;
+    _fallbackAvailable = false;
     notifyListeners();
     try {
       final marker = value == null ? _loadSetupMarker() : null;
@@ -87,11 +107,14 @@ final class PinShuffleController extends ChangeNotifier {
         observed = await _request(null);
       }
       if (_disposed) return false;
-      enabled = observed;
+      _confirmed = observed;
       error = value == null || value == observed
           ? null
           : PinShuffleCopy.saveError;
     } catch (_) {
+      // A lost write and failed readback leave the committed setting unknown.
+      if (value != null) _confirmed = null;
+      _fallbackAvailable = value == null && _confirmed == null;
       error = value == null
           ? PinShuffleCopy.readError
           : PinShuffleCopy.saveError;
@@ -119,16 +142,13 @@ abstract final class PinShuffleCopy {
   static const saveError = 'Couldn’t save the PIN keypad setting. Try again.';
 }
 
-class PinShuffleScope extends InheritedWidget {
+class PinShuffleScope extends InheritedNotifier<PinShuffleController> {
   const PinShuffleScope({
     super.key,
-    required this.controller,
+    required PinShuffleController controller,
     required super.child,
-  });
-  final PinShuffleController controller;
+  }) : super(notifier: controller);
+
   static PinShuffleController? of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<PinShuffleScope>()?.controller;
-  @override
-  bool updateShouldNotify(PinShuffleScope oldWidget) =>
-      oldWidget.controller != controller;
+      context.dependOnInheritedWidgetOfExactType<PinShuffleScope>()?.notifier;
 }

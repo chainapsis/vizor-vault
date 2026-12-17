@@ -128,18 +128,7 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
     final enabled = widget.active && !busy;
     final value = _password
         ? keyboard.useVaultKeyboard
-        : !pin.ready || pin.error == PinShuffleCopy.readError
-        ? null
-        : pin.enabled;
-    if (value == null) {
-      return _Row(
-        title: title,
-        icon: icon,
-        identifier: id,
-        value: busy ? ShellCopy.loading : ShellCopy.couldnTLoadTapToRetry,
-        onPressed: enabled ? pin.load : null,
-      );
-    }
+        : (pin.confirmed ?? true);
     return _BoolRow(
       stackControl: stackControl,
       icon: icon,
