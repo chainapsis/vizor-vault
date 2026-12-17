@@ -194,9 +194,12 @@ native reports after return.
 Nothing continues automatically. Approval needs a fresh gesture after the
 cover is released. A setup step's action that arrives under transient cover,
 including an Android window-focus loss without `onPause`, is refused with
-`vault_inactive` before the setup parent changes and needs a fresh tap. Every original monotonic deadline, including the 120-second
-protected-action cap and request lifetimes, is rechecked on return and never
-renewed. Actual background (Android `onStop`, iOS `didEnterBackground`)
+`vault_inactive` before the setup parent changes and needs a fresh tap. Every
+original monotonic deadline, including the 120-second protected-action cap and
+request lifetimes, is rechecked on return and never renewed. A new approval
+attempt is not a renewal: it opens its own window, as
+[signing approval](#authorization-and-shared-attempt-budget) describes. Actual
+background (Android `onStop`, iOS `didEnterBackground`)
 erases response matrices and keeps the cover in place. Only the
 [eligible signing display](#auto-lock-and-background-privacy) may resume
 after native foreground checks and cover release. Restore the same review
@@ -667,7 +670,10 @@ approval asks once for all members it covers. Closing the prompt before
 submission returns to the same immutable review without a signature.
 If the 120-second approval window expires before signing, drain credential
 work and grants and roll back only the exact authorization lease. Require a
-new slide, fresh credentials and a new 120-second window. A consumed lease
+new slide, fresh credentials and a new 120-second window. Every approval
+attempt, including one after the prompt was closed before submission, opens
+its own 120-second window; the review stays the same immutable request, and
+its request lifetime and expiry are never extended. A consumed lease
 or unconfirmed rollback cannot authorize a retry. Network-switch and hidden-passphrase tokens permit only their narrow
 reads and cannot authorize signing or phrase display.
 
@@ -877,9 +883,11 @@ material was erased.
 Native coordinators and Rust share the same request/session owner. Every
 operation binds an exact opaque ID, generation, selected vault and foreground
 owner. Deadline-bearing requests retain the original captured monotonic
-deadline; authorization cannot renew it. Untimed setup, recovery/passphrase
-input, retry-ready authentication and successful phrase display instead retain
-their explicit finite action and cleanup budgets. Custody admission invalidates
+deadline; authorization cannot renew it. Each signing approval attempt has its
+own protected-action window under the
+[signing approval rule](#authorization-and-shared-attempt-budget). Untimed
+setup, recovery/passphrase input, retry-ready authentication and successful
+phrase display instead retain their explicit finite action and cleanup budgets. Custody admission invalidates
 older camera/generic ownership without changing the immutable review being
 signed. Stale callbacks, handles, receipts and cleanup cannot affect a
 successor.
