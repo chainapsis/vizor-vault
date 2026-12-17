@@ -24,6 +24,9 @@ mod review_keys;
 #[path = "tests/voting_contract.rs"]
 mod voting_contract;
 
+#[path = "tests/support_matrix.rs"]
+mod support_matrix;
+
 #[path = "tests/qr_delivery.rs"]
 mod qr_delivery;
 

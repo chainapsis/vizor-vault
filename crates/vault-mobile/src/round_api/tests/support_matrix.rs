@@ -1,0 +1,620 @@
+//! The cross-app support matrix in fixtures/support-matrix/v1.json.
+//!
+//! Every row runs its sample through the live native review on each listed
+//! network. The row's coordinates, review kind and total rule are derived from
+//! that review, never read from the sample's labels. Wallet reads the same file
+//! to check which of these requests it can create.
+
+use super::*;
+use crate::round_api::pq_tests::{
+    account_for, assert_retired, install_on, move_in, move_out, request_for, review as pq_review,
+    shielding,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use vault_test_host::pq_wallet::{Output, PqWallet, Receiver, Unsigned};
+
+const MATRIX: &str = "../../fixtures/support-matrix/v1.json";
+
+fn matrix() -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(MATRIX);
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+fn strings(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect()
+}
+
+fn network_id(name: &str) -> NetworkId {
+    match name {
+        "mainnet" => NetworkId::Mainnet,
+        "testnet" => NetworkId::Testnet,
+        other => panic!("unknown network {other}"),
+    }
+}
+
+struct Derived {
+    mode: &'static str,
+    funding: &'static str,
+    recipient: &'static str,
+    output_pool: Option<&'static str>,
+    review: String,
+    total_rule: &'static str,
+}
+
+enum Outcome {
+    Reviewed(Vec<Value>),
+    Refused(VaultNativeStatus),
+}
+
+fn select(network: NetworkId) -> fixture_tests::InstalledSelection {
+    let selection = match network {
+        NetworkId::Mainnet => install_base_selection(),
+        NetworkId::Testnet => install_one_time_testnet_selection(),
+    };
+    assert_eq!(crate::selected_network(), network);
+    selection
+}
+
+fn run_round(request: SigningRoundRequest, policy: SpendPolicy) -> Outcome {
+    match prepare_request(request, policy, limits()) {
+        Ok(begun) => {
+            let snapshot = review(begun.review()).unwrap();
+            let shown = serde_json::from_slice(snapshot.review_json()).unwrap();
+            drop(snapshot);
+            terminal_cancel(begun.terminal_cancel()).unwrap();
+            Outcome::Reviewed(vec![shown])
+        }
+        Err(status) => Outcome::Refused(status),
+    }
+}
+
+fn retained(case: &str, network: NetworkId) -> Outcome {
+    let case = match case {
+        "ordinary" => RetainedRoundCase::Ordinary,
+        "self_payment" => RetainedRoundCase::SelfPayment,
+        "ordinary_transparent_input" => RetainedRoundCase::OrdinaryTransparentInput,
+        "ephemeral_refund_shielding" => RetainedRoundCase::EphemeralRefundShielding,
+        "linked_transparent_parent" => RetainedRoundCase::LinkedTransparentParent,
+        "linked_shielded_parent" => RetainedRoundCase::LinkedShieldedParent,
+        other => panic!("unknown retained sample {other}"),
+    };
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = select(network);
+    let fixture = retained_round_fixture(case);
+    assert_eq!(fixture.network, network);
+    run_round(fixture.request, SpendPolicy::provisional(network))
+}
+
+/// The retained public Sapling captures are Testnet NU7 rounds.
+fn sapling(family: &str, case: &str, network: NetworkId) -> Outcome {
+    assert_eq!(
+        network,
+        NetworkId::Testnet,
+        "Sapling samples are Testnet only"
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let path = root.join(family).join(case).join("round-request.cbor");
+    let request =
+        vault_test_host::round_fixture::retained_public_request(&std::fs::read(path).unwrap());
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = select(network);
+    let policy = if family == "sapling-payments" {
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu7)
+    } else {
+        SpendPolicy::provisional(network)
+    };
+    run_round(request, policy)
+}
+
+fn pq(case: &str, network: NetworkId) -> Outcome {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_on(network);
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let account = account_for(network, None);
+    let paying = |edit: &dyn Fn(&mut vault_test_host::pq_wallet::Payment)| -> Unsigned {
+        let mut payment = wallet.payment().unwrap();
+        edit(&mut payment);
+        wallet.build(&payment).unwrap()
+    };
+    let request = match case {
+        "linked_tex" => {
+            let pair = wallet.linked_tex(false).unwrap();
+            pair.request(network, account, &pair.child.pczt)
+        }
+        case => {
+            let unsigned = match case {
+                "send" => paying(&|_| {}),
+                "move_in" => move_in(&wallet),
+                "move_out" => move_out(&wallet),
+                "shielding" => shielding(&wallet),
+                "external_ironwood" => {
+                    paying(&|payment| payment.outputs[0].to = Receiver::Ironwood)
+                }
+                "external_quantum_safe" => {
+                    let other = PqWallet::public_on(network, "other").unwrap();
+                    let to = Receiver::PqTransparent(other.commitment(0).unwrap());
+                    paying(&|payment| payment.outputs[0].to = to)
+                }
+                "own_quantum_safe" => {
+                    let own = Output {
+                        to: Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+                        value: None,
+                        origin: Some(wallet.origin(0).unwrap()),
+                    };
+                    paying(&|payment| payment.outputs = vec![own.clone()])
+                }
+                other => panic!("unknown PQ sample {other}"),
+            };
+            request_for(0x71, network, account, &unsigned)
+        }
+    };
+    match pq_review(&request) {
+        Ok(reviewed) => {
+            let (shown, _) = reviewed.shown().unwrap();
+            assert_eq!(
+                crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+                VaultNativeStatus::Ok
+            );
+            Outcome::Reviewed(vec![shown])
+        }
+        Err(status) => {
+            assert_retired();
+            Outcome::Refused(status)
+        }
+    }
+}
+
+/// Batch and voting rows use the live producers of their adapter-contract
+/// samples, which also pin those samples to the live owner.
+fn adapter(case: &str, network: NetworkId) -> Outcome {
+    let (name, contract) = match case {
+        "batch" => (
+            "batch-review.json",
+            batch_contract::batch_adapter_contract(),
+        ),
+        "voting" => (
+            "voting-review.json",
+            voting_contract::voting_adapter_contract(),
+        ),
+        other => panic!("unknown adapter sample {other}"),
+    };
+    crate::adapter_contracts::check(name, contract.clone());
+    let families = match contract.get("families") {
+        Some(families) => families.as_array().unwrap().clone(),
+        None => vec![contract],
+    };
+    let reviews: Vec<Value> = families
+        .iter()
+        .map(|family| {
+            let valid = &family["cases"][0];
+            assert_eq!(valid["id"], "valid");
+            valid["review"].clone()
+        })
+        .collect();
+    for shown in &reviews {
+        assert_eq!(network_id(shown["network"].as_str().unwrap()), network);
+    }
+    Outcome::Reviewed(reviews)
+}
+
+fn run(sample: &str, network: NetworkId) -> Outcome {
+    let (kind, case) = sample.split_once(':').unwrap();
+    match kind {
+        "retained" => retained(case, network),
+        "sapling_payment" => sapling("sapling-payments", case, network),
+        "sapling_self_only" => sapling("sapling-self-only", case, network),
+        "pq" => pq(case, network),
+        "adapter" => adapter(case, network),
+        other => panic!("unknown sample family {other}"),
+    }
+}
+
+fn zat(value: &Value) -> u64 {
+    value.as_u64().unwrap()
+}
+
+fn funding_of(pool: &str) -> &'static str {
+    match pool {
+        "orchard" | "ironwood" => "orchard",
+        "sapling" => "sapling",
+        "transparent" => "transparent",
+        other => panic!("unknown pool {other}"),
+    }
+}
+
+fn one<T: Ord + std::fmt::Debug>(values: BTreeSet<T>, what: &str) -> T {
+    assert_eq!(values.len(), 1, "expected one {what}: {values:?}");
+    values.into_iter().next().unwrap()
+}
+
+/// The pools that fund a payment member: positive shielded spends and every
+/// transparent input. A linked round is funded by its first member.
+fn member_funding(member: &Value) -> &'static str {
+    let mut pools: BTreeSet<&str> = member["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|input| zat(&input["value_zat"]) > 0)
+        .map(|input| funding_of(input["pool"].as_str().unwrap()))
+        .collect();
+    if !member["transparent_inputs"].as_array().unwrap().is_empty() {
+        pools.insert("transparent");
+    }
+    one(pools, "funding pool")
+}
+
+/// The paid output's recipient kind and pool: an external payment first, then
+/// an owned payment, then an owned return.
+fn member_recipient(member: &Value, linked: bool) -> (&'static str, &'static str) {
+    let outputs: Vec<&Value> = member["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|output| zat(&output["amount_zat"]) > 0)
+        .collect();
+    let with_role = |role: &str| -> BTreeSet<&str> {
+        outputs
+            .iter()
+            .filter(|output| output["role"] == role)
+            .map(|output| output["pool"].as_str().unwrap())
+            .collect()
+    };
+    let pool = |name: &str| -> &'static str {
+        match name {
+            "transparent" => "transparent",
+            "sapling" => "sapling",
+            "orchard" => "orchard",
+            "ironwood" => "ironwood",
+            other => panic!("unknown pool {other}"),
+        }
+    };
+    let external = with_role("external_payment");
+    if !external.is_empty() {
+        let paid = pool(one(external, "external pool"));
+        let recipient = match paid {
+            "transparent" if linked => "tex",
+            "transparent" => "transparent",
+            "orchard" | "ironwood" => "shielded_ua",
+            other => panic!("external {other} payment is outside the matrix"),
+        };
+        return (recipient, paid);
+    }
+    let owned = with_role("owned_external_payment");
+    let owned = if owned.is_empty() {
+        with_role("owned_internal")
+    } else {
+        owned
+    };
+    let paid = pool(one(owned, "owned pool"));
+    match paid {
+        "transparent" => ("own_transparent", paid),
+        _ => ("own_shielded", paid),
+    }
+}
+
+fn payment(shown: &Value) -> Derived {
+    let content = &shown["content"];
+    let members: Vec<&Value> = content["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| &member["review"])
+        .collect();
+    assert_eq!(zat(&shown["member_count"]), members.len() as u64);
+    let linked = !content["verified_intermediates"]
+        .as_array()
+        .unwrap()
+        .is_empty();
+    let (mode, funding, (recipient, output_pool)) = if linked {
+        // The final member pays the TEX script from the first member's coin.
+        (
+            "ordinary",
+            member_funding(members[0]),
+            member_recipient(members.last().unwrap(), true),
+        )
+    } else {
+        (
+            if members.len() > 1 {
+                "batch"
+            } else {
+                "ordinary"
+            },
+            one(
+                members.iter().map(|m| member_funding(m)).collect(),
+                "funding",
+            ),
+            one(
+                members.iter().map(|m| member_recipient(m, false)).collect(),
+                "recipient",
+            ),
+        )
+    };
+    let external: u64 = content["pools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pool| zat(&pool["external_output_zat"]))
+        .sum();
+    assert_eq!(
+        zat(&content["total_leaving_zat"]),
+        external + zat(&content["fee_zat"])
+    );
+    Derived {
+        mode,
+        funding,
+        recipient,
+        output_pool: Some(output_pool),
+        review: "payment".into(),
+        total_rule: "payment_external_plus_fee",
+    }
+}
+
+fn post_quantum(shown: &Value) -> Derived {
+    let content = &shown["content"];
+    assert_eq!(shown["member_count"], 1);
+    let outputs = content["outputs"].as_array().unwrap();
+    let action = content["action"].as_str().unwrap();
+    let funding = match content["input_kind"].as_str().unwrap() {
+        "pq_transparent" => "quantum_safe",
+        "transparent" => "transparent",
+        other => panic!("unknown PQ input kind {other}"),
+    };
+    // The paid output, by role: a recipient, else an own-address payment, else
+    // a verified return. A TEX route's recipient follows its intermediate.
+    let with_role = |role: &str| -> BTreeSet<&str> {
+        outputs
+            .iter()
+            .filter(|output| output["role"] == role)
+            .map(|output| output["kind"].as_str().unwrap())
+            .collect()
+    };
+    let linked = !with_role("intermediate").is_empty();
+    assert_eq!(linked, action == "tex_payment");
+    let paid = with_role("recipient");
+    let (recipient, output_pool) = if !paid.is_empty() {
+        match one(paid, "recipient kind") {
+            "transparent" if linked => ("tex", "transparent"),
+            "transparent" => ("transparent", "transparent"),
+            "pq_transparent" => ("quantum_safe", "quantum_safe"),
+            other => panic!("PQ recipient {other} is outside the matrix"),
+        }
+    } else if !with_role("own_address_payment").is_empty() {
+        assert_eq!(
+            one(with_role("own_address_payment"), "own kind"),
+            "pq_transparent"
+        );
+        ("own_quantum_safe", "quantum_safe")
+    } else {
+        match one(with_role("verified_return"), "return kind") {
+            "transparent_change" => ("own_transparent", "transparent"),
+            "shielded" => ("own_shielded", "ironwood"),
+            other => panic!("PQ return {other} is outside the matrix"),
+        }
+    };
+    assert_eq!(
+        zat(&content["total_leaving_zat"]),
+        zat(&content["input_zat"]) - zat(&content["kept_zat"])
+    );
+    let headline: u64 = outputs
+        .iter()
+        .filter(|output| output["headline"] == true)
+        .map(|output| zat(&output["amount_zat"]))
+        .sum();
+    assert_eq!(zat(&content["headline_zat"]), headline);
+    Derived {
+        mode: "ordinary",
+        funding,
+        recipient,
+        output_pool: Some(output_pool),
+        review: format!("pq_transparent:{action}"),
+        total_rule: "pq_input_less_kept",
+    }
+}
+
+fn voting(shown: &Value) -> Derived {
+    let content = &shown["content"];
+    let members = content["members"].as_array().unwrap();
+    assert_eq!(zat(&shown["member_count"]), members.len() as u64);
+    assert!(content.get("fee_zat").is_none() && content.get("total_leaving_zat").is_none());
+    let delegated: u64 = members
+        .iter()
+        .map(|member| zat(&member["review"]["delegated_amount_zat"]))
+        .sum();
+    assert_eq!(zat(&content["delegated_amount_zat"]), delegated);
+    let hotkey = content["hotkey_address"].as_str().unwrap();
+    assert!(hotkey.starts_with("u1") || hotkey.starts_with("utest1"));
+    Derived {
+        mode: "voting",
+        // The governance validator admits only Orchard-protocol notes; the
+        // delegation review names no input pool.
+        funding: "orchard",
+        recipient: "shielded_ua",
+        output_pool: None,
+        review: "voting_delegation".into(),
+        total_rule: "voting_delegated_sum",
+    }
+}
+
+fn derive(shown: &Value) -> Derived {
+    assert_eq!(shown["schema_version"], 1);
+    match shown["purpose"].as_str().unwrap() {
+        "payment" => payment(shown),
+        "pq_transparent" => post_quantum(shown),
+        "voting_delegation" => voting(shown),
+        other => panic!("unknown review purpose {other}"),
+    }
+}
+
+const ROW_KEYS: [&str; 10] = [
+    "id",
+    "mode",
+    "funding",
+    "recipient",
+    "output_pool",
+    "shape",
+    "networks",
+    "sample",
+    "vault",
+    "known_gap",
+];
+
+/// Structure, closure over the axes and the known-gap invariant. Wallet
+/// asserts its own side of each gap against its real request builder.
+#[test]
+fn support_matrix_rows_cover_every_cell_once() {
+    let matrix = matrix();
+    assert_eq!(matrix["schema"], "vizor.vault.support-matrix.v1");
+    let axes = &matrix["axes"];
+    let axis = |name: &str| -> BTreeSet<&str> { strings(&axes[name]).into_iter().collect() };
+    let (networks, modes, fundings, recipients) = (
+        axis("network"),
+        axis("mode"),
+        axis("funding"),
+        axis("recipient"),
+    );
+    let rules: BTreeSet<&str> = matrix["definitions"]["total_rule"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut rows: BTreeMap<(&str, &str, &str, &str), Vec<&str>> = BTreeMap::new();
+    let mut ids = BTreeSet::new();
+    for row in matrix["rows"].as_array().unwrap() {
+        let keys: BTreeSet<&str> = row
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ROW_KEYS.into_iter().collect());
+        let id = row["id"].as_str().unwrap();
+        assert!(ids.insert(id), "duplicate row {id}");
+        let (mode, funding, recipient) = (
+            row["mode"].as_str().unwrap(),
+            row["funding"].as_str().unwrap(),
+            row["recipient"].as_str().unwrap(),
+        );
+        assert!(
+            modes.contains(mode) && fundings.contains(funding) && recipients.contains(recipient)
+        );
+        match row["output_pool"].as_str() {
+            Some(pool) => assert!(
+                [
+                    "ironwood",
+                    "orchard",
+                    "sapling",
+                    "transparent",
+                    "quantum_safe"
+                ]
+                .contains(&pool)
+            ),
+            None => assert_eq!(mode, "voting", "{id}: only a delegation has no output pool"),
+        }
+        let vault = &row["vault"];
+        let processes = vault["processes"].as_bool().unwrap();
+        if processes {
+            assert!(vault["refusal"].is_null());
+            assert!(rules.contains(vault["total_rule"].as_str().unwrap()));
+            assert!(vault["review"].is_string());
+        } else {
+            assert!(vault["review"].is_null() && vault["total_rule"].is_null());
+            assert!(vault["refusal"]["status"].is_string() && vault["refusal"]["code"].is_u64());
+        }
+        // A gap records a disagreement; a row on which the apps agree has none.
+        if !row["known_gap"].is_null() {
+            let wallet = row["known_gap"]["wallet_creates"].as_bool().unwrap();
+            assert_ne!(wallet, processes, "{id}: a gap must be a disagreement");
+            assert!(!row["known_gap"]["reason"].as_str().unwrap().is_empty());
+        }
+        let listed = strings(&row["networks"]);
+        assert!(!listed.is_empty());
+        for network in listed {
+            assert!(networks.contains(network));
+            rows.entry((network, mode, funding, recipient))
+                .or_default()
+                .push(id);
+        }
+    }
+    let mut unlisted: BTreeMap<(&str, &str, &str, &str), &str> = BTreeMap::new();
+    for entry in matrix["unlisted"].as_array().unwrap() {
+        let reason = entry["reason"].as_str().unwrap();
+        for network in strings(&entry["network"]) {
+            for mode in strings(&entry["mode"]) {
+                for funding in strings(&entry["funding"]) {
+                    for recipient in strings(&entry["recipient"]) {
+                        let cell = (network, mode, funding, recipient);
+                        assert!(networks.contains(network) && modes.contains(mode));
+                        assert!(fundings.contains(funding) && recipients.contains(recipient));
+                        assert!(unlisted.insert(cell, reason).is_none(), "{cell:?} twice");
+                    }
+                }
+            }
+        }
+    }
+    for &network in &networks {
+        for &mode in &modes {
+            for &funding in &fundings {
+                for &recipient in &recipients {
+                    let cell = (network, mode, funding, recipient);
+                    assert!(
+                        rows.contains_key(&cell) != unlisted.contains_key(&cell),
+                        "{cell:?} must be a row or unlisted, not both or neither"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Every row's Vault result, through the live native review or refusal.
+#[test]
+fn support_matrix_rows_match_live_review_and_refusal() {
+    let matrix = matrix();
+    for row in matrix["rows"].as_array().unwrap() {
+        let id = row["id"].as_str().unwrap();
+        let vault = &row["vault"];
+        for network in strings(&row["networks"]) {
+            let network = network_id(network);
+            match run(row["sample"].as_str().unwrap(), network) {
+                Outcome::Reviewed(reviews) => {
+                    assert_eq!(vault["processes"], true, "{id} on {network:?} was reviewed");
+                    for shown in reviews {
+                        let derived = derive(&shown);
+                        assert_eq!(
+                            (derived.mode, derived.funding, derived.recipient),
+                            (
+                                row["mode"].as_str().unwrap(),
+                                row["funding"].as_str().unwrap(),
+                                row["recipient"].as_str().unwrap()
+                            ),
+                            "{id} on {network:?}: coordinates"
+                        );
+                        assert_eq!(derived.review, vault["review"].as_str().unwrap(), "{id}");
+                        assert_eq!(derived.output_pool, row["output_pool"].as_str(), "{id}");
+                        assert_eq!(
+                            derived.total_rule,
+                            vault["total_rule"].as_str().unwrap(),
+                            "{id}: total rule"
+                        );
+                    }
+                }
+                Outcome::Refused(status) => {
+                    assert_eq!(vault["processes"], false, "{id} on {network:?}: {status:?}");
+                    assert_eq!(
+                        format!("{status:?}"),
+                        vault["refusal"]["status"].as_str().unwrap(),
+                        "{id} on {network:?}"
+                    );
+                    assert_eq!(status as u64, zat(&vault["refusal"]["code"]), "{id}");
+                }
+            }
+        }
+    }
+}
