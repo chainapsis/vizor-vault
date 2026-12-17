@@ -59,6 +59,7 @@ final class WalletDisplayOwner extends ChangeNotifier {
       _ObservedAccountDisplayNameStore(
         nameStore ?? const _UnavailableAccountDisplayNameStore(),
         _accountNameMutationFailed,
+        _accountNameWritten,
         () => walletPresentationEpoch,
       ),
     )..addListener(_forwardAccountNameChange);
@@ -433,6 +434,26 @@ final class WalletDisplayOwner extends ChangeNotifier {
     );
   }
 
+  /// A base profile write changes the native projection name. Re-read it
+  /// before the controller publishes the write, so Home and Signing with never
+  /// pair the new stored name with a projection read under the old one.
+  Future<void> _accountNameWritten(int epoch) async {
+    if (_disposed ||
+        !_active ||
+        epoch != walletPresentationEpoch ||
+        _walletContext != WalletContextKind.base) {
+      return;
+    }
+    final stale = _displayIdentity;
+    if (!await _refreshProjection(attempts: 2) &&
+        identical(_displayIdentity, stale)) {
+      // An unconfirmed read retires the old name; the existing refresh path
+      // reports the missing projection instead of painting it.
+      _displayIdentity = null;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   /// The existing bounded projection lookup for a pending context transition.
   Future<bool> refreshProjection() => _refreshProjection(attempts: 2);
 
@@ -570,11 +591,13 @@ final class _ObservedAccountDisplayNameStore
   _ObservedAccountDisplayNameStore(
     this._delegate,
     this._onMutationFailure,
+    this._onMutation,
     this._sessionEpoch,
   );
 
   final AccountDisplayNameClient _delegate;
   final VoidCallback _onMutationFailure;
+  final Future<void> Function(int epoch) _onMutation;
   final int Function() _sessionEpoch;
 
   @override
@@ -588,6 +611,7 @@ final class _ObservedAccountDisplayNameStore
         ? (_delegate as SelectedAccountNameClient).bindSelection()
         : _delegate,
     _onMutationFailure,
+    _onMutation,
     _sessionEpoch,
   );
 
@@ -603,6 +627,7 @@ final class _ObservedAccountDisplayNameStore
       if (epoch == _sessionEpoch()) _onMutationFailure();
       rethrow;
     }
+    await _onMutation(epoch);
   }
 
   @override
@@ -621,6 +646,7 @@ final class _ObservedAccountDisplayNameStore
       if (epoch == _sessionEpoch()) _onMutationFailure();
       rethrow;
     }
+    await _onMutation(epoch);
   }
 
   @override
@@ -632,5 +658,6 @@ final class _ObservedAccountDisplayNameStore
       if (epoch == _sessionEpoch()) _onMutationFailure();
       rethrow;
     }
+    await _onMutation(epoch);
   }
 }
