@@ -428,7 +428,9 @@ impl PreparedOperationSigningKeys {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Viewing data is private even though this binding cannot authorize spending.
+/// Prepared rounds own a snapshot independently of the process identity.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct VaultViewingIdentityBinding {
     network: NetworkId,
     account_index: VaultAccountIndex,
@@ -437,6 +439,26 @@ pub(crate) struct VaultViewingIdentityBinding {
     sapling_dfvk: [u8; 128],
     seed_fingerprint: [u8; 32],
     transparent_account_pubkey: [u8; 65],
+}
+
+impl std::fmt::Debug for VaultViewingIdentityBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultViewingIdentityBinding")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for VaultViewingIdentityBinding {
+    fn drop(&mut self) {
+        self.account_commitment.0.zeroize();
+        self.orchard_fvk.zeroize();
+        self.sapling_dfvk.zeroize();
+        self.seed_fingerprint.zeroize();
+        self.transparent_account_pubkey.zeroize();
+
+        #[cfg(test)]
+        tests::observe_binding_drop(self);
+    }
 }
 
 impl VaultViewingIdentityBinding {
@@ -504,8 +526,8 @@ impl VaultProcessViewingIdentity {
         self.binding == other.binding
     }
 
-    pub(crate) fn binding(&self) -> VaultViewingIdentityBinding {
-        self.binding.clone()
+    pub(crate) fn binding(&self) -> &VaultViewingIdentityBinding {
+        &self.binding
     }
 
     /// Prepares one independent review from the selected process identity.
@@ -1430,6 +1452,50 @@ mod tests {
                 assert_eq!(seed_derivations_on_this_thread(), before + 3);
             }
         }
+    }
+
+    thread_local! {
+        static BINDING_DROPS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+
+    // Observe initialized fields after erasure, before the owner is freed.
+    pub(super) fn observe_binding_drop(binding: &VaultViewingIdentityBinding) {
+        let cleared = binding.account_commitment.as_bytes() == &[0; 32]
+            && binding.orchard_fvk == [0; 96]
+            && binding.sapling_dfvk == [0; 128]
+            && binding.seed_fingerprint == [0; 32]
+            && binding.transparent_account_pubkey == [0; 65];
+        BINDING_DROPS.with(|counts| {
+            let (drops, failures) = counts.get();
+            counts.set((drops + 1, failures + usize::from(!cleared)));
+        });
+    }
+
+    #[test]
+    fn viewing_binding_redacts_diagnostics_and_erases_each_owner() {
+        let identity = confirmed_for_network(&synthetic_words(), NetworkId::Testnet)
+            .into_process_viewing_identity()
+            .unwrap();
+        let binding = identity.binding();
+        assert!(binding.sapling_dfvk != [0; 128]);
+        assert_eq!(format!("{binding:?}"), "VaultViewingIdentityBinding { .. }");
+        assert_eq!(
+            format!("{binding:#?}")
+                .split_whitespace()
+                .collect::<String>(),
+            "VaultViewingIdentityBinding{..}"
+        );
+        BINDING_DROPS.with(|counts| {
+            counts.set((0, 0));
+            let snapshot = identity.binding().clone();
+            assert_eq!(&snapshot, identity.binding());
+            assert_eq!(counts.get(), (0, 0));
+            drop(snapshot);
+            assert_eq!(counts.get(), (1, 0));
+            assert!(identity.binding().sapling_dfvk != [0; 128]);
+            drop(identity);
+            assert_eq!(counts.get(), (2, 0));
+        });
     }
 
     #[test]

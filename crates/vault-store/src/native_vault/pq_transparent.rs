@@ -277,7 +277,7 @@ mod tests {
         let other = material(network)
             .into_process_viewing_identity_with_passphrase(&passphrase)
             .unwrap();
-        let selected = identity.binding();
+        let selected = identity.binding().clone();
         let before = seed_derivations_on_this_thread();
         identity.prepare_pq_transparent(request.clone()).unwrap();
         let foreign = other.binding();
