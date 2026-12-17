@@ -33,6 +33,8 @@ List<Widget> reviewOutputRows(
       DetailRow(
         label: isIntermediate?.call(output) == true
             ? 'To a later transaction'
+            : output.role == SpendOutputRole.claimedOwnPayment
+            ? ScreenCopy.toOwnAddress
             : output.role.paysRecipient
             ? 'To ${compactReviewAddress(output.address)}'
             : move || output.role == SpendOutputRole.ownedExternalPayment

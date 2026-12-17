@@ -6,11 +6,16 @@ String quantumExposure(NativePqTransparentContent review) {
   if (review.outputs.any(
     (o) => o.kind == NativePqTransparentOutputKind.shieldedPayment,
   )) {
+    // Only another wallet's output is a recipient. Beside a shielded external
+    // payment, a public output can only be this vault's own: still public on
+    // chain, so it is disclosed, but not as a recipient.
     final publicCount = review.outputs
-        .where((o) => o.headline && !o.isShielded)
+        .where((o) => o.role == PqOutputRole.recipient && !o.isShielded)
         .length;
     if (publicCount == 0) {
-      return ScreenCopy.shieldedRecipientPublicSourceDetail;
+      return review.outputs.any((o) => !o.isShielded)
+          ? ScreenCopy.shieldedRecipientPublicOwnOutputDetail
+          : ScreenCopy.shieldedRecipientPublicSourceDetail;
     }
     return ScreenCopy.reviewDisclosure(
       publicCount: publicCount,

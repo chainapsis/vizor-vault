@@ -153,7 +153,7 @@ void main() {
             tester.widget<TextField>(find.byType(TextField)).controller!.text,
             'Travel',
           );
-          expect(find.text('Shown only on this phone.'), findsOneWidget);
+          expect(find.text(ScreenCopy.walletNameVisibility), findsOneWidget);
         }
         if (scene == 'address-result') {
           await app.addresses.start();

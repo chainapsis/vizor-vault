@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_name_screen.dart';
@@ -187,7 +188,7 @@ void main() {
         await tester.tapAt(tester.getRect(card).topLeft + const Offset(8, 8));
         await tester.pumpAndSettle();
         expect(field.focusNode!.hasFocus, isTrue);
-        await tester.tap(find.text('Shown only on this phone.'));
+        await tester.tap(find.text(ScreenCopy.walletNameVisibility));
         await tester.pumpAndSettle();
         expect(
           field.focusNode!.hasFocus,
