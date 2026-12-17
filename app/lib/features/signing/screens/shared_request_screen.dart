@@ -303,7 +303,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final nativeVerifying = controller.phase == RequestPhase.verifying;
     final completing = visual?.received ?? false;
     final verifying = visual?.verifyingOverlay ?? nativeVerifying;
-    final pending = controller.busy || receiving || completing;
+    final pending =
+        controller.busy || controller.cleanupDelayed || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
     final experimentalFeatureOff =

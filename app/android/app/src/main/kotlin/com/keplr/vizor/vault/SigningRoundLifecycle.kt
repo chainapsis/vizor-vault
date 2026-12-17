@@ -825,7 +825,7 @@ internal sealed class SigningRoundLifecycle(
      * Arms the cleanup notice once per cleanup. A caller that joins after the
      * deadline is told again, so a late waiter sees the delayed state too.
      */
-    private fun watchCleanup(current: Operation) {
+    protected fun watchCleanup(current: Operation) {
         val watch = current.cleanupWatch ?: SigningCleanupWatch(scheduler, this).also { current.cleanupWatch = it }
         if (watch.overdue) reportOverdue(current, watch)
         else watch.arm({ operation === current && cleanupPending(current) }) { reportOverdue(current, watch) }
@@ -841,8 +841,8 @@ internal sealed class SigningRoundLifecycle(
         } }
     }
     private fun cleanupPending(current: Operation) = current.terminating || current.phase == Phase.CLOSING ||
-        current.stage?.let { it.phase == Phase.CLOSING || it.cancelWaiters.isNotEmpty() || it.terminalWaiters.isNotEmpty() } == true
-    private fun settleCleanupWatchIfIdle(current: Operation) {
+        current.frameDrain.isNotEmpty() || current.stage?.let { it.phase == Phase.CLOSING || it.cancelWaiters.isNotEmpty() || it.terminalWaiters.isNotEmpty() } == true
+    protected fun settleCleanupWatchIfIdle(current: Operation) {
         if (operation !== current || !cleanupPending(current)) current.cleanupWatch?.settle()
     }
     protected fun live(current: Operation) = retained(current) && foreground()

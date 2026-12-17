@@ -926,17 +926,20 @@ forcibly end that call or terminate the process to enforce an erasure deadline.
 This is a residual memory-lifetime risk, not successful cleanup; the admission
 fence/fault continues to block replacement custody work.
 
-A waiting close still has a visible end. Android signing cleanup arms one
-notice deadline per cleanup at the 120-second protected-action cap, the budget
-of the native work it waits behind. Cleanup still draining at that deadline
-sends one `sharedSpendEvent` with phase `cleanupDelayed` and an empty result,
-and repeats it to each caller that joins later. The notice is not a cleanup
-result. The owner stays installed and refuses new requests. The response stays
-hidden, and Flutter shows that closing is taking longer than expected and
-advises closing and reopening the app. Only the real settlement completes the
-close: late success recovers without a fault, and failure latches the existing
-cleanup fault. iOS bounds its drain polls by the same deadline and treats
-expiry as a cleanup fault.
+On Android a waiting signing close has a visible end. Cleanup, and hiding a
+response behind a running frame worker, arm one notice deadline at the
+120-second protected-action cap, the budget of the native work they wait
+behind. Work still draining at that deadline sends the
+[`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice), repeated to
+each caller that joins later. The notice is not a cleanup result and does not
+latch the cleanup fault, which is process-sticky and would prevent recovery
+from a late settlement. The installed owner keeps refusing new requests, and
+the response stays hidden. Flutter shows that closing is taking longer than
+expected and advises closing and reopening the app. Only the real settlement
+completes the close: late success recovers without a fault, and failure
+latches the existing cleanup fault. iOS bounds its drain, abort and retire polls by the
+same deadline and treats expiry as a cleanup fault; a close queued behind a
+native call that never returns has no notice there.
 
 ## Bootstrap inventory and custody faults
 

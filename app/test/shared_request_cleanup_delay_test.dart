@@ -146,6 +146,65 @@ void main() {
     );
   }
 
+  for (final late in [true, false]) {
+    test(
+      'Done waits behind a delayed hide and '
+      '${late ? 'continues to the terminal close' : 'keeps blocking while it never settles'}',
+      () async {
+        final rig = _Rig();
+        addTearDown(rig.dispose);
+        final conceal = Completer<void>();
+        addTearDown(() {
+          if (!conceal.isCompleted) conceal.complete();
+        });
+        rig.native.onConceal = (_) => conceal.future;
+        await rig.respond();
+        final controller = rig.controller;
+        final id = controller.operationId!;
+
+        PrivateCloseOutcome? outcome;
+        unawaited(
+          controller
+              .finishResponsePresentation(completedNormally: true)
+              .then((value) => outcome = value),
+        );
+        await _flush();
+        expect(controller.response, isNull);
+        expect(controller.cleanupDelayed, isFalse);
+        expect(rig.native.terminated, isEmpty);
+
+        rig.native.emitCleanupDelayed(id);
+        expect(controller.cleanupDelayed, isTrue);
+        expect(controller.canStart, isFalse);
+        expect(controller.canRedisplayResponse, isFalse);
+        expect(controller.hasCleanupFault, isFalse);
+
+        if (!late) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(outcome, isNull);
+          expect(controller.cleanupDelayed, isTrue);
+          expect(controller.canStart, isFalse);
+          expect(rig.native.terminated, isEmpty);
+          return;
+        }
+
+        conceal.complete();
+        await _flush();
+        expect(rig.native.terminated, [id]);
+        expect(controller.phase, RequestPhase.closing);
+        expect(
+          controller.cleanupDelayed,
+          isFalse,
+          reason: 'The terminal close is a new wait with its own notice',
+        );
+        rig.terminal.complete();
+        await _flush();
+        expect(outcome, PrivateCloseOutcome.released);
+        expect(controller.canStart, isTrue);
+      },
+    );
+  }
+
   test('a delay notice without a waiting close is ignored', () async {
     final rig = _Rig();
     addTearDown(rig.dispose);
@@ -166,45 +225,58 @@ void main() {
     );
   });
 
-  testWidgets('the request screen explains a delayed close until it settles', (
-    tester,
-  ) async {
-    final rig = _Rig();
-    final controller = rig.controller;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: SharedRequestScreen(
-          controller: controller,
-          onExit: () async {},
-          cameraBuilder: (_, _) => const SizedBox.shrink(),
-        ),
+  for (final size in [null, const Size(320, 568)]) {
+    testWidgets('the request screen explains a delayed close until it settles '
+        '${size == null ? 'at the default size' : 'at 320 points'}', (
+      tester,
+    ) async {
+      if (size != null) {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size;
+        addTearDown(tester.view.reset);
+      }
+      await _delayedCloseScreen(tester);
+    });
+  }
+}
+
+Future<void> _delayedCloseScreen(WidgetTester tester) async {
+  final rig = _Rig();
+  final controller = rig.controller;
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: SharedRequestScreen(
+        controller: controller,
+        onExit: () async {},
+        cameraBuilder: (_, _) => const SizedBox.shrink(),
       ),
-    );
-    // Hold the native scan cancellation that this close waits on.
-    rig.native.onCancel = (_) => rig.terminal.future;
-    await tester.runAsync(controller.start);
-    await tester.pump();
-    expect(controller.phase, RequestPhase.scanning);
-    final id = controller.operationId!;
+    ),
+  );
+  // Hold the native scan cancellation that this close waits on.
+  rig.native.onCancel = (_) => rig.terminal.future;
+  await tester.runAsync(controller.start);
+  await tester.pump();
+  expect(controller.phase, RequestPhase.scanning);
+  final id = controller.operationId!;
 
-    unawaited(controller.close());
-    await tester.runAsync(_flush);
-    await tester.pump();
-    expect(controller.phase, RequestPhase.closing);
-    expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
+  unawaited(controller.close());
+  await tester.runAsync(_flush);
+  await tester.pump();
+  expect(controller.phase, RequestPhase.closing);
+  expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
 
-    rig.native.emitCleanupDelayed(id);
-    await tester.pump();
-    expect(find.text(ScreenCopy.closingTakingLonger), findsOneWidget);
+  rig.native.emitCleanupDelayed(id);
+  await tester.pump();
+  expect(find.text(ScreenCopy.closingTakingLonger), findsOneWidget);
 
-    rig.terminal.complete();
-    await tester.runAsync(_flush);
-    await tester.pump();
-    expect(controller.phase, RequestPhase.idle);
-    expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
+  rig.terminal.complete();
+  await tester.runAsync(_flush);
+  await tester.pump();
+  expect(controller.phase, RequestPhase.idle);
+  expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(rig.dispose);
-  });
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.runAsync(rig.dispose);
 }

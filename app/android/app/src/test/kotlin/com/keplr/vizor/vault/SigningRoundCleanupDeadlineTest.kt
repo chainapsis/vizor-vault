@@ -30,7 +30,10 @@ class SigningRoundCleanupDeadlineTest {
             return alias
         }
 
-        fun response() {
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+
+        fun response(): Map<String, Any?> {
             val alias = capture()
             var review: Result<Map<String, Any?>>? = null
             adapter.acknowledgeHidden(id, alias) { review = it }
@@ -39,7 +42,9 @@ class SigningRoundCleanupDeadlineTest {
             var response: Result<Map<String, Any?>>? = null
             adapter.finish(id, ready["reviewId"] as String, ready["binding"] as String) { response = it }
             scheduler.drain()
-            assertEquals("response", response!!.getOrThrow()["phase"])
+            val reply = response!!.getOrThrow()
+            assertEquals("response", reply["phase"])
+            return reply
         }
 
         /** Starts review preparation and withholds its native worker. */
@@ -215,6 +220,53 @@ class SigningRoundCleanupDeadlineTest {
             f.elapse(40)
             f.assertRecovered(closed)
             assertEquals(0, f.native.approvals)
+        }
+    }
+
+    @Test fun hidingAResponseBehindAFrameWorkerReportsTheDelay() {
+        for (late in listOf(false, true)) {
+            val f = Fixture()
+            val display = f.response()["displayId"] as String
+            var frame: Result<RoundResponseFrame>? = null
+            f.adapter.frame(f.id, display, 0, f.owner.acquireUse(), { f.owner.isCurrent }) { frame = it }
+            // The native frame call has not returned.
+            val worker = f.scheduler.workers.removeFirst()
+            var hidden: Boolean? = null
+            f.adapter.conceal(f.id, display) { hidden = it }
+            f.elapse(notice - 20)
+            assertTrue(f.delayed().isEmpty())
+            f.elapse(40)
+            assertEquals(listOf(SigningCleanupWatch.delayedEvent(f.id)), f.delayed())
+            assertNull(hidden)
+            assertTrue(f.adapter.hasOwner)
+            assertTrue(f.adapter.cleanupOverdue)
+            assertFalse(f.adapter.hasCleanupFault)
+            assertEquals(VaultFailureCode.BUSY, (f.adapter.redisplay(f.id).exceptionOrNull() as VaultFailure).code)
+            assertEquals(VaultFailureCode.BUSY, (f.adapter.start(f.nextId).exceptionOrNull() as VaultFailure).code)
+            if (!late) {
+                f.elapse(10 * notice)
+                assertNull(hidden)
+                assertEquals(1, f.delayed().size)
+                continue
+            }
+            worker()
+            f.elapse(40)
+            assertEquals(true, hidden)
+            frame?.getOrNull()?.close()
+            assertFalse(f.adapter.cleanupOverdue)
+            assertFalse(f.adapter.hasCleanupFault)
+            f.elapse(2 * notice)
+            assertEquals("A settled hide leaves no stale notice", 1, f.delayed().size)
+
+            // The terminal close after Done gets its own full budget.
+            f.native.terminalStatus = 4
+            var closed: Result<Boolean>? = null
+            f.adapter.terminate(f.id) { closed = it }
+            f.elapse(notice - 20)
+            assertEquals(1, f.delayed().size)
+            f.native.terminalStatus = 0
+            f.elapse(40)
+            f.assertRecovered(closed)
         }
     }
 

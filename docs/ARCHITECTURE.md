@@ -398,6 +398,16 @@ input or tokens. Native permits this only at the retained credential-Set
 checkpoint. Change Current/Set use Cancel for whole-change cancellation;
 Change Confirm uses Back. Setup Set Back returns lockChoice as above.
 
+#### Signing cleanup notice
+
+Android sends `sharedSpendEvent` with phase `cleanupDelayed` and an empty
+result when a signing cleanup or response hide is still draining at its notice
+deadline ([`SigningCleanupWatch`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningCleanupWatch.kt)).
+It is non-terminal: the pending close reply still carries the only cleanup
+result. Dart records it only while a close or hide is waiting and clears it
+when that wait settles. The [security rule](SECURITY.md#native-ownership-lifecycle-and-secret-memory)
+owns the deadline and blocking behavior.
+
 #### One global privacy host
 
 `privacyAttach({version:1})` promptly returns exactly `{version:1,attached:true}`;

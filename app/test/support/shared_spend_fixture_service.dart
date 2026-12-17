@@ -92,6 +92,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   Future<void> Function(String id)? onNativeCleanup;
   Future<SharedSpendResponse> Function(String id)? onRedisplay;
   Future<void> Function(String id)? onTerminate;
+  Future<void> Function(String id)? onConceal;
   int displayLookupCalls = 0;
   Future<Object?> Function()? onDisplayLookup;
 
@@ -171,6 +172,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   @override
   Future<void> concealResponse(String id, String displayId) async {
     concealedResponses.add((id: id, displayId: displayId));
+    if (onConceal != null) await onConceal!(id);
     await _platform.concealResponse(id, displayId);
   }
 
