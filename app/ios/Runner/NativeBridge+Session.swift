@@ -760,7 +760,7 @@ extension NativeBridge {
     session.wordCoverReason = cause == .screenshot ? "interrupted" : "capture"
     defer { session.wordCoverReason = nil }
     session.privacyCover.require(republish: true)
-    signingRounds.notifyPrivacyRevocation()
+    signingRounds.notifyPrivacyRevocation(cause: cause == .capture ? .capture : .other)
     session.extraWordInput?.close()
     session.credentialOperations.revoke(reason: cause == .screenshot ? "screenshot" : "capture")
     session.walletPasscodeChange?.cancel()
@@ -778,7 +778,7 @@ extension NativeBridge {
     defer { session.wordCoverReason = nil }
     let unsafe = !accountDisplayIsSafe
     if unsafe { session.privacyCover.require(republish: true) }
-    signingRounds.notifyPrivacyRevocation()
+    signingRounds.notifyPrivacyRevocation(cause: .capture)
     if unsafe {
       session.extraWordInput?.close()
       session.credentialOperations.revoke(reason: "capture")

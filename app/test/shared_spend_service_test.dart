@@ -682,6 +682,16 @@ void main() {
     );
     expect(revoked, isA<SharedSpendRevoked>());
     expect(revoked.id, _id);
+    expect(
+      (revoked as SharedSpendRevoked).cause,
+      SharedSpendRevocationCause.other,
+    );
+    for (final cause in SharedSpendRevocationCause.values) {
+      final event = SharedSpendEvent.fromNative(
+        _event('revoked', {'cause': cause.name}),
+      );
+      expect((event as SharedSpendRevoked).cause, cause);
+    }
 
     final validError = SharedSpendEvent.fromNative(
       _event('error', {'code': 'expired'}),
@@ -749,6 +759,9 @@ void main() {
         'extra': false,
       }),
       _event('revoked', {'code': 'cancelled'}),
+      _event('revoked', {'cause': null}),
+      _event('revoked', {'cause': 'unknown'}),
+      _event('revoked', {'cause': 'capture', 'extra': true}),
       _event('error', {'code': 'provider_message'}),
       _event('error', {'code': 'expired', 'detail': _review['outputs']}),
     ]) {

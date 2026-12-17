@@ -403,13 +403,15 @@ final class IOSSigningRoundCoordinator {
     return hasCleanupFault ? .failure(.storage) : .success(["version": 1, "id": id, "status": "closed"])
   }
 
+  enum RevocationCause: String { case capture, other }
+
   /// Capture can also retire the credential or unified parent synchronously.
   /// Notify the exact Flutter route before either parent can drop its round.
-  func notifyPrivacyRevocation() {
+  func notifyPrivacyRevocation(cause: RevocationCause) {
     precondition(Thread.isMainThread)
     guard let current = operation, !current.privacyRevocationSent else { return }
     current.privacyRevocationSent = true
-    event(envelope(current, phase: "revoked", result: [:]))
+    event(envelope(current, phase: "revoked", result: ["cause": cause.rawValue]))
   }
 
   func interrupt() {

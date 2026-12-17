@@ -1777,6 +1777,27 @@ void main() {
     },
   );
 
+  test('a late signing cancellation preserves the capture cause', () async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish);
+    await value.controller.start();
+    await value.scanReady();
+    await value.reviewReady();
+    final approval = value.controller.approve();
+    await value.flush();
+    await value.emit(_event(_foreign, 'revoked', {'cause': 'capture'}));
+    expect(value.controller.phase, RequestPhase.authorizing);
+
+    await value.emit(_event(value.id!, 'revoked', {'cause': 'capture'}));
+    await value.waitForClosed();
+    finish.completeError(PlatformException(code: 'vault_cancelled'));
+    await approval;
+    await value.flush();
+    expect(value.controller.message, SharedRequestController.captureMessage);
+    expect(value.controller.hasOwner, isFalse);
+    expect(value.controller.response, isNull);
+  });
+
   test('wrong-network and malformed current events fail closed', () async {
     expect(
       controllerMessageText(SharedRequestController.wrongNetworkMessage),

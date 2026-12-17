@@ -4891,6 +4891,49 @@ void main() {
     },
   );
 
+  for (final signed in [false, true]) {
+    final stage = signed ? 'response' : 'review';
+    testWidgets('iOS capture closes the $stage', (tester) async {
+      final viewport = captureViewports[1];
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final value = rig();
+      await _reachReview(tester, value, walletName: 'Vault 1');
+      expect(value.controller.phase, RequestPhase.reviewing);
+      if (signed) {
+        await value.controller.approve();
+        await _pumpFrames(tester);
+        expect(value.controller.phase, RequestPhase.responded);
+      }
+
+      await value.emit(_event(value.id!, 'revoked', {'cause': 'capture'}));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(ScreenCopy.screenRecordingOrMirroringIsOn),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.requestClosed), findsNothing);
+      expect(find.text(ScreenCopy.requestClosedNextStep), findsNothing);
+      expect(find.text(ScreenCopy.signingStopped), findsNothing);
+      expect(
+        find.text(ScreenCopy.signedResponseUnavailable),
+        signed ? findsOneWidget : findsNothing,
+      );
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.review, isNull);
+      expect(value.controller.response, isNull);
+      expect(value.controller.canRedisplayResponse, isFalse);
+      expect(value.controller.hasUnconfirmedResponse, signed);
+      expect(value.finishCalls, signed ? 1 : 0);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: 'capture-closed-$stage',
+        viewport: viewport,
+        primaryControls: const [],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
   testWidgets('privacy revocation removes the frozen review and open details', (
     tester,
   ) async {
@@ -4903,7 +4946,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PaymentDetailsScreen), findsOneWidget);
 
-    await value.emit(_event(value.id!, 'revoked', {}));
+    await value.emit(_event(value.id!, 'revoked', {'cause': 'other'}));
     await tester.pumpAndSettle();
     expect(find.byType(PaymentDetailsScreen), findsNothing);
     expect(find.byType(SlideToApprove), findsNothing);
