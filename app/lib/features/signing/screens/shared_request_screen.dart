@@ -757,7 +757,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           : '${controller.phase.name}:${response?.displayId ?? handle ?? ''}';
 
       Widget responseInstructionLabel() => BalancedText(
-        ScreenCopy.responseInstruction,
+        roundReview?.disclosesSaplingViewing == true
+            ? ScreenCopy.saplingResponseWarning
+            : ScreenCopy.responseInstruction,
         textAlign: TextAlign.center,
         style: context.type.body.copyWith(color: context.secondaryText),
       );

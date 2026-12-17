@@ -1405,9 +1405,11 @@ The scope check enforces request integrity. It cannot confine the recipient
 to the approved scope or transaction. Spend authorization still requires
 a separate signature.
 
-Anyone who scans a response receives proving and viewing authority for
-the included scopes, even without pairing. Only the account QR displays the viewing
-warning. Signing review, details and the signed response omit it.
+Anyone who scans a response carrying Sapling proof keys receives durable
+proving and viewing authority for the included scopes, even without pairing.
+Use the bound review's required Sapling signatures to show the viewing
+warning once in the response caption, including on redisplay. Signing review
+and details omit it. The account QR keeps its own viewing warning.
 Preserve ordinary response ownership and concealment. Cleanup protects
 local copies only. It cannot revoke a recipient's retained capability.
 
