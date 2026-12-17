@@ -105,6 +105,13 @@ extension NativeBridge {
       observeContext(result)(Self.sharedSpendError(id: request.id, failure: .inactive))
       return
     }
+    // The setup parent is retained behind transient cover. Report the refused
+    // start as inactive, not busy, so Flutter pauses instead of cancelling.
+    if method == "continueSetupFlow", !lifecycleGate.foregroundActive,
+       let flow = routing.setupFlow, flow.id == parentID, !flow.isTerminal {
+      result(IOSCredentialOperationOwner.failure(operation, "inactive"))
+      return
+    }
     guard routing.credentialOperations.begin(id: operation, current: current, cancel: { [weak self] allowRewind, reason in
       guard let self, self.routing.credentialOperations.operationID == operation else { return false }
       return self.cancelCredentialOperation(method: method, parentID: parentID, allowRewind: allowRewind, reason: reason)

@@ -108,6 +108,15 @@ final class CredentialToken {
     return bytes;
   }
 
+  /// Lends the capability for one synchronous encode without taking it.
+  T borrow<T>(T Function(Uint8List bytes) use) {
+    final bytes = _bytes;
+    if (bytes == null) {
+      throw const CredentialFailure(CredentialFailureCode.staleOperation);
+    }
+    return use(bytes);
+  }
+
   void dispose() {
     final bytes = _bytes;
     _bytes = null;

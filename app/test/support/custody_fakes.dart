@@ -273,6 +273,9 @@ class RecordingRecoveryService implements RecoveryClient {
       (throw StateError('This fixture must script a fresh display'));
   final calls = <(RecoveryMode, RecoveryProfile)>[];
   Future<RecoveryOutcome> Function()? onLaunch;
+
+  /// Refuses native setup admission before any parent exists.
+  Future<void> Function()? onBegin;
   int _generation = 0;
   final _launches = <int, (RecoveryMode, RecoveryProfile)>{};
   final _pending = <int, Future<RecoveryOutcome>>{};
@@ -285,6 +288,7 @@ class RecordingRecoveryService implements RecoveryClient {
     RecoveryMode mode,
     RecoveryProfile profile,
   ) async {
+    await onBegin?.call();
     final generation = ++_generation;
     _launches[generation] = (mode, profile);
     return SetupFlowSnapshot(

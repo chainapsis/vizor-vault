@@ -24,6 +24,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/native/secret_payload.dart';
 import '../model/recovery_dictionary.dart';
 import '../native/recovery_client.dart';
 import '../native/recovery_input_client.dart';
@@ -151,6 +152,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   final _focus = FocusNode(debugLabel: 'RecoveryWord');
   RecoveryInputBinding? _binding;
   CredentialToken? _token;
+  // The submitted indices and capability until native replies. Retirement
+  // erases them without waiting for a reply that may never arrive.
+  RecoveryWordsPayload? _inFlightPayload;
+  CredentialToken? _inFlightToken;
   int? _selectionEpochAtAdmission;
   VoidCallback? _unregister;
   VoidCallback? _unregisterProgress;
@@ -167,6 +172,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   var _invalidWords = false;
   var _viewEntered = false;
   var _resumeAnnouncementPending = false;
+  // A transient-cover refusal of the first admission waits for return. One
+  // immediate retry covers a refusal whose cover Dart already saw lift.
+  var _admissionPaused = false;
+  var _admissionRetried = false;
   var _shake = 0;
   ModalRoute<int>? _enteredRoute;
 
@@ -241,10 +250,12 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     } else if (!_concealed) {
       setState(() {});
       _restoreFocus();
+      _resumeAdmission();
     }
   }
 
   void _conceal() {
+    _admissionRetried = false;
     if (_editable) _resumeAnnouncementPending = true;
     _viewEntered = false;
     _dismissEntered();
@@ -279,11 +290,26 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       setState(() => _token = token);
       _restoreFocus();
     } on NativeFailure catch (failure) {
-      if (_current) {
-        _retire();
-        await widget.flow.failRestoreInput(widget.frame, failure);
+      if (!_current) return;
+      if (failure.code == 'vault_inactive' &&
+          identical(_binding, binding) &&
+          (_concealed || !_admissionRetried)) {
+        // Native refused under transient cover before issuing a capability.
+        _binding = null;
+        _admissionPaused = true;
+        if (!_concealed) _admissionRetried = true;
+        _resumeAdmission();
+        return;
       }
+      _retire();
+      await widget.flow.failRestoreInput(widget.frame, failure);
     }
+  }
+
+  void _resumeAdmission() {
+    if (!_admissionPaused || !_current || _concealed) return;
+    _admissionPaused = false;
+    unawaited(_begin());
   }
 
   void _retire({bool notify = true}) {
@@ -296,6 +322,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _focus.unfocus();
     _token?.dispose();
     _token = null;
+    _eraseInFlight();
     final binding = _binding;
     _binding = null;
     if (binding != null && !_submitted) {
@@ -317,6 +344,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     } else if (state == AppLifecycleState.resumed) {
       setState(() => _inactive = false);
       _restoreFocus();
+      _resumeAdmission();
     } else {
       _retire();
       unawaited(widget.flow.cancel());
@@ -410,13 +438,15 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       return;
     }
     if (!widget.flow.beginRestoreSubmission(widget.frame)) return;
-    final payload = _draft.takePayload();
+    final payload = _inFlightPayload = _draft.takePayload();
+    _inFlightToken = token;
     _focus.unfocus();
     setState(() {
       _submitted = true;
       _viewEntered = false;
       _token = null;
     });
+    var paused = false;
     try {
       final result = await _client.submit(binding, token, payload);
       if (!_current || !identical(_binding, binding)) return;
@@ -431,13 +461,50 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       }
       // Accepted input waits on the setup owner's existing terminal exchange.
     } on NativeFailure catch (failure) {
-      if (_current) {
+      if (_current &&
+          identical(_binding, binding) &&
+          failure.code == 'vault_inactive') {
+        // Native refused under transient cover before its token check, so the
+        // same capability is still live. Return the words to the input owner.
+        paused = true;
+        _pauseSubmission(token, payload);
+      } else if (_current) {
         _retire();
         await widget.flow.failRestoreInput(widget.frame, failure);
       }
     } finally {
-      token.dispose();
-      payload.dispose();
+      if (identical(_inFlightPayload, payload)) {
+        _inFlightPayload = null;
+        _inFlightToken = null;
+      }
+      if (!paused) {
+        token.dispose();
+        payload.dispose();
+      }
+    }
+  }
+
+  void _eraseInFlight() {
+    _inFlightPayload?.dispose();
+    _inFlightToken?.dispose();
+    _inFlightPayload = null;
+    _inFlightToken = null;
+  }
+
+  /// Nothing resubmits automatically; Continue needs a fresh tap after return.
+  void _pauseSubmission(CredentialToken token, RecoveryWordsPayload payload) {
+    widget.flow.rejectRestoreSubmission(widget.frame);
+    final retired = _draft;
+    setState(() {
+      _draft = RecoveryInputDraft.restore(payload);
+      _token = token;
+      _submitted = false;
+    });
+    retired.dispose();
+    if (_concealed) {
+      _resumeAnnouncementPending = true;
+    } else {
+      _restoreFocus();
     }
   }
 
@@ -462,6 +529,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _retired = true;
     _dismissEntered();
     _token?.dispose();
+    _eraseInFlight();
     final binding = _binding;
     if (binding != null && !_submitted) {
       unawaited(_client.cancel(binding).catchError((Object _) {}));

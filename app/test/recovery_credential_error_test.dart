@@ -17,6 +17,8 @@ void main() {
     (backup: false, code: 'vault_expired'),
     (backup: true, code: 'vault_screen_capture_active'),
     (backup: false, code: 'untrusted_provider_code'),
+    // Android's transient-cover refusal; the controller pauses on it.
+    (backup: true, code: 'vault_inactive'),
   ]) {
     test(
       'real credential runner normalizes setup pre-admission ${entry.code} backup=${entry.backup}',
@@ -71,6 +73,51 @@ void main() {
         expect(native.revokes, 0);
         expect(native.comparisons, 0);
         expect(credentials.frame, isNull);
+      },
+    );
+  }
+
+  // iOS refuses a credential start under cover with a closed failed step.
+  for (final (step, code) in [
+    ('inactive', 'vault_inactive'),
+    ('busy', 'vault_busy'),
+  ]) {
+    test(
+      'real credential runner maps an iOS $step start refusal to $code',
+      () async {
+        final native = CredentialOperationActor();
+        final credentials = CredentialRouteController(native);
+        final client = PlatformRecoveryClient(
+          credentialOperations: credentials,
+        );
+        addTearDown(() async {
+          credentials.dispose();
+          await native.dispose();
+          messenger.setMockMethodCallHandler(channel, null);
+        });
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          final operation = (call.arguments as Map)['operation'] as String;
+          return {
+            'version': 1,
+            'operation': operation,
+            'next': 'failed',
+            'code': step,
+          };
+        });
+        await expectLater(
+          client.continueBackup(
+            SetupFlowSnapshot(
+              id: id,
+              generation: 1,
+              revision: 1,
+              phase: SetupFlowPhase.backupConfirmed,
+            ),
+            SetupBackupAction.save,
+          ),
+          throwsA(
+            isA<NativeFailure>().having((error) => error.code, 'code', code),
+          ),
+        );
       },
     );
   }

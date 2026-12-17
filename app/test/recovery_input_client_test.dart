@@ -47,28 +47,74 @@ void main() {
     },
   );
 
-  test('submit consumes the capability and indices before waiting, then wipes packet', () async {
-    final native = Completer<ByteData?>();
-    ByteData? sent;
-    messenger.setMockMessageHandler(credentialChannelName, (packet) {
-      sent = packet;
-      final call = codec.decodeMethodCall(packet!);
-      expect(call.method, 'recoveryInput.submit');
-      final fields = call.arguments as Map;
-      expect(fields.keys.toSet(), {...binding.fields.keys, 'token', 'indices'});
-      expect((fields['indices'] as Uint8List).length, 48);
-      return native.future;
+  test(
+    'submit borrows the capability and indices, then wipes its packet',
+    () async {
+      final native = Completer<ByteData?>();
+      ByteData? sent;
+      messenger.setMockMessageHandler(credentialChannelName, (packet) {
+        sent = packet;
+        final call = codec.decodeMethodCall(packet!);
+        expect(call.method, 'recoveryInput.submit');
+        final fields = call.arguments as Map;
+        expect(fields.keys.toSet(), {
+          ...binding.fields.keys,
+          'token',
+          'indices',
+        });
+        expect((fields['indices'] as Uint8List).length, 48);
+        return native.future;
+      });
+      final bytes = Uint8List(48)..[1] = 1;
+      final payload = RecoveryWordsPayload(bytes);
+      final capability = Uint8List(32)..fillRange(0, 32, 1);
+      final token = CredentialToken.parse(capability)!;
+      final pending = client.submit(binding, token, payload);
+      // The caller still owns both until the reply.
+      expect(bytes[1], 1);
+      await Future<void>.delayed(Duration.zero);
+      native.complete(codec.encodeSuccessEnvelope(reply('accepted')));
+      expect(await pending, RecoveryInputSubmit.accepted);
+      expect(sent!.buffer.asUint8List(), everyElement(0));
+      final taken = token.take();
+      expect(taken, everyElement(1));
+      payload.dispose();
+      expect(bytes, everyElement(0));
+    },
+  );
+
+  test('transient-cover refusal leaves the same capability and indices to resubmit', () async {
+    final sent = <List<int>>[];
+    var replies = [
+      {...reply('failed'), 'code': 'vault_inactive'},
+      reply('accepted'),
+    ];
+    messenger.setMockMessageHandler(credentialChannelName, (packet) async {
+      final fields = codec.decodeMethodCall(packet!).arguments as Map;
+      sent.add([
+        ...fields['token'] as Uint8List,
+        ...fields['indices'] as Uint8List,
+      ]);
+      final next = replies.first;
+      replies = replies.skip(1).toList();
+      return codec.encodeSuccessEnvelope(next);
     });
-    final bytes = Uint8List(48)..[1] = 1;
-    final payload = RecoveryWordsPayload(bytes);
+    final payload = RecoveryWordsPayload(Uint8List(48)..[1] = 1);
     final token = CredentialToken.parse(Uint8List(32)..fillRange(0, 32, 1))!;
-    final pending = client.submit(binding, token, payload);
-    expect(bytes, everyElement(0));
-    expect(() => token.take(), throwsA(isA<CredentialFailure>()));
-    await Future<void>.delayed(Duration.zero);
-    native.complete(codec.encodeSuccessEnvelope(reply('accepted')));
-    expect(await pending, RecoveryInputSubmit.accepted);
-    expect(sent!.buffer.asUint8List(), everyElement(0));
+    await expectLater(
+      client.submit(binding, token, payload),
+      throwsA(
+        isA<NativeFailure>().having((e) => e.code, 'code', 'vault_inactive'),
+      ),
+    );
+    expect(
+      await client.submit(binding, token, payload),
+      RecoveryInputSubmit.accepted,
+    );
+    expect(sent, hasLength(2));
+    expect(sent[1], sent[0]);
+    token.dispose();
+    payload.dispose();
   });
 
   test(
