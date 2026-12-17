@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -142,6 +143,62 @@ void main() {
       }
     },
   );
+
+  for (final theme in Brightness.values) {
+    testWidgets('held Vault keys keep their pixels in ${theme.name}', (
+      tester,
+    ) async {
+      final panel = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(theme),
+          home: Center(
+            child: RepaintBoundary(
+              key: panel,
+              child: SizedBox(
+                width: 390,
+                height: VaultPasswordKeyboard.height(390, 1),
+                child: VaultPasswordKeyboard(onKey: (_) {}, onDelete: () {}),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (final id in [
+        'key.114',
+        'delete',
+        'shift',
+        'shift',
+        'page.0',
+        'page.1',
+        'key.49',
+        'page.2',
+        'key.34',
+        'return',
+      ]) {
+        final key = vaultControl('vault.credential.keyboard.$id');
+        await tester.pumpAndSettle();
+        final surface = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(panel),
+        );
+        final idle = await surface.toImage();
+        try {
+          final gesture = await tester.startGesture(tester.getCenter(key));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 40));
+          await expectLater(
+            find.byKey(panel),
+            matchesReferenceImage(idle),
+            reason: id,
+          );
+          await gesture.up();
+          await tester.pump();
+        } finally {
+          idle.dispose();
+        }
+      }
+    });
+  }
 
   for (final width in [320.0, 375.0, 393.0]) {
     testWidgets('all 94 public key labels are reachable at $width', (

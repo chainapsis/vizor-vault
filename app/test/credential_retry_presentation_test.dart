@@ -713,6 +713,70 @@ void main() {
       },
     );
   }
+  testWidgets(
+    'Vault keyboard requests one haptic per accepted edit on release',
+    (tester) async {
+      final keyboard = PasswordKeyboardPreference();
+      addTearDown(keyboard.dispose);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (_) async => {'version': 1, 'enabled': true},
+      );
+      await keyboard.load();
+      await mount(
+        tester,
+        platform: TargetPlatform.android,
+        method: CredentialMethod.password,
+        keyboard: keyboard,
+      );
+      final field = tester.widget<VaultSecretTextField>(_primary).controller;
+      final haptics = <Object?>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments);
+        }
+        return null;
+      });
+      Finder key(String id) =>
+          vaultControl('${VaultSemanticIds.passwordKeyboard}.$id');
+      Future<void> press(String id, {bool cancel = false}) async {
+        final before = (field.length, haptics.length);
+        final gesture = await tester.startGesture(tester.getCenter(key(id)));
+        await tester.pump(const Duration(milliseconds: 40));
+        expect((field.length, haptics.length), before);
+        if (cancel) {
+          await gesture.cancel();
+        } else {
+          await gesture.up();
+        }
+        await tester.pump();
+      }
+
+      await press('delete');
+      await press('key.114', cancel: true);
+      await press('shift');
+      await press('page.1');
+      expect(field.length, 0);
+      expect(haptics, isEmpty);
+      await press('key.49');
+      expect(field.length, 1);
+      expect(haptics, ['HapticFeedbackType.selectionClick']);
+      await press('delete', cancel: true);
+      expect(field.length, 1);
+      expect(haptics, hasLength(1));
+      await press('delete');
+      expect(field.length, 0);
+      expect(haptics, List.filled(2, 'HapticFeedbackType.selectionClick'));
+      for (var i = 0; i < 64; i++) {
+        expect(field.editPassword(65), isTrue);
+      }
+      await press('key.49');
+      expect(field.length, 64);
+      expect(haptics, hasLength(2));
+    },
+  );
+
   for (final combined in [true, false]) {
     testWidgets(
       'Vault keyboard submits without IME and resets on retry paired=$combined',

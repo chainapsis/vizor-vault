@@ -75,13 +75,11 @@ class _VaultPasswordKeyboardState extends State<VaultPasswordKeyboard> {
       selected: selected,
       onPressed: tap,
       scale: 1,
-      builder: (context, pressed) => Padding(
+      child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: pressed
-                ? (active ? c.primaryPressed : c.surfacePressed)
-                : active
+            color: active
                 ? c.primary
                 : icon != null || selected != null
                 ? c.hairline
