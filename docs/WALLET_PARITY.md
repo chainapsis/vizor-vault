@@ -24,14 +24,14 @@ code survey, not from runs on devices.
 | 5 | Swap/Pay (ZEC spend) | works | works | works | planned | PR2 | Port routing from `rowan/companion-swap-pay-vault` |
 | 6 | Gift Card, single | works | works | works | planned | PR2 | |
 | 7 | Gift Card batch | works | works | works | planned | PR2 | Needs a Vault batch limit in Wallet Rust |
-| 8 | Transparent shielding | works | works | works | planned | PR3 | Vault support-matrix update first |
+| 8 | Transparent shielding | works | works | works | planned | PR3 | Support-matrix rows ready |
 | 9 | Quantum-Safe deposit (transparent to own Quantum-Safe) | works | works | Testnet | planned | PR3 | Vault already reviews it; Wallet funding source must change |
 | 10 | Quantum-Safe withdraw (to own shielded or transparent) | works | works | Testnet | planned | PR3 | Wallet must send key origin and derivation path metadata |
 | 11 | Shielded balance to Quantum-Safe address | works | works | Testnet | in progress | Feature 7 | Vault side merged (#709); Wallet side planned |
-| 12 | Transparent balance to another wallet's Quantum-Safe address | works | works | unknown | unknown | PR3 | Vault behaviour not yet verified |
-| 13 | Ironwood migration, immediate | works | works | immediate only | planned | PR4 | Re-admit migration shapes on the current round path first |
+| 12 | Transparent balance to another wallet's Quantum-Safe address | works | works | unknown | not supported | — | Vault refuses a move-in that pays another wallet's key |
+| 13 | Ironwood migration, immediate | works | works | immediate only | planned | PR4 | Vault admits the migration shapes on the current round path |
 | 14 | Ironwood migration, private | works | works | not supported | on hold | — | Product decision: not supported for Vault |
-| 15 | Voting | works | works | works | planned | PR5 | Vault support-matrix update first |
+| 15 | Voting | works | works | works | planned | PR5 | Support-matrix rows ready |
 | 16 | Quantum-Safe balance to TEX (Bonsai to TEX) | not supported | not supported | not supported | planned | PR6 | Vault reviews it since #677; no signer has a Wallet flow yet |
 | 17 | Shielded memo | works | works | unknown | works | — | Vault display not checked on a device |
 | 18 | Receive (UA, transparent, Quantum-Safe) | works | works | works | works | — | Rescan the account QR if Quantum-Safe keys run out |
@@ -39,17 +39,10 @@ code survey, not from runs on devices.
 | 20 | Wallet link export | works | works | works | not supported | on hold | Product decision |
 | 21 | Multiple accounts | works | unknown | unknown | account index 0 only | on hold | Product decision |
 
-## Shapes still being verified
+## Support-matrix coverage
 
-These support-matrix cells had no public sample and are being turned into rows
-with live samples:
-
-- Orchard funding to transparent, Quantum-Safe, own transparent and own
-  Quantum-Safe recipients.
-- Transparent funding to shielded UA, Quantum-Safe and own transparent
-  recipients.
-
-Batch members follow their ordinary rows and are not sampled separately.
+Every ordinary funding and recipient pair has a support-matrix row. Batch members
+follow their ordinary rows and are not sampled separately.
 
 ## Not covered
 
