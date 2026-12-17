@@ -49,6 +49,7 @@ enum VaultNativeStatusTable {
     VaultNativeStatusRow(status: 30, category: .refusal, channelCode: "vault_mixed_purpose", refusalCause: "mixed_purpose"), // MixedPurpose
     VaultNativeStatusRow(status: 31, category: .refusal, channelCode: "vault_expiry_out_of_range", refusalCause: "expiry_out_of_range"), // ExpiryOutOfRange
     VaultNativeStatusRow(status: 33, category: .refusal, channelCode: "vault_pq_transparent_not_owned", refusalCause: "pq_transparent_not_owned"), // PqTransparentNotOwned
+    VaultNativeStatusRow(status: 34, category: .refusal, channelCode: "vault_multiple_external_recipients", refusalCause: "multiple_external_recipients"), // MultipleExternalRecipients
   ]
 }
 
@@ -86,6 +87,7 @@ extension IOSVaultFailure {
     case 30: return .rustStatus(status) // MixedPurpose
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
+    case 34: return .rustStatus(status) // MultipleExternalRecipients
     default: return nil
     }
   }
@@ -110,6 +112,7 @@ extension IOSVaultFailure {
     case .mixedPurpose: return "mixed_purpose"
     case .expiryOutOfRange: return "expiry_out_of_range"
     case .pqTransparentNotOwned: return "pq_transparent_not_owned"
+    case .multipleExternalRecipients: return "multiple_external_recipients"
     default: return nil
     }
   }
@@ -134,6 +137,7 @@ extension IOSVaultFailure {
     case .mixedPurpose: return "vault_mixed_purpose"
     case .expiryOutOfRange: return "vault_expiry_out_of_range"
     case .pqTransparentNotOwned: return "vault_pq_transparent_not_owned"
+    case .multipleExternalRecipients: return "vault_multiple_external_recipients"
     default: return nil
     }
   }
@@ -156,5 +160,6 @@ extension IOSVaultFailure {
     "mixed_purpose",
     "expiry_out_of_range",
     "pq_transparent_not_owned",
+    "multiple_external_recipients",
   ]
 }

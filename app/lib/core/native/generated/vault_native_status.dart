@@ -77,6 +77,11 @@ enum VaultNativeStatus {
     33,
     VaultNativeStatusCategory.refusal,
     'pq_transparent_not_owned',
+  ),
+  multipleExternalRecipients(
+    34,
+    VaultNativeStatusCategory.refusal,
+    'multiple_external_recipients',
   );
 
   const VaultNativeStatus(this.wireValue, this.category, this.refusalName);
@@ -117,6 +122,7 @@ const vaultUnifiedScanRefusalNames = <String>{
   'sapling_new_funds',
   'mixed_purpose',
   'expiry_out_of_range',
+  'multiple_external_recipients',
 };
 
 /// Refusal codes the credential admission boundary decodes, as channels spell them.
@@ -139,4 +145,5 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_orchard_inflow',
   'vault_sapling_new_funds',
   'vault_expiry_out_of_range',
+  'vault_multiple_external_recipients',
 };

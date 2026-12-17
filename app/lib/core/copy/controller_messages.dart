@@ -43,6 +43,7 @@ enum ControllerMessageCode {
   saplingNewFunds,
   consensusBranchExpiry,
   expiryOutOfRange,
+  multipleExternalRecipients,
   cameraAccessRetry,
   unconfirmedSigningResponse,
   unconfirmedVotingSignature,

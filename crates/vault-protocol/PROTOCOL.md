@@ -569,7 +569,9 @@ the upstream form after IO finalization and before proving.
   every funded note to its own addresses. Only these returns count as kept.
   Require the canonical empty memo even for zero-value notes those keys open.
 - Show each other funded note as a recipient with the full single-receiver UA
-  and amount. Include it in the send headline and total leaving.
+  and amount. Include it in the send headline and total leaving. A payment
+  to an external Ironwood receiver permits no other external output in any
+  pool, even to the same address (status `34`).
 
 A move-in is also refused for:
 
@@ -581,6 +583,8 @@ A move-in is also refused for:
 - a post-quantum output whose origin names this seed's ZIP 333 tree with a key
   index other than 0, the only key that a restored wallet is sure to watch (an
   output without such an origin is an external payment);
+- more than one post-quantum output without a claim on this account
+  (status `34`), including repeated recipients;
 - a transparent output to any address that is not an input's.
 
 A key origin claims that the account owns the coin or output it is on. Signing

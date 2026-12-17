@@ -84,6 +84,8 @@ pub enum PqError {
     Unsupported,
     #[error("a request must spend one to sixteen post-quantum coins or only ordinary coins")]
     InputCount,
+    #[error("this payment supports only one external recipient")]
+    MultipleExternalRecipients,
     #[error("the spent outpoint is null or duplicated")]
     Outpoint,
     #[error("the funding transactions are not those that created the spent coins")]
@@ -516,6 +518,20 @@ enum Signing {
     LinkedTex(Vec<PqCoin>, Box<move_in::Input>),
 }
 
+/// Count outputs, even when two pay the same address. Own-key claims
+/// count as leaving but signing must prove them before any signature.
+fn require_single_external(outputs: &[PqReviewOutput]) -> Result<(), PqError> {
+    if outputs
+        .iter()
+        .filter(|output| output.role() == PqOutputRole::Recipient)
+        .count()
+        > 1
+    {
+        return Err(PqError::MultipleExternalRecipients);
+    }
+    Ok(())
+}
+
 /// One kind of spend, checked except for its fee.
 struct Spent {
     input_value: u64,
@@ -714,6 +730,13 @@ fn check_pq_coins(
     let (mut outputs, change) = outputs(pczt, account, highest.ok_or(PqError::InputCount)?)?;
     if let Some(notes) = ironwood {
         outputs.extend(shielding::check(account, pczt, notes)?);
+        // Include public recipients beside an external Ironwood payment.
+        if outputs
+            .iter()
+            .any(|output| output.kind == PqOutputKind::ShieldedPayment)
+        {
+            require_single_external(&outputs)?;
+        }
     }
 
     // Covers the Ironwood bundle too, except what the wallet adds after signing.

@@ -3,7 +3,7 @@ import 'package:vizor_vault/core/native/generated/vault_native_status.dart';
 
 void main() {
   test('native statuses round trip their explicit numbers', () {
-    expect(VaultNativeStatus.values, hasLength(30));
+    expect(VaultNativeStatus.values, hasLength(31));
     for (final status in VaultNativeStatus.values) {
       expect(VaultNativeStatus.fromWire(status.wireValue), same(status));
     }
@@ -27,7 +27,7 @@ void main() {
     17,
     18,
     32,
-    34,
+    35,
     0x100000000,
   ]) {
     test('native status rejects ${value.runtimeType}: $value', () {

@@ -1455,6 +1455,13 @@ at the committed address and value counts as kept. A failed opening for
 an owned address refuses the request. Even zero-value notes opened by the
 account must have the canonical empty memo. All spends must be zero-value.
 
+For a payment to an external Ironwood receiver, Vault allows only one
+external output across all pools. A transparent-funded move-in likewise
+allows at most one unclaimed Quantum-Safe output. Count outputs even when
+addresses repeat. Verified returns, dummy padding and own-key claims do
+not use this allowance. Signing still proves every claim. A second external
+output refuses review and signing with `MultipleExternalRecipients` (`34`).
+
 The post-quantum signature covers the fee and the whole Ironwood bundle except its
 anchor, proof and signatures. The wallet supplies the dummy spend signatures.
 Before approval and again before signing, Vault verifies the nullifier and

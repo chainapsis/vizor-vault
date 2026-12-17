@@ -464,6 +464,22 @@ fn external_ironwood_counts_only_verified_change_as_kept() {
 }
 
 #[test]
+fn two_external_recipients_with_ironwood_are_refused() {
+    let wallet = wallet();
+    let other = other_wallet();
+    let mut payment = wallet.shield().unwrap();
+    payment.outputs[0].to = other.own_shielded(Scope::External, 0).unwrap();
+    for second in [
+        other.own_shielded(Scope::External, 1).unwrap(),
+        Receiver::P2pkh,
+    ] {
+        payment.outputs.push(pay(second, Some(SEND_VALUE)));
+        assert_eq!(refusal(&payment), PqError::MultipleExternalRecipients);
+        payment.outputs.pop();
+    }
+}
+
+#[test]
 fn shielding_is_bounded_to_two_actions() {
     let wallet = wallet();
     let own = |index| wallet.own_shielded(Scope::External, index).unwrap();

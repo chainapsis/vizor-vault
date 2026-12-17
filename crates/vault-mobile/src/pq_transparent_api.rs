@@ -460,6 +460,7 @@ fn map_review(error: PqError) -> VaultNativeStatus {
         | PqError::KeyOrigin
         | PqError::NotOwned
         | PqError::ReviewChanged => VaultNativeStatus::BindingMismatch,
+        PqError::MultipleExternalRecipients => VaultNativeStatus::MultipleExternalRecipients,
         PqError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         PqError::Unsupported | PqError::InputCount => VaultNativeStatus::UnsupportedRequest,
         PqError::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,

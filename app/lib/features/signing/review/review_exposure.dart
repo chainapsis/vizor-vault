@@ -10,9 +10,7 @@ String quantumExposure(NativePqTransparentContent review) {
         .where((o) => o.headline && !o.isShielded)
         .length;
     if (publicCount == 0) {
-      return review.recipientCount == 1
-          ? ScreenCopy.shieldedRecipientPublicSourceDetail
-          : ScreenCopy.shieldedRecipientsPublicSourceDetail;
+      return ScreenCopy.shieldedRecipientPublicSourceDetail;
     }
     return ScreenCopy.reviewDisclosure(
       publicCount: publicCount,
