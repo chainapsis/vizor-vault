@@ -25,6 +25,68 @@ fn own_address() -> String {
 }
 
 #[test]
+fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = install_viewing();
+    let identity = viewing_api::snapshot().unwrap().identity;
+    let address = identity.prepared_pq_receive_address().unwrap();
+    let adopt = |address: &str| {
+        let neutral = vault_unified_scan_begin();
+        assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        // SAFETY: The borrowed address remains readable throughout adoption.
+        let adopted = unsafe {
+            vault_unified_scan_adopt_address(neutral.lease, address.as_ptr(), address.len())
+        };
+        assert_eq!(adopted.status, VaultNativeStatus::Ok);
+        adopted.lease
+    };
+    let verify = |lease, address: &str| {
+        // SAFETY: The prepared address remains readable throughout verification.
+        unsafe { crate::vault_custody_verify_address(lease, address.as_ptr(), address.len()) }
+    };
+    let handle = adopt(address);
+    let result = verify(handle.clone(), address);
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.verdict, 1);
+    assert_eq!(result.receiver_mask, vault_core::address_check::PQ_RECEIVE);
+    assert_eq!(result.search_limit, 0);
+    assert_eq!(
+        crate::vault_native_cancel_handle(handle),
+        VaultNativeStatus::Ok
+    );
+
+    // A valid same-network QR of a different identity retains its old verdict.
+    let passphrase = vault_store::passphrase::NativePassphrase::from_utf8(Zeroizing::new(
+        b"synthetic hidden".to_vec(),
+    ))
+    .unwrap();
+    let other = vault_api::selected_material(payload.as_slice())
+        .unwrap()
+        .into_process_viewing_identity_with_passphrase(&passphrase)
+        .unwrap();
+    let foreign = other.prepared_pq_receive_address().unwrap();
+    let handle = adopt(foreign);
+    let result = verify(handle.clone(), foreign);
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        result.verdict,
+        vault_core::address_check::AddressVerdict::Unsupported as u32
+    );
+    assert_eq!(result.unsupported_mask, vault_core::address_check::OTHER);
+    assert_eq!(
+        crate::vault_native_cancel_handle(handle),
+        VaultNativeStatus::Ok
+    );
+
+    let stale = adopt(address);
+    viewing_api::owner().lock().unwrap().generation += 1;
+    assert_eq!(
+        verify(stale, address).status,
+        VaultNativeStatus::ViewingStale
+    );
+}
+
+#[test]
 fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

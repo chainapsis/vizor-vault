@@ -116,7 +116,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use vault_core::AccountContext;
 use vault_protocol::{Message, NetworkId, UrMessageType};
 use zeroize::{Zeroize, Zeroizing};
 

@@ -3,7 +3,7 @@
 use super::*;
 use vault_core::address_check::{
     AddressCheckError, AddressRecognition, AddressVerification, MAX_ADDRESS_RECOGNITION_BYTES,
-    MAX_SCANNED_ADDRESS_BYTES, recognize_address, verify_address,
+    MAX_SCANNED_ADDRESS_BYTES, recognize_address, verify_address_with_prepared_pq,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,13 +347,18 @@ fn map_check_error(error: AddressCheckError) -> VaultNativeStatus {
 }
 
 fn compute(
-    account: &AccountContext,
+    identity: &vault_store::native_vault::VaultProcessViewingIdentity,
     address: &str,
     current: impl FnMut(vault_core::address_check::CheckProgress) -> bool,
 ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
-    verify_address(account, address, current)
-        .map(VaultAddressVerificationResult::completed)
-        .map_err(map_check_error)
+    verify_address_with_prepared_pq(
+        identity.signing_account().account_context(),
+        address,
+        identity.prepared_pq_receive_address(),
+        current,
+    )
+    .map(VaultAddressVerificationResult::completed)
+    .map_err(map_check_error)
 }
 
 /// Reserves the shared owner before camera capture, without retrieving a key.
@@ -426,21 +431,17 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         })??;
         admitted = true;
         if let Some(selection) = unified_selection {
-            let result = compute(
-                selection.identity.signing_account().account_context(),
-                address,
-                |_| unified_scan_api::address_compute_is_current(&selection, &handle),
-            );
+            let result = compute(&selection.identity, address, |_| {
+                unified_scan_api::address_compute_is_current(&selection, &handle)
+            });
             unified_scan_api::with_address_publication_fence(&selection, |owner, current| {
                 owner.address_publish(&handle, result, current, Instant::now())
             })?
         } else {
             let viewing = viewing_api::snapshot()?;
-            let result = compute(
-                viewing.identity.signing_account().account_context(),
-                address,
-                |_| viewing_api::address_compute_is_current(&viewing, &handle),
-            );
+            let result = compute(&viewing.identity, address, |_| {
+                viewing_api::address_compute_is_current(&viewing, &handle)
+            });
             viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
                 owner.address_publish(&handle, result, current, Instant::now())
             })?
