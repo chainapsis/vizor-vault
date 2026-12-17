@@ -217,8 +217,21 @@ void main() {
         ],
       ),
     ).pqTransparent!;
+    // Still public on chain: disclosed as this vault's, never as a recipient.
     expect(
       quantumExposure(review),
+      ScreenCopy.shieldedRecipientPublicOwnOutputDetail,
+    );
+    final alone = _parse(
+      _review(
+        recipients: 1,
+        outputs: [
+          _output('shielded_payment', 'utest1${'s0h1e2l3d4' * 9}qp', _sent),
+        ],
+      ),
+    ).pqTransparent!;
+    expect(
+      quantumExposure(alone),
       ScreenCopy.shieldedRecipientPublicSourceDetail,
     );
   });

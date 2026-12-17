@@ -445,6 +445,8 @@ abstract final class ScreenCopy {
       'The complete destination and checked amounts are shown below.';
   static const shieldedRecipientPublicSourceDetail =
       'The recipient is shielded. The source address and amount are public.';
+  static const shieldedRecipientPublicOwnOutputDetail =
+      'The recipient is shielded. The source and your own output addresses and amounts are public.';
   static const shieldedRecipientsPublicSourceDetail =
       'The recipients are shielded. The source address and amount are public.';
   static const shieldedRecipientUnknownPrivacyDetail =
