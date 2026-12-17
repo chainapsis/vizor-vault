@@ -295,7 +295,7 @@ def _verify_review_owner(owner, spec, expected_review):
     if (owner["eventCount"] != expected + 2
             or owner["phaseCounts"] != {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "revoked": 1}
             or owner["nativeCompletions"] != expected or owner["cameraEmissions"] != expected
-            or owner["error"] is not None or owner["revoked"] != {}
+            or owner["error"] is not None or not COMMON["is_ios_revoked"](owner["revoked"])
             or not _progress(owner["firstProgress"], 1, expected)
             or not _progress(owner["lastProgress"], expected - 1, expected)
             or owner["firstResponse"].get("status") != "incomplete"

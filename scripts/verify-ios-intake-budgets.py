@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import stat
@@ -230,6 +231,34 @@ def _valid_progress(value, unique, expected):
 RECOVERY_EVENT_COUNT = 107
 
 
+def ios_revocation_causes():
+    """The cause values iOS puts in every `revoked` result, read from the app source.
+
+    The coordinator emits `result: ["cause": cause.rawValue]` for each revocation, so the
+    only valid owner `revoked` record is exactly `{"cause": <raw value>}`. Derive the raw
+    values from the enum so a new or renamed cause cannot leave the verifiers stale.
+    """
+    source = (ROOT / "app/ios/Runner/SharedSpendCoordinator.swift").read_text()
+    enum = re.search(r"enum RevocationCause: String \{([^}]*)\}", source)
+    if (enum is None
+            or 'phase: "revoked", result: ["cause": cause.rawValue]' not in source):
+        raise RuntimeError("iOS revocation event shape changed; update the intake verifiers")
+    body = enum.group(1)
+    if "=" in body:  # an explicit raw value would differ from the case name
+        raise RuntimeError("iOS revocation causes use explicit raw values; update the verifiers")
+    causes = frozenset(name for clause in re.findall(r"\bcase\s+([^;\n]+)", body)
+                       for name in re.findall(r"[A-Za-z_]\w*", clause))
+    if not causes:
+        raise RuntimeError("iOS revocation causes not found")
+    return causes
+
+
+def is_ios_revoked(value):
+    """True only for the exact one-key cause map the iOS coordinator emits."""
+    return (isinstance(value, dict) and set(value) == {"cause"}
+            and isinstance(value["cause"], str) and value["cause"] in ios_revocation_causes())
+
+
 def expected_runtime_events():
     """The aggregate the app reports is the sum of its owners' event counts.
 
@@ -307,7 +336,7 @@ def verify_evidence(evidence, manifest, expected_review):
         if (recovery["eventCount"] != RECOVERY_EVENT_COUNT
                 or recovery["phaseCounts"] != {"scanProgress": 104, "scanReady": 1, "review": 1, "revoked": 1}
                 or recovery["nativeCompletions"] != 105 or recovery["cameraEmissions"] != 105
-                or recovery["error"] is not None or recovery["revoked"] != {}
+                or recovery["error"] is not None or not is_ios_revoked(recovery["revoked"])
                 or not _valid_progress(recovery["firstProgress"], 1, 105)
                 or not _valid_progress(recovery["lastProgress"], 104, 105)
                 or recovery["firstResponse"].get("status") != "incomplete"

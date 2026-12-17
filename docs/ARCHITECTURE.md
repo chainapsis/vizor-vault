@@ -819,7 +819,7 @@ persistence, second seed derivation, cached PQ key or cached QR.
 account operation envelope, completing without a credential step. Counted
 selected-context claims retain origin/network/activation/generation ownership
 through rendering and reject stale publication. Choosing the Quantum-Safe
-address reveals it directly, with no seal or second tap. Display concealment
+address reveals it directly, with no second tap. Display concealment
 and the hidden-frame ACK remain. The former purpose-5 read ABI and
 signing setting are removed; raw status 32 is unknown. See the
 [viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
@@ -836,7 +836,7 @@ the unified scan failure vocabulary.
 
 On both networks, Connect preserves both Quantum-Safe keys and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
-purpose 6 on every reveal and emits keys 0/1 with their [binding](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys). Ordinary
+purpose 6 on every reveal and emits keys 0/1 with their [binding](../crates/vault-protocol/PROTOCOL.md#quantum-safe-keys). Ordinary
 `revealAccount` preserves verification-only kind 8 and omits both fields.
 Neither account disclosure is authorized by
 having the prepared receive address. The one-time setting remains independent.

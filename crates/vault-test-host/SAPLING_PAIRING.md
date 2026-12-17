@@ -63,7 +63,7 @@ requires review before product registration. A name or issued address list
 change must not rotate the ID. Compare key 4 separately before storage.
 
 For quantum mode, issue two distinct receivers at indices 0 and 1 using the
-new ID. Follow the [PQ encoding and low-S verification rules](../vault-protocol/PROTOCOL.md#quantum-storage-keys)
+new ID. Follow the [PQ encoding and low-S verification rules](../vault-protocol/PROTOCOL.md#quantum-safe-keys)
 with the projected external transparent child 0/0 and the recomputed ID.
 Use the existing canonical value 23 in the binding digest. The synthetic
 producer verifies reissued keys before encoding. A previous ID's signature

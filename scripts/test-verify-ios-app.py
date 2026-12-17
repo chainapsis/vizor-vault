@@ -217,5 +217,51 @@ class RetirementEvidenceTests(unittest.TestCase):
                     M["verify_retirement_cases"](receipt)
 
 
+class SharedSpendEventOwnerRoutingTests(unittest.TestCase):
+    """Every iOS E2E lane that consumes shared-spend events must be fed by the bridge."""
+
+    def setUp(self):
+        root = Path(__file__).resolve().parents[1]
+        self.e2e = (root / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.fault = (root / "app/ios/AppE2E/IOSSigningFaultE2E.swift").read_text()
+        self.bridge = (root / "app/ios/Runner/NativeBridge+ScanSession.swift").read_text()
+
+    def _body(self, source, signature):
+        start = source.index(signature)
+        return source[start:source.index("\n  }\n", start)]
+
+    def test_bridge_gates_event_recording_on_every_consumer_not_one_lane(self):
+        handler = self._body(self.bridge, "private func handleSigningRoundEvent")
+        self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
+        self.assertIn("if IOSAppE2E.recordsSharedSpendEvents {", handler)
+        self.assertNotIn("isSourcePartBoundaryEnabled", handler)
+
+    def test_predicate_and_dispatcher_cover_each_event_owner(self):
+        contexts = re.findall(
+            r"private final class (\w+Context) \{(?:(?!\n  private final class ).)*?"
+            r"func recordEvent\(_ event: \[String: Any\]\)", self.e2e, re.DOTALL)
+        self.assertEqual(sorted(contexts),
+                         ["ByteBoundaryContext", "IntakeBudgetContext", "SourcePartBoundaryContext"])
+        owners = [name for name, kind in re.findall(
+            r"private static let (\w+) = (\w+)\(\)", self.e2e) if kind in contexts]
+        self.assertEqual(sorted(owners), ["byteBoundary", "intakeBudget", "sourcePartBoundary"])
+        predicate = self._body(self.e2e, "static var recordsSharedSpendEvents")
+        dispatcher = self._body(self.e2e, "static func recordSharedSpendEvent")
+        for owner in owners:
+            with self.subTest(owner=owner):
+                self.assertIn(f"{owner} != nil", predicate)
+                self.assertIn(f"if let {owner} {{\n      {owner}.recordEvent(event)", dispatcher)
+        self.assertIn("IOSSigningFaultE2E.isEnabled", predicate)
+        self.assertIn("IOSSigningFaultE2E.observeSharedSpendEvent(event)", dispatcher)
+
+    def test_each_owner_launch_argument_selects_its_event_owner(self):
+        arguments = set(re.findall(r'argument = "(--vault-ios-[a-z-]+-e2e)"', self.e2e + self.fault))
+        for argument in ("--vault-ios-source-parts-e2e", "--vault-ios-intake-budget-e2e",
+                         "--vault-ios-byte-boundaries-e2e", "--vault-ios-signing-fault-e2e"):
+            self.assertIn(argument, arguments)
+        # A lane argument that is not an event owner must stay out of the predicate.
+        self.assertNotIn("intakeFault", self._body(self.e2e, "static var recordsSharedSpendEvents"))
+
+
 if __name__ == "__main__":
     unittest.main()
