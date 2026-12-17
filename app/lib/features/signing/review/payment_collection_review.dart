@@ -15,6 +15,8 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../wallet/state/account_display_name_controller.dart';
+import 'review_details_components.dart'
+    show ReviewInputAddressBadge, ReviewInputAddressKind;
 import 'review_presentation.dart';
 import 'payment_details_screen.dart';
 import 'review_route.dart';
@@ -159,18 +161,30 @@ class PaymentCollectionReview extends StatelessWidget {
 
   Widget _recipientRow(int index, SpendOutput output, int count) {
     final owned = output.role == SpendOutputRole.ownedExternalPayment;
+    // A claimed own Quantum-Safe address; signing proves the claim.
+    final claimedOwn = output.role == SpendOutputRole.claimedOwnPayment;
+    final quantumSafe = output.addressKind == SpendAddressKind.quantumSafe;
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
-      title: owned ? 'To this vault' : 'Recipient ${index + 1}',
+      title: owned
+          ? 'To this vault'
+          : claimedOwn
+          ? ScreenCopy.toOwnAddress
+          : 'Recipient ${index + 1}',
       subtitle: compactReviewAddress(output.address),
-      trailingBelow: PoolBadge(
-        shielded: output.pool != SpendPool.transparent,
-        label: _poolName(output.pool),
-      ),
+      trailingBelow: quantumSafe
+          ? const ReviewInputAddressBadge(
+              kind: ReviewInputAddressKind.quantumSafe,
+            )
+          : PoolBadge(
+              shielded: output.pool != SpendPool.transparent,
+              label: _poolName(output.pool),
+            ),
       trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
-          title: '${owned ? 'Payment' : 'Recipient'} ${index + 1} of $count',
+          title:
+              '${owned || claimedOwn ? 'Payment' : 'Recipient'} ${index + 1} of $count',
           onBack: back,
           content: [
             AmountHero(
@@ -181,6 +195,10 @@ class PaymentCollectionReview extends StatelessWidget {
             PayeeCard(
               kind: owned
                   ? ScreenCopy.verifiedThisAccount
+                  : claimedOwn
+                  ? ScreenCopy.paymentToOwnAddress
+                  : quantumSafe
+                  ? ScreenCopy.quantumSafeAddress
                   : output.addressKind == SpendAddressKind.tex
                   ? ScreenCopy.texAddress
                   : output.pool == SpendPool.transparent
@@ -188,8 +206,13 @@ class PaymentCollectionReview extends StatelessWidget {
                   : ScreenCopy.shieldedAddress,
               address: output.address,
               transparent: output.pool == SpendPool.transparent,
+              quantumSafe: quantumSafe,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             ),
+            if (claimedOwn) ...[
+              sectionGap,
+              const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+            ],
             sectionGap,
             Section(
               children: [
@@ -325,6 +348,13 @@ class PaymentCollectionReview extends StatelessWidget {
         if (batch) ...[
           sectionGap,
           const Note('Sent separately. One can succeed while the other fails.'),
+        ],
+        // Signing proves only the Quantum-Safe outputs claimed as this vault's.
+        if (outputs.any(
+          (output) => output.role == SpendOutputRole.claimedOwnPayment,
+        )) ...[
+          sectionGap,
+          const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
         ],
       ],
       details: ReviewDetailsEntry.transaction(onPressed: openDetails),

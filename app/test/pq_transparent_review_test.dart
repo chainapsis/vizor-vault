@@ -15,6 +15,7 @@ import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/features/signing/review/pq_transparent_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/pq_transparent_review.dart';
+import 'package:vizor_vault/features/signing/review/review_exposure.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
@@ -205,6 +206,22 @@ final class _AllowedCamera implements CameraPermissionClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('an own Quantum-Safe payment beside a shielded recipient is neither '
+      'transparent nor a recipient in the exposure note', () {
+    final review = _parse(
+      _review(
+        outputs: [
+          _output('shielded_payment', 'utest1${'s0h1e2l3d4' * 9}qp', _sent),
+          _changeOutput(),
+        ],
+      ),
+    ).pqTransparent!;
+    expect(
+      quantumExposure(review),
+      ScreenCopy.shieldedRecipientPublicSourceDetail,
+    );
+  });
 
   test('every review Rust shows parses as its own kind of request', () {
     expect(_corpus['schema'], 'vault.pq-review-adapter-contract.v1');
@@ -464,9 +481,7 @@ void main() {
           final content = source['content'] as Map<String, dynamic>;
           final outputs = (content['outputs'] as List)
               .cast<Map<String, dynamic>>();
-          final external = outputs.singleWhere(
-            (o) => o['role'] == 'recipient',
-          );
+          final external = outputs.singleWhere((o) => o['role'] == 'recipient');
           expect(external['kind'], 'pq_transparent');
           expect(content['total_leaving_zat'], 3000000);
           expect(
@@ -1015,6 +1030,62 @@ void main() {
       ]) {
         expect(find.textContaining(reviewNote), findsNothing);
       }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  // A transparent-funded send spends no Quantum-Safe funds; its title says so.
+  for (final family in ['transparent_send', 'transparent_mixed_send']) {
+    testWidgets('the request screen titles the Rust $family review by its '
+        'transparent funds', (tester) async {
+      final source = _captures[family]!.review;
+      expect(source['content']['input_kind'], 'transparent');
+      expect(source['content']['action'], 'send');
+      final service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) => {
+          ...source,
+          'operation_id': id,
+          'review_binding': sharedSpendFixtureHandle,
+        },
+      )..installChannel();
+      final network = source['network'] == 'mainnet'
+          ? SpendNetwork.mainnet
+          : SpendNetwork.testnet;
+      final controller = SharedRequestController(
+        service,
+        expectedNetwork: network,
+        camera: _AllowedCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      Future<void> frames() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await frames();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: () async {},
+          ),
+        ),
+      );
+      await frames();
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(find.text(ScreenCopy.sendFromTransparentFunds), findsOneWidget);
+      expect(find.text(ScreenCopy.sendFromQuantumSafeFunds), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });

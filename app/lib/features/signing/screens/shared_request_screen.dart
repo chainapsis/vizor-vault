@@ -849,6 +849,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqTransparent != null
                 ? switch (pqTransparent.action) {
+                    // A transparent-funded move-in that pays another wallet.
+                    PqReviewAction.send
+                        when pqTransparent.inputKind ==
+                            PqInputKind.transparent =>
+                      ScreenCopy.sendFromTransparentFunds,
                     PqReviewAction.send || PqReviewAction.texPayment =>
                       ScreenCopy.sendFromQuantumSafeFunds,
                     PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,

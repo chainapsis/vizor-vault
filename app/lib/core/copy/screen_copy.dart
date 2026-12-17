@@ -39,6 +39,7 @@ abstract final class ScreenCopy {
   static const withdrawFromQuantumSafeFunds =
       'Withdraw from Quantum-Safe funds';
   static const sendFromQuantumSafeFunds = 'Send from Quantum-Safe funds';
+  static const sendFromTransparentFunds = 'Send from transparent funds';
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
   static const quantumSafeOwnPaymentCheckedAtSigning =
