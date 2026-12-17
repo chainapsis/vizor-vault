@@ -19,8 +19,8 @@ import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 
-/// Payments from Ironwood to Quantum-Safe addresses: the own-address marker on
-/// the first screen of the review, and the Quantum-Safe type in details, where
+/// Payments from Ironwood to Quantum-Safe addresses: the own-address label on
+/// the review's recipient card, and the Quantum-Safe type in details, where
 /// the product opens its own page rather than the review's details widget.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -152,29 +152,17 @@ void main() {
         });
         final approval = await pumpReview(tester, boundary, review, viewport);
 
-        // Own and external reviews differ before any scrolling: the own one
-        // carries a marker above the amount, and its card names the address
-        // as ours where the external one names its type.
-        final marker = find.descendant(
-          of: find.byType(KindChip),
-          matching: find.text(ScreenCopy.paymentToOwnAddress),
-        );
-        expect(marker, own ? findsOneWidget : findsNothing);
+        // The own card names the address as ours where the external one
+        // names its type; nothing is added above the amount.
+        expect(find.byType(KindChip), findsNothing);
         expect(
-          find.text(ScreenCopy.paymentToOwnAddress),
-          own ? findsNWidgets(2) : findsNothing,
+          find.text(ScreenCopy.paymentToOwnAddress, skipOffstage: false),
+          own ? findsOneWidget : findsNothing,
         );
         expect(
-          find.text(ScreenCopy.quantumSafeAddress),
+          find.text(ScreenCopy.quantumSafeAddress, skipOffstage: false),
           own ? findsNothing : findsOneWidget,
         );
-        if (own) {
-          final top = tester.getRect(find.byType(AppBar)).bottom;
-          final bottom = tester.getRect(find.byType(ReviewApprovalDock)).top;
-          final shown = tester.getRect(marker);
-          expect(shown.top, greaterThanOrEqualTo(top));
-          expect(shown.bottom, lessThanOrEqualTo(bottom));
-        }
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
