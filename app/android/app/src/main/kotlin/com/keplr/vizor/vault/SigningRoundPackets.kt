@@ -124,7 +124,8 @@ internal sealed class SigningRoundPackets(
                     if (snapshot.size != 68 || (4 until snapshot.size).any { snapshot[it] != 0.toByte() }) {
                         fail(VaultFailureCode.NATIVE)
                     }
-                    throw statusFailure(snapshotStatus, roundReviewFailure(snapshotStatus))
+                    // The candidate is aborted next, as on iOS; a read refusal is not a cleanup fault.
+                    throw statusFailure(snapshotStatus, roundReviewFailure(snapshotStatus), latch = false)
                 }
                 if (snapshot.size != 68 + bytes) fail(VaultFailureCode.NATIVE)
                 if (!(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
@@ -244,8 +245,10 @@ internal sealed class SigningRoundPackets(
     }
     protected fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     protected fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
-    protected fun statusFailure(status: Int, failure: VaultFailureCode = roundPacketFailure(status)): VaultFailure {
-        if (failure == VaultFailureCode.STORAGE) latchCleanupFault()
+    protected fun statusFailure(
+        status: Int, failure: VaultFailureCode = roundPacketFailure(status), latch: Boolean = true,
+    ): VaultFailure {
+        if (latch && failure == VaultFailureCode.STORAGE) latchCleanupFault()
         return if (failure in vaultRequestRefusalFailures) nativeStatusFailure(status) else VaultFailure(failure)
     }
     protected fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {
