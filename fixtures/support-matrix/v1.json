@@ -114,7 +114,7 @@
       "shape": "Sapling notes to an ephemeral coin, then the ephemeral coin to the TEX script",
       "networks": ["mainnet", "testnet"], "sample": "sapling_tex:linked",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet's Sapling padding is refused by its own Vault check, as on the other Sapling rows; Wallet has no test of the Sapling TEX pair"}
+      "known_gap": null
     },
     {
       "id": "ordinary-sapling-quantum-safe",
