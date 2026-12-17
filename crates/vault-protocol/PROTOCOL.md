@@ -858,45 +858,50 @@ Sapling cannot fund Orchard outputs, even to an owned address: that is Orchard
 net inflow. A positive Sapling output to another recipient is refused as
 `ExternalSaplingRecipient`.
 
-**Owned zero padding.** With positive Sapling input, every Sapling output,
-every Orchard output and every zero-valued Ironwood output must be proven owned
-by the selected account's viewing keys. Zero-valued Orchard and
-Ironwood outputs require complete recipient and memo review, except for the
-narrowly verified Orchard counterpart below. Foreign padding, other opaque
-padding and any opaque Ironwood padding are refused as `BindingMismatch`
-(`3`). A foreign Orchard output is refused the same way even when other
-Orchard inputs keep its pool balance nonnegative. A zero-valued transparent
-output is refused as `InvalidInput` (`1`).
+**Zero padding.** With positive Sapling input, every positive output follows
+the destination rules above, and a zero-valued output may be either of:
 
-**Unrecoverable Orchard counterpart.** With positive Sapling input, a zero
-Orchard output may remain opaque only when its own Action has a positive,
-unsigned Required input proven owned by the selected base account FVK at
-External scope; canonical flags disable cross-address transfers; the existing
-same-expanded-receiver, ownership, note, nullifier, randomized-key, cv_net and
-cmx checks succeed; explicit output recipient, value and randomness are
-present; and no user address is supplied. Vault attempts bounded, read-only
-memo recovery from that Action's explicit fields and original ciphertext.
-Recovery success never qualifies: a recovered empty memo takes the ordinary
-complete-review path, while a recovered nonempty encrypted candidate is
-refused. Supplied memo plaintext retains ordinary complete review and cannot
-disappear into an opaque count when display facts are incomplete. Every
-opaque counterpart must independently satisfy these conditions; an aggregate
-count cannot establish qualification.
+- an output proven owned by the selected account's viewing keys, reviewed
+  with its recipient and memo when both are known; or
+- upstream builder padding: a zero-valued Sapling, Orchard or Ironwood output
+  that declares no `user_address`, shown only in its pool's opaque
+  zero-output count.
 
-An admitted unrecoverable counterpart remains an opaque zero-output count;
-Vault invents no memo, recipient display row or dependency-edge authority.
-Verification proves zero value and the selected account's same expanded
-receiver, not that the ciphertext is random, empty or benign. Deliberately
-unrecoverable ciphertext can still carry arbitrary bytes within the existing
-bounds. The immutable original request and transaction/signature checks bind
-those exact bytes. All existing limits and the external Sapling, new Sapling
-funds, Orchard net inflow and direct shielded-to-TEX refusals remain.
+Vault accepts upstream padding for compatibility with the pinned builders,
+which Vizor Wallet uses unchanged. The Sapling builder pads a bundle with
+spends to at least two outputs with zero-value
+[dummy notes](https://zips.z.cash/protocol/protocol.pdf#saplingdummynotes) to
+random addresses, and the Orchard-family builders pad to two actions the same
+way. Neither [ZIP 219](https://zips.z.cash/zip-0219) nor
+[ZIP 318](https://zips.z.cash/zip-0318) requires padding to be owned; Vault's
+earlier owned-padding rule was its own, and refused every Sapling-funded
+request the Wallet built.
 
-The pinned Sapling builder pads every nonempty bundle to at least two outputs,
-and its automatic padding outputs cannot be proven owned. A producer therefore
-adds explicit owned zero-valued Sapling outputs up to that minimum; omitting
-them is not a safe optimization. Ironwood keeps the builder's default
-two-action padding, filled with explicit owned outputs; its dummy spends are
+Zero value is proven per output by the existing commitment checks: Sapling
+`cv` and note commitment with the binding-key trapdoor sum, Orchard-family
+`cv_net` and `cmx`, and each pool's value balance. Unowned Sapling padding is
+admitted only while the bundle has exactly the builder's two outputs.
+Plaintext that Vault can read must be padding-empty (all zero bytes or a
+ZIP 302 empty memo): supplied memo plaintext, Orchard-family plaintext
+recovered from the Action's explicit fields, and Sapling plaintext recovered
+through a supplied `ock`. Anything else is refused as `BindingMismatch` (`3`),
+as is a zero-valued output that declares a `user_address` without proven
+ownership. A zero-valued transparent output is refused as `InvalidInput`
+(`1`), and a positive foreign Orchard output stays refused even when other
+Orchard inputs keep its pool balance nonnegative.
+
+An opaque count proves zero value only. Vault cannot name the padding
+recipient or read unrecoverable ciphertext, which can carry arbitrary bytes
+within the existing bounds. The immutable original request and the
+transaction/signature checks bind those exact bytes, and the spend review
+hash binds them through the request digest and effect hash, so the count and
+positions of the padding are part of what is approved. Vault invents no memo,
+recipient display row or dependency-edge authority for padding. All existing
+limits and the external Sapling, new Sapling funds, Orchard net inflow and
+direct shielded-to-TEX refusals remain.
+
+Producers may still add explicit owned zero-valued outputs up to the builder
+minimums instead; both forms are admitted. Ironwood dummy spends are
 preauthorized by the producer's I/O finalizer, not signed by Vault.
 `BundlePadding::UNPADDED` exists only for the Orchard-family target minimum.
 NU6.3 Orchard targets require the wallet-controlled change-output producer

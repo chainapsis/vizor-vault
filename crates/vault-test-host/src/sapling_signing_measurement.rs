@@ -61,6 +61,17 @@ pub enum Destination {
     TransparentScriptHash,
 }
 
+/// How the producer fills the Sapling two-output and Orchard-family
+/// two-action minimums.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Padding {
+    /// Explicit zero-value outputs to the account's own addresses.
+    Owned,
+    /// Only the real outputs; the builder adds its random-address dummies,
+    /// as Vizor Wallet's builder does.
+    Upstream,
+}
+
 pub const APP_CASES: &[(&str, &str)] = &[
     ("base-owned-sapling-ironwood", "ironwood"),
     ("base-external-sapling-ironwood", "external-ironwood"),
@@ -195,6 +206,48 @@ pub fn build_public(network: NetworkId, spends: usize, destination: Destination)
     build_notes(network, spends, destination, None)
 }
 
+/// Real builder output with the builder's own random-address padding.
+pub fn build_public_upstream(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    branch: vault_core::SupportedConsensusBranch,
+) -> Result<Pczt> {
+    build_with_padding(
+        network,
+        spends,
+        destination,
+        None,
+        None,
+        BuildOptions {
+            target: target_for_branch(network, branch)?,
+            version: None,
+            padding: Padding::Upstream,
+        },
+    )
+}
+
+struct BuildOptions {
+    target: u32,
+    version: Option<TxVersion>,
+    padding: Padding,
+}
+
+fn target_for_branch(
+    network: NetworkId,
+    branch: vault_core::SupportedConsensusBranch,
+) -> Result<u32> {
+    match branch {
+        vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
+        vault_core::SupportedConsensusBranch::Nu7 => {
+            crate::fixture::synthetic_nu7_target_height(network)
+        }
+        vault_core::SupportedConsensusBranch::Nu8 => {
+            crate::fixture::synthetic_nu8_target_height(network)
+        }
+    }
+}
+
 fn build_notes(
     network: NetworkId,
     spends: usize,
@@ -248,6 +301,34 @@ fn build_with_paths(
     version: Option<TxVersion>,
     restored: Option<Vec<sapling::MerklePath>>,
 ) -> Result<Pczt> {
+    build_with_padding(
+        network,
+        spends,
+        destination,
+        provided,
+        restored,
+        BuildOptions {
+            target,
+            version,
+            padding: Padding::Owned,
+        },
+    )
+}
+
+fn build_with_padding(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    provided: Option<Vec<(sapling::keys::FullViewingKey, Note)>>,
+    restored: Option<Vec<sapling::MerklePath>>,
+    options: BuildOptions,
+) -> Result<Pczt> {
+    let BuildOptions {
+        target,
+        version,
+        padding,
+    } = options;
+    let owned_padding = padding == Padding::Owned;
     ensure!((1..=64).contains(&spends), "public spend count is 1..64");
     let chained = provided.is_some();
     let params = crate::fixture::synthetic_schedule(network);
@@ -398,6 +479,10 @@ fn build_with_paths(
         } else {
             0
         };
+        // Upstream producers add only real outputs; the builder pads the rest.
+        if !owned_padding && value == 0 {
+            continue;
+        }
         builder
             .add_sapling_output::<StandardFeeRule>(
                 None,
@@ -407,7 +492,13 @@ fn build_with_paths(
             )
             .map_err(|e| anyhow!("public owned Sapling output: {e:?}"))?;
     }
-    for i in 0..receiving_actions {
+    // The padded bundle still has `receiving_actions` actions for the fee.
+    let receiving_outputs = if owned_padding {
+        receiving_actions
+    } else {
+        receiving_actions.min(1)
+    };
+    for i in 0..receiving_outputs {
         let address = if i == 0 && matches!(destination, Destination::ExternalIronwood) {
             foreign
         } else {
@@ -553,17 +644,65 @@ pub fn measure_capture_for_branch(
     params: Option<&Path>,
     capture: Option<&Path>,
 ) -> Result<Value> {
-    let target = match branch {
-        vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
-        vault_core::SupportedConsensusBranch::Nu7 => {
-            crate::fixture::synthetic_nu7_target_height(network)
-        }
-        vault_core::SupportedConsensusBranch::Nu8 => {
-            crate::fixture::synthetic_nu8_target_height(network)
-        }
-    }?;
+    let target = target_for_branch(network, branch)?;
     let original = build_notes_with_version(network, spends, destination, None, target, version)?;
     measure_original(network, spends, destination, original, params, capture)
+}
+
+/// Runs the same pipeline on the builder's own random-address padding.
+pub fn measure_capture_upstream(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+    branch: vault_core::SupportedConsensusBranch,
+    params: Option<&Path>,
+    capture: Option<&Path>,
+) -> Result<Value> {
+    let original = build_public_upstream(network, spends, destination, branch)?;
+    measure_original(network, spends, destination, original, params, capture)
+}
+
+/// Public upstream-padding cases retained under fixtures/sapling-upstream-padding.
+/// Each is a Testnet NU7 build with two Sapling inputs, one per scope.
+pub const UPSTREAM_CASES: &[(&str, Destination)] = &[
+    ("external-ironwood", Destination::ExternalIronwood),
+    ("transparent", Destination::Transparent),
+    ("owned-transparent", Destination::OwnedTransparent),
+    ("ironwood", Destination::Ironwood),
+];
+
+/// The deterministic original PCZT and its one-member round for a case.
+pub fn upstream_case(destination: Destination) -> Result<(Vec<u8>, SigningRoundRequest)> {
+    let network = NetworkId::Testnet;
+    let original = build_public_upstream(
+        network,
+        2,
+        destination,
+        vault_core::SupportedConsensusBranch::Nu7,
+    )?
+    .serialize()
+    .map_err(debug_error)?;
+    let mut words = [0; 24];
+    words[23] = 102;
+    let export = VaultDraft::restore_for_network(&words, network)
+        .map_err(debug_error)?
+        .complete_restore()
+        .map_err(debug_error)?
+        .account_export()
+        .map_err(debug_error)?;
+    let child = SigningRequest::new(
+        RequestId::new([0x74; 32]),
+        network,
+        export.account_commitment,
+        signer_view_bytes(&original)?,
+    )?;
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0x75; 32]),
+        network,
+        export.account_commitment,
+        vec![SigningRoundRequestChild::new(0, child)],
+    )?;
+    Ok((original, request))
 }
 
 fn measure_original(
@@ -1128,6 +1267,158 @@ mod tests {
                     assert_eq!(result["pgkPersisted"], false);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn upstream_builder_padding_signs_and_binds_to_the_original_pczt() {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            for branch in [
+                vault_core::SupportedConsensusBranch::Nu6_3,
+                vault_core::SupportedConsensusBranch::Nu7,
+                vault_core::SupportedConsensusBranch::Nu8,
+            ] {
+                for destination in [
+                    Destination::Sapling,
+                    Destination::Ironwood,
+                    Destination::ExternalIronwood,
+                    Destination::Transparent,
+                    Destination::OwnedTransparent,
+                    Destination::TransparentScriptHash,
+                ] {
+                    let original = build_public_upstream(network, 2, destination, branch).unwrap();
+                    // The builder, not the producer, supplied the padding.
+                    let real_sapling_outputs =
+                        usize::from(matches!(destination, Destination::Sapling));
+                    assert_eq!(original.sapling().outputs().len(), 2);
+                    let result =
+                        measure_original(network, 2, destination, original, None, None).unwrap();
+                    assert_eq!(
+                        result["admitted"], true,
+                        "{network:?}/{branch:?}/{destination:?}: {result}"
+                    );
+                    assert_eq!(result["signatures"], 2);
+                    assert_eq!(result["scopes"], 2);
+                    assert_eq!(result["pgkPersisted"], false);
+                    let listed_sapling = result["reviewedOutputs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|output| output["pool"] == "Sapling")
+                        .count();
+                    assert_eq!(listed_sapling, real_sapling_outputs);
+                }
+            }
+        }
+    }
+
+    /// The retained cases are hash-pinned copies of one producer run; dummy
+    /// signatures make reruns differ, so the shape is checked, not the bytes.
+    /// Set VAULT_SAPLING_UPSTREAM_FIXTURE_OUTPUT to a fresh path to regenerate.
+    #[test]
+    fn upstream_padding_fixtures_are_retained_builder_padding() {
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/sapling-upstream-padding");
+        if let Some(output) = std::env::var_os("VAULT_SAPLING_UPSTREAM_FIXTURE_OUTPUT") {
+            let output = std::path::PathBuf::from(output);
+            assert!(!output.exists(), "fixture output must be fresh");
+            let mut files = Vec::new();
+            for &(case, destination) in UPSTREAM_CASES {
+                let (original, request) = upstream_case(destination).unwrap();
+                let request = request.encode().unwrap();
+                std::fs::create_dir_all(output.join(case)).unwrap();
+                for (name, bytes) in [
+                    ("original.pczt", &original),
+                    ("round-request.cbor", &request),
+                ] {
+                    let path = format!("{case}/{name}");
+                    std::fs::write(output.join(&path), bytes).unwrap();
+                    files.push(json!({"path": path, "bytes": bytes.len(),
+                        "sha256": hex::encode(Sha256::digest(bytes))}));
+                }
+            }
+            let manifest = json!({"producer": "sapling_signing_measurement::upstream_case",
+                "syntheticOnly": true, "network": "testnet", "consensusBranch": "nu7",
+                "files": files});
+            std::fs::write(
+                output.join("manifest.json"),
+                serde_json::to_vec_pretty(&manifest).unwrap(),
+            )
+            .unwrap();
+            return;
+        }
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
+        let files = manifest["files"].as_array().unwrap();
+        assert_eq!(files.len(), UPSTREAM_CASES.len() * 2);
+        for file in files {
+            let bytes = std::fs::read(root.join(file["path"].as_str().unwrap())).unwrap();
+            assert_eq!(file["bytes"], bytes.len());
+            assert_eq!(file["sha256"], hex::encode(Sha256::digest(&bytes)));
+        }
+        let params = crate::fixture::synthetic_schedule(NetworkId::Testnet);
+        let dfvk = zcash_keys::keys::sapling::spending_key(
+            &SYNTHETIC_VAULT_SEED,
+            params.network_type().coin_type(),
+            zip32::AccountId::ZERO,
+        )
+        .to_diversifiable_full_viewing_key();
+        let orchard = FullViewingKey::from(
+            &SpendingKey::from_zip32_seed(
+                &SYNTHETIC_VAULT_SEED,
+                params.network_type().coin_type(),
+                zip32::AccountId::ZERO,
+            )
+            .unwrap(),
+        );
+        for &(case, destination) in UPSTREAM_CASES {
+            let original = std::fs::read(root.join(case).join("original.pczt")).unwrap();
+            let request = SigningRoundRequest::decode(
+                &std::fs::read(root.join(case).join("round-request.cbor")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                request.children()[0].request().pczt(),
+                signer_view_bytes(&original).unwrap()
+            );
+            let pczt = Pczt::parse(&original).unwrap();
+            // Every Sapling output is a zero-value builder dummy to an address
+            // the account does not own; the producer added none.
+            assert_eq!(pczt.sapling().outputs().len(), 2, "{case}");
+            for output in pczt.sapling().outputs() {
+                assert_eq!(*output.value(), Some(0), "{case}");
+                let recipient =
+                    sapling::PaymentAddress::from_bytes(&output.recipient().unwrap()).unwrap();
+                let diversifier = *recipient.diversifier();
+                assert_ne!(
+                    dfvk.diversified_address(diversifier),
+                    Some(recipient),
+                    "{case}"
+                );
+                assert_ne!(
+                    dfvk.diversified_change_address(diversifier),
+                    Some(recipient),
+                    "{case}"
+                );
+            }
+            let ironwood_dummies = pczt
+                .ironwood()
+                .actions()
+                .iter()
+                .filter(|action| {
+                    let recipient = orchard::Address::from_raw_address_bytes(
+                        &action.output().recipient().unwrap(),
+                    )
+                    .unwrap();
+                    *action.output().value() == Some(0)
+                        && orchard.scope_for_address(&recipient).is_none()
+                })
+                .count();
+            let expected = usize::from(matches!(
+                destination,
+                Destination::Ironwood | Destination::ExternalIronwood
+            ));
+            assert_eq!(ironwood_dummies, expected, "{case}");
         }
     }
 

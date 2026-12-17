@@ -768,9 +768,7 @@ SpendOpaqueZeroOutput _opaqueZeroOutput(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'count'});
   final pool = _pool(map['pool']);
-  if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
-    throw const FormatException();
-  }
+  if (pool == SpendPool.transparent) throw const FormatException();
   final count = _uint(map['count'], _maximumUint32);
   if (count == 0) throw const FormatException();
   return SpendOpaqueZeroOutput._(pool: pool, count: count);
@@ -1094,18 +1092,13 @@ void _validateTopology({
   }
 
   if (hasSapling) {
-    // This count bounds the projection only. Native verification establishes
-    // each opaque counterpart's same-Action ownership and memo predicates.
-    final positiveRequiredOrchardInputs = inputs
-        .where(
-          (input) =>
-              input.pool == SpendPool.orchard &&
-              input.valueZat > 0 &&
-              input.authorization == SpendInputAuthorization.required,
-        )
-        .length;
+    // These counts bound the projection only. Native verification proves each
+    // opaque output's zero value and that it declares no recipient.
     final saplingCount = countByPool[SpendPool.sapling]!;
-    final saplingOutputs = outputCounts[SpendPool.sapling]!;
+    final saplingPadding = opaqueZeroOutputs
+        .where((opaque) => opaque.pool == SpendPool.sapling)
+        .fold(0, (sum, opaque) => sum + opaque.count);
+    final saplingOutputs = outputCounts[SpendPool.sapling]! + saplingPadding;
     final maxSapling = saplingInputs > saplingOutputs
         ? saplingInputs
         : saplingOutputs;
@@ -1116,21 +1109,18 @@ void _validateTopology({
         throw const FormatException();
       }
     }
-    for (var index = 0; index < saplingOutputs; index++) {
-      if (!outputIdentities.contains(
-        _locationIdentity(SpendPool.sapling, index),
-      )) {
-        throw const FormatException();
-      }
+    // Builder padding fills only the two-output Sapling minimum.
+    if ((saplingPadding != 0 && saplingOutputs != 2) ||
+        outputs.any(
+          (output) =>
+              output.pool == SpendPool.sapling &&
+              output.actionIndex >= saplingOutputs,
+        )) {
+      throw const FormatException();
     }
     if (maxSapling != saplingCount ||
         inputTotals[SpendPool.sapling]! == 0 ||
         outputTotals[SpendPool.sapling]! > inputTotals[SpendPool.sapling]! ||
-        opaqueZeroOutputs.any(
-          (opaque) =>
-              opaque.pool != SpendPool.orchard ||
-              opaque.count > positiveRequiredOrchardInputs,
-        ) ||
         outputs.any(
           (output) =>
               output.addressKind == SpendAddressKind.tex ||

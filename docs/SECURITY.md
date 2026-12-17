@@ -1110,11 +1110,17 @@ restriction](../crates/vault-protocol/PROTOCOL.md#pool-policy) during
 preparation and fresh validation of each child. Ordinary receive addresses
 use only Orchard. See [Quantum-Safe receive address](#quantum-safe-receive-address) for the separate option.
 
-The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
-only its individually verified, unrecoverable zero Orchard counterparts to
-remain opaque with positive Sapling input. Recoverable memos never use that
-exception. An opaque count does not establish empty or random ciphertext;
-deliberately unrecoverable ciphertext may carry arbitrary bounded bytes.
+With positive Sapling input the [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy)
+admits upstream builder padding: zero-value Sapling, Orchard and Ironwood
+outputs that declare no recipient, proven zero by their commitments and shown
+only as opaque counts. This matches the pinned builders that Vizor Wallet
+uses; ZIP 219 and ZIP 318 do not require owned padding, and the former
+owned-padding rule refused every Sapling-funded Wallet request. The assurance
+given up is naming the padding recipient: Vault cannot show where a padding
+note goes or prove its ciphertext empty. Readable nonempty plaintext is still
+refused. An opaque count does not establish empty or random ciphertext;
+deliberately unrecoverable ciphertext may carry arbitrary bounded bytes, and
+the request and review hashes bind those exact bytes.
 Native review JSON is checked against verified facts when generated.
 Approval binds the immutable native request owner and its original bytes;
 it does not accept a caller-edited review JSON as signing authority.
@@ -1389,7 +1395,7 @@ the seed before the review would mean authenticating twice. Instead:
   Review requires that origin's key to be the one the output pays, and ignores
   origins of other seeds or derivation ZIPs, as ZIP 374 asks. An origin of any seed
   whose coin type is not the PCZT's is still refused. Apart from verified
-  zero-value Ironwood padding, review shows every output separately with its
+  zero-value padding, review shows every output separately with its
   full address and amount. An output claiming this account's external (scope 0)
   key is labeled "Payment to your own address" and counts in the total leaving,
   even after signing proves the key. Ownership alone does not prove an internal

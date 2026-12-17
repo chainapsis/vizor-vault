@@ -1,4 +1,5 @@
-//! Public producer cases for Sapling signing, payment admission and owned padding.
+//! Public producer cases for Sapling signing, payment admission, owned padding
+//! and upstream-standard builder padding.
 
 use std::{env, fs};
 
@@ -13,7 +14,7 @@ use sapling::{Node, Note, Rseed, value::NoteValue, zip32::DiversifiableFullViewi
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
-use vault_core::{spend::SpendError, spend::SpendPolicy};
+use vault_core::{spend::ReviewPool, spend::SpendError, spend::SpendPolicy};
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
 use vault_store::native_vault::VaultDraft;
 use vault_test_host::fixture::{
@@ -51,6 +52,12 @@ enum OutputCase {
     Recoverable,
     ForeignSapling,
     ForeignSaplingPositive,
+    /// Owned padding plus a third, foreign zero output: beyond the minimum.
+    ForeignSaplingThird,
+    /// A foreign zero output whose outgoing key reveals a text memo.
+    ForeignSaplingMemo,
+    /// Upstream padding beside one real owned Sapling change output.
+    SaplingChange,
     ForeignIronwood,
     ForeignIronwoodZero,
     OpaqueIronwoodZero,
@@ -118,7 +125,10 @@ fn build_with_rng(
         // Fill Sapling's actual two-output minimum through public producer APIs.
         let first = if matches!(
             outputs,
-            OutputCase::ForeignSapling | OutputCase::ForeignSaplingPositive
+            OutputCase::ForeignSapling
+                | OutputCase::ForeignSaplingPositive
+                | OutputCase::ForeignSaplingThird
+                | OutputCase::ForeignSaplingMemo
         ) {
             zcash_keys::keys::sapling::spending_key(
                 &[0x94; 64],
@@ -131,10 +141,23 @@ fn build_with_rng(
         } else {
             sapling.default_address().1
         };
-        for (i, address) in [first, sapling.change_address().1].into_iter().enumerate() {
+        let mut addresses = vec![first, sapling.change_address().1];
+        if matches!(outputs, OutputCase::ForeignSaplingThird) {
+            addresses.push(sapling.default_address().1);
+        }
+        for (i, address) in addresses.into_iter().enumerate() {
+            let memo = if i == 0 && matches!(outputs, OutputCase::ForeignSaplingMemo) {
+                MemoBytes::from_bytes(b"synthetic").unwrap()
+            } else {
+                MemoBytes::empty()
+            };
             builder
                 .add_sapling_output::<StandardFeeRule>(
-                    matches!(outputs, OutputCase::Recoverable).then_some(sapling.fvk().ovk),
+                    matches!(
+                        outputs,
+                        OutputCase::Recoverable | OutputCase::ForeignSaplingMemo
+                    )
+                    .then_some(sapling.fvk().ovk),
                     address,
                     Zatoshis::from_u64(
                         if i == 0 && matches!(outputs, OutputCase::ForeignSaplingPositive) {
@@ -144,10 +167,20 @@ fn build_with_rng(
                         },
                     )
                     .unwrap(),
-                    MemoBytes::empty(),
+                    memo,
                 )
                 .unwrap();
         }
+    } else if matches!(outputs, OutputCase::SaplingChange) {
+        // One real output; the builder adds one random-address dummy.
+        builder
+            .add_sapling_output::<StandardFeeRule>(
+                None,
+                sapling.change_address().1,
+                Zatoshis::from_u64(10_000).unwrap(),
+                MemoBytes::empty(),
+            )
+            .unwrap();
     }
     let foreign_ironwood = FullViewingKey::from(
         &SpendingKey::from_zip32_seed(
@@ -185,8 +218,17 @@ fn build_with_rng(
                     - FEE
                     - transparent_value
                     - if has_transparent { 5_000 } else { 0 }
-                    - if matches!(outputs, OutputCase::ForeignSaplingPositive) {
+                    - if matches!(
+                        outputs,
+                        OutputCase::ForeignSaplingPositive | OutputCase::SaplingChange
+                    ) {
                         10_000
+                    } else {
+                        0
+                    }
+                    // A third Sapling output is one more ZIP 317 logical action.
+                    - if matches!(outputs, OutputCase::ForeignSaplingThird) {
+                        5_000
                     } else {
                         0
                     },
@@ -643,13 +685,192 @@ fn sapling_real_spend_requires_nonzero_randomizer_in_both_scopes() {
     }
 }
 
+fn opaque_count(validated: &vault_core::spend::ValidatedSpend, pool: ReviewPool) -> Option<u32> {
+    validated
+        .review()
+        .opaque_zero_outputs
+        .iter()
+        .find(|opaque| opaque.pool == pool)
+        .map(|opaque| opaque.count)
+}
+
 #[test]
-fn sapling_validation_refuses_foreign_padding_and_new_sapling_funds() {
+fn upstream_builder_padding_is_admitted_as_opaque_zero_outputs() {
+    for scope in [Scope::External, Scope::Internal] {
+        // Two random-address Sapling dummies and one Ironwood dummy action.
+        let automatic = validate_public(build(NetworkId::Testnet, scope, false)).unwrap();
+        assert_eq!(opaque_count(&automatic, ReviewPool::Sapling), Some(2));
+        assert_eq!(opaque_count(&automatic, ReviewPool::Ironwood), Some(1));
+        assert!(
+            !automatic
+                .review()
+                .outputs
+                .iter()
+                .any(|output| output.pool == ReviewPool::Sapling)
+        );
+        assert_eq!(automatic.review().fee_zat, FEE);
+        // One real owned change output beside one dummy.
+        let change = validate_public(build_outputs(
+            NetworkId::Testnet,
+            scope,
+            false,
+            OutputCase::SaplingChange,
+        ))
+        .unwrap();
+        assert_eq!(opaque_count(&change, ReviewPool::Sapling), Some(1));
+        let listed: Vec<_> = change
+            .review()
+            .outputs
+            .iter()
+            .filter(|output| output.pool == ReviewPool::Sapling)
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].amount_zat, 10_000);
+        assert_eq!(listed[0].role, vault_core::spend::OutputRole::OwnedInternal);
+        // Owned padding remains admitted with no opaque Sapling count.
+        let owned = validate_public(build(NetworkId::Testnet, scope, true)).unwrap();
+        assert_eq!(opaque_count(&owned, ReviewPool::Sapling), None);
+    }
+}
+
+#[test]
+fn foreign_sapling_padding_with_nonzero_value_or_extra_shape_is_refused() {
     let automatic = build(NetworkId::Testnet, Scope::External, false);
+    let (dfvk, _) = keys(Network::TestNetwork);
+    let mut foreign = Vec::new();
+    let mut foreign_address = None;
+    Verifier::new(automatic.clone())
+        .with_sapling::<(), _>(|bundle| {
+            for (index, output) in bundle.outputs().iter().enumerate() {
+                let recipient = output.recipient().unwrap();
+                if dfvk.diversified_address(*recipient.diversifier()) != Some(recipient)
+                    && dfvk.diversified_change_address(*recipient.diversifier()) != Some(recipient)
+                {
+                    foreign.push(index);
+                    foreign_address.get_or_insert(
+                        zcash_keys::address::Address::Sapling(Box::new(recipient))
+                            .encode(&Network::TestNetwork),
+                    );
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(foreign.len(), 2);
+    let invalid = SpendError::InvalidCommitment("invalid Sapling note facts".to_owned());
+    // A claimed nonzero value disagrees with the zero-value commitments.
+    for value in [1u64, 10_000] {
+        let changed = altered(automatic.clone(), |json| {
+            json["sapling"]["outputs"][foreign[0]]["value"] = json!(value);
+        });
+        assert_eq!(validate_public(changed).err().unwrap(), invalid);
+    }
+    // Upstream padding declares no recipient, even its own canonical one.
+    let declared = altered(automatic.clone(), |json| {
+        json["sapling"]["outputs"][foreign[0]]["user_address"] = json!(foreign_address);
+    });
+    assert_eq!(validate_public(declared).err().unwrap(), invalid);
+    // Padding only fills the builder's two-output minimum.
     assert_eq!(
-        validate_public(automatic).err().unwrap(),
+        validate_public(build_outputs(
+            NetworkId::Testnet,
+            Scope::External,
+            true,
+            OutputCase::ForeignSaplingThird,
+        ))
+        .err()
+        .unwrap(),
+        invalid
+    );
+}
+
+#[test]
+fn foreign_sapling_padding_readable_through_a_supplied_ock_must_be_empty() {
+    let original = build_outputs(
+        NetworkId::Testnet,
+        Scope::External,
+        true,
+        OutputCase::ForeignSaplingMemo,
+    );
+    let (dfvk, _) = keys(Network::TestNetwork);
+    let mut ocks = Vec::new();
+    Verifier::new(original.clone())
+        .with_sapling::<(), _>(|bundle| {
+            for output in bundle.outputs() {
+                ocks.push(
+                    sapling::note_encryption::prf_ock(
+                        &dfvk.fvk().ovk,
+                        output.cv(),
+                        &output.cmu().to_bytes(),
+                        output.ephemeral_key(),
+                    )
+                    .0,
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    // Without a disclosed key the ciphertext is unreadable and stays opaque.
+    let opaque = validate_public(original.clone()).unwrap();
+    assert_eq!(opaque_count(&opaque, ReviewPool::Sapling), Some(1));
+    let disclosed = altered(original, |json| {
+        for (index, ock) in ocks.iter().enumerate() {
+            json["sapling"]["outputs"][index]["ock"] = json!(ock);
+        }
+    });
+    assert_eq!(
+        validate_public(disclosed).err().unwrap(),
         SpendError::InvalidCommitment("invalid Sapling note facts".to_owned())
     );
+}
+
+/// The schema-1 review CBOR omits opaque counts but binds the request digest,
+/// effect hash and listed output positions; padding is committed through them.
+#[test]
+fn review_hash_commits_to_padding_count_and_positions() {
+    let change_position = |validated: &vault_core::spend::ValidatedSpend| {
+        validated
+            .review()
+            .outputs
+            .iter()
+            .find(|output| output.pool == ReviewPool::Sapling)
+            .unwrap()
+            .action_index
+    };
+    let build_change = |tag| {
+        validate_public(build_with_rng(
+            NetworkId::Testnet,
+            Scope::External,
+            false,
+            OutputCase::SaplingChange,
+            tag,
+        ))
+        .unwrap()
+    };
+    let base = build_change(0x61);
+    assert_eq!(opaque_count(&base, ReviewPool::Sapling), Some(1));
+    // The builder shuffles the dummy; find a run that places it elsewhere.
+    let moved = (0x62..=0x7f)
+        .map(build_change)
+        .find(|other| change_position(other) != change_position(&base))
+        .expect("the builder shuffle moves the padding output");
+    assert_eq!(opaque_count(&moved, ReviewPool::Sapling), Some(1));
+    assert_ne!(moved.request_digest(), base.request_digest());
+    assert_ne!(moved.effect_hash(), base.effect_hash());
+    assert_ne!(moved.review_hash(), base.review_hash());
+    // A different padding count is a different transaction and review.
+    let two_dummies = validate_public(build(NetworkId::Testnet, Scope::External, false)).unwrap();
+    assert_eq!(opaque_count(&two_dummies, ReviewPool::Sapling), Some(2));
+    assert_ne!(two_dummies.review_hash(), base.review_hash());
+    // Removing a padding output breaks the binding key: no review exists.
+    let removed = altered(build(NetworkId::Testnet, Scope::External, false), |json| {
+        json["sapling"]["outputs"].as_array_mut().unwrap().pop();
+    });
+    assert!(validate_public(removed).is_err());
+}
+
+#[test]
+fn sapling_validation_refuses_new_sapling_funds() {
     let no_source = altered(build(NetworkId::Testnet, Scope::External, true), |json| {
         json["sapling"]["spends"] = json!([]);
     });
@@ -714,7 +935,7 @@ fn scoped_key_field_has_exact_cost_and_cannot_accompany_non_sapling_signatures()
 }
 
 #[test]
-fn payment_destinations_keep_sapling_change_and_zero_padding_owned() {
+fn payment_destinations_keep_sapling_change_owned_and_admit_zero_padding() {
     for scope in [Scope::External, Scope::Internal] {
         let external_sapling = build_outputs(
             NetworkId::Testnet,
@@ -726,12 +947,25 @@ fn payment_destinations_keep_sapling_change_and_zero_padding_owned() {
             validate_public(external_sapling).err().unwrap(),
             SpendError::SaplingExternalRecipient
         );
-        for output in [OutputCase::ForeignSapling, OutputCase::ForeignIronwoodZero] {
-            assert!(matches!(
-                validate_public(build_outputs(NetworkId::Testnet, scope, true, output)),
-                Err(SpendError::InvalidCommitment(_))
-            ));
-        }
+        let foreign_padding = validate_public(build_outputs(
+            NetworkId::Testnet,
+            scope,
+            true,
+            OutputCase::ForeignSapling,
+        ))
+        .unwrap();
+        assert_eq!(opaque_count(&foreign_padding, ReviewPool::Sapling), Some(1));
+        // A zero Ironwood output that declares another wallet's address is a
+        // recipient, not upstream padding.
+        assert!(matches!(
+            validate_public(build_outputs(
+                NetworkId::Testnet,
+                scope,
+                true,
+                OutputCase::ForeignIronwoodZero
+            )),
+            Err(SpendError::InvalidCommitment(_))
+        ));
         for output in [
             OutputCase::Owned,
             OutputCase::ForeignIronwood,
@@ -772,10 +1006,8 @@ fn payment_destinations_keep_sapling_change_and_zero_padding_owned() {
             true,
             OutputCase::OpaqueIronwoodZero,
         );
-        assert_eq!(
-            validate_public(opaque).err().unwrap(),
-            SpendError::InvalidCommitment("incomplete Sapling padding review".to_owned())
-        );
+        let opaque = validate_public(opaque).unwrap();
+        assert_eq!(opaque_count(&opaque, ReviewPool::Ironwood), Some(1));
     }
 }
 

@@ -16,7 +16,7 @@ List<Map<String, dynamic>> _items(Map<String, dynamic> value, String key) =>
     (value[key] as List).cast<Map<String, dynamic>>();
 
 // Constructed parser-contract JSON, not Rust-produced admission evidence.
-// Counts cannot prove which private native Action qualifies as a counterpart.
+// Counts only bound the projection; native verification proves zero value.
 Map<String, dynamic> _contract({
   int actions = 2,
   int positiveRequiredInputs = 2,
@@ -161,7 +161,7 @@ void main() {
     });
   }
 
-  test('contract rejects any opaque Ironwood with Sapling', () {
+  test('contract accepts opaque Ironwood padding with Sapling', () {
     final value = _contract(opaqueCount: 0);
     _items(value, 'outputs').removeWhere(
       (output) => output['pool'] == 'ironwood' && output['amount_zat'] == 0,
@@ -170,27 +170,60 @@ void main() {
     value['opaque_zero_outputs'] = [
       {'pool': 'ironwood', 'count': 1},
     ];
-    expect(() => _decode(value), throwsFormatException);
+    final review = _decode(value).review;
+    expect(review.opaqueZeroOutputs.single.pool, SpendPool.ironwood);
   });
 
-  test('contract rejects Orchard count above positive Required inputs', () {
-    final value = _contract(positiveRequiredInputs: 1);
-    expect(() => _decode(value), throwsFormatException);
+  test('contract accepts Orchard padding beside any Orchard inputs', () {
+    for (final value in [
+      _contract(positiveRequiredInputs: 1),
+      _contract(positiveRequiredInputs: 0, opaqueCount: 1),
+      _contract(
+        positiveRequiredInputs: 0,
+        zeroInputsRequired: true,
+        opaqueCount: 1,
+      ),
+    ]) {
+      expect(
+        _decode(value).review.opaqueZeroOutputs.single.pool,
+        SpendPool.orchard,
+      );
+    }
   });
 
-  for (final required in [false, true]) {
-    test(
-      'contract rejects zero ${required ? 'Required' : 'preauthorized'} inputs',
-      () {
-        final value = _contract(
-          positiveRequiredInputs: 0,
-          zeroInputsRequired: required,
-          opaqueCount: 1,
-        );
-        expect(() => _decode(value), throwsFormatException);
-      },
-    );
+  // Upstream builders pad Sapling to two outputs with random-address dummies.
+  for (final kept in [0, 1]) {
+    test('contract accepts ${2 - kept} opaque Sapling padding outputs', () {
+      final value = _contract(opaqueCount: 0);
+      final outputs = _items(value, 'outputs');
+      final sapling = outputs
+          .where((output) => output['pool'] == 'sapling')
+          .toList();
+      expect(sapling, hasLength(2));
+      // Keep the second position so a listed output need not start at zero.
+      for (final output in sapling.take(2 - kept)) {
+        outputs.remove(output);
+      }
+      value['opaque_zero_outputs'] = [
+        {'pool': 'sapling', 'count': 2 - kept},
+      ];
+      final review = _decode(value).review;
+      expect(review.opaqueZeroOutputs.single.pool, SpendPool.sapling);
+      expect(review.opaqueZeroOutputs.single.count, 2 - kept);
+      expect(
+        review.outputs.where((output) => output.pool == SpendPool.sapling),
+        hasLength(kept),
+      );
+    });
   }
+
+  test('contract rejects Sapling padding beyond the two-output minimum', () {
+    final value = _contract(opaqueCount: 0)
+      ..['opaque_zero_outputs'] = [
+        {'pool': 'sapling', 'count': 1},
+      ];
+    expect(() => _decode(value), throwsFormatException);
+  });
 
   test('contract rejects opaque count without Orchard input Actions', () {
     final value = _contract(
@@ -213,9 +246,6 @@ void main() {
   });
 
   for (final opaque in [
-    [
-      {'pool': 'sapling', 'count': 1},
-    ],
     [
       {'pool': 'transparent', 'count': 1},
     ],

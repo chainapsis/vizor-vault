@@ -1,4 +1,5 @@
-//! Public synthetic admission vectors for same-Action Orchard counterparts.
+//! Public synthetic admission vectors for opaque zero Orchard-family outputs
+//! beside a positive Sapling input, including same-Action counterparts.
 //! No proofs, private fixture keys, or product-only test hooks are used.
 
 use incrementalmerkletree::Retention;
@@ -704,7 +705,7 @@ fn recoverable_nonempty_encrypted_counterpart_is_refused() {
     assert_commitment_reason(
         &pczt,
         &custom_reason(format!(
-            "action {}: nonempty recovered Sapling counterpart memo",
+            "action {}: nonempty recovered Sapling-funded padding memo",
             candidate(&pczt)
         )),
     );
@@ -738,7 +739,7 @@ fn supplied_plaintext_keeps_empty_text_and_arbitrary_review() {
 }
 
 #[test]
-fn equal_counts_cannot_substitute_another_actions_positive_input() {
+fn nonpositive_opaque_action_is_padding_beside_a_complete_positive_action() {
     let original = build(Scope::External, true);
     let mut w = wire(&original);
     let actions = w["orchard"]["actions"].as_array_mut().unwrap();
@@ -759,16 +760,20 @@ fn equal_counts_cannot_substitute_another_actions_positive_input() {
         }
     }
     assert_eq!((positives, opaque), (1, 1));
-    assert_padding_refusal(&parse(w));
+    assert_opaque_padding_admitted(&parse(w), ReviewPool::Orchard, 1);
 }
 
 #[test]
-fn internal_counterpart_never_receives_external_exception() {
-    assert_padding_refusal(&opaque(&build(Scope::Internal, false)));
+fn internal_scope_counterpart_is_admitted_as_padding() {
+    assert_opaque_padding_admitted(
+        &opaque(&build(Scope::Internal, false)),
+        ReviewPool::Orchard,
+        1,
+    );
 }
 
 #[test]
-fn present_user_address_does_not_receive_opaque_exception() {
+fn opaque_padding_cannot_declare_a_user_address() {
     let pczt = opaque(&build(Scope::External, false));
     let index = candidate(&pczt);
     let address = orchard::Address::from_raw_address_bytes(
@@ -785,7 +790,12 @@ fn present_user_address_does_not_receive_opaque_exception() {
             .encode(&Network::TestNetwork);
     let mut w = wire(&pczt);
     w["orchard"]["actions"][index]["output"]["user_address"] = json!(encoded);
-    assert_padding_refusal(&parse(w));
+    assert_refused_before_native_approval(
+        parse(w),
+        &custom_reason(format!(
+            "action {index}: Sapling-funded padding declares a recipient"
+        )),
+    );
 }
 
 #[test]
@@ -795,12 +805,12 @@ fn malformed_or_missing_explicit_fields_cannot_be_recovery_failure_success() {
     for field in ["recipient", "value", "rseed"] {
         let mut w = wire(&pczt);
         w["orchard"]["actions"][index]["output"][field] = Value::Null;
-        let expected = if field == "rseed" {
-            custom_reason(format!(
+        let expected = match field {
+            "rseed" => custom_reason(format!(
                 "action {index}: invalid note commitment: `rseed` missing for `nullifier` verification"
-            ))
-        } else {
-            "invalid Sapling note facts".to_owned()
+            )),
+            "recipient" => "Verify(MissingRecipient)".to_owned(),
+            _ => "invalid Sapling note facts".to_owned(),
         };
         assert_commitment_reason(&parse(w), &expected);
     }
@@ -858,7 +868,7 @@ fn compact_signer_view_retains_the_unrecoverable_counterpart_without_original_mu
 }
 
 #[test]
-fn mixed_qualifying_and_nonpositive_opaque_actions_are_refused_within_bounds() {
+fn positive_and_nonpositive_opaque_actions_are_both_padding() {
     let original = build_with_extra(Scope::External, false, true);
     let mut w = wire(&original);
     let actions = w["orchard"]["actions"].as_array_mut().unwrap();
@@ -878,7 +888,7 @@ fn mixed_qualifying_and_nonpositive_opaque_actions_are_refused_within_bounds() {
         }
     }
     assert_eq!((qualifying, ineligible), (1, 1));
-    assert_padding_refusal(&parse(w));
+    assert_opaque_padding_admitted(&parse(w), ReviewPool::Orchard, 2);
 }
 
 #[test]
@@ -1042,7 +1052,7 @@ fn verify_signed_dummy(pczt: &Pczt) -> usize {
 }
 
 #[test]
-fn valid_signed_zero_dummy_remains_ordinary_without_sapling_but_never_qualifies_with_it() {
+fn valid_signed_zero_dummy_is_padding_with_or_without_sapling() {
     let control = build_scenario(
         Scope::External,
         1,
@@ -1080,10 +1090,8 @@ fn valid_signed_zero_dummy_remains_ordinary_without_sapling_but_never_qualifies_
         Layout::DummyPadding,
     );
     verify_signed_dummy(&with_sapling);
-    // These genuine builder dummies use their own receiver, so the selected
-    // account's Sapling padding-ownership check refuses them before the
-    // counterpart predicate. Do not claim this isolates the value check.
-    assert_commitment_reason(&with_sapling, "invalid Sapling note facts");
+    // Genuine builder dummies pay their own random receiver: upstream padding.
+    assert_opaque_padding_admitted(&with_sapling, ReviewPool::Orchard, 1);
 }
 
 #[test]
@@ -1127,7 +1135,10 @@ fn genuinely_foreign_positive_input_cannot_qualify_for_selected_account_exceptio
             Ok(())
         })
         .unwrap();
-    assert_commitment_reason(&original, "invalid Sapling note facts");
+    assert_commitment_reason(
+        &original,
+        &custom_reason("input full viewing key mismatch".to_owned()),
+    );
 }
 
 #[test]
@@ -1389,16 +1400,44 @@ fn assert_pool_commitments_and_inputs(original: &Pczt, ironwood: bool) {
     }
 }
 
-fn assert_padding_refusal(pczt: &Pczt) {
-    assert_eq!(
-        validate(pczt).err().unwrap(),
-        SpendError::InvalidCommitment("incomplete Sapling padding review".to_owned())
+/// Upstream-standard padding beside positive Sapling input: admitted as an
+/// opaque count, with no output row, through both core and native preparation.
+fn assert_opaque_padding_admitted(pczt: &Pczt, pool: ReviewPool, count: u32) {
+    let admitted = validate(pczt).expect("upstream-standard zero padding is admitted");
+    let review = admitted.review();
+    assert!(
+        review
+            .inputs
+            .iter()
+            .any(|input| input.pool == ReviewPool::Sapling && input.value_zat > 0)
     );
-    assert_native_prepare_refusal(pczt, SigningRoundPrepareError::Binding);
+    assert_eq!(
+        review
+            .opaque_zero_outputs
+            .iter()
+            .find(|opaque| opaque.pool == pool)
+            .map(|opaque| opaque.count),
+        Some(count)
+    );
+    let mut words = [0; 24];
+    words[23] = 102;
+    let material = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+        .unwrap()
+        .complete_restore()
+        .unwrap();
+    let identity = material.process_viewing_identity().unwrap();
+    let (_, child) = request(pczt);
+    identity
+        .prepare_signing_request(
+            SpendPolicy::provisional(NetworkId::Testnet),
+            round_request(child),
+            limits(),
+        )
+        .expect("native preparation admits the same padding");
 }
 
 #[test]
-fn owned_non_dummy_zero_required_external_input_cannot_qualify() {
+fn owned_zero_required_input_beside_opaque_output_is_padding() {
     let original = build(Scope::External, true);
     let control = complete_orchard_review(&original);
     let w = wire(&control);
@@ -1445,11 +1484,11 @@ fn owned_non_dummy_zero_required_external_input_cannot_qualify() {
         json!({"Encrypted": vec![0x42u8; 580]});
     let opaque = parse(w);
     assert_pool_commitments_and_inputs(&opaque, false);
-    assert_padding_refusal(&opaque);
+    assert_opaque_padding_admitted(&opaque, ReviewPool::Orchard, 1);
 }
 
 #[test]
-fn orchard_inflow_precedes_unqualified_opaque_counterpart_refusal() {
+fn orchard_inflow_is_refused_even_with_opaque_padding() {
     let original = build_scenario(Scope::External, 1, true, viewing_key(), Layout::Inflow);
     let control = complete_orchard_review(&original);
     assert_pool_commitments_and_inputs(&control, false);
@@ -1503,7 +1542,7 @@ fn nonzero_owned_output_with_valid_commitments_requires_ordinary_memo_review() {
 }
 
 #[test]
-fn opaque_ironwood_zero_with_valid_v3_commitments_and_flags_is_refused() {
+fn opaque_ironwood_zero_with_valid_v3_commitments_and_flags_is_padding() {
     let control = build_scenario(
         Scope::External,
         1,
@@ -1523,5 +1562,5 @@ fn opaque_ironwood_zero_with_valid_v3_commitments_and_flags_is_refused() {
         Layout::IronwoodOpaque,
     );
     assert_pool_commitments_and_inputs(&opaque, true);
-    assert_padding_refusal(&opaque);
+    assert_opaque_padding_admitted(&opaque, ReviewPool::Ironwood, 1);
 }

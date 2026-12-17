@@ -117,6 +117,37 @@ pub(super) fn scope_for_address(
     }
 }
 
+/// The pinned Sapling builder pads a bundle with spends to this many outputs.
+const MIN_SAPLING_OUTPUTS: usize = 2;
+
+/// Upstream padding declares no recipient. Plaintext readable through a
+/// supplied outgoing key must be padding-empty, as for Orchard-family padding.
+fn check_unowned_zero_padding(output: &sapling::pczt::Output) -> Result<(), SpendError> {
+    if output.user_address().is_some() {
+        return Err(invalid());
+    }
+    if let Some(ock) = output.ock() {
+        let description = sapling::bundle::OutputDescription::from_parts(
+            output.cv().clone(),
+            *output.cmu(),
+            output.ephemeral_key().clone(),
+            *output.enc_ciphertext(),
+            *output.out_ciphertext(),
+            (),
+        );
+        let domain = sapling::note_encryption::SaplingDomain::new(
+            sapling::note_encryption::Zip212Enforcement::On,
+        );
+        let (note, _, memo) =
+            try_output_recovery_with_ock(&domain, ock, &description, output.out_ciphertext())
+                .ok_or_else(invalid)?;
+        if note.cmu() != *output.cmu() || !crate::spend::memo_is_padding(memo) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
 fn invalid() -> SpendError {
     SpendError::InvalidCommitment("invalid Sapling note facts".to_owned())
 }
@@ -140,7 +171,6 @@ pub(super) fn analyze(
         input_zat: 0,
         output_zat: 0,
         opaque_zero_output_count: 0,
-        unqualified_sapling_padding: false,
         action_count,
         required_input_dependencies: Vec::new(),
         verified_output_dependencies: Vec::new(),
@@ -253,20 +283,36 @@ pub(super) fn analyze(
             if result.input_zat == 0 {
                 return Err(SpendError::SaplingNewFunds);
             }
+            let mut unowned_padding = 0u32;
             for (index, output) in bundle.outputs().iter().enumerate() {
                 output.verify_cv().map_err(|_| invalid())?;
                 trapdoors -= output.rcv().as_ref().ok_or_else(invalid)?;
                 output.verify_note_commitment().map_err(|_| invalid())?;
                 let recipient = output.recipient().ok_or_else(invalid)?;
                 let value = output.value().ok_or_else(invalid)?.inner();
-                let scope = scope_for_address(dfvk, &recipient).ok_or_else(|| {
-                    if value == 0 {
-                        invalid()
-                    } else {
-                        SpendError::SaplingExternalRecipient
-                    }
-                })?;
                 ensure_money(value)?;
+                let Some(scope) = scope_for_address(dfvk, &recipient) else {
+                    if value != 0 {
+                        return Err(SpendError::SaplingExternalRecipient);
+                    }
+                    // The cv and note-commitment checks above prove zero
+                    // value. Upstream builders pad to two outputs with zero
+                    // notes to random addresses; ZIP 219 and ZIP 318 do not
+                    // require padding to be owned.
+                    check_unowned_zero_padding(output)?;
+                    unowned_padding = unowned_padding.checked_add(1).ok_or(SpendError::Overflow)?;
+                    result
+                        .verified_output_dependencies
+                        .push(VerifiedShieldedOutputFact {
+                            pool: ReviewPool::Sapling,
+                            action_index: index as u32,
+                            value_zat: 0,
+                            receiver: None,
+                            role: None,
+                            note_commitment: output.cmu().to_bytes(),
+                        });
+                    continue;
+                };
                 let description = sapling::bundle::OutputDescription::from_parts(
                     output.cv().clone(),
                     *output.cmu(),
@@ -372,6 +418,11 @@ pub(super) fn analyze(
                     "Sapling binding key mismatch".to_owned(),
                 ));
             }
+            // Builder padding only fills the two-output minimum.
+            if unowned_padding != 0 && bundle.outputs().len() > MIN_SAPLING_OUTPUTS {
+                return Err(invalid());
+            }
+            result.opaque_zero_output_count = unowned_padding;
             if result.output_zat > result.input_zat {
                 return Err(SpendError::SaplingNewFunds);
             }
@@ -405,8 +456,9 @@ pub(super) fn require_payment_destinations(
     {
         return Err(SpendError::SaplingTransparentOutput);
     }
-    // Positive Ironwood payments are reviewed normally below. Sapling change,
-    // all Orchard outputs and zero-valued shielded padding remain owned.
+    // Positive Ironwood payments are reviewed normally below. Positive
+    // Orchard outputs stay owned. Zero-value outputs are owned, or upstream
+    // padding that declares no recipient; pool analysis proves zero value.
     for (pool, bundle) in [
         (ReviewPool::Orchard, pczt.orchard()),
         (ReviewPool::Ironwood, pczt.ironwood()),
@@ -414,6 +466,9 @@ pub(super) fn require_payment_destinations(
         for action in bundle.actions() {
             let value = action.output().value().ok_or_else(invalid)?;
             if pool == ReviewPool::Ironwood && value > 0 {
+                continue;
+            }
+            if value == 0 && action.output().user_address().is_none() {
                 continue;
             }
             let bytes = action.output().recipient().ok_or_else(invalid)?;

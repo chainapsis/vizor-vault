@@ -592,7 +592,6 @@ struct PoolAnalysis {
     input_zat: u64,
     output_zat: u64,
     opaque_zero_output_count: u32,
-    unqualified_sapling_padding: bool,
     action_count: usize,
     required_input_dependencies: Vec<VerifiedShieldedInputFact>,
     verified_output_dependencies: Vec<VerifiedShieldedOutputFact>,
@@ -746,15 +745,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         &one_time_inputs,
         pool_context,
     )?;
-    // Each Orchard Action records qualification independently. Finish both
-    // pool analyses first so existing commitment/inflow refusals keep priority.
-    if sapling.input_zat != 0
-        && (orchard.unqualified_sapling_padding || ironwood.opaque_zero_output_count != 0)
-    {
-        return Err(SpendError::InvalidCommitment(
-            "incomplete Sapling padding review".to_owned(),
-        ));
-    }
     let pczt = ironwood.pczt;
 
     let transparent_output_analysis =
@@ -795,6 +785,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     }
 
     let opaque_zero_outputs = [
+        (ReviewPool::Sapling, sapling.opaque_zero_output_count),
         (ReviewPool::Orchard, orchard.opaque_zero_output_count),
         (ReviewPool::Ironwood, ironwood.opaque_zero_output_count),
     ]
@@ -1254,6 +1245,12 @@ pub(crate) fn recover_zero_output_memo(
 
 /// ZIP 2006 applies to Orchard independently of the transaction's funding pool.
 /// Call only with complete commitment-checked pool totals, before approval.
+/// Zero-value padding plaintext: the builder's all-zero bytes or a ZIP 302
+/// empty memo. Any other known plaintext needs a complete review row.
+pub(crate) fn memo_is_padding(memo: [u8; 512]) -> bool {
+    memo.iter().all(|byte| *byte == 0) || matches!(classify_memo(memo), Ok(MemoKind::Empty))
+}
+
 fn require_no_orchard_inflow(input_zat: u64, output_zat: u64) -> Result<(), SpendError> {
     if output_zat > input_zat {
         Err(SpendError::OrchardInflow)
@@ -1292,7 +1289,6 @@ fn analyze_pool(
     let mut input_zat = 0u64;
     let mut output_zat = 0u64;
     let mut opaque_zero_output_count = 0u32;
-    let mut unqualified_sapling_padding = false;
     let mut action_count = 0usize;
     let mut declared = None;
     let mut required_input_dependencies = Vec::new();
@@ -1481,31 +1477,18 @@ fn analyze_pool(
                 if output_value == 0 {
                     let supplied_memo = memos.get(index).and_then(|memo| *memo);
                     let mut recovered_memo = None;
-                    let mut verified_opaque_counterpart = false;
-                    if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
-                        // All note, input, cv_net, cmx and same-expanded-receiver
-                        // checks above precede this bounded read-only attempt.
+                    if has_sapling_input && supplied_memo.is_none() {
+                        // All note, input, cv_net and cmx checks above precede
+                        // this bounded read-only attempt. Readable padding
+                        // plaintext must be empty; unreadable stays opaque.
                         recovered_memo = recover_zero_output_memo(action).map_err(custom)?;
-                        if let Some(memo) = recovered_memo.as_ref() {
-                            if !matches!(classify_memo(**memo), Ok(MemoKind::Empty)) {
-                                return Err(custom(format!(
-                                    "action {index}: nonempty recovered Sapling counterpart memo"
-                                )));
-                            }
-                        } else {
-                            // Classify this Action, never a different input or
-                            // an aggregate count. Ciphertext remains opaque.
-                            verified_opaque_counterpart = spend_value > 0
-                                && !is_preauthorized_dummy
-                                && hint.is_none()
-                                && action.spend().spend_auth_sig().is_none()
-                                && action.spend().recipient().is_some_and(|recipient| {
-                                    fvk.scope_for_address(&recipient) == Some(Scope::External)
-                                })
-                                && action.output().recipient().is_some_and(|recipient| {
-                                    fvk.scope_for_address(&recipient).is_some()
-                                })
-                                && action.output().user_address().is_none();
+                        if recovered_memo
+                            .as_ref()
+                            .is_some_and(|memo| !memo_is_padding(**memo))
+                        {
+                            return Err(custom(format!(
+                                "action {index}: nonempty recovered Sapling-funded padding memo"
+                            )));
                         }
                     }
                     let memo = supplied_memo.or_else(|| recovered_memo.as_ref().map(|memo| **memo));
@@ -1541,19 +1524,16 @@ fn analyze_pool(
                     else {
                         // Known non-empty plaintext must never disappear into
                         // the padding count when display metadata is missing.
-                        if memo.is_some_and(|memo| {
-                            memo.iter().any(|byte| *byte != 0)
-                                && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
-                        }) {
+                        if memo.is_some_and(|memo| !memo_is_padding(memo)) {
                             return Err(custom(format!(
                                 "action {index}: incomplete zero-output review"
                             )));
                         }
-                        if has_sapling_input
-                            && pool == ReviewPool::Orchard
-                            && !verified_opaque_counterpart
-                        {
-                            unqualified_sapling_padding = true;
+                        // Upstream padding declares no recipient.
+                        if has_sapling_input && action.output().user_address().is_some() {
+                            return Err(custom(format!(
+                                "action {index}: Sapling-funded padding declares a recipient"
+                            )));
                         }
                         opaque_zero_output_count = opaque_zero_output_count
                             .checked_add(1)
@@ -1700,7 +1680,6 @@ fn analyze_pool(
         input_zat,
         output_zat,
         opaque_zero_output_count,
-        unqualified_sapling_padding,
         action_count,
         required_input_dependencies,
         verified_output_dependencies,

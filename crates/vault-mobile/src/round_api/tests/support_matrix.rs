@@ -91,25 +91,43 @@ fn retained(case: &str, network: NetworkId) -> Outcome {
     run_round(fixture.request, SpendPolicy::provisional(network))
 }
 
-/// The retained public Sapling captures are Testnet NU7 rounds.
-fn sapling(family: &str, case: &str, network: NetworkId) -> Outcome {
+/// The retained owned-padding Sapling captures are Testnet rounds.
+fn sapling_self_only(case: &str, network: NetworkId) -> Outcome {
     assert_eq!(
         network,
         NetworkId::Testnet,
         "Sapling samples are Testnet only"
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let path = root.join(family).join(case).join("round-request.cbor");
+    let path = root
+        .join("sapling-self-only")
+        .join(case)
+        .join("round-request.cbor");
     let request =
         vault_test_host::round_fixture::retained_public_request(&std::fs::read(path).unwrap());
     let _guard = crate::lock_process_owner_for_test();
     let _selection = select(network);
-    let policy = if family == "sapling-payments" {
-        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu7)
-    } else {
-        SpendPolicy::provisional(network)
-    };
-    run_round(request, policy)
+    run_round(request, SpendPolicy::provisional(network))
+}
+
+/// Testnet NU7 rounds whose Sapling and Ironwood padding is the builder's own.
+fn sapling_upstream(case: &str, network: NetworkId) -> Outcome {
+    assert_eq!(
+        network,
+        NetworkId::Testnet,
+        "Sapling samples are Testnet only"
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sapling-upstream-padding")
+        .join(case)
+        .join("round-request.cbor");
+    let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = select(network);
+    run_round(
+        request,
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu7),
+    )
 }
 
 fn pq(case: &str, network: NetworkId) -> Outcome {
@@ -207,8 +225,8 @@ fn run(sample: &str, network: NetworkId) -> Outcome {
     let (kind, case) = sample.split_once(':').unwrap();
     match kind {
         "retained" => retained(case, network),
-        "sapling_payment" => sapling("sapling-payments", case, network),
-        "sapling_self_only" => sapling("sapling-self-only", case, network),
+        "sapling_self_only" => sapling_self_only(case, network),
+        "sapling_upstream" => sapling_upstream(case, network),
         "pq" => pq(case, network),
         "adapter" => adapter(case, network),
         other => panic!("unknown sample family {other}"),

@@ -97,7 +97,7 @@ enum IOSSigningRoundValidation {
   }
 
   static func validOpaqueZeroOutputs(_ value: Any?) -> Bool {
-    guard let outputs = value as? [[String: Any]], outputs.count <= 2 else { return false }
+    guard let outputs = value as? [[String: Any]], outputs.count <= 3 else { return false }
     for output in outputs {
       guard Set(output.keys) == ["pool", "count"],
             output["pool"] is String,

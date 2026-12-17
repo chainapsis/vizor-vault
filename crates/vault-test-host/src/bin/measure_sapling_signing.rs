@@ -3,13 +3,15 @@
 use anyhow::{Context, Result, bail};
 use std::{env, path::PathBuf};
 use vault_protocol::NetworkId;
-use vault_test_host::sapling_signing_measurement::{Destination, measure_capture_for_branch};
+use vault_test_host::sapling_signing_measurement::{
+    Destination, measure_capture_for_branch, measure_capture_upstream,
+};
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    if !(3..=7).contains(&args.len()) {
+    if !(3..=8).contains(&args.len()) {
         bail!(
-            "usage: measure_sapling_signing mainnet|testnet sapling|orchard|ironwood|external-ironwood|transparent|owned-transparent|transparent-script-hash spends [verified-params-directory|-] [fresh-public-capture-directory|-] [nu6.3|nu7] [v5|v6]"
+            "usage: measure_sapling_signing mainnet|testnet sapling|orchard|ironwood|external-ironwood|transparent|owned-transparent|transparent-script-hash spends [verified-params-directory|-] [fresh-public-capture-directory|-] [nu6.3|nu7] [v5|v6|-] [owned|upstream]"
         );
     }
     let network = match args[0].as_str() {
@@ -35,20 +37,32 @@ fn main() -> Result<()> {
         "nu7" => vault_core::SupportedConsensusBranch::Nu7,
         _ => bail!("consensus branch"),
     };
-    let mut result = measure_capture_for_branch(
-        network,
-        spends,
-        destination,
-        branch,
-        match args.get(6).map(String::as_str) {
-            None => None,
-            Some("v5") => Some(zcash_primitives::transaction::TxVersion::V5),
-            Some("v6") => Some(zcash_primitives::transaction::TxVersion::V6),
-            _ => bail!("transaction version"),
-        },
-        params.as_deref(),
-        capture.as_deref(),
-    )?;
+    let version = match args.get(6).map(String::as_str) {
+        None | Some("-") => None,
+        Some("v5") => Some(zcash_primitives::transaction::TxVersion::V5),
+        Some("v6") => Some(zcash_primitives::transaction::TxVersion::V6),
+        _ => bail!("transaction version"),
+    };
+    let mut result = match args.get(7).map(String::as_str).unwrap_or("owned") {
+        "owned" => measure_capture_for_branch(
+            network,
+            spends,
+            destination,
+            branch,
+            version,
+            params.as_deref(),
+            capture.as_deref(),
+        )?,
+        "upstream" if version.is_none() => measure_capture_upstream(
+            network,
+            spends,
+            destination,
+            branch,
+            params.as_deref(),
+            capture.as_deref(),
+        )?,
+        _ => bail!("padding"),
+    };
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: usage is aligned writable storage for exactly one rusage; the
     // synchronous call retains no pointer. Read it only after successful init.

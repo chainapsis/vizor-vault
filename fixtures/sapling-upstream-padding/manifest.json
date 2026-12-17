@@ -1,0 +1,48 @@
+{
+  "consensusBranch": "nu7",
+  "files": [
+    {
+      "bytes": 9163,
+      "path": "external-ironwood/original.pczt",
+      "sha256": "9ef73d89d006d7835614e939de08937ca13834ab91e136c625f22a23e1f2eaae"
+    },
+    {
+      "bytes": 5840,
+      "path": "external-ironwood/round-request.cbor",
+      "sha256": "13d21437171c6b01749adfb7389b2f10ceb5b161015260fc83cc6adfd7ab980e"
+    },
+    {
+      "bytes": 4479,
+      "path": "transparent/original.pczt",
+      "sha256": "25ae9e4d94ef576f24db523503dc4a1628b8841166b31c60e181f4b117faf681"
+    },
+    {
+      "bytes": 4567,
+      "path": "transparent/round-request.cbor",
+      "sha256": "8f9aa264d1fc66cb1d8a1f27455b4041ad090b0430470928846237e0dfe3fe4c"
+    },
+    {
+      "bytes": 4562,
+      "path": "owned-transparent/original.pczt",
+      "sha256": "d589719eb346eb7a1abaa6535398d9c2bb1b3e77a414aa46d796837ca057c61e"
+    },
+    {
+      "bytes": 4650,
+      "path": "owned-transparent/round-request.cbor",
+      "sha256": "d7f5f61455f9dceedef2dc4d9606af87fad2ce69084c5e5be56d5a2e50bb270f"
+    },
+    {
+      "bytes": 9052,
+      "path": "ironwood/original.pczt",
+      "sha256": "d4d05c0e258abaef81247caec8e5253d90781fe72dc319cb5608236507b68a4d"
+    },
+    {
+      "bytes": 5729,
+      "path": "ironwood/round-request.cbor",
+      "sha256": "d371835485eccfb05d024d2458dd2836cdf578d6ac3e808ef546449a6fb29c96"
+    }
+  ],
+  "network": "testnet",
+  "producer": "sapling_signing_measurement::upstream_case",
+  "syntheticOnly": true
+}
