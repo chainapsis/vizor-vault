@@ -49,7 +49,8 @@ enum { VAULT_STATUS_OK = 0, VAULT_STATUS_INVALID_INPUT = 1,
        VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT = 27,
        VAULT_STATUS_ORCHARD_INFLOW = 28, VAULT_STATUS_SAPLING_NEW_FUNDS = 29,
        VAULT_STATUS_MIXED_PURPOSE = 30, VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
-       VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33 };
+       VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33,
+       VAULT_STATUS_MULTIPLE_EXTERNAL_RECIPIENTS = 34 };
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
 /* Direct native custody only. These values never cross a Flutter channel. */
