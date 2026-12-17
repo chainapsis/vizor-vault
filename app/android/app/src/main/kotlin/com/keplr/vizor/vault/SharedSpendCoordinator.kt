@@ -62,6 +62,9 @@ internal class AndroidSharedSpendCoordinator(
         preparationAdmission = AndroidSessionSelection.process::requireAdmission,
     )
 
+    fun roundObservationForTest() = rounds.observationForTest()
+    fun roundReviewForTest(reader: SigningRoundNative) = rounds.reviewForTest(reader)
+
     val hasOwner get() = rounds.hasOwner
     val hasCleanupFault get() = rounds.hasCleanupFault
 

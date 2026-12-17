@@ -2298,20 +2298,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (!transitionEvents.add(Triple(event, transition, captureIndex))) return
             // Read the same existing test-visible state as the native reference
             // observer. Missing state is unavailable, never a new native query.
-            val nativeIdle = mainValue {
-                runCatching {
-                    val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
-                        .apply { isAccessible = true }.get(activity) as Lazy<*>
-                    if (!delegate.isInitialized()) return@runCatching null
-                    val coordinator = delegate.value ?: return@runCatching null
-                    val rounds = coordinator.javaClass.getDeclaredField("rounds")
-                        .apply { isAccessible = true }.get(coordinator) ?: return@runCatching null
-                    val operation = SigningRoundLifecycle::class.java.getDeclaredField("operation")
-                        .apply { isAccessible = true }.get(rounds) ?: return@runCatching null
-                    !operation.javaClass.getDeclaredField("frameRunning")
-                        .apply { isAccessible = true }.getBoolean(operation)
-                }.getOrNull()
-            }
+            val nativeIdle = mainValue { activity.signingRoundFrameIdle() }
             val entry = JSONObject()
                 .put("event", event)
                 .put("elapsedMs", SystemClock.elapsedRealtime() - transitionStartedAt)
@@ -2554,17 +2541,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val serialObserver = signingRoundPath && signingRoundProfile in
             setOf(null, "independent", "pq16", "voting-single", "voting-multi")
         var resumePlayback = false
-        fun nativeFrameIdle(): Boolean {
-            val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
-                .apply { isAccessible = true }.get(activity) as Lazy<*>
-            val coordinator = checkNotNull(delegate.value)
-            val rounds = coordinator.javaClass.getDeclaredField("rounds")
-                .apply { isAccessible = true }.get(coordinator)
-            val operation = SigningRoundLifecycle::class.java.getDeclaredField("operation")
-                .apply { isAccessible = true }.get(rounds) ?: return false
-            return !operation.javaClass.getDeclaredField("frameRunning")
-                .apply { isAccessible = true }.getBoolean(operation)
-        }
+        fun nativeFrameIdle() = activity.signingRoundFrameIdle() == true
         if (serialObserver) {
             val label = Regex(
                 "Signed response QR frame ([1-9][0-9]{0,2}) of ([1-9][0-9]{0,2})\\. Scan with Vizor Wallet\\.",

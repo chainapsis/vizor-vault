@@ -1326,6 +1326,22 @@ class SigningRoundAdapterTest {
         assertFalse(f.events.any { it["phase"] in listOf("revoked", "error") })
     }
 
+    @Test fun roundObservationReadsOnlyTheBoundReviewAndErasesBorrowedCopies() {
+        val f = Fixture()
+        assertNull(f.coordinator.observationForTest())
+        f.reviewed()
+        assertTrue(checkNotNull(f.coordinator.observationForTest()).reviewPresent)
+        assertEquals(f.native.nativeId, f.coordinator.reviewForTest(f.native)["operation_id"])
+        assertArrayEquals(f.native.review, f.native.reviewArguments.last())
+        assertTrue(f.native.reviewHandle!!.all { it == 0.toByte() })
+
+        f.native.reviewPacketOverride = ByteBuffer.allocate(69).putInt(0)
+            .put(f.native.review).put(ByteArray(32)).put(1.toByte()).array()
+        assertThrows(IllegalStateException::class.java) { f.coordinator.reviewForTest(f.native) }
+        assertTrue(f.native.reviewHandle!!.all { it == 0.toByte() })
+        assertTrue(f.native.returnedReviewPacket!!.all { it == 0.toByte() })
+    }
+
     @Test fun transferredHandlesLiveUntilTheirRespectiveOwnersRetire() {
         val f = Fixture()
         val review = f.reviewed()
@@ -1604,9 +1620,15 @@ class SigningRoundAdapterTest {
     @Test fun `frame work remains serialized until actual Main delivery and erasure`() {
         val f = Fixture()
         val display = f.response()["displayId"] as String
+        val observed = checkNotNull(f.coordinator.observationForTest())
+        assertEquals(f.id, observed.id)
+        assertEquals(display, observed.displayId)
+        assertEquals(f.native.responseCount, observed.frameCount)
+        assertFalse(observed.frameRunning)
         var borrowed: ByteArray? = null
         var hidden: Boolean? = null
         f.requestFrame(display, 0) { reply ->
+            assertTrue(checkNotNull(f.coordinator.observationForTest()).frameRunning)
             borrowed = reply.getOrThrow().modules
             assertTrue(borrowed!!.any { it != 0.toByte() })
             f.coordinator.conceal(f.id, display) { hidden = it }
@@ -1623,6 +1645,9 @@ class SigningRoundAdapterTest {
         assertTrue(f.native.lastPacket!!.any { it != 0.toByte() })
         f.scheduler.mains.removeFirst()()
         assertEquals(true, hidden)
+        val concealed = checkNotNull(f.coordinator.observationForTest())
+        assertFalse(concealed.frameRunning)
+        assertNull(concealed.displayId)
         assertTrue(borrowed!!.all { it == 0.toByte() })
         assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         assertTrue(f.coordinator.redisplay(f.id).isSuccess)
