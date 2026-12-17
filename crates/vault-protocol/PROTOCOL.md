@@ -204,7 +204,8 @@ A wallet must give out only key 0's Quantum-Safe receive address. It watches
 one key beyond the last paid index, so the two exported keys cover payments
 to key 0. Funding key 1 would require the wallet to watch key 2.
 
-Every post-quantum output of a move-in must pay key 0. A signed payment to an
+Every post-quantum output of a move-in that carries this seed's origin must pay
+key 0. A signed payment to an
 own PQ address can use a key index no higher than the highest one spent.
 Review treats a post-quantum output without an origin for this account as
 a recipient.
@@ -441,8 +442,9 @@ One approval for an experimental post-quantum transparent transaction, available
 [`vault_core::bonsai`](../vault-core/src/bonsai/mod.rs) reviews and signs the request.
 A *payment* spends 1 to 16 post-quantum coins, and may shield value to the account
 itself.
-A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the
-account itself.
+A *move-in* spends 1 to 20 ordinary transparent coins of the account. Its transparent
+outputs return only to the account; its post-quantum outputs pay the account's key 0,
+another wallet's post-quantum address, or both.
 These families are separate from signing rounds and change none of their types
 or limits. A scanned header is classified for native code as the round message
 in the same role, so a request takes the round's native route and a response is
@@ -570,9 +572,9 @@ A move-in is also refused for:
   one of its [transparent paths](#admission-refusal-and-response-handling);
 - an input whose script, or whose listed key, is not that of the key which the
   account's public key gives at that path;
-- a post-quantum output without this seed's ZIP 333 origin, or with a key index
-  other than 0,
-  the only key that a restored wallet is sure to watch;
+- a post-quantum output whose origin names this seed's ZIP 333 tree with a key
+  index other than 0, the only key that a restored wallet is sure to watch (an
+  output without such an origin is an external payment);
 - a transparent output to any address that is not an input's.
 
 A key origin claims that the account owns the coin or output it is on. Signing
@@ -586,7 +588,9 @@ returns, including own-address post-quantum payments and the fee. The fee itself
 is spent value less outputs on each leg. A linked TEX review shows
 B's output as the headline, adds both fees, and excludes the intermediate
 from recipients, kept and terminal outputs. The output list is A then B. Move-in remains its own action and shows
-the own-address payment in its headline.
+the own-address payment in its headline, unless a post-quantum output pays another
+wallet: then the action is send and the headline counts every recipient and
+own-address payment.
 
 Vault currently admits only account 0 / scope 0 origins and re-derives only
 external post-quantum keys. A request can encode a scope-1 origin, but Vault

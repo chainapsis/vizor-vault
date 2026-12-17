@@ -3,7 +3,9 @@
 //! separately, for signing. Only a false claim to a post-quantum key passes review,
 //! which has no seed, and is refused at signing.
 
-use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
+use vault_core::bonsai::{
+    PqAccount, PqAction, PqError, PqOutputKind, PqOutputRole, PqSpend, review, sign,
+};
 use vault_protocol::{
     AccountCommitment, NetworkId, PoolId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
@@ -288,7 +290,7 @@ fn every_input_must_be_proven_ours() {
 }
 
 #[test]
-fn nothing_pays_anyone_else() {
+fn transparent_outputs_only_return_to_a_proven_input() {
     let wallet = wallet();
     // Other people's addresses, and our own that no input is proven to hold.
     let mut addresses = vec![Receiver::P2pkh, Receiver::P2sh];
@@ -305,16 +307,16 @@ fn nothing_pays_anyone_else() {
         });
         assert_eq!(refusal(&payment), PqError::Unsupported, "{to:?}");
     }
+}
 
+#[test]
+fn a_claim_to_our_seed_must_name_our_first_key() {
+    let wallet = wallet();
     // A post-quantum output is ours only under our first key. A restored wallet might
     // not look as far as any other.
     let mut foreign_account = wallet.origin(0).unwrap();
     foreign_account.account = 1;
-    let stranger = other_wallet();
     for (key, origin) in [
-        (wallet.commitment(0), None),
-        (stranger.commitment(0), None),
-        (stranger.commitment(0), stranger.origin(0).ok()),
         (wallet.commitment(0), Some(foreign_account)),
         (wallet.commitment(1), wallet.origin(1).ok()),
         (wallet.commitment(10), wallet.origin(10).ok()),
@@ -332,6 +334,125 @@ fn nothing_pays_anyone_else() {
             assert_eq!(refusal(&payment), PqError::KeyOrigin, "{origin:?}");
         }
     }
+}
+
+/// Signs the request as review showed it and checks the signatures against upstream.
+fn signs_as_upstream(unsigned: &vault_test_host::pq_wallet::Unsigned) {
+    let signatures = signed(&request(&unsigned.pczt)).unwrap();
+    let (expected, transaction) = wallet().sign_coins_itself(unsigned).unwrap();
+    assert!(signatures == expected);
+    assert!(unsigned.complete_coins(&signatures).unwrap() == transaction);
+}
+
+#[test]
+fn another_wallets_quantum_safe_address_is_a_payment_shown_and_signed() {
+    let wallet = wallet();
+    let stranger = other_wallet();
+    // No origin of this seed: whoever holds the key, the output is a recipient.
+    for (key, origin) in [
+        (stranger.commitment(0), None),
+        (stranger.commitment(0), stranger.origin(0).ok()),
+        (wallet.commitment(0), None),
+    ] {
+        let paid = Receiver::PqTransparent(*key.as_ref().unwrap());
+        let mut payment = wallet.move_in(2).unwrap();
+        payment.outputs = vec![Output {
+            to: paid,
+            value: None,
+            origin,
+        }];
+        let unsigned = wallet.build(&payment).unwrap();
+        let shown = accept(&request(&unsigned.pczt));
+        assert_eq!(shown.spend(), PqSpend::MoveIn { inputs: 2 });
+        assert_eq!(shown.action(), PqAction::Send);
+        let [recipient] = shown.outputs() else {
+            panic!("one recipient");
+        };
+        assert_eq!(recipient.kind(), PqOutputKind::PqTransparent);
+        assert_eq!(recipient.role(), PqOutputRole::Recipient);
+        assert!(!recipient.is_claimed_own_key() && !recipient.stays_in_account());
+        assert!(recipient.address().starts_with("tutest1"));
+        let Receiver::PqTransparent(commitment) = paid else {
+            unreachable!()
+        };
+        assert_eq!(recipient.address(), pq_address(commitment));
+        assert_eq!(recipient.value(), 2 * COIN_VALUE - unsigned.fee);
+        assert!(recipient.in_headline(shown.action()));
+        assert_eq!(shown.headline_value(), recipient.value());
+        assert_eq!(shown.recipient_count(), 1);
+        assert_eq!(shown.kept_value(), 0);
+        assert_eq!(shown.total_leaving(), 2 * COIN_VALUE);
+        signs_as_upstream(&unsigned);
+
+        // With change to a proven input.
+        payment.outputs[0].value = Some(SEND_VALUE);
+        payment.outputs.push(Output {
+            value: None,
+            ..returning(0, 1)
+        });
+        let unsigned = wallet.build(&payment).unwrap();
+        let shown = accept(&request(&unsigned.pczt));
+        assert_eq!(shown.action(), PqAction::Send);
+        assert_eq!(shown.headline_value(), SEND_VALUE);
+        assert_eq!(
+            shown.kept_value(),
+            2 * COIN_VALUE - SEND_VALUE - unsigned.fee
+        );
+        assert_eq!(shown.total_leaving(), SEND_VALUE + unsigned.fee);
+        signs_as_upstream(&unsigned);
+    }
+}
+
+#[test]
+fn a_move_in_can_also_pay_another_wallet() {
+    let wallet = wallet();
+    let external = other_wallet().commitment(0).unwrap();
+    let mut payment = wallet.move_in(2).unwrap();
+    // Our first key, claimed, takes what is left.
+    payment.outputs.push(Output {
+        to: Receiver::PqTransparent(external),
+        value: Some(SEND_VALUE),
+        origin: None,
+    });
+    let unsigned = wallet.build(&payment).unwrap();
+    let shown = accept(&request(&unsigned.pczt));
+    assert_eq!(shown.action(), PqAction::Send);
+    let [own, paid] = shown.outputs() else {
+        panic!("an own and an external output");
+    };
+    assert_eq!(own.role(), PqOutputRole::OwnAddressPayment);
+    assert!(own.is_claimed_own_key());
+    assert_eq!(paid.role(), PqOutputRole::Recipient);
+    assert!(!paid.is_claimed_own_key());
+    assert_eq!(paid.address(), pq_address(external));
+    assert_eq!(paid.value(), SEND_VALUE);
+    // Both count as sent and as leaving.
+    assert_eq!(shown.recipient_count(), 2);
+    assert_eq!(shown.headline_value(), 2 * COIN_VALUE - unsigned.fee);
+    assert_eq!(shown.total_leaving(), 2 * COIN_VALUE);
+    signs_as_upstream(&unsigned);
+
+    // Our claim is still proven when another wallet is paid beside it: a false one
+    // passes review and is never signed.
+    payment.outputs[0].to = Receiver::PqTransparent(wallet.commitment(1).unwrap());
+    payment.outputs[0].origin = Some(Origin {
+        public_key: wallet.origin(1).unwrap().public_key,
+        ..wallet.origin(0).unwrap()
+    });
+    let request = export(&payment);
+    let shown = accept(&request);
+    assert!(shown.outputs()[0].is_claimed_own_key());
+    assert_eq!(shown.outputs()[1].role(), PqOutputRole::Recipient);
+    assert_eq!(signed(&request).unwrap_err(), PqError::NotOwned);
+}
+
+/// The Quantum-Safe address review shows for a commitment.
+fn pq_address(commitment: [u8; 32]) -> String {
+    use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
+    pq_lookup::encode(
+        zcash_protocol::consensus::NetworkType::Test,
+        PqReceiver::new(PqScheme::Bonsai, commitment),
+    )
 }
 
 #[test]

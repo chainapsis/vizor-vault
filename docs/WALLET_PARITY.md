@@ -28,7 +28,7 @@ code survey, not from runs on devices.
 | 9 | Quantum-Safe deposit (transparent to own Quantum-Safe) | works | works | Testnet | planned | PR3 | Vault already reviews it; Wallet funding source must change |
 | 10 | Quantum-Safe withdraw (to own shielded or transparent) | works | works | Testnet | planned | PR3 | Wallet must send key origin and derivation path metadata |
 | 11 | Shielded balance to Quantum-Safe address | works | works | Testnet | in progress | Feature 7 | Vault side merged (#709); Wallet side planned |
-| 12 | Transparent balance to another wallet's Quantum-Safe address | works | works | unknown | not supported | needs decision | Vault refuses a move-in that pays another wallet's key |
+| 12 | Transparent balance to another wallet's Quantum-Safe address | works | works | unknown | in progress | PR3 | Vault reviews it as a payment and signs it (#712); Wallet refuses transparent funding for a Vault account |
 | 13 | Ironwood migration, immediate | works | works | immediate only | planned | PR4 | Vault admits the migration shapes on the current round path |
 | 14 | Ironwood migration, private | works | works | not supported | on hold | — | Product decision: not supported for Vault |
 | 15 | Voting | works | works | works | planned | PR5 | Support-matrix rows ready |

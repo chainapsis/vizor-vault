@@ -183,10 +183,10 @@
     {
       "id": "ordinary-transparent-quantum-safe",
       "mode": "ordinary", "funding": "transparent", "recipient": "quantum_safe", "output_pool": "quantum_safe",
-      "shape": "P2PKH coins to another wallet's Quantum-Safe address; a move-in pays only the account's own key",
+      "shape": "P2PKH coins to another wallet's Quantum-Safe address, without a key origin of this seed",
       "networks": ["mainnet", "testnet"], "sample": "pq:move_in_external",
-      "vault": {"processes": false, "review": null, "total_rule": null, "refusal": {"status": "BindingMismatch", "code": 3}},
-      "known_gap": null
+      "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
+      "known_gap": {"wallet_creates": false, "reason": "Wallet refuses transparent funding for a Vault account"}
     },
     {
       "id": "ordinary-transparent-tex",
