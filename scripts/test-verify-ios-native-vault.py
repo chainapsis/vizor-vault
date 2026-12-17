@@ -269,6 +269,8 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)
+        self.assertIn("SharedSpendTests/testSigningRoundReviewEnforcesTheRustMemberLimit()", MODULE.REQUIRED_TESTS)
+        self.assertNotIn("SharedSpendTests/testSigningRoundReviewByteLimitAlsoBoundsVotingMembers()", MODULE.REQUIRED_TESTS)
 
     def _run_main(self, root, summary, tree, *, bad_run=False, changed=False):
         source = {"commit": "public-commit", "tree": "public-tree", "dirty": ""}

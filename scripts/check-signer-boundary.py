@@ -22,6 +22,11 @@ FORBIDDEN_FEATURES = {"circuit", "circuits", "prover", "tx-extractor", "local-pr
 CORE_FORBIDDEN_DIRECT = {"vault-store", "getrandom", "bip39", "subtle", "argon2",
                          "chacha20poly1305", "sha2_secret", "poly1305"}
 CORE_REMOVED_FEATURES = {"native-vault", "test-authorization"}
+# `cargo test -p vault-core` also builds these dev-dependencies. The normal/build graph below is the
+# production gate and never sees them, but the test lane does: vault-test-host pulls the host, prover,
+# network and SQLite graph (and enables prover features on the shared crypto crates) into
+# vault-core's tests. Any new dev-dependency must be added here on purpose, with that cost in mind.
+CORE_ALLOWED_DEV_DEPENDENCIES = {"serde_json", "vault-test-host", "zakura-keys"}
 
 
 def validate_core_manifest(manifest):
@@ -30,6 +35,8 @@ def validate_core_manifest(manifest):
         violations.append({"package": name, "features": [], "reason": "custody-only direct dependency"})
     for name in sorted(set(manifest.get("features", {})) & CORE_REMOVED_FEATURES):
         violations.append({"package": "vault-core", "features": [name], "reason": "removed custody feature"})
+    for name in sorted(set(manifest.get("dev_dependencies", {})) - CORE_ALLOWED_DEV_DEPENDENCIES):
+        violations.append({"package": name, "features": [], "reason": "unreviewed dev-dependency in the signer test lane"})
     return violations
 
 
@@ -49,6 +56,10 @@ def main():
             for name in (dependency["name"], dependency.get("rename"))
             if name is not None
         },
+        "dev_dependencies": {
+            dependency["name"]: dependency
+            for dependency in package["dependencies"] if dependency.get("kind") == "dev"
+        },
         "features": package["features"],
     }
     violations = validate_core_manifest(manifest)
@@ -65,8 +76,10 @@ def main():
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({
         "command": command,
-        "scope": "normal and build dependency graph, signer selected independently",
+        "scope": "normal and build dependency graph, signer selected independently; "
+                 "dev-dependencies are allowlisted by name and are not part of this graph",
         "direct_dependencies": sorted(manifest.get("dependencies", {})),
+        "dev_dependencies": sorted(manifest["dev_dependencies"]),
         "package_count": len(packages),
         "packages": sorted(packages),
         "violations": violations,
