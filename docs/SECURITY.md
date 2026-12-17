@@ -1539,10 +1539,11 @@ member and shows each Quantum-Safe output with its full address and amount. An
 output whose key origin names this account's receiving key (key 0) is the
 host's claim and is labeled as such. It counts as leaving in the total, like an
 own-address post-quantum payment, and the review notes that signing checks it.
-After authorization and before any member of the round signs, Vault derives
-each claimed key from the seed; one false claim refuses the whole round with
-`PqTransparentNotOwned` (`33`). A claim whose origin names a key the output does
-not pay is refused at review. A member pays at most
+Review refuses a claim whose origin lists a key other than the one the
+output pays. A claim that lists the paid key is shown as claimed: after
+authorization and before any member of the round signs, Vault derives each
+claimed key from the seed, and one false claim refuses the whole round with
+`PqTransparentNotOwned` (`33`). A member pays at most
 [one external recipient](#one-external-recipient-per-quantum-safe-payment).
 
 ### Receive-address verification

@@ -966,8 +966,10 @@ parser runs, and the parsed fields must re-encode to the exact request bytes.
 - Each Quantum-Safe output is a nonzero Transparent-pool output with the
   Quantum-Safe address and receiver kinds. Its receiver is the 32-byte key
   commitment and its address the single-receiver Quantum-Safe encoding. An
-  output whose key origin carries this account's seed fingerprint must name
-  the account's receiving key 0 and the key the output pays. Its role is
+  output with a ZIP 333 key origin carrying this account's seed fingerprint
+  must name the account's receiving key 0 and list the key the output pays;
+  review refuses it otherwise. Origins of another seed or another ZIP are
+  ignored, so such an output is an external payment. A claimed output's role is
   claimed own payment, which counts in external payment and external debit.
   Signing derives every claimed key from the seed before the round's first
   signature and refuses a false claim with `PqTransparentNotOwned` (`33`).
