@@ -853,8 +853,12 @@ retain the shared raised shadow in light mode. Fit PIN keys to both the availabl
 width and the remaining height after the rendered heading and method action,
 within 44–76 points. Ordinary 375×812 PIN entry has no vertical overflow;
 shorter windows and enlarged text keep scrolling with full-size guidance and
-at least 44-point targets. PIN layout uses the full safe-area viewport from its
-first frame while a previous password keyboard closes; its keys do not resize
+at least 44-point targets. Allow 6 points above and below the scaled digit
+line within the width limit (68-point circles for a 56-point line at 200%).
+When enlarged unlock content overflows, start with the prompt, dots, four
+rows and method switch in view. Keep the logo and title reachable by scrolling
+up and preserve the position through edits. PIN layout uses the full safe-area
+viewport from its first frame while a previous password keyboard closes; its keys do not resize
 or move with that keyboard inset. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
@@ -953,8 +957,12 @@ its native 28-point erase vector. Hide the control while the PIN is empty.
 The global credential form scrolls the focused label, entire input and reveal
 control into the body viewport with at least 12 points above its visible bottom
 (the keyboard or action dock)
-after focus or viewport changes. Use the reported keyboard inset; do not infer
-system-keyboard visibility from input focus or bypass the inset.
+after focus or viewport changes. If scrolling hides any part of the active
+card, the next successful insertion or deletion aligns that card once, 8 points
+below the body top with at least 12 points of bottom clearance where it fits.
+Leave visible cards, reading, selection and rejected edits undisturbed. Apply
+this independently to each password field. Use the reported keyboard inset.
+Do not infer system-keyboard visibility from input focus or bypass the inset.
 Its purpose-only activation button never advertises a text-field semantics
 role: a native text-input proxy can expose live input despite an empty Dart
 semantics value. Keep its static public purpose, focus and activation; an optional
@@ -1040,6 +1048,15 @@ Viewing another option never changes the credential or its change flow.
 Converting an enrolled PIN to a password or vice versa requires a separate
 authentication contract across Rust, Android and iOS.
 
+Only the switch changes a preference. Keep the switch position and disable
+input while reading. Replace the description with a single live status,
+separate from switch semantics. Only an unconfirmed value offers an
+underlined **Check again** action with its own focus and a minimum 48-point
+target. It reads just that preference. Reconcile a lost write reply with one
+read, never a repeated write. If the confirmed value differs from the request,
+identify the failed direction. Keep a confirmed value distinct from temporary
+behavior when no choice is known.
+
 The PIN view keeps **Shuffle PIN keypad** usable even after a read failure.
 With no confirmed choice, the switch reflects the shuffled layout. Changing
 it writes the preference directly.
@@ -1065,7 +1082,12 @@ page and Shift semantics. Do not announce typed values or add key sounds.
 Keep a fixed letter order, one-shot Shift, Delete, ABC, 123 and #+= pages.
 Together they cover all 94 visible ASCII characters without a space key.
 Use seven columns at regular phone widths, five for narrow or enlarged layouts,
-and four in tighter panes. Keep page controls reachable while rows scroll.
+and four in tighter panes. Start each page change at its first row. Preserve
+the scroll position through Shift and the return to lowercase. In the enlarged
+five-column panel, pin Shift or Return to letters, the three page buttons and
+Delete in one bottom row. Scroll all characters together. ABC and 123 each use
+six rows, and #+= uses four. Center the last six characters as four then two. Show a
+persistent 4-point scroll indicator only when the list overflows.
 Use ordinary press colors without key travel or character pop-ups. Place the
 keyboard under the form or in the companion pane on a fitting wide window.
 Keep input and focus in the same form across rotation and hinge changes.

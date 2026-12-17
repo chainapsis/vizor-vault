@@ -32,6 +32,8 @@ final class PinShuffleController extends ChangeNotifier {
   bool get setupComplete => _setupComplete;
   bool ready = false;
   bool busy = false;
+  bool _reading = false;
+  bool get reading => _reading;
   String? error;
   bool _disposed = false;
 
@@ -84,16 +86,18 @@ final class PinShuffleController extends ChangeNotifier {
     }
   }
 
-  Future<bool> load() => _update(null);
+  Future<bool> load() => _update(null, includeSetup: true);
+  Future<bool> checkAgain() => _update(null);
   Future<bool> set(bool value) => _update(value);
 
-  Future<bool> _update(bool? value) async {
+  Future<bool> _update(bool? value, {bool includeSetup = false}) async {
     if (busy || _disposed) return false;
     busy = true;
+    _reading = value == null;
     _fallbackAvailable = false;
     notifyListeners();
     try {
-      final marker = value == null ? _loadSetupMarker() : null;
+      final marker = includeSetup ? _loadSetupMarker() : null;
       bool observed;
       try {
         try {
@@ -104,6 +108,8 @@ final class PinShuffleController extends ChangeNotifier {
       } catch (_) {
         if (value == null || _disposed) rethrow;
         // A lost reply can follow a successful commit. Never replay the write.
+        _reading = true;
+        notifyListeners();
         observed = await _request(null);
       }
       if (_disposed) return false;
@@ -120,6 +126,7 @@ final class PinShuffleController extends ChangeNotifier {
           : PinShuffleCopy.saveError;
     } finally {
       ready = true;
+      _reading = false;
       busy = false;
       if (!_disposed) notifyListeners();
     }
