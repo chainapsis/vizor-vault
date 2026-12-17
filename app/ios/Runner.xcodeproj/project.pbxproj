@@ -104,6 +104,7 @@
 		7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000043 /* SharedSpendCoordinator.swift */; };
 		C016AB454C00000100000043 /* SigningRoundHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016AB454C00000200000043 /* SigningRoundHandoff.swift */; };
 		D5A216FE4C00000100000043 /* SigningRoundPackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A216FE4C00000200000043 /* SigningRoundPackets.swift */; };
+		5987B10373F64281DBD40FB3 /* SigningReviewKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4425D144E82D46CED500AA22 /* SigningReviewKeys.swift */; };
 		79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */; };
 		3BF8AB075FAB4FD1B3C1AC8C /* PqReviewKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */; };
 		7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000044 /* SharedSpendTests.swift */; };
@@ -300,6 +301,7 @@
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
 		C016AB454C00000200000043 /* SigningRoundHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundHandoff.swift; sourceTree = "<group>"; };
 		D5A216FE4C00000200000043 /* SigningRoundPackets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundPackets.swift; sourceTree = "<group>"; };
+		4425D144E82D46CED500AA22 /* SigningReviewKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningReviewKeys.swift; sourceTree = "<group>"; };
 		EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseLimits.swift; sourceTree = "<group>"; };
 		7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PqReviewKeys.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000044 /* SharedSpendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendTests.swift; sourceTree = "<group>"; };
@@ -563,6 +565,7 @@
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
 				C016AB454C00000200000043 /* SigningRoundHandoff.swift */,
 				D5A216FE4C00000200000043 /* SigningRoundPackets.swift */,
+				4425D144E82D46CED500AA22 /* SigningReviewKeys.swift */,
 				EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */,
 				7DC3722E11554D598D7429F3 /* PqReviewKeys.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
@@ -948,6 +951,7 @@
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
 				C016AB454C00000100000043 /* SigningRoundHandoff.swift in Sources */,
 				D5A216FE4C00000100000043 /* SigningRoundPackets.swift in Sources */,
+				5987B10373F64281DBD40FB3 /* SigningReviewKeys.swift in Sources */,
 				79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */,
 				3BF8AB075FAB4FD1B3C1AC8C /* PqReviewKeys.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
