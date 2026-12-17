@@ -30,19 +30,6 @@ internal object AccountReveal {
 
     private const val MAX_DISPLAY_BYTES = 96 * 1024
 
-    // Signing's refusals for the same statuses, with 7/14/15 as the receive-address export
-    // reports them. 10 (display limit) has no neighbour mapping.
-    private fun pqDisplayFailure(status: Int): VaultFailureCode = when (status) {
-        1 -> VaultFailureCode.INVALID_INPUT
-        3 -> VaultFailureCode.BINDING_MISMATCH
-        4 -> VaultFailureCode.BUSY
-        8 -> VaultFailureCode.SIGNING_FAILED
-        9 -> VaultFailureCode.STORAGE
-        11 -> VaultFailureCode.NETWORK_MISMATCH
-        7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-        else -> VaultFailureCode.NATIVE
-    }
-
     fun validateDisplay(display: ByteArray, kind: String = "account"): ByteArray {
         // Rust serializes AccountDisplay deterministically with these first two
         // fields. Keeping this check byte-exact avoids reparsing a native-owned

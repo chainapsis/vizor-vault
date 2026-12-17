@@ -90,6 +90,7 @@ internal class SelectedScanMailbox(
             if (this.phase != phase || this.code != code || this.nativeStatus != nativeStatus) contractFault = true
             return false
         }
+        if (nativeStatus != null && nativeStatus.toInt() !in unifiedRefusalStatuses) fault()
         if (this.phase == "scanReady" && consumed) { contractFault = true; return false }
         advance()
         this.phase = phase; this.code = code; this.nativeStatus = nativeStatus; consumed = false

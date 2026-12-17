@@ -20,14 +20,7 @@ internal fun parseRoundResponseFrame(
     val index = value.int; val count = value.int; val side = value.int
     if (status != 0) {
         if (packet.size != 16 || listOf(index, count, side).any { it != 0 }) invalid()
-        throw VaultFailure(when (status) {
-            4 -> VaultFailureCode.BUSY; 5 -> VaultFailureCode.EXPIRED
-            13 -> VaultFailureCode.RESOURCE_LIMIT; 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-            31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-            21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-            22 -> VaultFailureCode.UNSUPPORTED_REQUEST; 23 -> VaultFailureCode.UNSUPPORTED_VERSION
-            else -> VaultFailureCode.NATIVE
-        })
+        throw VaultFailure(roundPacketFailure(status))
     }
     val expectedCount = metadata.countForSlot(requested) ?: invalid()
     val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else ResponseLimits.maximumSide

@@ -74,7 +74,7 @@ extension NativeBridge {
         self.rustQueue.async {
           defer { handle.close() }
           var receipt = self.rustAdmission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
-          while receipt.status == 4, IOSMonotonicClock.now() < deadline {
+          while receipt.status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
             Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
             receipt = self.rustAdmission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
           }
@@ -88,7 +88,7 @@ extension NativeBridge {
         self.rustQueue.async {
           defer { handle.close() }
           var result = self.rustAdmission.transition { vault_round_abort_prepared(handle.value) }
-          while result.status == 4, IOSMonotonicClock.now() < deadline {
+          while result.status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
             Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
             result = self.rustAdmission.withPolicyBarrier { vault_round_abort_prepared(handle.value) }
           }
@@ -103,11 +103,11 @@ extension NativeBridge {
           var outcome: UInt32 = 0
           for handle in handles {
             var status = self.rustAdmission.transition { vault_round_terminal_cancel(handle.value) }
-            while status == 4, IOSMonotonicClock.now() < deadline {
+            while status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
               Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
               status = self.rustAdmission.withPolicyBarrier { vault_round_terminal_cancel(handle.value) }
             }
-            if ![UInt32(0), 2, 5].contains(status) { outcome = status; break }
+            if !VaultNativeStatusTable.releasedStatuses.contains(status) { outcome = status; break }
           }
           let status = outcome
           DispatchQueue.main.async { completion(status) }
@@ -190,7 +190,7 @@ extension NativeBridge {
         self.rustQueue.async {
           defer { handle.close() }
           var status = self.rustAdmission.transition { vault_round_cancel_intake(handle.value) }
-          while status == 4, IOSMonotonicClock.now() < deadline {
+          while status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
             Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
             status = self.rustAdmission.transition { vault_round_cancel_intake(handle.value) }
           }
@@ -694,12 +694,6 @@ extension NativeBridge {
       }
       var begin = rustAdmission.transition { vault_custody_round_scan_begin() }
       defer { withUnsafeMutableBytes(of: &begin.scan) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-      let nonzero = withUnsafeBytes(of: begin.scan) { $0.contains { $0 != 0 } }
-      guard begin.status == 0, nonzero else {
-        if !resuming { root.close() }
-        let code = begin.status == 4 ? "busy" : begin.status == 7 ? "unavailable" : "native"
-        result(Self.sharedSpendError(id: id, code: code)); return
-      }
       switch signingRounds.adopt(id: id, begin: begin, storageOwner: root) {
       case .failure(let failure):
         result(Self.sharedSpendError(id: id, failure: failure))

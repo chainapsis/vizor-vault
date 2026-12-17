@@ -130,7 +130,7 @@ final class IOSPassphraseContextOwner {
     while true {
       let status = cancelNative(borrowed)
       switch status {
-      case 0, 2, 15:
+      case _ where VaultNativeStatusTable.recoveryCancelStatuses.contains(status):
         lock.lock()
         // Concurrent stale-delivery and retirement cleanup can both drain the
         // same exact owner. Once either caller reaches a terminal native
@@ -143,7 +143,7 @@ final class IOSPassphraseContextOwner {
         withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
         lock.unlock()
         return true
-      case 4, 5:
+      case _ where VaultNativeStatusTable.passphraseDrainStatuses.contains(status):
         guard IOSMonotonicClock.now() < deadline else { return false }
         Thread.sleep(forTimeInterval: Self.retryDelay)
       default:

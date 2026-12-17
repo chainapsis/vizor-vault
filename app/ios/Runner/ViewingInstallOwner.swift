@@ -45,7 +45,7 @@ final class IOSViewingInstallOwner {
   private func cancelOwned() -> Bool {
     guard var owned = takeToken() else { return true }
     defer { withUnsafeMutableBytes(of: &owned) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    return [UInt32(0), 2, 5].contains(cancelNative(owned))
+    return VaultNativeStatusTable.releasedStatuses.contains(cancelNative(owned))
   }
 
   @discardableResult

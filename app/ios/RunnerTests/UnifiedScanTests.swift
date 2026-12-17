@@ -356,8 +356,19 @@ final class UnifiedScanTests: XCTestCase {
     retireNewAdmission(rig, response: started)
   }
 
+  func testUnifiedPacketStatusesFailClosedOutsideTheScanVocabulary() {
+    for status: UInt32 in [12, 17, 18, 24, 25, 32, 33, .max] {
+      XCTAssertFalse(VaultNativeStatusTable.unifiedPacketStatuses.contains(status))
+      XCTAssertNil(VaultNativeStatusTable.vaultBeginRejectionFailure(status))
+    }
+    for status: UInt32 in [2, 6] {
+      XCTAssertEqual(VaultNativeStatusTable.unifiedFailure(status), .cancelled)
+      XCTAssertEqual(VaultNativeStatusTable.vaultBeginRejectionFailure(status), .cancelled)
+    }
+  }
+
   func testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
-    for status: UInt32 in [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32] {
+    for status: UInt32 in [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34] {
       let rig = Rig(begin: begin())
       rig.roundNative = roundFailure(status)
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
@@ -368,9 +379,7 @@ final class UnifiedScanTests: XCTestCase {
       var result: Result<[String: Any], IOSVaultFailure>?
       rig.coordinator.acknowledgeHidden(
         startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
-      // Slot 32 has no request status. PQ ownership (33) is checked
-      // at signing, after approval and protected key derivation.
-      XCTAssertEqual(result?.failure, status == 32 ? .native : .rustStatus(status))
+      XCTAssertEqual(result?.failure, .rustStatus(status))
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
       XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
@@ -378,9 +387,6 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertTrue(rig.events.contains {
         guard $0["phase"] as? String == "error",
               let error = $0["result"] as? [String: Any] else { return false }
-        if status == 32 {
-          return error["code"] as? String == "native" && error["nativeStatus"] == nil
-        }
         return error["nativeStatus"] as? UInt32 == status && error["code"] == nil
       })
     }

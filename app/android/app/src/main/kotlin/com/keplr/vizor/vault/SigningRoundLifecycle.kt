@@ -122,20 +122,30 @@ internal sealed class SigningRoundLifecycle(
         current.abortedScan = null
         val packet = native.begin()
         val (scan, replacementCandidate) = try {
-            requirePacket(packet, 48)
+            if (packet.size != 48) { latchCleanupFault(); fail(VaultFailureCode.STORAGE) }
             val value = ByteBuffer.wrap(packet)
-            value.int
-            val token = ByteArray(32).also(value::get).also(::requireToken)
-            if (value.int != 0 || value.int != 0) fail(VaultFailureCode.NATIVE)
+            val status = value.int
+            if (status != 0) {
+                val code = if ((4 until packet.size).any { packet[it] != 0.toByte() }) VaultFailureCode.STORAGE
+                    else roundBeginFailure(status)
+                throw statusFailure(status, code)
+            }
+            val token = ByteArray(32).also(value::get)
+            val unique = value.int
+            val expected = value.int
             val beginState = value.int
-            if (beginState !in setOf(0, 4)) fail(VaultFailureCode.NATIVE)
+            if (token.all { it == 0.toByte() } || unique != 0 || expected != 0 || beginState !in setOf(0, 4)) {
+                token.fill(0)
+                latchCleanupFault()
+                fail(VaultFailureCode.STORAGE)
+            }
             token to (beginState == 4)
         } catch (error: Exception) {
             if (current.terminal == null && current.response == null) operation = null
             throw error
         } finally { packet.fill(0) }
         if (replacementCandidate && current.response == null) {
-            val released = runCatching { native.cancel(scan) in setOf(0, 2, 5) }.getOrDefault(false)
+            val released = runCatching { native.cancel(scan) in releasedStatuses }.getOrDefault(false)
             scan.fill(0)
             if (!released) fault = true
             if (current.terminal == null && current.response == null) operation = null
@@ -172,7 +182,7 @@ internal sealed class SigningRoundLifecycle(
     }
 
     @Synchronized fun rejectUnified(scan: ByteArray) {
-        if (runCatching { native.cancel(scan) }.getOrNull() !in setOf(0, 2, 5)) fault = true
+        if (runCatching { native.cancel(scan) }.getOrNull() !in releasedStatuses) fault = true
     }
 
     @Synchronized fun adoptInitial(id: String, first: UnifiedRoundAdoption,
@@ -252,7 +262,7 @@ internal sealed class SigningRoundLifecycle(
             if (packet.size != 48) fail(VaultFailureCode.NATIVE)
             val value = ByteBuffer.wrap(packet)
             val status = value.int
-            if (status !in setOf(0, 4)) throw statusFailure(status)
+            if (status !in roundProgressStatuses) throw statusFailure(status)
             val scan = ByteArray(32).also(value::get)
             val matches = scan.contentEquals(stage.scan); scan.fill(0)
             val unique = value.int; val expected = value.int
@@ -431,7 +441,7 @@ internal sealed class SigningRoundLifecycle(
                     val status = input.int
                     val retained = input.int
                     if (status != 0 && retained != 0) fail(VaultFailureCode.NATIVE)
-                    if (status == 4) null else {
+                    if (status == VaultStatusCode.PENDING) null else {
                         requireStatus(packet)
                         if (retained !in 0..1) fail(VaultFailureCode.NATIVE)
                         retained == 1
@@ -853,8 +863,8 @@ internal sealed class SigningRoundLifecycle(
 
     private fun drain(action: () -> Int, done: (Boolean) -> Unit) {
         val status = runCatching(action).getOrElse { done(false); return }
-        if (status == 4) scheduler.timeout(20) { drain(action, done) }
-        else done(status in setOf(0, 2, 5))
+        if (status == VaultStatusCode.PENDING) scheduler.timeout(20) { drain(action, done) }
+        else done(status in releasedStatuses)
     }
 
     /**

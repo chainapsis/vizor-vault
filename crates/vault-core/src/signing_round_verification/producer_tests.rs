@@ -452,7 +452,7 @@ fn real_linked_producer_retains_raw_true_and_binds_terminal_false() {
                 m.required_signatures()
                     .iter()
                     .map(|s| ActionSignature {
-                        pool: pool_from_review(s.pool).unwrap(),
+                        pool: s.pool.into(),
                         action_index: s.action_index,
                         signature: [0; 64],
                     })

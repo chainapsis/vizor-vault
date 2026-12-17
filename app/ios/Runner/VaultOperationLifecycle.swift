@@ -265,7 +265,7 @@ extension IOSVaultCoordinator {
     operationState.retainCloseCallback()
     resources.worker.async {
       var result = transitions.call(.closeStep, ticket: begun.ticket)
-      while result.status == 4 {
+      while result.status == VaultStatusCode.pending {
         Thread.sleep(forTimeInterval: 0.01)
         result = transitions.call(.closeStep, ticket: begun.ticket)
       }
@@ -279,7 +279,7 @@ extension IOSVaultCoordinator {
           ? transitions.call(.closeStep, ticket: begun.ticket) : terminal
         switch current.status {
         case 0: completion?(.success(current.changed != 0))
-        case 15: completion?(.failure(.cancelled))
+        case VaultStatusCode.viewingStale: completion?(.failure(.cancelled))
         default:
           _ = transitions.call(.cleanupFailed, ticket: begun.ticket)
           self.resources.latchCleanupFault()
@@ -333,7 +333,7 @@ extension IOSVaultCoordinator {
     resources.worker.async {
       let released =
         display.owner.withHandle {
-          [UInt32(0), 2, 5].contains(self.resources.sessions.cancelHandle($0))
+          VaultNativeStatusTable.releasedStatuses.contains(self.resources.sessions.cancelHandle($0))
         } ?? false
       display.owner.close()
       DispatchQueue.main.async {
@@ -765,6 +765,9 @@ extension IOSVaultCoordinator {
       performsFreshProtectedRead = false
     }
     guard performsFreshProtectedRead else { return false }
+    if case .read(.signingRoundFinish) = intent, let status = failure.nativeStatus {
+      return VaultNativeStatusTable.roundInvalidatingRefusals.contains(status)
+    }
     return [.custodyMissing, .custodyCorrupt, .networkMismatch].contains(failure)
   }
 
@@ -901,7 +904,7 @@ extension IOSVaultCoordinator {
       return true
     case .read(.phrase(let owner)):
       return owner.withHandle {
-        [UInt32(0), 2, 5].contains(resources.sessions.cancelHandle($0))
+        VaultNativeStatusTable.releasedStatuses.contains(resources.sessions.cancelHandle($0))
       } ?? false
     case .read(.networkEntry), .read(.pqAccountQr): return true
     case .read(.viewingInstall(let owner)):
@@ -914,7 +917,7 @@ extension IOSVaultCoordinator {
       return owner.requestCancellation()
     case .read(.addressVerify(let input)):
       return input.withToken {
-        [UInt32(0), 2, 5].contains(resources.sessions.cancelHandle($0))
+        VaultNativeStatusTable.releasedStatuses.contains(resources.sessions.cancelHandle($0))
       } ?? false
     }
   }

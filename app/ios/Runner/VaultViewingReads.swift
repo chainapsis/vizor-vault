@@ -27,12 +27,7 @@ enum IOSVaultViewingReads {
       let emptyBinding = binding.allSatisfy { $0 == 0 }
       binding.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) }
       guard emptyBinding, buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
-      switch native.status {
-      case 2: return .failure(.cancelled)
-      case 5: return .failure(.expired)
-      case 7, 14, 15: return .failure(.unavailable)
-      default: return .failure(IOSVaultFailure.ownerFailure(native.status) ?? .native)
-      }
+      return .failure(VaultNativeStatusTable.roundReviewFailure(native.status))
     }
     guard IOSSharedSpendBytes.sameToken(native.review, token),
           prepared.map({ expected in

@@ -68,7 +68,7 @@ internal sealed class VaultDisclosureOperations(
                     reserve(actionDeadline)
                 } catch (failure: Throwable) {
                     begunLeaseReleased = runCatching {
-                        sessions.cancelAccountExport(begun.lease) in setOf(0, 5, 6)
+                        sessions.cancelAccountExport(begun.lease) in exportCancelStatuses
                     }.getOrDefault(false)
                     begun.close()
                     throw failure
@@ -320,10 +320,10 @@ internal sealed class VaultDisclosureOperations(
                 completion(Result.success(AndroidPassphraseSubmitResult.ACCEPTED))
                 if (operation === current && passphraseOwner === parent) prepare(current)
             }
-            1 -> completion(Result.success(AndroidPassphraseSubmitResult.INVALID_INPUT))
-            13 -> completion(Result.success(AndroidPassphraseSubmitResult.RESOURCE_LIMIT))
-            16 -> completion(Result.success(AndroidPassphraseSubmitResult.MISMATCH))
-            4 -> completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
+            VaultStatusCode.INVALID_INPUT -> completion(Result.success(AndroidPassphraseSubmitResult.INVALID_INPUT))
+            VaultStatusCode.RESOURCE_LIMIT -> completion(Result.success(AndroidPassphraseSubmitResult.RESOURCE_LIMIT))
+            VaultStatusCode.PASSPHRASE_MISMATCH -> completion(Result.success(AndroidPassphraseSubmitResult.MISMATCH))
+            VaultStatusCode.PENDING -> completion(Result.failure(VaultFailure(vaultPassphraseSubmitFailure(status))))
             else -> {
                 val failure = VaultFailure(vaultPassphraseSubmitFailure(status))
                 completion(Result.failure(failure))

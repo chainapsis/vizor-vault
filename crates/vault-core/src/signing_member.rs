@@ -53,7 +53,7 @@ pub(crate) enum MemberError {
 impl MemberError {
     pub(crate) fn is_resource(&self) -> bool {
         match self {
-            Self::Spend(error) => crate::signing_round_verification::spend_error_is_resource(error),
+            Self::Spend(error) => error.is_resource(),
             Self::Voting(error) => *error == GovernanceValidationError::Resource,
         }
     }

@@ -46,7 +46,7 @@ struct IOSSessionTransitions {
       default: validTicket = true
       }
     } else { validTicket = true }
-    guard [UInt32(0), 1, 2, 4, 5, 9, 15].contains(result.status),
+    guard VaultNativeStatusTable.sessionTransitionStatuses.contains(result.status),
           result.flags & ~UInt32(63) == 0, result.reserved == 0,
           result.changed <= 1, result.ticket <= UInt64(Int64.max), validTicket else {
       // An unknown transport result is not an exact cleanup acknowledgement.
@@ -59,9 +59,9 @@ struct IOSSessionTransitions {
   func state() -> VaultSessionTransitionResult { call(.state) }
   func claim() throws -> UInt64? {
     let result = call(.claim)
-    if result.status == 4, result.ticket == 0 { return nil }
+    if result.status == VaultStatusCode.pending, result.ticket == 0 { return nil }
     guard result.status == 0, result.ticket != 0 else {
-      if result.status == 0 || result.status == 4 { _ = call(.cleanupFailed) }
+      if result.status == 0 || result.status == VaultStatusCode.pending { _ = call(.cleanupFailed) }
       throw IOSVaultFailure.storage
     }
     return result.ticket

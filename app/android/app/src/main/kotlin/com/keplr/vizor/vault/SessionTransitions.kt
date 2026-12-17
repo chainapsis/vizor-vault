@@ -28,7 +28,7 @@ internal data class SessionTransitionResult(
             val status = bytes.int; val flags = bytes.int; val ticket = bytes.long
             val revision = bytes.long; val generation = bytes.long; val epoch = bytes.long
             val changed = bytes.int; val reserved = bytes.int
-            if (status !in setOf(0, 1, 2, 4, 5, 9, 15) ||
+            if (status !in sessionTransitionStatuses ||
                 flags and 63.inv() != 0 || ticket < 0 || changed !in 0..1 || reserved != 0) return null
             return SessionTransitionResult(status, flags, ticket, revision, generation, epoch, changed == 1)
         }
@@ -102,13 +102,13 @@ internal class SessionSelection(
     }
     fun begin(): Lease? {
         val result = command(SessionCommand.LOCK_CLAIM)
-        if (result.status == 4) return null
+        if (result.status == VaultStatusCode.PENDING) return null
         if (result.status != 0 || result.ticket <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
         return Lease(result.ticket)
     }
     // Enqueue a terminal reply before a later fence can overtake its publication.
     @Synchronized fun step(lease: Lease, terminal: (SessionTransitionResult) -> Unit = {}) =
-        command(SessionCommand.LOCK_STEP, lease.id).also { if (it.status != 4) terminal(it) }
+        command(SessionCommand.LOCK_STEP, lease.id).also { if (it.status != VaultStatusCode.PENDING) terminal(it) }
     fun current(lease: Lease) = command(SessionCommand.LOCK_RECEIPT, lease.id).status == 0
     fun abandon(lease: Lease) = command(SessionCommand.LOCK_ABANDON, lease.id).status == 0
     fun failed(lease: Lease) = command(SessionCommand.LOCK_FAILED, lease.id).status == 0
@@ -119,11 +119,11 @@ internal class SessionSelection(
         val lease = runCatching { begin() }.getOrNull() ?: return
         try {
             var result = step(lease)
-            while (result.status == 4) {
+            while (result.status == VaultStatusCode.PENDING) {
                 pause(10)
                 result = step(lease)
             }
-            if (result.status !in setOf(0, 5, 15)) failed(lease)
+            if (result.status !in lockTerminalStatuses) failed(lease)
         } catch (_: Exception) {
             failed(lease)
         }
@@ -143,7 +143,7 @@ internal class SessionSelection(
         if (!beforeAdmission()) throw VaultFailure(VaultFailureCode.INACTIVE)
         val permit = command(SessionCommand.ADMISSION_BEGIN)
         if (permit.status != 0 || permit.ticket <= 0) throw VaultFailure(
-            if (permit.status == 4) VaultFailureCode.BUSY else VaultFailureCode.STORAGE)
+            if (permit.status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.STORAGE)
         var ended = false
         try {
             val value = body()

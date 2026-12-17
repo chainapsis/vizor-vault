@@ -602,7 +602,6 @@ internal sealed class MultiWalletOperations(
             var transferred = false
             try {
                 if (packet.size != 52) throw VaultFailure(VaultFailureCode.NATIVE)
-                checkStatus(ByteBuffer.wrap(packet).int)
                 AndroidPhraseWords.validate(packet)
                 // The word-display packet builder borrows this exact
                 // status-prefixed packet from the coordinator until its
@@ -631,7 +630,7 @@ internal sealed class MultiWalletOperations(
                 // At finish, 3 can mean a changed authorized identity; 11 means a
                 // network mismatch. Both end viewing after this fresh protected read.
                 if (status in vaultRequestRefusalStatuses) {
-                    throw nativeStatusFailure(checkNotNull(status), invalidatesViewing = status == 3 || status == 11)
+                    throw nativeStatusFailure(checkNotNull(status), invalidatesViewing = status in roundInvalidatingRefusals)
                 }
             } catch (failure: Exception) {
                 packet.fill(0)
@@ -649,18 +648,15 @@ internal sealed class MultiWalletOperations(
 
     final override fun prepareNetworkEntry(token: ByteArray) =
         selectedRead(readIntent = token) {
-            checkStatus(native.networkPrepare(token, it))
+            val status = native.networkPrepare(token, it)
+            if (status != 0) throw VaultFailure(networkEntryFailure(status))
             ByteArray(0)
         }
 
     final override fun preparePassphraseOpen(token: ByteArray) = selectedRead(readIntent = token) { payload ->
         direct(payload) {
-            checkStatus(
-                native.passphrasePrepare(
-                    token,
-                    it
-                )
-            )
+            val status = native.passphrasePrepare(token, it)
+            if (status != 0) throw VaultFailure(passphrasePrepareFailure(status))
             ByteArray(0)
         }
     }
@@ -1007,28 +1003,10 @@ internal sealed class MultiWalletOperations(
         }
     }
 
-    private fun checkStatus(status: Int) {
-        if (status != 0) throw VaultFailure(
-            when (status) {
-                11 -> VaultFailureCode.NETWORK_MISMATCH
-                5 -> VaultFailureCode.EXPIRED
-                2, 6, 15 -> VaultFailureCode.CANCELLED
-                4 -> VaultFailureCode.BUSY
-                21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-                33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED
-                22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-                23 -> VaultFailureCode.UNSUPPORTED_VERSION
-                26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
-                else -> VaultFailureCode.NATIVE
-            }
-        )
-    }
-
     private fun roundFinishPayload(packet: ByteArray): ByteArray = try {
         if (packet.size < 4 || packet.size > 70 * 1024) throw VaultFailure(VaultFailureCode.NATIVE)
         val status = ByteBuffer.wrap(packet).int
-        if (status == 15) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        checkStatus(status)
+        if (status != 0) throw VaultFailure(roundFinishFailure(status))
         packet.copyOfRange(4, packet.size)
     } finally {
         packet.fill(0)

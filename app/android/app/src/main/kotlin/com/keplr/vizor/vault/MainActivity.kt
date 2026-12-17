@@ -676,7 +676,7 @@ open class MainActivity : FlutterActivity() {
                 val admitted = if (metadata == null) null else sessionPresentationDriver.check(1, metadata)
                 if (metadata != null && admitted == null) sessionDeliveryDidFail()
                 if (admitted == null || admitted.status != 0) {
-                    if (admitted?.status == 9) sessionDeliveryDidFail()
+                    if (admitted?.status == VaultStatusCode.INTERNAL) sessionDeliveryDidFail()
                     val published = publishSessionState()
                     originalResult.error(if (published) "vault_cancelled" else "vault_storage", "Wallet context changed.", null)
                     return@setMethodCallHandler
@@ -691,7 +691,7 @@ open class MainActivity : FlutterActivity() {
                         }
                         val checked = if (contextual) runCatching { sessionPresentationDriver.check(2,
                             sessionContextMetadata(incoming.method, contextArguments, value)) }.getOrNull() else admitted
-                        if (contextual && (checked == null || checked.status == 9)) sessionDeliveryDidFail()
+                        if (contextual && (checked == null || checked.status == VaultStatusCode.INTERNAL)) sessionDeliveryDidFail()
                         if (contextual && (checked == null || checked != admitted)) {
                             error("vault_context_changed", "Wallet context changed.", null); return
                         }

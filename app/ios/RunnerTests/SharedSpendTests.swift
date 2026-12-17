@@ -1430,7 +1430,7 @@ final class SharedSpendTests: XCTestCase {
     check(0,mutate:{$0.modules.len-=1},expect:.native)
     check(0,mutate:{$0.modules.data![0]=1},expect:.native)
     check(0,mutate:{$0.status=5},expect:.native)
-    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(9,.storage),(11,.rustStatus(11)),(13,.rustStatus(13)),(20,.rustStatus(20)),(21,.rustStatus(21))] {
+    for (status,error):(UInt32,IOSVaultFailure) in [(4,.busy),(5,.expired),(9,.storage),(11,.rustStatus(11)),(13,.rustStatus(13)),(20,.rustStatus(20)),(21,.rustStatus(21))] {
       var failure=VaultRoundFrameResult();failure.status=status
       let buffer=IOSSigningRoundFrameBuffer(failure,free:{XCTAssertNil($0.data);XCTAssertEqual($0.len,0)})
       XCTAssertEqual(buffer.copy(index:0, metadata:metadata).failure,error)
@@ -2206,7 +2206,8 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
       for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [
-        (5, .expired, false), (11, .rustStatus(11), false),
+        (5, .expired, false), (11, .rustStatus(11), false), (11, .native, true),
+        (34, .rustStatus(34), false), (34, .native, true),
         (21, .rustStatus(21), false), (21, .native, true),
         (26, .rustStatus(26), false), (26, .native, true),
         (27, .rustStatus(27), false), (27, .native, true),

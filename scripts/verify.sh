@@ -89,7 +89,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-mobile-abi-harness python3 scripts/test-mobile-abi-harness.py
   run_check host.test-account-export-evidence python3 scripts/test-account-export-evidence.py
   run_check host.test-check-native-status-table python3 scripts/test-check-native-status-table.py
-  run_check host.check-native-status-table python3 scripts/check-native-status-table.py
+  run_check host.check-native-status-table python3 scripts/check-native-status-table.py --check
   run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py
   run_check host.check-native-refusal-names python3 scripts/check-native-refusal-names.py
   run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py

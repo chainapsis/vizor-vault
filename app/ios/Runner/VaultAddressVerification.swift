@@ -80,8 +80,9 @@ final class IOSVaultAddressScan {
     defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let nonzero = withUnsafeBytes(of: begin.lease) { $0.contains(where: { $0 != 0 }) }
     guard begin.status == 0, nonzero else {
-      if ![UInt32(4), 7].contains(begin.status) || nonzero { work.fault() }
-      let failure: IOSVaultFailure = hasCleanupFault ? .storage : (begin.status == 4 ? .busy : .unavailable)
+      let mapped = VaultNativeStatusTable.scanBeginFailure(begin.status)
+      if mapped == .storage || nonzero { work.fault() }
+      let failure: IOSVaultFailure = hasCleanupFault ? .storage : mapped
       root.close(); completion(.failure(failure)); return
     }
     let current = Operation(id: id, storageOwner: root, network: .selected, ticket: nil)
@@ -127,12 +128,16 @@ final class IOSVaultAddressScan {
   ) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = withUnsafeBytes(of: native.lease) { $0.contains { $0 != 0 } }
-    guard native.status == 0, nonzero,
-          var bytes = candidate.copy(), (1...512).contains(bytes.count),
+    guard native.status == 0, nonzero else {
+      let failure = VaultNativeStatusTable.vaultBeginRejectionFailure(native.status)
+      if nonzero { _ = cancelled(native.lease) }
+      if nonzero || failure == nil { latch(storageOwner) }
+      return .failure(work.faulted ? .storage : (failure ?? .storage))
+    }
+    guard var bytes = candidate.copy(), (1...512).contains(bytes.count),
           bytes.allSatisfy({ (0x21...0x7e).contains($0) }), network == .selected else {
-      if native.status == 9 { latch(storageOwner) }
-      if nonzero, !cancelled(native.lease) { latch(storageOwner) }
-      return .failure(work.faulted ? .storage : (native.status == 5 ? .expired : .native))
+      if !cancelled(native.lease) { latch(storageOwner) }
+      return .failure(work.faulted ? .storage : .native)
     }
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else {
@@ -304,7 +309,7 @@ final class IOSVaultAddressScan {
       self.finishAcknowledged(current)
     }
   }
-  private func cancelled(_ token: VaultNativeToken) -> Bool { [UInt32(0), 2, 5].contains(cancelNative(token)) }
+  private func cancelled(_ token: VaultNativeToken) -> Bool { VaultNativeStatusTable.releasedStatuses.contains(cancelNative(token)) }
   func applyRetirements() {
     guard let current = operation, let ticket = current.ticket else { return }
     switch work.retirement(ticket) {

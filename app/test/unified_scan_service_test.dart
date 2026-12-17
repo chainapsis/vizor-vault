@@ -71,12 +71,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    for (final (status, androidCode, iosCode) in [
-      (1, 'invalid_input', 'native'),
-      (11, 'network_mismatch', 'network_mismatch'),
-      (26, 'round_continuation_unavailable', 'native'),
-      (32, null, null),
-      (33, null, 'native'),
+    for (final (status, expected) in [
+      (1, 'invalid_input'),
+      (11, 'network_mismatch'),
+      (26, 'round_continuation_unavailable'),
+      (32, null),
+      (33, null),
+      (34, 'multiple_external_recipients'),
     ]) {
       test(
         '$platform selected native status $status keeps its presentation and number',
@@ -90,9 +91,6 @@ void main() {
           ) as UnifiedRequestSelection;
           final reply = _selectedSnapshot(phase: 'error')..remove('code');
           reply['nativeStatus'] = status;
-          final expected = platform == TargetPlatform.android
-              ? androidCode
-              : iosCode;
           if (expected == null) {
             expect(
               () => SelectedScanState.fromReply(reply, selection),

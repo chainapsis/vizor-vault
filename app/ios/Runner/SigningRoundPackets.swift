@@ -115,15 +115,15 @@ enum IOSSigningRoundValidation {
     ]
     return inputs.allSatisfy { input in
       guard Set(input.keys) == fields,
-            let pool = input["pool"] as? String, ["sapling", "orchard", "ironwood"].contains(pool),
+            let pool = input["pool"] as? String, ReviewCodes.reviewShieldedPools.contains(pool),
             let index = integer(input["action_index"]), (0...Int(UInt32.max)).contains(index),
             let amount = integer(input["value_zat"]), (0...IOSSigningRoundLimits.maximumMoney).contains(amount),
             let nullifier = input["nullifier"] as? String, IOSSharedSpendBytes.isDigest(nullifier),
             let randomizedKey = input["randomized_key"] as? String, IOSSharedSpendBytes.isDigest(randomizedKey),
             let authorization = input["authorization"] as? String,
-            ["required", "preauthorized_dummy"].contains(authorization),
+            ReviewCodes.reviewAuthorizations.contains(authorization),
             let source = input["address_source"] as? String,
-            ["standard", "one_time", "refund"].contains(source)
+            ReviewCodes.reviewAddressSources.contains(source)
       else { return false }
       return authorization != "preauthorized_dummy" || (amount == 0 && source == "standard")
     }
@@ -329,8 +329,8 @@ final class IOSSigningRoundReview {
   static func pinSigningDetail(
     purpose: String, content: [String: Any], network: IOSVaultNetwork
   ) -> [String: Any]? {
-    if purpose == "voting_delegation" { return ["kind": "vote"] }
-    guard purpose == "payment" || purpose == "pq_transparent",
+    if purpose == ReviewCodes.reviewVotingPurpose { return ["kind": "vote"] }
+    guard purpose == ReviewCodes.reviewPaymentPurpose || purpose == ReviewCodes.reviewPqPurpose,
           let total = Self.uint(content["total_leaving_zat"]),
           let fee = Self.uint(content["fee_zat"]),
           total >= fee else { return nil }
@@ -376,13 +376,13 @@ final class IOSSigningRoundReview {
   private static func validContent(
     _ content: [String: Any], purpose: String, count: Int, network: String, account: String
   ) -> Bool {
-    if purpose == "pq_transparent" {
+    if purpose == ReviewCodes.reviewPqPurpose {
       return count == 1 && content["network"] as? String == network &&
         content["account_commitment"] as? String == account &&
         Set(content.keys) == PqReviewKeys.content &&
         uint(content["fee_zat"]) != nil && uint(content["total_leaving_zat"]) != nil
     }
-    let memberFields: Set<String> = purpose == "payment"
+    let memberFields: Set<String> = purpose == ReviewCodes.reviewPaymentPurpose
       ? ["ordinal", "change_index_unusual", "review"]
       : ["ordinal", "review"]
     guard let members = content["members"] as? [[String: Any]],
@@ -391,10 +391,10 @@ final class IOSSigningRoundReview {
             Set(member.keys) == memberFields && uint(member["ordinal"], maximum: 0xffff_ffff) == index &&
               (member["review"] as? [String: Any])?["network"] as? String == network &&
               (member["review"] as? [String: Any])?["account_commitment"] as? String == account &&
-              (purpose != "payment" || boolean(member["change_index_unusual"]) != nil)
+              (purpose != ReviewCodes.reviewPaymentPurpose || boolean(member["change_index_unusual"]) != nil)
           }) else { return false }
     switch purpose {
-    case "payment":
+    case ReviewCodes.reviewPaymentPurpose:
       guard Set(content.keys) == SigningReviewKeys.paymentContent,
             uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
             Self.boolean(content["change_index_unusual"]) != nil,
@@ -410,7 +410,7 @@ final class IOSSigningRoundReview {
             }),
             let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= IOSSigningRoundLimits.maximumIntermediates, intermediates.allSatisfy(validIntermediate)
       else { return false }; return true
-    case "voting_delegation": return validVotingContent(content, members: members)
+    case ReviewCodes.reviewVotingPurpose: return validVotingContent(content, members: members)
     default: return false
     }
   }
@@ -454,7 +454,7 @@ final class IOSSigningRoundReview {
 
   private static func knownPool(_ value: Any?) -> Bool {
     guard let pool = value as? String else { return false }
-    return ["transparent", "sapling", "orchard", "ironwood"].contains(pool)
+    return ReviewCodes.reviewPools.contains(pool)
   }
 
   private static func validPool(_ value: [String: Any]) -> Bool {
@@ -620,11 +620,7 @@ final class IOSSigningRoundFrameBuffer {
       guard result.modules.data == nil, result.modules.len == 0, result.index == 0,
         result.frame_count == 0, result.side == 0
       else { return .failure(.native) }
-      switch result.status {
-      case 5: return .failure(.expired)
-      case 9: return .failure(.storage)
-      default: return .failure(IOSVaultFailure.requestRefusal(result.status) ?? .native)
-      }
+      return .failure(VaultNativeStatusTable.roundPacketFailure(result.status))
     }
     let maximumSide = metadata.isPrimarySlot(index) ? metadata.maxSide : IOSSigningRoundLimits.maximumSide
     guard let count = metadata.countForSlot(index),

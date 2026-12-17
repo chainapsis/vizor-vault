@@ -485,7 +485,7 @@ final class IOSUnifiedScanCoordinator {
     ]
   }
 
-  static func released(_ status: UInt32) -> Bool { [UInt32(0), 2, 5].contains(status) }
+  static func released(_ status: UInt32) -> Bool { VaultNativeStatusTable.releasedStatuses.contains(status) }
   static func errorCode(_ failure: IOSVaultFailure) -> String {
     let code = failure.channelCode
     return code.hasPrefix("vault_") ? String(code.dropFirst(6)) : code

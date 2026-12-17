@@ -379,7 +379,7 @@ extension NativeBridge {
     var expireJoin: (() -> Void)?
     func finish() {
       guard let closed = receipt, reply != nil, closed.status != 0 || cleanup != nil else { return }
-      if closed.status == 5, cleanup == nil {
+      if closed.status == VaultStatusCode.expired, cleanup == nil {
         // Either deadline must settle the same exact native cleanup facts.
         // Expiry retains and faults outstanding debts; it is no drain receipt.
         let expire = expireJoin; expireJoin = nil
@@ -391,7 +391,7 @@ extension NativeBridge {
       let replaced = self.session.sessionLockTask != nil && self.session.sessionLockTask != lease
       if self.session.sessionLockTask == lease { self.session.sessionLockTask = nil }
       guard !replaced,
-            closed.status != 15,
+            closed.status != VaultStatusCode.viewingStale,
             closed.status != 0 || self.session.sessionTransitions.isCurrent(lease) else {
         callback?(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
       }
@@ -404,7 +404,7 @@ extension NativeBridge {
         callback?(["version": 1, "status": "locked"])
       } else {
         self.session.privacyCover.require(republish: true)
-        let expiredCleanly = closed.status == 5 && cleanup == true && !self.session.sessionNativeCleanupFault
+        let expiredCleanly = closed.status == VaultStatusCode.expired && cleanup == true && !self.session.sessionNativeCleanupFault
         callback?(Self.flutterError(code: expiredCleanly ? "vault_busy" : "vault_storage",
           message: "Wallet lock did not complete."))
       }
@@ -455,11 +455,11 @@ extension NativeBridge {
       do {
         try beforeStep?()
         var next = transitions.call(.step, ticket: lease)
-        while next.status == 4 {
+        while next.status == VaultStatusCode.pending {
           Thread.sleep(forTimeInterval: 0.01)
           next = transitions.call(.step, ticket: lease)
         }
-        if ![UInt32(0), 5, 15].contains(next.status) {
+        if !VaultNativeStatusTable.lockTerminalStatuses.contains(next.status) {
           _ = transitions.call(.failed, ticket: lease)
         }
         closed = next
@@ -513,16 +513,16 @@ extension NativeBridge {
         self.session.privacyCover.require(republish: true)
         self.resumeCustodyIfReady(self.session.call)
         self.notifyPrivacyCoverMayBeRemovedIfSafe()
-      } else if closed.status != 15, current {
+      } else if closed.status != VaultStatusCode.viewingStale, current {
         self.session.privacyCover.require(republish: true)
-        if closed.status != 5 {
+        if closed.status != VaultStatusCode.expired {
           NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
         }
       }
       #if DEBUG
       self.testMultiWalletBackgroundLockDidFinish?()
       #endif
-      if closed.status == 5, self.session.sessionLockForegroundRetryPending,
+      if closed.status == VaultStatusCode.expired, self.session.sessionLockForegroundRetryPending,
          self.lifecycleGate.foregroundActive {
         self.startMultiWalletBackgroundLockAttemptIfIdle()
       }

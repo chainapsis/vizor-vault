@@ -48,7 +48,12 @@ class UnifiedScanContractTest {
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
-        for (status in listOf(24, 25, 32, 33)) {
+        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 35)) {
+            val leasePacket = ByteBuffer.allocate(36).putInt(status).array()
+            assertEquals(VaultFailureCode.STORAGE, (runCatching {
+                consumeUnifiedLease(leasePacket)
+            }.exceptionOrNull() as VaultFailure).code)
+            assertTrue(leasePacket.all { it == 0.toByte() })
             val unknown = ByteBuffer.allocate(48).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 UnifiedRoundAdoption.consume(unknown)
@@ -64,6 +69,9 @@ class UnifiedScanContractTest {
 
     @Test fun poolPolicyRefusalsStayTypedAndEraseOnlyCanonicalPackets() {
         for ((status, expected) in mapOf(
+            2 to VaultFailureCode.CANCELLED,
+            6 to VaultFailureCode.CANCELLED,
+            34 to VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS,
             27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
             28 to VaultFailureCode.ORCHARD_INFLOW,
             29 to VaultFailureCode.SAPLING_NEW_FUNDS,

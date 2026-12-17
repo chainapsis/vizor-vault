@@ -149,7 +149,11 @@ internal class AndroidUnifiedScanCoordinator(
                 classifiedInput = true
                 val value = VaultAddressClassification.parse(native.classifyAddress(bytes), bytes.size)
                 if (value.status != 0) {
-                    if (value.status == 1) false else { retire(current, unifiedFailure(value.status)); return true }
+                    if (addressCandidateFailure(value.status) != null) {
+                        retire(current, unifiedFailure(value.status))
+                        return true
+                    }
+                    false
                 } else when (value.category) {
                     1 -> true
                     2 -> { guidance(current, sizeGuidance(value.detectedNetwork, current.network)); false }
@@ -372,7 +376,7 @@ internal class AndroidUnifiedScanCoordinator(
         try {
             val kind = current.selection
             if (kind != null) target.cancel(current.key.id, kind, current.selectedHandle, current.userCancellation && !fault, ::done)
-            else done(runCatching { if (native.cancel(current.token) !in setOf(0, 2, 5)) fail(VaultFailureCode.STORAGE) })
+            else done(runCatching { if (native.cancel(current.token) !in releasedStatuses) fail(VaultFailureCode.STORAGE) })
         } catch (_: Exception) { done(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
     private fun finish(current: Operation) {

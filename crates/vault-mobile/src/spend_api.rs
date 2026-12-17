@@ -1292,6 +1292,9 @@ fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
 
 #[path = "spend_api/pq_transparent.rs"]
 mod pq_transparent;
+
+#[cfg(test)]
+pub(crate) mod review_codes;
 #[path = "spend_api/voting.rs"]
 mod voting;
 pub(super) use pq_transparent::encode_pq_transparent_review_json;

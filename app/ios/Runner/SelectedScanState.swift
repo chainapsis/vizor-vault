@@ -96,7 +96,12 @@ final class IOSSelectedScanMailbox {
     precondition(Thread.isMainThread)
     guard !retired, !value.isEmpty, value.utf8.count <= 96,
           value.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) else { return false }
-    guard nativeStatus == nil || (!revoked && nativeStatus != 0 && value == "native") else { return false }
+    if let nativeStatus {
+      guard !revoked, value == "native", VaultNativeStatusTable.unifiedRefusalStatuses.contains(nativeStatus) else {
+        contractFault = true
+        return false
+      }
+    }
     let next: Phase = revoked ? .revoked : .error
     if phase == .error || phase == .revoked {
       if phase == next && code == value && self.nativeStatus == nativeStatus { return true }

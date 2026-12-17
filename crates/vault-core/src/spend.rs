@@ -150,13 +150,13 @@ pub enum ReviewPool {
     Ironwood,
 }
 
-impl ReviewPool {
-    fn signature_pool(self) -> Option<PoolId> {
-        match self {
-            Self::Orchard => Some(PoolId::Orchard),
-            Self::Ironwood => Some(PoolId::Ironwood),
-            Self::Transparent => Some(PoolId::Transparent),
-            Self::Sapling => Some(PoolId::Sapling),
+impl From<ReviewPool> for PoolId {
+    fn from(pool: ReviewPool) -> Self {
+        match pool {
+            ReviewPool::Transparent => Self::Transparent,
+            ReviewPool::Sapling => Self::Sapling,
+            ReviewPool::Orchard => Self::Orchard,
+            ReviewPool::Ironwood => Self::Ironwood,
         }
     }
 }
@@ -499,11 +499,7 @@ pub(crate) fn verify_spend_response(
         .iter()
         .zip(&validated.review.required_signatures)
     {
-        if signature.pool
-            != required
-                .pool
-                .signature_pool()
-                .ok_or(SpendError::UnsupportedInputPool)?
+        if signature.pool != PoolId::from(required.pool)
             || signature.action_index != required.action_index
         {
             return Err(SpendError::ReviewBinding);
@@ -2199,6 +2195,21 @@ pub enum SpendError {
     Protocol(String),
 }
 
+impl SpendError {
+    pub fn is_resource(&self) -> bool {
+        matches!(
+            self,
+            SpendError::ResourceBytes(_)
+                | SpendError::ResourceCollections
+                | SpendError::ResourceActions
+                | SpendError::ResourceSignatures
+                | SpendError::ResourceReviewItems
+                | SpendError::ResourceReviewBytes
+                | SpendError::ResourceAddress
+        )
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn validate_fixture_member(
     policy: SpendPolicy,
@@ -2986,7 +2997,7 @@ mod tests {
             .required_signatures()
             .iter()
             .map(|location| vault_protocol::ActionSignature {
-                pool: location.pool.signature_pool().unwrap(),
+                pool: location.pool.into(),
                 action_index: location.action_index,
                 signature: [0; 64],
             })

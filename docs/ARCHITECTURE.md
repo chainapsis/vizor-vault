@@ -824,13 +824,16 @@ For `revealQuantumSafeAddress`, follow the [Quantum-Safe receive address policy]
 [Rust native statuses](../crates/vault-mobile/src/native_api.rs) define request
 refusal membership and the one cause key per refusal through `refusal_name`.
 [`status_table.rs`](../crates/vault-mobile/src/native_api/status_table.rs)
-generates `VaultNativeStatusTable.kt`, `VaultNativeStatusTable.swift` and
-`vault_native_status.dart`: each status's category, general-purpose channel
-code and refusal cause, and every call site's status-to-failure table with one
-explicit row per Rust status, including folds. Its exhaustive matches stop a new
-status from compiling until each site classifies it. After a reviewed status
-change run `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib
-native_status_table`; the same test fails on a missing row or a stale file.
+and [its site policies](../crates/vault-mobile/src/native_api/status_table/sites.rs)
+generate the status enum in `vault_mobile.h`, `VaultNativeStatusTable.kt`,
+`VaultNativeStatusTable.swift` and `vault_native_status.dart`. Every failure
+policy matches each Rust status explicitly. Unknown values cannot become typed
+refusals. A malformed begin faults custody. A binding mismatch at round finish
+refuses the request and invalidates viewing, as does a network mismatch.
+The same generator writes address labels and review enum decoders using Rust's
+projection names. Regenerate with `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test
+--locked -p vault-mobile --lib native_api::status_table::`. The host lane runs
+`python3 scripts/check-native-status-table.py --check` without write mode.
 `scripts/check-native-refusal-names.py` keeps the Dart refusal-name sets derived
 from the generated table, and copy stays in Dart. Stage-specific rollback,
 viewing invalidation, local errors and display remain with their callers.

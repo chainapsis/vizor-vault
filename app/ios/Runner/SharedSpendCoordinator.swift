@@ -351,7 +351,7 @@ final class IOSSigningRoundCoordinator {
       return .success(["version": 1, "id": id, "status": "absent", "retained": retained])
     }
     let status = concealRequest(token.value)
-    guard [UInt32(0), 2, 5].contains(status) else {
+    guard VaultNativeStatusTable.releasedStatuses.contains(status) else {
       hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
     }
     stage.review?.close(); current.stage = nil
@@ -404,9 +404,9 @@ final class IOSSigningRoundCoordinator {
     let id = current.id
     let released: Bool
     if let token = current.terminalCancel {
-      released = [UInt32(0), 2, 5].contains(terminalCancel(token.value))
+      released = VaultNativeStatusTable.releasedStatuses.contains(terminalCancel(token.value))
     } else if let scan = current.stage?.scan {
-      released = [UInt32(0), 2, 5].contains(cancelIntake(scan.value))
+      released = VaultNativeStatusTable.releasedStatuses.contains(cancelIntake(scan.value))
     } else { released = false }
     guard released else {
       hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
@@ -449,9 +449,9 @@ final class IOSSigningRoundCoordinator {
     }
     let released: Bool
     if let token = current.terminalCancel {
-      released = [UInt32(0), 2, 5].contains(terminalCancel(token.value))
+      released = VaultNativeStatusTable.releasedStatuses.contains(terminalCancel(token.value))
     } else if let scan = current.stage?.scan {
-      released = [UInt32(0), 2, 5].contains(cancelIntake(scan.value))
+      released = VaultNativeStatusTable.releasedStatuses.contains(cancelIntake(scan.value))
     } else { released = false }
     if !released { hasCleanupFault = true; current.storageOwner.block() }
     close(current)
@@ -500,7 +500,7 @@ final class IOSSigningRoundCoordinator {
       }
       let status: UInt32 = stage.cleanupFailed ? 9 : status
       if stage.lateAbortRetained == false { retainedOutcome = false }
-      if [UInt32(0), 2].contains(status),
+      if VaultNativeStatusTable.detachedStatuses.contains(status),
          let handoff = self.preparedHandoff, !terminalExitSettled,
          current.lifecycleTerminating || current.pendingTermination != nil,
          let terminal = stage.prepared?.value.terminal_cancel ?? current.terminalCancel?.value {
@@ -510,7 +510,7 @@ final class IOSSigningRoundCoordinator {
         handoff.retire(terminal, current.terminalCancel?.value, cleanupDeadline) { status in
           defer { self.finishPreparedCallback(stage) }
           terminalExitSettled = true; retainedOutcome = false
-          finish([UInt32(0), 2, 5].contains(status) ? 0 : 9)
+          finish(VaultNativeStatusTable.releasedStatuses.contains(status) ? 0 : 9)
         }
         return
       }
@@ -523,13 +523,13 @@ final class IOSSigningRoundCoordinator {
         if self.hasCleanupFault { cancelled?(.failure(.storage)) }
         else { cancelled?(.success(["version": 1, "id": requestedId, "status": "revoked", "retained": retained])) }
       }
-      if status == 5 {
+      if status == VaultStatusCode.expired {
         self.close(current)
         completion?(.failure(.expired))
         cancelledReply(false)
         return
       }
-      guard [UInt32(0), 2].contains(status) else {
+      guard VaultNativeStatusTable.detachedStatuses.contains(status) else {
         self.hasCleanupFault = true
         stage.cleanupFailed = true
         current.storageOwner.block()
@@ -577,7 +577,7 @@ final class IOSSigningRoundCoordinator {
     if let prepared = stage.prepared, let handoff = preparedHandoff {
       handoff.abort(prepared.value.candidate, cleanupDeadline) { result in
         if (current.lifecycleTerminating || current.pendingTermination != nil),
-           [UInt32(2), 5, 15].contains(result.status), result.retained == 0 {
+           VaultNativeStatusTable.staleRoundStatuses.contains(result.status), result.retained == 0 {
           retainedOutcome = false
           finish(0); return
         }
@@ -595,12 +595,12 @@ final class IOSSigningRoundCoordinator {
       return true
     }
     let status = cancelIntake(stage.scan.value)
-    if status == 4 {
+    if status == VaultStatusCode.pending {
       drainIntake(stage.scan.value, cleanupDeadline, finish)
       return true
     }
     finish(status)
-    return [UInt32(0), 2, 5].contains(status)
+    return VaultNativeStatusTable.releasedStatuses.contains(status)
   }
 
   private func closeIfEmpty(_ current: Operation) {

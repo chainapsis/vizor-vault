@@ -14,7 +14,7 @@ internal data class VaultAddressClassification(
             val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
             val result = VaultAddressClassification(fields.int, fields.int, fields.int, fields.int, fields.int)
             if (result.status != 0) {
-                if (result.status !in setOf(1, 7, 9, 13) || packet.drop(4).any { it != 0.toByte() }) failClosed()
+                if (result.status !in addressClassificationErrors || packet.drop(4).any { it != 0.toByte() }) failClosed()
                 return result
             }
             if (result.category !in 1..4) failClosed()
@@ -40,14 +40,14 @@ internal class VaultAddressVerification private constructor(
 ) : AutoCloseable {
     fun presentation(handle: String): Map<String, Any> = mapOf(
         "handle" to handle, "accountIndex" to 0,
-        "verdict" to VERDICTS.getValue(verdict),
-        "addressKind" to KINDS.getValue(addressKind),
-        "activeNetwork" to NETWORKS.getValue(activeNetwork),
-        "detectedNetwork" to NETWORKS.getValue(detectedNetwork),
+        "verdict" to addressVerdictLabels.getValue(verdict),
+        "addressKind" to addressKindLabels.getValue(addressKind),
+        "activeNetwork" to addressNetworkLabels.getValue(activeNetwork),
+        "detectedNetwork" to addressNetworkLabels.getValue(detectedNetwork),
         "receiverMask" to receiverMask,
-        "orchardState" to STATES.getValue(orchardState),
-        "saplingState" to STATES.getValue(saplingState),
-        "transparentState" to STATES.getValue(transparentState),
+        "orchardState" to addressComponentStateLabels.getValue(orchardState),
+        "saplingState" to addressComponentStateLabels.getValue(saplingState),
+        "transparentState" to addressComponentStateLabels.getValue(transparentState),
         "unsupportedMask" to unsupportedMask, "searchLimit" to searchLimit,
         "address" to address.toString(Charsets.US_ASCII),
     )
@@ -58,14 +58,6 @@ internal class VaultAddressVerification private constructor(
         private const val HEADER_BYTES = 48
         private const val SEARCH_LIMIT = 256
         private const val PQ_RECEIVE = 0x20
-        private val VERDICTS = mapOf(1 to "ownedReceive", 2 to "ownedChange", 3 to "ownedMixed",
-            4 to "foreign", 5 to "inconclusive", 6 to "partial", 7 to "mixedMismatch",
-            8 to "unsupported", 9 to "wrongNetwork", 10 to "unavailableNetwork")
-        private val KINDS = mapOf(1 to "UA", 2 to "P2PKH", 3 to "P2SH", 4 to "TEX", 5 to "Sapling", 6 to "Sprout")
-        private val NETWORKS = mapOf(1 to "mainnet", 2 to "testnet", 3 to "regtest")
-        private val STATES = mapOf(0 to "absent", 1 to "ownedReceive", 2 to "ownedChange",
-            3 to "foreign", 4 to "notFoundInWindow", 5 to "notChecked")
-
         fun validate(packet: ByteArray, expected: ByteArray, expectedNetwork: Int) {
             parse(packet, expected, expectedNetwork).close()
         }
@@ -76,22 +68,16 @@ internal class VaultAddressVerification private constructor(
             val status = fields.int
             val values = IntArray(11) { fields.int }
             if (status != 0) {
-                if (status !in setOf(1, 2, 4, 5, 7, 9, 14, 15) || packet.drop(4).any { it != 0.toByte() }) failClosed()
-                throw VaultFailure(when (status) {
-                    4 -> VaultFailureCode.BUSY
-                    5 -> VaultFailureCode.EXPIRED
-                    9 -> VaultFailureCode.STORAGE
-                    7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-                    else -> VaultFailureCode.NATIVE
-                })
+                if (packet.drop(4).any { it != 0.toByte() }) failClosed()
+                throw VaultFailure(addressVerificationFailure(status))
             }
             val verdict = values[0]; val kind = values[1]; val active = values[2]
             val detected = values[3]; val receivers = values[4]; val orchard = values[5]
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val count = values[10]
-            if (verdict !in VERDICTS || kind !in KINDS || active !in 1..2 || detected !in NETWORKS ||
+            if (verdict !in addressVerdictLabels || kind !in addressKindLabels || active !in 1..2 || detected !in addressNetworkLabels ||
                 active != expectedNetwork || unsupported != (receivers and 0x18) ||
-                orchard !in STATES || sapling !in STATES || transparent !in STATES ||
+                orchard !in addressComponentStateLabels || sapling !in addressComponentStateLabels || transparent !in addressComponentStateLabels ||
                 !(legalKindMask(kind, receivers) || (kind == 1 && receivers == PQ_RECEIVE)) ||
                 count !in 1..512 || count != expected.size || expected.any { it.toInt() !in 0x21..0x7e } ||
                 (0 until count).any { packet[HEADER_BYTES + it] != expected[it] } ||
@@ -238,7 +224,7 @@ internal class AndroidVaultAddressScan(
         scheduler.requireMain()
         if (hasCleanupFault || hasOwner || network !in 1..2 || selectedNetwork() != network ||
             parentWork.kind != RustPrivateWork.UNIFIED_SCAN || !parentWork.live) {
-            if (runCatching { cancelNative(lease.lease) }.getOrNull() !in setOf(0, 2, 5)) work.fault()
+            if (runCatching { cancelNative(lease.lease) }.getOrNull() !in releasedStatuses) work.fault()
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
         val current = Operation(id, network, null, parentWork)
@@ -275,11 +261,7 @@ internal class AndroidVaultAddressScan(
         }
         if (classified.status != 0 || classified.category != 1) {
             bytes.fill(0)
-            when (classified.status) {
-                0, 1 -> Unit
-                9 -> retire(current, VaultFailureCode.STORAGE)
-                else -> retire(current, VaultFailureCode.NATIVE)
-            }
+            addressCandidateFailure(classified.status)?.let { retire(current, it) }
             return false
         }
         current.candidate = bytes; current.phase = Phase.COMPLETING
@@ -356,7 +338,7 @@ internal class AndroidVaultAddressScan(
         current.result?.close(); current.result = null
         if (runCatching { revoke(current.id, userCancellation) }.isFailure) work.fault()
         current.alias?.let { if (runCatching { clearCamera(it) }.isFailure) work.fault() }
-        current.handle?.let { if (runCatching { cancelNative(it) }.getOrNull() !in setOf(0, 2, 5)) work.fault() }
+        current.handle?.let { if (runCatching { cancelNative(it) }.getOrNull() !in releasedStatuses) work.fault() }
         if (hasCleanupFault) protect()
         coordinator.cancel { cleanup ->
             if (cleanup.isFailure) work.fault()
