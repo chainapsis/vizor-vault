@@ -10,6 +10,8 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
   bool? _enabled;
   bool get busy => _busy;
   bool _busy = false;
+  bool _reading = false;
+  bool get reading => _reading;
   bool? get enabled => _enabled;
   // A failed read changes the effective keyboard, never the stored preference.
   bool get useVaultKeyboard => _enabled ?? true;
@@ -18,8 +20,7 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
   bool _disposed = false;
 
   static const title = 'Vault keyboard for passwords';
-  static const detail =
-      'Use the built-in keyboard instead of the system keyboard for all vaults.';
+  static const detail = 'Replace the system keyboard for all vaults.';
 
   void prepareForPrompt() {
     // The first prompt shares the startup read, even if it already failed.
@@ -50,6 +51,7 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
   Future<void> _update(bool? value) async {
     if (_disposed || _busy) return;
     _busy = true;
+    _reading = value == null;
     notifyListeners();
     try {
       try {
@@ -57,12 +59,15 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
       } catch (_) {
         if (value == null || _disposed) rethrow;
         // A commit may have succeeded even if the response was lost.
+        _reading = true;
+        notifyListeners();
         _enabled = await _exchange(null);
       }
     } catch (_) {
       _enabled = null;
     } finally {
       saveFailed = value != null && value != _enabled;
+      _reading = false;
       _busy = false;
       if (!_disposed) notifyListeners();
     }

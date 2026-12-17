@@ -4,10 +4,8 @@ use vault_protocol::{
     NetworkId,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
-use vault_store::native_vault::{
-    VaultDraft, VaultMaterial,
-    pq_transparent::{PqAction, PqError, PqOutputRole},
-};
+use vault_core::bonsai::{PqAction, PqError, PqOutputRole};
+use vault_store::native_vault::{VaultDraft, VaultMaterial};
 use vault_test_host::pq_wallet::{PqWallet, Receiver};
 
 fn material(network: NetworkId) -> VaultMaterial {

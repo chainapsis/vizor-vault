@@ -67,7 +67,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
             DetailRow(
               label: review.inputKind == PqInputKind.transparent
                   ? 'Inputs · ${ScreenCopy.transparent}'
-                  : 'Inputs · ${ScreenCopy.quantumStorage}',
+                  : 'Inputs · ${ScreenCopy.quantumSafeFunds}',
               value: review.network.amount(review.inputZat),
             ),
           ],

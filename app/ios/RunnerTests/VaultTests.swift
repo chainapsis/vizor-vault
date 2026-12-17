@@ -8542,7 +8542,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
-    // Key 0 of the public test seed, as vault-pq pins it.
+    // Key 0 of the public test seed, as the core Bonsai tests pin it.
     XCTAssertEqual(display["address"] as? String,
       try publicQuantumSafeAddress())
     let frame = try XCTUnwrap(display["frame"] as? [String: Any])
@@ -8701,7 +8701,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pqAccountQrCalls, cases.count)
     XCTAssertEqual(sessions.pqAccountQrValidRecords, cases.count)
     XCTAssertEqual(sessions.viewingInvalidations, 0,
-      "A Quantum storage refusal is not a custody fault and must not end viewing")
+      "A Quantum-Safe keys refusal is not a custody fault and must not end viewing")
     XCTAssertEqual(sessions.viewingStatus(), 0)
     // Like any fresh read, a record bound to another network ends viewing. Rust
     // reports Mainnet selected as unavailable instead.
@@ -8771,7 +8771,7 @@ final class VaultTests: XCTestCase {
   }
 
   /// "Shielded only" is the account QR as it was: the viewing export, no
-  /// protected read, alongside the separate Quantum-storage choice.
+  /// protected read, alongside the separate Quantum-Safe keys choice.
   func testShieldedAccountQrIsUnchangedAndReadsNoSeedAlongsideQuantumStorage() throws {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
@@ -14338,7 +14338,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
     let eventsBefore = try securityLogEventCount(context.store)
     let arguments: [String: Any] = ["version": 1, "id": context.id]
-    let replied = expectation(description: "Quantum storage account QR reply")
+    let replied = expectation(description: "Quantum-Safe keys account QR reply")
     var reply: Any?
     onMain {
       context.messenger.call("revealQuantumSafeAccount", arguments: arguments) {
@@ -14774,7 +14774,7 @@ final class VaultTests: XCTestCase {
     return (draft.lease, Data())
   }
 
-  /// The public test mnemonic's Quantum-Safe address, from the fixture that vault-pq pins.
+  /// The public test mnemonic's Quantum-Safe address, from the fixture that the core Bonsai tests pin.
   private func publicQuantumSafeAddress() throws -> String {
     let url = try XCTUnwrap(
       Bundle(for: VaultTests.self).url(forResource: "pq-public-vault-testnet", withExtension: "json"))

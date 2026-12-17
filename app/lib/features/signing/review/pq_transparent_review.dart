@@ -16,8 +16,8 @@ import 'review_layout.dart';
 import 'review_route.dart';
 
 /// The amount. Testnet is identified alongside the fee.
-class _QuantumStorageHeadline extends StatelessWidget {
-  const _QuantumStorageHeadline({
+class _QuantumSafeFundsHeadline extends StatelessWidget {
+  const _QuantumSafeFundsHeadline({
     required this.action,
     required this.amountZat,
   });
@@ -76,7 +76,7 @@ class PqTransparentReview extends StatelessWidget {
       ),
     ];
     return SigningReviewLayout(
-      value: _QuantumStorageHeadline(
+      value: _QuantumSafeFundsHeadline(
         action: switch (review.action) {
           PqReviewAction.send ||
           PqReviewAction.texFunding ||
@@ -158,13 +158,13 @@ class PqTransparentReview extends StatelessWidget {
           ],
         ),
         if (review.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-        // Signing proves only the Quantum storage outputs claimed as this
-        // vault's; an external Quantum storage recipient is not checked.
+        // Signing proves only the Quantum-Safe outputs claimed as this
+        // vault's; an external Quantum-Safe recipient is not checked.
         if (review.outputs.any(
           (output) => output.role == PqOutputRole.ownAddressPayment,
         )) ...[
           sectionGap,
-          const Note(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+          const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
         ],
       ],
       details: onOpenDetails == null

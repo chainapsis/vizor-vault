@@ -1,22 +1,45 @@
-//! Inline ownership for the pinned, non-erasing Sapling proof-generation key.
-//!
-//! The proof-generation key is an inline value with no allocations,
-//! references or other resources requiring destruction. `MaybeUninit` permits
-//! erasing their storage without constructing a zero-valued live key. Re-audit
-//! this ownership argument whenever the dependency representation changes.
+//! Erasing storage shared by the Sapling proof key and the Bonsai account key.
+//! Both are inline values without references, allocations or nested destructors.
+//! Re-audit their layouts whenever a pinned dependency changes.
 
 use core::mem::{MaybeUninit, needs_drop};
+use transparent::keys::AccountPrivKey;
 use zeroize::Zeroize;
 
-// MaybeUninit suppresses nested destructors. A dependency adding one must fail
-// compilation instead of silently bypassing its resource or cleanup contract.
+// The only constructors are for these audited layouts. MaybeUninit skips
+// destructors, so a dependency adding one must fail compilation.
 const _: () = assert!(!needs_drop::<sapling::ProofGenerationKey>());
+const _: () = assert!(!needs_drop::<AccountPrivKey>());
 
-/// One initialized key, borrowed in place and erased before its storage retires.
-/// Assignment of a replacement owner drops and erases the previous owner.
-pub(crate) struct SaplingKeySlot {
-    key: MaybeUninit<sapling::ProofGenerationKey>,
+pub(crate) struct InlineKeySlot<T> {
+    key: MaybeUninit<T>,
 }
+
+/// A transparent account key may fail to derive. Borrow only the result of
+/// writing it in place, and erase the slot even if it was never initialized.
+impl InlineKeySlot<AccountPrivKey> {
+    pub(crate) fn empty() -> Self {
+        Self {
+            key: MaybeUninit::uninit(),
+        }
+    }
+
+    pub(crate) fn write(&mut self, key: AccountPrivKey) -> &AccountPrivKey {
+        self.key.write(key)
+    }
+}
+
+impl<T> Drop for InlineKeySlot<T> {
+    fn drop(&mut self) {
+        self.key.zeroize();
+        #[cfg(test)]
+        tests::observe_erasure(&self.key);
+    }
+}
+
+/// Only the Sapling slot supports a later read. Its constructor always
+/// initializes the key, and it has no empty constructor or write method.
+pub(crate) type SaplingKeySlot = InlineKeySlot<sapling::ProofGenerationKey>;
 
 impl SaplingKeySlot {
     pub(crate) fn new(key: sapling::ProofGenerationKey) -> Self {
@@ -35,44 +58,31 @@ impl SaplingKeySlot {
     }
 }
 
-impl Drop for SaplingKeySlot {
-    fn drop(&mut self) {
-        self.key.zeroize();
-        #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
-        tests::observe_erasure(&self.key);
-    }
-}
-
-#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
-mod tests {
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
-    use core::{any::type_name, hint::black_box, mem::size_of};
+    use core::{any::type_name, hint::black_box};
     use std::cell::RefCell;
 
-    #[derive(Debug, PartialEq, Eq)]
-    struct Erasure {
-        kind: &'static str,
-        cleared: bool,
-    }
+    type Erasure = &'static str;
 
     thread_local! {
         static ERASURES: RefCell<Option<Vec<Erasure>>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn observe_erasure<T>(key: &MaybeUninit<T>) {
+    pub(super) fn observe_erasure<T>(_key: &MaybeUninit<T>) {
         ERASURES.with_borrow_mut(|observations| {
             if let Some(observations) = observations {
-                // SAFETY: Drop still owns this live, aligned slot exclusively;
-                // its allocation remains readable and has no concurrent writer.
-                // Observe architectural bytes only, never an erased T or freed
-                // memory. The audited inline types need no skipped destructor.
-                let bytes = unsafe {
-                    crate::secret_memory::snapshot(key.as_ptr().cast::<u8>(), size_of::<T>())
-                };
-                observations.push(Erasure {
-                    kind: type_name::<T>(),
-                    cleared: bytes.iter().all(|byte| *byte == 0),
-                });
+                #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+                {
+                    // SAFETY: Drop still owns the live, aligned slot exclusively.
+                    // Observe only the bytes after zeroization, never an erased T.
+                    let bytes = unsafe {
+                        crate::secret_memory::snapshot(_key.as_ptr().cast::<u8>(), size_of::<T>())
+                    };
+                    assert!(bytes.iter().all(|byte| *byte == 0));
+                }
+                observations.push(type_name::<T>());
             }
         });
     }
@@ -88,12 +98,13 @@ mod tests {
     }
 
     fn expected<T>(count: usize) -> Vec<Erasure> {
-        (0..count)
-            .map(|_| Erasure {
-                kind: type_name::<T>(),
-                cleared: true,
-            })
-            .collect()
+        vec![type_name::<T>(); count]
+    }
+
+    pub(crate) fn count_erasures<T, R>(run: impl FnOnce() -> R) -> (R, usize) {
+        let (result, observed) = observe(run);
+        assert!(observed.iter().all(|kind| *kind == type_name::<T>()));
+        (result, observed.len())
     }
 
     fn check_drop(key: sapling::ProofGenerationKey) {

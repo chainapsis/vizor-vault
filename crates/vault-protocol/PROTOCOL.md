@@ -431,6 +431,7 @@ unreviewed extra operation.
 
 One approval for an experimental post-quantum transparent transaction, available on
 [Mainnet and Testnet](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
+[`vault_core::bonsai`](../vault-core/src/bonsai/mod.rs) reviews and signs the request.
 A *payment* spends 1 to 16 post-quantum coins, and may shield value to the account
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account and pays only the

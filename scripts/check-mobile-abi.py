@@ -453,6 +453,7 @@ def main():
     assert ctypes.sizeof(RoundCommitResult) == 104
     assert RoundCommitResult.review.offset == 8
     assert ctypes.sizeof(RoundAbortResult) == 8
+    # Retired C symbol names stay fixed across Rust module moves.
     for retired in ("vault_native_begin", "vault_native_finish", "vault_spend_scan_begin",
                     "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend",
                     "vault_custody_pq_receive_address", "vault_pq_transparent_signing_policy_set"):
@@ -1158,7 +1159,7 @@ def main():
                    "account finish-before-auth, read-grant reuse and ACK replay rejected",
                    "corrupt protected payload rejected",
                    "prepared Quantum-Safe address buffer, repeated reveal and malformed intent refusals",
-                   "Quantum storage account QR buffer and fresh purpose-6 grant consumption",
+                   "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
                    "camera stop then hidden ACK before review", "round exact binding and one-use finish",
                    "bounded response metadata and native mutable frames with paired free"],

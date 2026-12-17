@@ -12,8 +12,8 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Screen selection, transitions, copy, layout, errors, completion screens and verified review |
 | `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-pq` | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over the shared Zakura 7.x dependency family; no custody or storage |
-| `vault-store` | Custody, protected storage, key material and secret signing; depends on core and pq |
+| [`vault_core::bonsai`](../crates/vault-core/src/bonsai/mod.rs) | Experimental post-quantum transparent review, signing, public keys for the account QR and the key-0 receive address over the shared Zakura 7.x dependency family; no custody or storage |
+| `vault-store` | Custody, protected storage, key material and secret signing; depends on core |
 | `vault-mobile` | Shared Rust session policy, Auto-lock, Lock/hidden-close executors, privacy permission and context admission; native C/JNI boundary |
 | `vault-protocol` | Bounded QR framing, schemas and request/response binding |
 | Android / iOS native | Only the six native responsibilities below |
@@ -822,7 +822,7 @@ Stage-specific rollback, viewing invalidation, local errors and display
 remain with their callers. Status 33 is a signing refusal and stays outside
 the unified scan failure vocabulary.
 
-On both networks, Connect preserves both Quantum-storage and Shielded-only choices
+On both networks, Connect preserves both Quantum-Safe keys and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
 purpose 6 on every reveal and emits keys 0/1 with their [binding](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys). Ordinary
 `revealAccount` preserves verification-only kind 8 and omits both fields.

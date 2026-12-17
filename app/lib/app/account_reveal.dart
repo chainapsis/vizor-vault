@@ -70,7 +70,7 @@ final class _AccountReveal {
   /// Quantum-Safe receive is available for the selected viewing context.
   bool get quantumSafeReceiveAvailable => _showReceiveAddress;
 
-  /// Connect Vizor Wallet offers the account QR with Quantum storage keys
+  /// Connect Vizor Wallet offers the account QR with Quantum-Safe keys
   /// beside the shielded-only one, under the same conditions.
   bool get accountQuantumStorageAvailable => !_showReceiveAddress;
 
@@ -110,8 +110,8 @@ final class _AccountReveal {
   }
 
   /// Switches My address between the shielded and Quantum-Safe addresses. Only
-  /// one private display may exist, so the current one closes first. The
-  /// Quantum-Safe address waits under its seal until the user asks for it.
+  /// one private display may exist, so the current one closes before the
+  /// chosen address is revealed.
   Future<void> selectReceiveAddress({required bool quantumSafe}) async {
     if (!_showReceiveAddress ||
         _receiveQuantumSafe == quantumSafe ||
@@ -124,7 +124,7 @@ final class _AccountReveal {
     _receiveQuantumSafe = quantumSafe;
     _notify();
     if (display != null) await _app.closeAccountReveal(returnHome: false);
-    if (_app._state.stamp == route && !quantumSafe) await reveal();
+    if (_app._state.stamp == route) await reveal();
   }
 
   Future<void> rotateReceiveAddress() async {
@@ -167,7 +167,7 @@ final class _AccountReveal {
   }
 
   /// Shows the account QR, or My address. [quantumStorage] asks for the account
-  /// QR with Quantum storage keys, which only Connect Vizor Wallet offers.
+  /// QR with Quantum-Safe keys, which only Connect Vizor Wallet offers.
   Future<void> reveal({bool quantumStorage = false}) async {
     if (_app.busy ||
         biometricPolicyChanged ||

@@ -2,8 +2,8 @@
 //! and revocation remain with the native session owner.
 
 use super::{NativeLease, SigningRoundApprovalError};
-use crate::native_vault::{VaultProcessViewingIdentity, pq_transparent::PqError};
-use vault_pq::PqReview;
+use crate::native_vault::VaultProcessViewingIdentity;
+use vault_core::bonsai::{PqError, PqReview};
 use vault_protocol::{RequestDigest, ReviewHash, pq_transparent::PqTransparentRequest};
 
 /// One viewing-only prepared request. Neither this value nor its approved

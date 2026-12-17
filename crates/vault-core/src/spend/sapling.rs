@@ -1,7 +1,7 @@
 //! Keyless Sapling input, change and payment facts.
 
 use super::*;
-use crate::sapling_key_slot::SaplingKeySlot;
+use crate::inline_key_slot::SaplingKeySlot;
 use pasta_curves::group::ff::PrimeField;
 use sapling::{Node, Note, keys::PreparedIncomingViewingKey, zip32::DiversifiableFullViewingKey};
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ock};

@@ -143,7 +143,7 @@ internal enum class AndroidAccountExportKind(val nativeValue: Int) {
 
 /** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */
 internal enum class AndroidPqReveal(val purpose: Byte) {
-    /** The account QR with Quantum storage keys 0 and 1. */
+    /** The account QR with Quantum-Safe keys 0 and 1. */
     ACCOUNT_QR(6),
 }
 

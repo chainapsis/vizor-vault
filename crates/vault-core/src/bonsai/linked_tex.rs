@@ -5,7 +5,7 @@
 use super::*;
 use secp256k1::{Message, ecdsa};
 use transparent::keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope};
-use vault_core::transparent_inputs::TransparentDependency;
+use crate::transparent_inputs::TransparentDependency;
 use zcash_primitives::transaction::{
     TxVersion,
     txid::{TxIdDigester, to_txid},

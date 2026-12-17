@@ -22,18 +22,18 @@ use zcash_protocol::{
     value::Zatoshis,
 };
 
-use crate::{PqAccount, PqError, PqOutputKind, PqReviewOutput, map_parse};
+use super::{PqAccount, PqError, PqOutputKind, PqReviewOutput, map_parse};
 
 /// The actions of an Ironwood bundle. Upstream pads to two.
-pub(crate) const ACTIONS: usize = 2;
+pub(super) const ACTIONS: usize = 2;
 
 /// One output as the chain will show it, borrowed from the request.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(crate) struct SealedNote<'a> {
-    pub(crate) nullifier: &'a [u8; 32],
-    pub(crate) cmx: &'a [u8; 32],
-    pub(crate) ephemeral_key: &'a [u8; 32],
-    pub(crate) enc_ciphertext: &'a [u8; ENC_CIPHERTEXT_SIZE],
+pub(super) struct SealedNote<'a> {
+    pub(super) nullifier: &'a [u8; 32],
+    pub(super) cmx: &'a [u8; 32],
+    pub(super) ephemeral_key: &'a [u8; 32],
+    pub(super) enc_ciphertext: &'a [u8; ENC_CIPHERTEXT_SIZE],
 }
 
 impl ShieldedOutput<IronwoodDomain, ENC_CIPHERTEXT_SIZE> for SealedNote<'_> {
@@ -67,7 +67,7 @@ impl SealedNote<'_> {
 }
 
 /// Reviews what an Ironwood bundle shields, and refuses a bundle that does anything else.
-pub(crate) fn check(
+pub(super) fn check(
     account: &PqAccount,
     pczt: &Pczt,
     notes: &[SealedNote<'_>; ACTIONS],

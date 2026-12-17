@@ -267,7 +267,7 @@ class PayeeCard extends StatelessWidget {
   final String kind, address;
   final bool transparent;
 
-  /// A post-quantum address: transparent on chain, marked as Quantum storage.
+  /// A post-quantum address: transparent on chain, marked as Quantum-Safe.
   final bool quantumSafe;
   final String? addressIdentifier;
   final Key? addressKey;

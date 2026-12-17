@@ -28,7 +28,7 @@ class AccountDisplay {
   /// The selected network’s Bonsai address of post-quantum key 0, not a shielded one.
   final bool quantumSafe;
 
-  /// The account QR also carries the account's Quantum storage keys, as native
+  /// The account QR also carries the account's Quantum-Safe keys, as native
   /// code reported from the QR it encoded.
   final bool carriesQuantumStorage;
   final List<QrFrame> frames;
@@ -136,7 +136,7 @@ class AccountDisplay {
       };
       final rawFrames = source['frames'];
       final rawCoarser = source['coarserFrames'];
-      // Present, and true, only when the QR carries Quantum storage keys.
+      // Present, and true, only when the QR carries Quantum-Safe keys.
       final quantumStorage = source.containsKey('quantumStorage');
       if (!keys.every(source.containsKey) ||
           source.keys.any(
@@ -218,7 +218,7 @@ abstract interface class QuantumSafeAddressAccountClient
   Future<AccountDisplay> revealQuantumSafeAddress(String id);
 }
 
-/// The account QR with Quantum storage keys. The keys come from the seed, so
+/// The account QR with Quantum-Safe keys. The keys come from the seed, so
 /// every call is a fresh protected read.
 abstract interface class QuantumStorageAccountClient implements AccountClient {
   Future<AccountDisplay> revealQuantumSafeAccount(String id);

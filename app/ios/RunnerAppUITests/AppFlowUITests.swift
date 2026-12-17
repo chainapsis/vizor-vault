@@ -1619,7 +1619,7 @@ final class AppFlowUITests: XCTestCase {
     prepareCanonicalSigningRoundWallet()
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from Quantum storage")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from Quantum-Safe funds")
     reveal("Your recipient and amount are public.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")

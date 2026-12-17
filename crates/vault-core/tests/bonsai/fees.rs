@@ -1,10 +1,9 @@
 //! Revision-three fees use transaction byte sizes, including the v7 input record.
 
-use vault_pq::{PqAccount, review};
+use vault_core::bonsai::{PqAccount, review};
 use vault_test_host::pq_wallet::{Output, Payment, PqWallet, Receiver};
 
-mod common;
-use common::*;
+use super::common::*;
 
 fn boundary(wallet: &PqWallet, account: &PqAccount, payment: &Payment, expected_fee: u64) {
     let unsigned = wallet.build(payment).unwrap();

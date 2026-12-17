@@ -8,7 +8,7 @@
 //! to the value and script of every ordinary coin spent and to the fee, so a request
 //! that misstates one gets signatures that the network refuses.
 
-use core::mem::{MaybeUninit, needs_drop};
+use crate::inline_key_slot::InlineKeySlot;
 
 use pczt::v3::Pczt;
 use secp256k1::{Message, ecdsa};
@@ -24,9 +24,8 @@ use zcash_primitives::transaction::{
     v7::V7Fields,
 };
 use zcash_protocol::{consensus::BranchId, value::ZatBalance};
-use zeroize::Zeroize as _;
 
-use crate::{
+use super::{
     Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
@@ -36,18 +35,18 @@ use crate::{
 const RECEIVING_KEY: PqKeyIndex = PqKeyIndex::ZERO;
 
 /// One ordinary coin, proven ours, and what signs it.
-pub(crate) struct Input {
+pub(super) struct Input {
     key: Key,
     digest: [u8; 32],
 }
 
 impl Input {
-    pub(crate) fn digest(&self) -> [u8; 32] {
+    pub(super) fn digest(&self) -> [u8; 32] {
         self.digest
     }
 }
 
-pub(crate) fn check(
+pub(super) fn check(
     account: &PqAccount,
     request: &PqTransparentRequest,
     pczt: &Pczt,
@@ -197,18 +196,14 @@ pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects
 // zakura-transparent 7.0.0 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
 // vault-store's InlineKeySlot audits for 7.0.0: no allocation, reference or
-// nested destructor. A dependency that adds one must fail compilation here,
-// because the slot below never runs the key's destructor. Re-audit both slots
-// together.
-const _: () = assert!(!needs_drop::<AccountPrivKey>());
-
+// nested destructor. Re-audit both slots together.
 /// Holds the account's private key in place and erases its storage on every exit.
 /// Only the borrow that `derive` returns reaches the key, so no unsafe read is needed.
-pub(super) struct AccountKeySlot(MaybeUninit<AccountPrivKey>);
+pub(super) struct AccountKeySlot(InlineKeySlot<AccountPrivKey>);
 
 impl AccountKeySlot {
     pub(super) fn new() -> Self {
-        Self(MaybeUninit::uninit())
+        Self(InlineKeySlot::empty())
     }
 
     pub(super) fn derive(
@@ -219,7 +214,7 @@ impl AccountKeySlot {
         let key = AccountPrivKey::from_seed(
             &selected.params(),
             seed,
-            vault_core::zip32_account(selected.account_index),
+            crate::zip32_account(selected.account_index),
         )
         .map_err(|_| PqError::Signing)?;
         #[cfg(test)]
@@ -228,16 +223,8 @@ impl AccountKeySlot {
     }
 }
 
-impl Drop for AccountKeySlot {
-    fn drop(&mut self) {
-        self.0.zeroize();
-        #[cfg(test)]
-        tests::ERASED.set(tests::ERASED.get() + 1);
-    }
-}
-
 /// Signs every input. The caller has proven every claim.
-pub(crate) fn sign(
+pub(super) fn sign(
     seed: &[u8],
     selected: &PqAccount,
     request: &PqTransparentRequest,
@@ -267,9 +254,6 @@ pub(crate) fn sign(
     PqTransparentResponse::for_transparent_inputs(request, signatures).map_err(|_| PqError::Signing)
 }
 
-/// The slot's bytes cannot be read here, where unsafe code is forbidden; vault-store's
-/// InlineKeySlot test observes the same erasure of the same layout. These pin that the
-/// account key is held in the slot and erased once on every exit from signing.
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -278,11 +262,10 @@ mod tests {
     use vault_test_host::pq_wallet::PqWallet;
 
     use super::*;
-    use crate::{Signing, check};
+    use crate::bonsai::{Signing, check};
 
     thread_local! {
         pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
-        pub(super) static ERASED: Cell<usize> = const { Cell::new(0) };
     }
 
     const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
@@ -321,16 +304,17 @@ mod tests {
     /// The account keys this thread's signing held and erased while `run` ran.
     fn slots<R>(run: impl FnOnce() -> R) -> (R, usize, usize) {
         HELD.set(0);
-        ERASED.set(0);
-        let result = run();
-        (result, HELD.get(), ERASED.get())
+        let (result, erased) =
+            crate::inline_key_slot::tests::count_erasures::<AccountPrivKey, _>(run);
+        (result, HELD.get(), erased)
     }
 
     #[test]
     fn account_binding_erases_the_slot_even_when_the_viewing_key_disagrees() {
         let wallet = PqWallet::public("").unwrap();
         let mut selected = account(&wallet);
-        let export = |selected: &PqAccount| slots(|| crate::account_keys(wallet.seed(), selected));
+        let export =
+            |selected: &PqAccount| slots(|| crate::bonsai::account_keys(wallet.seed(), selected));
         let (keys, held, erased) = export(&selected);
         assert!(keys.unwrap().binding_signature().is_some());
         assert_eq!((held, erased), (1, 1));
@@ -343,9 +327,11 @@ mod tests {
     #[test]
     fn the_account_key_is_held_and_erased_when_signing_succeeds() {
         let (wallet, request, _) = move_in();
-        let approved = crate::review(account(&wallet), &request).unwrap().hash();
+        let approved = crate::bonsai::review(account(&wallet), &request)
+            .unwrap()
+            .hash();
         let (signed, held, erased) =
-            slots(|| crate::sign(wallet.seed(), account(&wallet), &request, approved));
+            slots(|| crate::bonsai::sign(wallet.seed(), account(&wallet), &request, approved));
         assert_eq!(signed.unwrap().transparent_signatures().len(), 2);
         assert_eq!((held, erased), (1, 1));
     }
@@ -354,10 +340,10 @@ mod tests {
     fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
         let (wallet, request, _) = move_in();
         let params = account(&wallet).params();
-        let target = crate::nu8_target(params).unwrap();
+        let target = crate::bonsai::nu8_target(params).unwrap();
         let pczt = Pczt::parse(request.pczt(), &params, target).unwrap();
         let (mut outputs, claims) =
-            crate::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
+            crate::bonsai::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
         // Clearing a display claim cannot replace the independently checked origins.
         for output in &mut outputs {
             output.claimed_own_key = false;
