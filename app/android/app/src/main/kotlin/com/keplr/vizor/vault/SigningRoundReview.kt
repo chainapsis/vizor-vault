@@ -36,7 +36,7 @@ internal fun validSigningRoundReview(
     val geometry = obj(root["projected_response_geometry"]) ?: return false
     // Unclassified metadata has wider structural limits. The captured review already knows its purpose.
     val (maxBytes, maxFrames) = ResponseLimits.forReview(root["purpose"] as? String) ?: return false
-    if (geometry.keys != setOf("canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes") ||
+    if (geometry.keys != projectedResponseGeometryKeys ||
         uint(geometry["canonical_bytes"], maxBytes) !in 1L..maxBytes ||
         uint(geometry["fragment_count"], maxFrames) !in 1L..maxFrames ||
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return false
@@ -61,13 +61,13 @@ internal fun validSigningRoundReview(
                 val inputs = objects(review["inputs"], ResponseLimits.maximumTotalActions) ?: return false
                 inputs.any { !validateShieldedInputAddressSource(it) }
             }) return false
-            if (content.keys != setOf("fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members")) return false
+            if (content.keys != paymentReviewContentKeys) return false
             val intermediates = objects(content["verified_intermediates"], ResponseLimits.maximumIntermediates) ?: return false
             return intermediates.all { it.keys == setOf("parent_ordinal", "pool", "action_index", "value_zat") &&
                 uint(it["parent_ordinal"], 0xffff_ffffL) != null && uint(it["action_index"], 0xffff_ffffL) != null && uint(it["value_zat"]) != null && it["pool"] in reviewPools }
         }
         "voting_delegation" -> {
-            if (content.keys != setOf("round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members") || !digest(content["round_id"]) || !digest(content["hotkey_receiver"], 43)) return false
+            if (content.keys != votingReviewContentKeys || !digest(content["round_id"]) || !digest(content["hotkey_receiver"], 43)) return false
             val title = content["round_name"] as? String ?: return false
             if (title.toByteArray(Charsets.UTF_8).size !in 1..ResponseLimits.maximumRoundNameBytes ||
                 !java.text.Normalizer.isNormalized(title, java.text.Normalizer.Form.NFC) ||

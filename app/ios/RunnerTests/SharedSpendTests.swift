@@ -822,6 +822,38 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testReviewContentAndGeometryRequireExactlyTheGeneratedKeys() throws {
+    func check(_ cases: [[String: Any]], binding: [UInt8], contentKeys: Set<String>) throws {
+      let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
+      let review = try XCTUnwrap(valid["review"] as? [String: Any])
+      XCTAssertNotNil(parseRequestReview(review, binding: binding))
+      for (field, keys) in [
+        ("content", contentKeys),
+        ("projected_response_geometry", SigningReviewKeys.projectedResponseGeometry),
+      ] {
+        let original = try XCTUnwrap(review[field] as? [String: Any])
+        XCTAssertEqual(Set(original.keys), keys)
+        var changed = review
+        for key in keys {
+          var missing = original
+          missing.removeValue(forKey: key)
+          changed[field] = missing
+          XCTAssertNil(parseRequestReview(changed, binding: binding), "\(field).\(key)")
+        }
+        var extra = original
+        extra["unexpected"] = NSNull()
+        changed[field] = extra
+        XCTAssertNil(parseRequestReview(changed, binding: binding), field)
+      }
+    }
+    for payment in [try OrdinarySendAdapterContract.load(), try BatchReviewAdapterContract.load()] {
+      try check(payment.cases, binding: payment.binding, contentKeys: SigningReviewKeys.paymentContent)
+    }
+    for vote in try VotingReviewAdapterContract.load() {
+      try check(vote.cases, binding: vote.binding, contentKeys: SigningReviewKeys.votingContent)
+    }
+  }
+
   func testActualSingleAndMultiVotingAdapterMutations() throws {
     for family in try VotingReviewAdapterContract.load() {
       for item in family.cases {

@@ -725,6 +725,45 @@ void main() {
     );
   });
 
+  test('review content and geometry require exactly the generated keys', () {
+    for (final (name, family, contentKeys) in [
+      ('ordinary-send-review.json', null, paymentReviewContentKeys),
+      ('batch-review.json', null, paymentReviewContentKeys),
+      ('voting-review.json', 'single', votingReviewContentKeys),
+      ('voting-review.json', 'multi', votingReviewContentKeys),
+    ]) {
+      final source = independentReviewCapture(name, family: family);
+      NativeSigningRoundReview parse(Map<String, dynamic> review) =>
+          NativeSigningRoundReview.fromNative(
+            review,
+            expectedBinding: source['review_binding'] as String,
+          );
+      expect(parse(source).memberCount, source['member_count']);
+      for (final (field, keys) in [
+        ('content', contentKeys),
+        ('projected_response_geometry', projectedResponseGeometryKeys),
+      ]) {
+        final original = source[field] as Map<String, dynamic>;
+        expect(original.keys.toSet(), keys);
+        for (final key in keys) {
+          expect(
+            () => parse({...source, field: Map.of(original)..remove(key)}),
+            throwsFormatException,
+            reason: '$name $family $field.$key',
+          );
+        }
+        expect(
+          () => parse({
+            ...source,
+            field: {...original, 'unexpected': null},
+          }),
+          throwsFormatException,
+          reason: '$name $family $field',
+        );
+      }
+    }
+  });
+
   test('voting member requires exactly the generated Rust keys', () {
     final service = RecordingSharedSpendService();
     final source = service.votingRoundReview(_id, memberCount: 1);

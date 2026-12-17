@@ -203,6 +203,32 @@ class SigningRoundReviewProjectionTest {
         }
     }
 
+    @Test fun reviewContentAndGeometryRequireExactlyTheGeneratedKeys() {
+        for ((root, contentKeys) in listOf(
+            IndependentAdapterCaptures.review("ordinary-send") to paymentReviewContentKeys,
+            IndependentAdapterCaptures.review("batch") to paymentReviewContentKeys,
+            IndependentAdapterCaptures.review("voting", "single") to votingReviewContentKeys,
+            IndependentAdapterCaptures.review("voting", "multi") to votingReviewContentKeys,
+        )) {
+            val binding = root.getValue("review_binding") as String
+            fun accepts(value: Map<String, Any?>) = validSigningRoundReview(value, binding) { "mainnet" }
+            assertTrue(accepts(root))
+            for ((field, keys) in listOf(
+                "content" to contentKeys,
+                "projected_response_geometry" to projectedResponseGeometryKeys,
+            )) {
+                val original = root.getValue(field) as Map<*, *>
+                assertEquals(keys, original.keys)
+                for (key in keys) {
+                    val missing = original.toMutableMap().apply { remove(key) }
+                    assertFalse("$field.$key", accepts(root + (field to missing)))
+                }
+                val extra = original.toMutableMap().apply { put("unexpected", null) }
+                assertFalse(field, accepts(root + (field to extra)))
+            }
+        }
+    }
+
     @Test fun votingMemberRequiresExactlyTheGeneratedKeys() {
         val root = projection()
         val content = root.getValue("content") as Map<*, *>

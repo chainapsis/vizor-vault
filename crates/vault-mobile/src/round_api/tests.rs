@@ -18,6 +18,9 @@ use vault_test_host::round_tex_fixture::{
 #[path = "tests/batch_contract.rs"]
 mod batch_contract;
 
+#[path = "tests/review_keys.rs"]
+mod review_keys;
+
 #[path = "tests/voting_contract.rs"]
 mod voting_contract;
 

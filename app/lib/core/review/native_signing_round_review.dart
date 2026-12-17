@@ -231,12 +231,7 @@ final class NativeSigningRoundReview {
         map['purpose'],
       );
       final geometry = _object(map['projected_response_geometry']);
-      _keys(geometry, const {
-        'canonical_bytes',
-        'fragment_count',
-        'max_qr_side',
-        'qr_payload_bytes',
-      });
+      _keys(geometry, projectedResponseGeometryKeys);
       final projectedBytes = _uint(geometry['canonical_bytes'], maximumBytes);
       final projectedFragments = _uint(
         geometry['fragment_count'],
@@ -463,15 +458,7 @@ _PaymentContent _payment(
   required int envelopeBytes,
   required int memberCount,
 }) {
-  _keys(content, const {
-    'fee_zat',
-    'fee_above_standard',
-    'change_index_unusual',
-    'total_leaving_zat',
-    'pools',
-    'verified_intermediates',
-    'members',
-  });
+  _keys(content, paymentReviewContentKeys);
   final pools = _list(content['pools'], 4)
       .map((value) {
         final item = _object(value);
@@ -588,17 +575,7 @@ NativeVotingRoundContent _voting(
   Map<String, dynamic> content, {
   required int memberCount,
 }) {
-  _keys(content, const {
-    'round_id',
-    'round_name',
-    'snapshot_height',
-    'hotkey_address',
-    'hotkey_receiver',
-    'raw_amount_zat',
-    'delegated_amount_zat',
-    'ballot_count',
-    'members',
-  });
+  _keys(content, votingReviewContentKeys);
   final roundId = _hex(content['round_id'], 32);
   final roundName = _roundName(content['round_name']);
   final snapshot = _uint(content['snapshot_height'], 0xffffffff);
