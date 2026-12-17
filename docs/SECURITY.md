@@ -509,7 +509,8 @@ indices; Start over creates an empty Dart owner and a fresh capability.
 Word 24 closes the keyboard on the same input page. Continue erases the Dart
 draft before awaiting native and keeps constant, inert page paint until the
 existing setup termination exchange settles. The submitted indices and
-capability stay in their Dart owners until native replies, then are erased.
+capability stay in the input owner until native replies or input retires,
+whichever comes first, and are then erased.
 Native refuses a request that arrives under transient cover with
 `vault_inactive` before its token check; that refusal moves the indices back
 into a complete draft with the same capability, and Continue needs a fresh tap

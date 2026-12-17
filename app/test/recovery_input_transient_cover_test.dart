@@ -21,6 +21,8 @@ class PausingInputActor extends InputActor {
   final submitReplies = <Completer<RecoveryInputSubmit>>[];
   final sentTokens = <List<int>>[];
   final sentIndices = <List<int>>[];
+  CredentialToken? lastToken;
+  RecoveryWordsPayload? lastPayload;
   int beginCalls = 0;
 
   @override
@@ -41,6 +43,8 @@ class PausingInputActor extends InputActor {
     RecoveryWordsPayload payload,
   ) {
     submissions++;
+    lastToken = token;
+    lastPayload = payload;
     // Same borrow as the platform client: encode without taking ownership.
     token.borrow((bytes) => sentTokens.add(List.of(bytes)));
     payload.borrow((bytes) => sentIndices.add(List.of(bytes)));
@@ -222,4 +226,42 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final ending in ['paused', 'unmounted']) {
+    testWidgets(
+      '$ending before the reply erases the in-flight words and capability',
+      (tester) async {
+        final (flow, _) = await restoreFlow();
+        addTearDown(flow.dispose);
+        final input = PausingInputActor();
+        await mount(tester, flow, input);
+        await enterPublicFixture(tester);
+        await _tapContinue(tester);
+        final payload = input.lastPayload!;
+        final token = input.lastToken!;
+        expect(payload.borrow((bytes) => bytes.any((b) => b != 0)), isTrue);
+        if (ending == 'paused') {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+        } else {
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+        await tester.pump();
+        // No reply has arrived; nothing may keep the submitted words.
+        expect(() => payload.borrow((_) {}), throwsA(isA<CredentialFailure>()));
+        expect(() => token.borrow((_) {}), throwsA(isA<CredentialFailure>()));
+        input.submitReplies.single.completeError(
+          const NativeFailure('vault_inactive'),
+        );
+        await tester.pump();
+        await nextMicrotasks();
+        expect(() => token.borrow((_) {}), throwsA(isA<CredentialFailure>()));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }

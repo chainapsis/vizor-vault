@@ -152,6 +152,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
   final _focus = FocusNode(debugLabel: 'RecoveryWord');
   RecoveryInputBinding? _binding;
   CredentialToken? _token;
+  // The submitted indices and capability until native replies. Retirement
+  // erases them without waiting for a reply that may never arrive.
+  RecoveryWordsPayload? _inFlightPayload;
+  CredentialToken? _inFlightToken;
   int? _selectionEpochAtAdmission;
   VoidCallback? _unregister;
   VoidCallback? _unregisterProgress;
@@ -318,6 +322,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _focus.unfocus();
     _token?.dispose();
     _token = null;
+    _eraseInFlight();
     final binding = _binding;
     _binding = null;
     if (binding != null && !_submitted) {
@@ -433,7 +438,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       return;
     }
     if (!widget.flow.beginRestoreSubmission(widget.frame)) return;
-    final payload = _draft.takePayload();
+    final payload = _inFlightPayload = _draft.takePayload();
+    _inFlightToken = token;
     _focus.unfocus();
     setState(() {
       _submitted = true;
@@ -467,11 +473,22 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         await widget.flow.failRestoreInput(widget.frame, failure);
       }
     } finally {
+      if (identical(_inFlightPayload, payload)) {
+        _inFlightPayload = null;
+        _inFlightToken = null;
+      }
       if (!paused) {
         token.dispose();
         payload.dispose();
       }
     }
+  }
+
+  void _eraseInFlight() {
+    _inFlightPayload?.dispose();
+    _inFlightToken?.dispose();
+    _inFlightPayload = null;
+    _inFlightToken = null;
   }
 
   /// Nothing resubmits automatically; Continue needs a fresh tap after return.
@@ -512,6 +529,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _retired = true;
     _dismissEntered();
     _token?.dispose();
+    _eraseInFlight();
     final binding = _binding;
     if (binding != null && !_submitted) {
       unawaited(_client.cancel(binding).catchError((Object _) {}));
