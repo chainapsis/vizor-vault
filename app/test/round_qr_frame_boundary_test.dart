@@ -462,10 +462,12 @@ void main() {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
         if (method == 'finishSharedSpend') {
-          value['frameCount'] = 32;
-          value['repairFrameCount'] = 280;
+          value['frameCount'] = ResponseLimits.ordinaryResponseFrames;
+          value['repairFrameCount'] = 406;
         }
-        if (method == 'sharedSpendResponseFrame') value['count'] = 32;
+        if (method == 'sharedSpendResponseFrame') {
+          value['count'] = ResponseLimits.ordinaryResponseFrames;
+        }
         return value;
       };
       final descriptor = await response();
@@ -473,20 +475,13 @@ void main() {
         service: service,
         response: descriptor,
       );
-      // The primary playback continues with the 280 repair frames that Rust
-      // gives these cycle-less 32 frames.
-      expect(source.repairFrameCount, 280);
-      for (final position in [0, 16, 31, 32, 311]) {
+      expect(source.repairFrameCount, 406);
+      const positions = [0, 48, 95, 96, 501];
+      for (final position in positions) {
         (await source.load(position)).close();
       }
-      await expectLater(source.load(312), throwsA(isA<NativeFailure>()));
-      expect(service.frameRequests.map((call) => call.index), [
-        0,
-        16,
-        31,
-        32,
-        311,
-      ]);
+      await expectLater(source.load(502), throwsA(isA<NativeFailure>()));
+      expect(service.frameRequests.map((call) => call.index), positions);
       source.close();
     },
   );

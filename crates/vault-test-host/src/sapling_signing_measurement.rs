@@ -28,6 +28,7 @@ use vault_core::{
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SaplingProofKeyScope, SigningRequest,
     logical_manifest::LogicalOperationId,
+    signing_limits::{ORDINARY_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
@@ -113,18 +114,29 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
         "memberCount":1,"roundCount":1,"operationId":hex::encode(request.operation_id().as_bytes()),
         "accountCommitment":hex::encode(export.account_commitment.as_bytes()),
         "rounds":[{"requestIndex":0,"operationId":hex::encode(request.operation_id().as_bytes()),"requestDigest":hex::encode(request.round_digest().as_bytes())}],
-        "members":[audit],"edges":[],"limits":{"members":40,"facts":5120,"signatures":96,"reviewBytes":2787347,"responseItems":40},
+        "members":[audit],"edges":[],"limits":limit_metadata(),
         "typedTransparentApplication":"not_applicable","originalAndSignerLabelsPreserved":true});
-    let projected = prepared.response_projection(400).map_err(debug_error)?;
+    let projected = prepared
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
+        .map_err(debug_error)?;
     let decoded = vault_protocol::signing_round::SigningRoundResponse::decode(&response)?;
-    let actual = vault_protocol::UrFragmentEncoder::for_signing_round_response(&decoded, 400)?
-        .fragment_count();
+    let actual = vault_protocol::UrFragmentEncoder::for_signing_round_response(
+        &decoded,
+        RESPONSE_FRAGMENT_BYTES,
+    )?
+    .fragment_count();
     ensure!(
         projected.canonical_bytes() == response.len() && projected.fragment_count() == actual,
         "Sapling response projection"
     );
-    let projection = json!({"fragmentDataBytes":400,"projectedCanonicalBytes":projected.canonical_bytes(),"projectedPrimaryFragmentCount":projected.fragment_count(),
-        "actualCanonicalBytes":response.len(),"actualPrimaryFragmentCount":actual,"maximumPrimaryFragments":32});
+    let projection = json!({
+        "fragmentDataBytes": RESPONSE_FRAGMENT_BYTES,
+        "projectedCanonicalBytes": projected.canonical_bytes(),
+        "projectedPrimaryFragmentCount": projected.fragment_count(),
+        "actualCanonicalBytes": response.len(),
+        "actualPrimaryFragmentCount": actual,
+        "maximumPrimaryFragments": ORDINARY_RESPONSE.frames,
+    });
     let mut encoder = vault_protocol::UrFragmentEncoder::for_signing_round_request(&request, 200)?;
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment())
@@ -606,7 +618,7 @@ fn measure_with_views(
     let export = material.account_export().map_err(debug_error)?;
     let identity = material.process_viewing_identity().map_err(debug_error)?;
     let account = SigningAccountContext::from_account_export(&export)?;
-    let base = json!({"limitProfile":"mobile-closed-40-96","limits":{"members":40,"facts":5120,"signatures":96,"reviewBytes":2787347,"responseItems":40},"network":format!("{network:?}"),"destination":format!("{destination:?}"),
+    let base = json!({"limitProfile":"mobile-unified","limits":limit_metadata(),"network":format!("{network:?}"),"destination":format!("{destination:?}"),
         "spends":spends,"transactionVersion":original.global().tx_version(),"consensusBranchId":original.global().consensus_branch_id(),"saplingOutputs":original.sapling().outputs().len(),
         "orchardActions":original.orchard().actions().len(),"ironwoodActions":original.ironwood().actions().len(),
         "originalBytes":original_bytes.len(),"signerBytes":signer.len()});
@@ -690,7 +702,7 @@ fn measure_with_views(
         );
     }
     let projection_start = Instant::now();
-    let projections: Vec<_> = [400, 200, 100]
+    let projections: Vec<_> = [RESPONSE_FRAGMENT_BYTES, 200, 100]
         .into_iter()
         .map(|piece| {
             let p = prepared.response_projection(piece).unwrap();
@@ -1024,14 +1036,19 @@ fn apply_scoped(
     Ok(signed)
 }
 
+fn limit_metadata() -> serde_json::Value {
+    use vault_protocol::signing_limits as limits;
+    json!({
+        "members": limits::MEMBERS,
+        "facts": limits::FACTS,
+        "signatures": limits::SIGNATURES,
+        "reviewBytes": limits::ACCOUNTED_REVIEW_BYTES,
+        "responseItems": limits::MEMBERS,
+    })
+}
+
 fn product_limits() -> SigningRoundLimits {
-    let members = 40;
-    let facts = members * 128;
-    let review_headroom = vault_protocol::MAX_ENVELOPE_BYTES;
-    let member = members * 65536 + vault_protocol::MAX_PCZT_BYTES + 164 * members + 5 * 96;
-    let aggregate =
-        review_headroom + members * 65536 + 164 * members + 5 * 96 + 3 * 49 + facts * 17;
-    SigningRoundLimits::new(members, facts, 96, member.max(aggregate), members).unwrap()
+    SigningRoundLimits::for_signing_request().unwrap()
 }
 
 fn debug_error(error: impl std::fmt::Debug) -> anyhow::Error {

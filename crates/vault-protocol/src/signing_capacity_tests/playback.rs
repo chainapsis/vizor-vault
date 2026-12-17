@@ -13,7 +13,7 @@ fn request_cycle(mut encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
 fn response_cycle(encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
     let k = encoder.fragment_count();
     // Both large responses exceed the 128-part limit at either coarser density.
-    assert!(matches!(k, 209 | 219));
+    assert!(matches!(k, 96 | 209));
     let budget = signing_response_repair_budget(k, &[]).unwrap();
     (1..=k as u32)
         .chain(encoder.repair_tail(budget).unwrap())
@@ -89,7 +89,6 @@ fn playback<T: PartialEq>(
 
 #[test]
 fn switching_density_preserves_attempts_and_deadline() {
-    let _policy = measure();
     let reply = response(97, 0).unwrap();
     let frame = |piece| {
         let tx = UrFragmentEncoder::for_signing_round_response(&reply, piece).unwrap();
@@ -119,7 +118,6 @@ fn switching_density_preserves_attempts_and_deadline() {
 
 #[test]
 fn ordinary_playback_at_both_request_limits_and_response_limit() {
-    let _policy = measure();
     for (piece, sizes) in [(300, [38285, 38286]), (600, [65535, 65308])] {
         let request = ordinary(&sizes).unwrap();
         let tx = UrFragmentEncoder::for_signing_round_request(&request, piece).unwrap();
@@ -131,7 +129,7 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
         );
     }
     // This independent structural response has a different member set.
-    let reply = response(1896, 42).unwrap();
+    let reply = widest_response().unwrap();
     let tx = UrFragmentEncoder::for_signing_round_response(&reply, 600).unwrap();
     playback(
         UrMessageType::RoundResponse,
@@ -143,7 +141,6 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
 
 #[test]
 fn pq_playback_from_both_request_limits_to_sixteen_signatures() {
-    let _policy = measure();
     for (piece, size) in [(300, 68481), (600, 122753)] {
         let mut parents = (0..16).map(|i| vec![i; size / 16]).collect::<Vec<_>>();
         parents[0].extend(vec![0; size % 16]);

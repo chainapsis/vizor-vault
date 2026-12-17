@@ -32,13 +32,13 @@ use vault_core::{
     signing_round_verification::SigningRoundLimits, spend::SpendPolicy, spend::SpendScope,
 };
 use vault_protocol::{
-    AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER,
-    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS,
+    AccountExport, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER, MAX_SIGNING_ENVELOPE_BYTES,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
-    MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId, SeedFingerprint, SigningRequest,
-    SigningResponse, UrFragmentEncoder, UrReassembler,
+    MAX_SIGNING_TOTAL_PCZT_BYTES, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId,
+    SeedFingerprint, SigningRequest, SigningResponse, UrFragmentEncoder, UrReassembler,
     logical_manifest::LogicalOperationId,
+    signing_limits::{ORDINARY_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
         SigningRoundRequestReceiveStatus, SigningRoundResponseReassembler,
@@ -204,7 +204,7 @@ fn source_part_review_oracle(
     )
     .map_err(|error| anyhow::anyhow!("core round admission: {error:?}"))?;
     let projection = prepared
-        .response_projection(FRAGMENT_DATA_BYTES)
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
         .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
     let members = prepared
         .member_reviews()
@@ -455,7 +455,7 @@ fn build_shape_from_variants(
         .map(|member| member.signer.len())
         .sum::<usize>();
     ensure!(
-        combined_pczt_bytes <= MAX_PCZT_BYTES,
+        combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES,
         "combined PCZT bytes exceed protocol limit"
     );
     let request = SigningRoundRequest::new(
@@ -472,7 +472,7 @@ fn build_shape_from_variants(
     )?;
     let request_bytes = request.encode()?;
     ensure!(
-        request_bytes.len() <= MAX_ENVELOPE_BYTES,
+        request_bytes.len() <= MAX_SIGNING_ENVELOPE_BYTES,
         "request envelope exceeds protocol limit"
     );
     let context = SigningAccountContext::from_account_export(pairing)
@@ -485,11 +485,11 @@ fn build_shape_from_variants(
     )
     .map_err(|error| anyhow::anyhow!("core round admission: {error:?}"))?;
     let projection = prepared
-        .response_projection(FRAGMENT_DATA_BYTES)
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
         .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
     ensure!(
-        projection.fragment_count() <= 32,
-        "projected response exceeds 32 primary frames"
+        projection.fragment_count() <= ORDINARY_RESPONSE.frames,
+        "projected response exceeds the primary frame cap"
     );
     let (frames, source_frames, redundant_frames) = request_frames(&request)?;
     let actual_signatures = members
@@ -926,7 +926,7 @@ pub fn verify_response_capture(
     );
     let pairing = read_pairing(root)?;
     let shape_root = root.join(shape_name);
-    let request_bytes = read_bounded(&shape_root.join("request.cbor"), MAX_ENVELOPE_BYTES)?;
+    let request_bytes = read_bounded(&shape_root.join("request.cbor"), MAX_SIGNING_ENVELOPE_BYTES)?;
     let request = SigningRoundRequest::decode(&request_bytes)?;
     let originals_metadata: Vec<OriginalMetadata> = serde_json::from_slice(&read_bounded(
         &shape_root.join("originals.json"),
@@ -1210,14 +1210,7 @@ fn operation_id(name: &str) -> LogicalOperationId {
 }
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(
-        MAX_SIGNING_ROUND_MEMBERS,
-        4096,
-        MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-        8 * 1024 * 1024,
-        MAX_SIGNING_ROUND_MEMBERS,
-    )
-    .expect("nonzero protocol limits")
+    SigningRoundLimits::for_signing_request().expect("nonzero protocol limits")
 }
 
 fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {

@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Post-quantum inputs in one request, and so signatures in one response.
-pub const MAX_PQ_INPUTS: usize = crate::PRODUCT_SIGNING.pq_inputs;
+pub const MAX_PQ_INPUTS: usize = 16;
 /// Ordinary transparent inputs in one request, and so signatures in one response.
 pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
 /// Each post-quantum input is funded by one transaction, which may fund others too.
@@ -114,8 +114,7 @@ impl PqTransparentRequest {
         if pczt.len() > MAX_PQ_PCZT_BYTES {
             return Err(Error::PcztTooLarge(pczt.len()));
         }
-        if funding.len() > signing_limits().pq_inputs
-            || funding.iter().any(|tx| tx.len() > MAX_PQ_FUNDING_BYTES)
+        if funding.len() > MAX_PQ_INPUTS || funding.iter().any(|tx| tx.len() > MAX_PQ_FUNDING_BYTES)
         {
             return Err(Error::ResourceLimit);
         }
@@ -221,7 +220,7 @@ impl PqTransparentRequest {
         check_envelope(body)?;
         let f = fields(body, Schema::PqRequest)?;
         let mut funding = Vec::new();
-        for raw in array_values(f.require(6)?, signing_limits().pq_inputs)? {
+        for raw in array_values(f.require(6)?, MAX_PQ_INPUTS)? {
             funding.push(Decoder::new(raw).bytes().map_err(|_| Error::CborDecode)?);
         }
         Self::new(
@@ -243,7 +242,7 @@ pub struct PqInputSignature {
 
 impl PqInputSignature {
     pub fn new(input_index: u32, signature: &[u8]) -> Result<Self, Error> {
-        if input_index as usize >= signing_limits().pq_inputs {
+        if input_index as usize >= MAX_PQ_INPUTS {
             return Err(Error::ResourceLimit);
         }
         if signature.len() != PQ_SIGNATURE_BYTES {
@@ -293,7 +292,7 @@ impl Signatures {
     fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Pq(values) => {
-                if values.is_empty() || values.len() > signing_limits().pq_inputs {
+                if values.is_empty() || values.len() > MAX_PQ_INPUTS {
                     return Err(Error::ActionSignatureCount(values.len()));
                 }
                 let indices = values.iter().map(|value| value.input_index as usize);
@@ -443,7 +442,7 @@ impl PqTransparentResponse {
 
 fn read_pq_signatures(bytes: &[u8]) -> Result<Vec<PqInputSignature>, Error> {
     let mut signatures = Vec::new();
-    let items = array_values(bytes, signing_limits().pq_inputs)?;
+    let items = array_values(bytes, MAX_PQ_INPUTS)?;
     signatures
         .try_reserve_exact(items.len())
         .map_err(|_| Error::ResourceLimit)?;

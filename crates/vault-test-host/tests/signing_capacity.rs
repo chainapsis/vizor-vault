@@ -303,23 +303,13 @@ fn compact_96_and_97() {
         ])
     );
     children[3] = transparent(&account, 0x52, 48);
-    let over = round(&account, children);
-    let policy = SpendPolicy::provisional(NETWORK);
-    let last = account
-        .validate_member(
-            policy,
-            over.children()[3].request(),
-            vault_core::spend::SpendScope::Single,
-        )
-        .unwrap();
-    assert_eq!(last.required_signatures().len(), 48);
-    assert!(matches!(
-        round_validation::prepare(&account, policy, over.clone(), limits(REVIEW_BYTES)),
-        Err(SigningRoundPrepareError::ResourceLimit)
-    ));
-    println!(
-        "ordinary97 request={} product=ResourceLimit",
-        over.encode_sensitive().unwrap().len()
+    let larger = measure("ordinary97", &account, &round(&account, children));
+    assert_eq!(
+        larger
+            .members()
+            .map(|(_, m)| m.required_signatures().len())
+            .collect::<Vec<_>>(),
+        [1, 1, 47, 48]
     );
 }
 

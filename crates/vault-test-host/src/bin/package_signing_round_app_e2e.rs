@@ -102,7 +102,9 @@ fn signer_faults(root: &Path, output: &Path) -> Result<()> {
         let mut encoder = ur::Encoder::new(&payload, FRAGMENT_BYTES, kind)
             .map_err(|_| anyhow::anyhow!("encode signer control"))?;
         let count = encoder.fragment_count();
-        ensure!((2..=128).contains(&count));
+        ensure!(
+            (2..=vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize).contains(&count)
+        );
         let mut frames = Vec::new();
         let mut replay = SigningRoundRequestReassembler::new();
         for index in 0..count {

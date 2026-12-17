@@ -474,8 +474,7 @@ fn validate_request_shape(
     account: AccountCommitment,
     children: &[SigningRoundRequestChild],
 ) -> Result<(), Error> {
-    let limits = signing_limits();
-    if children.is_empty() || children.len() > limits.members {
+    if children.is_empty() || children.len() > signing_limits::MEMBERS {
         return Err(invalid("request member count"));
     }
     let mut ids = HashSet::new();
@@ -497,7 +496,7 @@ fn validate_request_shape(
         total = total
             .checked_add(child.request.pczt().len())
             .ok_or(Error::ResourceLimit)?;
-        if total > limits.total_pczt {
+        if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
             return Err(Error::ResourceLimit);
         }
         if !ids.insert(child.request.request_id) || !hashes.insert(child.request.request_digest) {
@@ -584,8 +583,7 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
     if value.children.is_empty() {
         return Err(invalid("empty round"));
     }
-    let limits = signing_limits();
-    if value.children.len() > limits.members {
+    if value.children.len() > signing_limits::MEMBERS {
         return Err(invalid("too many round members"));
     }
     let mut signature_count = 0usize;
@@ -599,7 +597,7 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
         signature_count = signature_count
             .checked_add(child.signatures.len())
             .ok_or(Error::ActionSignatureCount(usize::MAX))?;
-        if signature_count > limits.signatures {
+        if signature_count > signing_limits::SIGNATURES {
             return Err(Error::ActionSignatureCount(signature_count));
         }
     }

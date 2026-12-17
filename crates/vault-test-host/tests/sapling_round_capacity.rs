@@ -1,4 +1,4 @@
-//! Genuine public producer coverage of the 96-signature preapproval boundary.
+//! Genuine public producer coverage of a 96-signature round with both Sapling scopes.
 use orchard::keys::{FullViewingKey, Scope, SpendingKey};
 use pczt::{
     Pczt,
@@ -148,7 +148,7 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         .collect();
     let compact_bytes: usize = children.iter().map(|c| c.pczt().len()).sum();
     assert!(
-        compact_bytes <= 64 * 1024,
+        compact_bytes <= vault_protocol::MAX_SIGNING_TOTAL_PCZT_BYTES,
         "actual combined Compact bytes {compact_bytes}"
     );
 
@@ -167,13 +167,14 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         SigningRoundRequest::decode(&request.encode().unwrap()).unwrap(),
         request
     );
-    let limits = SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap();
+    use vault_protocol::signing_limits as policy;
+    let limits = SigningRoundLimits::for_signing_request().unwrap();
     let prepared = identity
         .prepare_signing_request(SpendPolicy::provisional(network), request.clone(), limits)
         .unwrap();
     assert_eq!(prepared.review().fee_zat(), 510_000);
     assert_eq!(prepared.review().total_leaving_zat(), 510_000);
-    let projections: Vec<_> = [400, 200, 100]
+    let projections: Vec<_> = [600, 200, 100]
         .into_iter()
         .map(|piece| (piece, prepared.response_projection(piece).unwrap()))
         .collect();
@@ -201,7 +202,11 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
             SaplingProofKeyScope::Internal
         ]
     );
-    for ((piece, projection), cap) in projections.into_iter().zip([32, 64, 128]) {
+    for ((piece, projection), cap) in
+        projections
+            .into_iter()
+            .zip([policy::ORDINARY_RESPONSE.frames, 128, 128])
+    {
         assert_eq!(
             projection.canonical_bytes(),
             completed.canonical_response().len()

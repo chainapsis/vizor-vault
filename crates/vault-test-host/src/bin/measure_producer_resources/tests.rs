@@ -168,7 +168,7 @@ fn actual_producer_graphs_bind_round_codecs_and_placeholder_geometry() {
                     <= MAX_COMPANION_REQUEST_FRAMES as u64
             );
             assert!(
-                round["placeholderResponse"]["primaryFrames400Bytes"]
+                round["placeholderResponse"]["primaryFrames600Bytes"]
                     .as_u64()
                     .unwrap()
                     <= MAX_VAULT_RESPONSE_FRAMES as u64

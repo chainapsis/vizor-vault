@@ -139,8 +139,10 @@ fn invalid_cycles_never_publish_and_existing_outputs_are_not_overwritten() {
 
     let malformed = directory.path().join("malformed.json");
     fs::write(&malformed, b"not-json").unwrap();
-    assert!(read_frames(&malformed).is_err());
+    assert!(read_frames(Kind::Request, &malformed).is_err());
     let oversized = directory.path().join("oversized.json");
-    fs::write(&oversized, vec![b' '; MAX_FRAMES_JSON_BYTES + 1]).unwrap();
-    assert!(read_frames(&oversized).is_err());
+    for kind in [Kind::Account, Kind::Request, Kind::Response] {
+        fs::write(&oversized, vec![b' '; kind.max_json_bytes() + 1]).unwrap();
+        assert!(read_frames(kind, &oversized).is_err());
+    }
 }

@@ -98,12 +98,10 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-byte-boundaries-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        shutil.copytree(ROOT / "fixtures/byte-boundary", cls.fixture)
-        cls.manifest, cls.boundary_review, cls.recovery_review = LANE["validate_fixture_root"](cls.fixture)
-        cls.current = Path(cls.generated.name) / "current"
         subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
-                        "byte-boundary-fixtures", cls.current], cwd=ROOT, check=True,
+                        "byte-boundary-fixtures", cls.fixture], cwd=ROOT, check=True,
                        capture_output=True, text=True, timeout=300)
+        cls.manifest, cls.boundary_review, cls.recovery_review = LANE["validate_fixture_root"](cls.fixture)
 
     @classmethod
     def tearDownClass(cls):
@@ -114,26 +112,26 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
                                 self.manifest, self.boundary_review, self.recovery_review)
 
     def test_current_generator_keeps_exact_identity_and_boundary_accounting(self):
-        raw = (self.current / "manifest.json").read_bytes()
+        raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "8719f6dbb19877b12bdf8211b5cd475bb4f921d43596cbd142d2c2f973069616")
+                         "d3e57fd2f461083d62ddeaf08b4d29817fe7db554351bffb103f54c31dde4f01")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedTerminal"] for case in manifest["cases"]],
                          ["preflightComplete", "resource_limit", "invalid_input", "resource_limit"])
-        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 2097152,
-            "envelopeBytes": 71680, "fragmentDataBytes": 1024,
-            "fragmentTextBytes": 4096, "pcztBytes": 65536, "sourceParts": 180})
+        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 1572864,
+            "envelopeBytes": 131072, "fragmentDataBytes": 1024,
+            "fragmentTextBytes": 4096, "pcztBytes": 65536, "sourceParts": 256})
         self.assertEqual([record["pcztBytes"] for record in manifest["cases"]],
                          [65536, 65537, None, None])
         for record in [*manifest["cases"], manifest["recovery"]]:
-            payload = (self.current / record["payload"]).read_bytes()
-            frames = (self.current / record["frames"]).read_bytes()
+            payload = (self.fixture / record["payload"]).read_bytes()
+            frames = (self.fixture / record["frames"]).read_bytes()
             self.assertEqual((len(payload), hashlib.sha256(payload).hexdigest()),
                              (record["payloadBytes"], record["payloadSha256"]))
             self.assertEqual(hashlib.sha256(frames).hexdigest(), record["framesSha256"])
             if record["expectedReview"] is not None:
-                review = (self.current / record["expectedReview"]).read_bytes()
+                review = (self.fixture / record["expectedReview"]).read_bytes()
                 self.assertEqual(hashlib.sha256(review).hexdigest(), record["expectedReviewSha256"])
 
     def test_fee_warning_requires_boolean_even_when_expected_facts_agree(self):

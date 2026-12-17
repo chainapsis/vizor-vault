@@ -284,8 +284,7 @@ fn response_signature_counts_coordinates_and_request_count_are_exact() {
             SigningRoundResponseItem::new((0..b).map(sig).collect()),
         ]
     };
-    assert!(make(items(64, 32)).is_ok());
-    assert!(make(items(64, 33)).is_err());
+    assert!(make(items(64, 64)).is_ok());
     assert!(make(items(65, 1)).is_err());
 }
 

@@ -1023,11 +1023,12 @@ mod budget_tests {
 
     #[test]
     fn signature_count_obeys_caller_and_protocol_limits() {
-        assert!(signature_count_fits(95, &limits(96)));
-        assert!(signature_count_fits(96, &limits(96)));
-        assert!(!signature_count_fits(97, &limits(97)));
-        assert!(signature_count_fits(95, &limits(95)));
-        assert!(!signature_count_fits(96, &limits(95)));
+        let cap = MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES;
+        assert!(signature_count_fits(cap - 1, &limits(cap)));
+        assert!(signature_count_fits(cap, &limits(cap)));
+        assert!(!signature_count_fits(cap + 1, &limits(cap + 1)));
+        assert!(signature_count_fits(cap - 1, &limits(cap - 1)));
+        assert!(!signature_count_fits(cap, &limits(cap - 1)));
     }
 
     #[test]

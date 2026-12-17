@@ -4,12 +4,10 @@
     100
   ],
   "ordinary": {
-    "bytes": 12800,
-    "frames": 32
+    "bytes": 57570,
+    "frames": 96
   },
   "platform": {
-    "compactResponseFrames": 40,
-    "compactResponseUniqueFragments": 256,
     "maximumAccountedReviewBytes": 2787347,
     "maximumActionsPerPool": 64,
     "maximumBallots": 168000000,
@@ -21,7 +19,7 @@
     "maximumFrames": 219,
     "maximumIntermediates": 64,
     "maximumMemberJsonBytes": 131072,
-    "maximumMembers": 40,
+    "maximumMembers": 64,
     "maximumMetadataBytes": 4096,
     "maximumMoney": 2100000000000000,
     "maximumPlaybackFrames": 219,
@@ -37,11 +35,11 @@
     "maximumRoundNameBytes": 384,
     "maximumSequenceNumber": 1024,
     "maximumSide": 117,
-    "maximumSignatures": 96,
+    "maximumSignatures": 817,
     "maximumSignerPcztBytes": 65536,
     "maximumTotalActions": 128,
-    "ordinaryResponseBytes": 12800,
-    "ordinaryResponseFrames": 32,
+    "ordinaryResponseBytes": 57570,
+    "ordinaryResponseFrames": 96,
     "pqResponseBytes": 131072,
     "pqResponseFrames": 219,
     "repairSlotsPerFragment": 2,

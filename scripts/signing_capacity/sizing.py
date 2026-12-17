@@ -6,7 +6,10 @@ from transport import MOBILE, WIDE, fits, width
 
 OPERATION = 64
 STATE = 8388608
-CHILDREN, PCZT, SIGNATURES = 1683, 65536, 1896
+# Members and signatures equal the measured device maxima. The ordinary
+# response ceiling is the widest response those counts admit.
+CHILDREN, PCZT, SIGNATURES = 64, 65536, 817
+ORDINARY_RESPONSE = 57570
 PER_CHILD = 64
 PQ_INPUTS, MOVE_INPUTS = 16, 20
 PQ_PCZT, PARENT = 8192, 57344
@@ -62,7 +65,8 @@ def ordinary_fits(children, narrow=False):
     if sum(len(c.actions) for c in children) > SIGNATURES:
         return False
     request, response = ordinary_sizes(children)
-    return fits(request, MOBILE if narrow else WIDE) and fits(response, WIDE)
+    return (fits(request, MOBILE if narrow else WIDE)
+            and response <= ORDINARY_RESPONSE and fits(response, WIDE))
 
 
 def pq_sizes(pczt, parents, inputs, move=False):

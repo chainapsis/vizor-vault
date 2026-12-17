@@ -112,7 +112,8 @@ impl<'a> Reader<'a> {
     // and its containing array cost at least 70 bytes.
     fn member_count(&self, len: u64, minimum: usize) -> Result<usize, Error> {
         let count = usize::try_from(len).map_err(|_| Error::ResourceLimit)?;
-        if count > crate::signing_limits().members || count > (self.bytes.len() - self.at) / minimum
+        if count > crate::MAX_SIGNING_ROUND_MEMBERS
+            || count > (self.bytes.len() - self.at) / minimum
         {
             return Err(Error::ResourceLimit);
         }

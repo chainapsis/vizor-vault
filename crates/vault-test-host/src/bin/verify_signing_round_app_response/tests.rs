@@ -67,7 +67,7 @@ fn oversized_input_is_rejected_before_parsing_or_reassembly() {
             .contains("too large")
     );
 
-    let too_many = vec![String::from("ur:vv-round-response/x"); MAX_FRAGMENT_COUNT as usize + 1];
+    let too_many = vec![String::from("ur:vv-round-response/x"); ORDINARY_RESPONSE.frames + 1];
     assert!(check_frame_bounds(&too_many).is_err());
     let too_long = vec!["x".repeat(MAX_UR_FRAGMENT_BYTES + 1)];
     assert!(check_frame_bounds(&too_long).is_err());
