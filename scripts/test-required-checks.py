@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import re
 import unittest
 import tempfile
 import sys
@@ -549,7 +550,7 @@ DISPLAY_CHECKS = {
         "::round_api::tests::review_display::review_display_directory_lists_only_generated_cases",
     ]),
     "host.flutter": ("anchorPrefixes", [
-        FIXTURE_TEST + "review display corpus covers referenced and intermediate rounds",
+        FIXTURE_TEST + "review display corpus covers referenced and ",
         FIXTURE_TEST + "decoded review presents the Rust review values: above-standard-fee.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: linked-transparent-parent.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: shield-internal.json",
@@ -626,6 +627,78 @@ class DisplayChecks(unittest.TestCase):
                     self.assertFalse(report["complete"])
                     missing = [report["checks"][row] for row in report["notRunChecks"]]
                     self.assertEqual([row.get("anchorSuffix", row.get("anchorPrefix")) for row in missing], [name])
+
+
+# A `${...}` interpolation may itself hold quotes, as in 'row ${row['id']}'.
+DART_STRING = re.compile(r"""'(?:\$\{[^}]*\}|\\.|[^'\\\n])*'|"(?:\$\{[^}]*\}|\\.|[^"\\\n])*\"""")
+DART_DECLARATION = re.compile(
+    rf"\b(test|testWidgets|group)\(\s*((?:(?:{DART_STRING.pattern})\s*)+),")
+DART_INTERPOLATION = re.compile(r"\$\{[^}]*\}|\$\w+")
+
+
+def dart_declares(source, fixtures, name):
+    """Whether a test name declared in this Dart source can start with `name`."""
+    tests, groups = [], []
+    for kind, literals in DART_DECLARATION.findall(source):
+        declared = "".join(literal[1:-1] for literal in DART_STRING.findall(literals))
+        (groups if kind == "group" else tests).append(declared)
+    for declared in tests + [group + " " + test for group in groups for test in tests]:
+        parts = DART_INTERPOLATION.split(declared)
+        if parts[0].startswith(name):
+            return True
+        match = re.fullmatch("(.+?)".join(map(re.escape, parts)), name)
+        # An interpolated fixture name must still be a fixture the source can reach.
+        if match and all(value in fixtures or f"'{value}'" in source
+                         for value in match.groups() if value.endswith(".json")):
+            return True
+    return False
+
+
+def unresolved_anchors(root, rows):
+    """Registered host Rust and Flutter anchors that match no test in the sources."""
+    fixtures = {path.relative_to(root / "fixtures/review-display").as_posix()
+                for path in (root / "fixtures/review-display").rglob("*.json")}
+    functions = {name for path in (root / "crates").rglob("*.rs")
+                 for name in re.findall(r"\bfn\s+(\w+)", path.read_text())}
+    unresolved = []
+    for row in rows:
+        if not row["id"].startswith("host."):
+            continue
+        for anchor in row.get("anchorPrefixes", []):
+            path, name = anchor.split(": ", 1)
+            source = root / "app" / path
+            if not source.is_file() or not dart_declares(source.read_text(), fixtures, name):
+                unresolved.append(anchor)
+        if row.get("format") == "rust":
+            unresolved += [anchor for anchor in row.get("anchorSuffixes", [])
+                           if anchor.rsplit("::", 1)[-1] not in functions]
+    return unresolved
+
+
+class AnchorsMatchSources(unittest.TestCase):
+    def test_every_registered_host_anchor_matches_a_declared_test(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(unresolved_anchors(root, checks.load_registry(root)["checks"]), [])
+
+    def test_an_anchor_that_matches_no_declared_test_is_reported(self):
+        with tempfile.TemporaryDirectory(prefix="vault-check-anchor-") as temporary:
+            root = Path(temporary)
+            for name, content in {
+                    "app/test/a_test.dart": "test('covers warning rounds', () {});\n"
+                                            "test('row ${row['id']}', run);\n"
+                                            "testWidgets(\n  'presents $path',\n  run,\n);\n",
+                    "fixtures/review-display/kept.json": "{}",
+                    "crates/a/src/lib.rs": "fn kept_case() {}\n"}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(content)
+            present = ["test/a_test.dart: covers ", "test/a_test.dart: presents kept.json",
+                       "test/a_test.dart: row "]
+            absent = ["test/a_test.dart: covers intermediate rounds",
+                      "test/a_test.dart: presents removed.json", "test/gone_test.dart: "]
+            rows = [{"id": "host.flutter", "anchorPrefixes": present + absent},
+                    {"id": "host.rust", "format": "rust",
+                     "anchorSuffixes": ["::tests::kept_case", "::tests::renamed_case"]}]
+            self.assertEqual(unresolved_anchors(root, rows), absent + ["::tests::renamed_case"])
 
 
 class WalletEvidence(unittest.TestCase):
