@@ -2,20 +2,20 @@
 //!
 //! A short `postcard` input can claim very long collections. Upstream's wire
 //! types are private, so this reader walks the same fields in the same order
-//! over borrowed bytes. It admits only the shapes this crate reviews; every other
+//! over borrowed bytes. It admits only the shapes this module reviews; every other
 //! collection, option and bundle must be absent.
 
 use transparent::sighash::SIGHASH_ALL;
 use vault_protocol::pq_transparent::{MAX_PQ_INPUTS, MAX_PQ_TRANSPARENT_INPUTS};
 use zcash_note_encryption::{ENC_CIPHERTEXT_SIZE, OUT_CIPHERTEXT_SIZE};
 
-use crate::{
+use super::{
     PqError,
     shielding::{ACTIONS, SealedNote},
 };
 
 /// Outputs to review: transparent, post-quantum, and one for each Ironwood action.
-pub(crate) const MAX_OUTPUTS: usize = vault_protocol::signing_limits::MAX_PQ_OUTPUTS;
+pub(super) const MAX_OUTPUTS: usize = vault_protocol::signing_limits::MAX_PQ_OUTPUTS;
 const PQ_INPUTS: u64 = MAX_PQ_INPUTS as u64;
 // Standard P2PKH and P2SH scripts are 25 and 23 bytes.
 const MAX_SCRIPT_BYTES: usize = 25;
@@ -43,13 +43,13 @@ const IRONWOOD_FLAGS: u8 = 0b111;
 const NOTE_VERSION_3: u64 = 1;
 
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(crate) struct Preflight<'a> {
-    pub(crate) expiry_height: u64,
+pub(super) struct Preflight<'a> {
+    pub(super) expiry_height: u64,
     /// The outputs of the Ironwood bundle, if there is one.
-    pub(crate) ironwood: Option<[SealedNote<'a>; ACTIONS]>,
+    pub(super) ironwood: Option<[SealedNote<'a>; ACTIONS]>,
 }
 
-pub(crate) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
+pub(super) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
     let mut r = Reader { bytes };
     if r.take(4)? != b"PCZT" {
         return Err(PqError::Malformed);

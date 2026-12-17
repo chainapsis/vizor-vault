@@ -57,12 +57,10 @@ serde_json = "1"
 # Public BIP-39 vectors for the post-quantum fixture wallets. rust-bitcoin; CC0-1.0.
 bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "alloc"] }
 # The NU8 family below imitates the wallet side of post-quantum transparent
-# requests, at the versions vault-pq signs with. zakura-core; MIT OR Apache-2.0.
+# requests, at the versions vault-core signs with. zakura-core; MIT OR Apache-2.0.
 pq_keys = { package = "zakura-pq-keys", version = "=0.2.0-rc.3", default-features = false }
 # Custody-free transaction validation under test. This workspace.
 vault-core = { path = "../vault-core" }
-# Reissue account bindings for the fixed synthetic export only. This workspace.
-vault-pq = { path = "../vault-pq" }
 # Native custody, storage and secret signing. This workspace.
 vault-store = { path = "../vault-store", features = ["test-authorization"] }
 # QR wire messages and UR transport under test. This workspace.

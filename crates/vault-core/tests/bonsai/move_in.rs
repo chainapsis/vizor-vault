@@ -3,7 +3,7 @@
 //! separately, for signing. Only a false claim to a post-quantum key passes review,
 //! which has no seed, and is refused at signing.
 
-use vault_pq::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
+use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, PoolId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
@@ -12,8 +12,7 @@ use vault_test_host::pq_wallet::{
     COIN_VALUE, Coin, EXPIRY_HEIGHT, Origin, Output, Payment, Receiver, SEND_VALUE,
 };
 
-mod common;
-use common::*;
+use super::common::*;
 
 /// How every P2PKH script begins, after its length.
 const P2PKH: [u8; 4] = [25, 0x76, 0xa9, 20];

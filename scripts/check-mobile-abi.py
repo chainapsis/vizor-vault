@@ -451,6 +451,7 @@ def main():
     assert ctypes.sizeof(RoundCommitResult) == 104
     assert RoundCommitResult.review.offset == 8
     assert ctypes.sizeof(RoundAbortResult) == 8
+    # Retired C symbol names stay fixed across Rust module moves.
     for retired in ("vault_native_begin", "vault_native_finish", "vault_spend_scan_begin",
                     "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend",
                     "vault_custody_pq_receive_address", "vault_pq_transparent_signing_policy_set"):

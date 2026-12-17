@@ -141,7 +141,7 @@ with the same platform arguments as ordinary and fresh output and derived-data
 paths. Each PQ16 case reviews one synthetic testnet payment, approves it once,
 captures all 209 displayed QR frames, and exits via Done to locked Home with
 no response owner. The host verifies all 16 signatures against the original
-PCZT. The separate Rust test `preflight::tests::post_quantum_inputs_are_counted`
+PCZT. The core test `bonsai::preflight::tests::post_quantum_inputs_are_counted`
 requires `InputCount` for 17 inputs before signing.
 
 ```sh

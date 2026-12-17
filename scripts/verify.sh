@@ -114,7 +114,6 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-mobile cargo test --locked -p vault-mobile
   run_check host.test-vault-core cargo test --locked -p vault-core
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
-  run_check host.test-vault-pq cargo test --locked -p vault-pq
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   mkdir -p "$task_root/artifacts"
