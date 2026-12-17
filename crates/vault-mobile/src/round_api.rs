@@ -1405,6 +1405,7 @@ fn map_finish(error: vault_store::native_operation::SigningRoundFinishError) -> 
     match error {
         SigningRoundFinishError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         SigningRoundFinishError::LeaseMismatch => VaultNativeStatus::InvalidLease,
+        SigningRoundFinishError::PqKeyNotOwned => VaultNativeStatus::PqTransparentNotOwned,
         SigningRoundFinishError::IdentityMismatch
         | SigningRoundFinishError::Revalidation
         | SigningRoundFinishError::BindingMismatch => VaultNativeStatus::BindingMismatch,

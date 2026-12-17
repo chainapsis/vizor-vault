@@ -165,6 +165,32 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       ..['memo_kind'] = 'text';
     outputs[2]['address'] = transparentReview['recipient']['address'];
   }
+  if (scenario == 'quantum-safe') {
+    // A version 7 payment: Ironwood funds pay another wallet's Quantum-Safe
+    // address and this vault's own one, which only signing can prove.
+    Map<String, dynamic> quantumSafe(
+      int value,
+      int index,
+      String role,
+      int receiver,
+    ) => {
+      'pool': 'transparent',
+      'action_index': index,
+      'role': role,
+      'address_kind': 'quantum_safe',
+      'receiver_kind': 'quantum_safe',
+      'address': 'utest1SyntheticQuantumSafePresentationAddress$index',
+      'receiver': List<int>.filled(32, receiver),
+      'amount_zat': value,
+      'memo': null,
+      'memo_kind': 'none',
+    };
+    outputs = [
+      quantumSafe(300000, 0, 'external_payment', 5),
+      quantumSafe(200000, 1, 'claimed_own_payment', 6),
+      output(490000, 0, role: 'owned_internal'),
+    ];
+  }
   if (scenario == 'mixed-pools') {
     inputs = [input(500000, 0, pool: 'orchard'), input(500000, 0)];
     outputs = [
@@ -240,7 +266,8 @@ Map<String, dynamic> spendReviewFields(String scenario) {
   }
   for (final item in outputs) {
     if (item['role'] != 'owned_internal') payment += item['amount_zat'] as int;
-    if (item['role'] == 'external_payment') {
+    if (item['role'] == 'external_payment' ||
+        item['role'] == 'claimed_own_payment') {
       nonOwnedPayment += item['amount_zat'] as int;
     }
   }
@@ -271,7 +298,7 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'request_digest': bytes(2),
     'network': 'testnet',
     'account_commitment': bytes(3),
-    'transaction_version': 6,
+    'transaction_version': scenario == 'quantum-safe' ? 7 : 6,
     'consensus_branch_id': 0x37a5165b,
     'expiry_height': 10000050,
     'scope': scenario == 'dependent'

@@ -49,6 +49,11 @@ pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurp
         return Err(Error::InvalidHeader);
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().expect("header length checked"));
+    if version == 3 {
+        // ZIP 374 version 3 carries only an ordinary Quantum-Safe payment here.
+        crate::spend::v7::preflight_any_network(bytes, max_bytes)?;
+        return Ok(PcztPurpose::Payment);
+    }
     let mut deserializer = postcard::Deserializer::from_bytes(&bytes[HEADER_LEN..]);
     // Postcard collapses every custom deserialization failure into one variant.
     // Track only limits raised by this wrapper so upstream validation failures

@@ -26,6 +26,7 @@ mod transparent_key;
 mod signature_tests;
 
 pub use keys::{account_keys, receive_address};
+pub(crate) use preflight::round_payment;
 
 use crate::consensus_parameters::network_parameters;
 use crate::signing_round_verification::SigningRoundVerifiedIntermediate;
@@ -594,6 +595,16 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     })
 }
 
+/// The pinned NU8 fee rule for an ordinary round payment's verified shapes.
+pub(crate) fn conventional_round_fee(
+    pczt: &Pczt,
+    params: &Network,
+    target: BlockHeight,
+    ironwood_actions: usize,
+) -> Result<u64, PqError> {
+    conventional_fee(pczt, *params, target, ironwood_actions)
+}
+
 /// Applies the pinned NU8 fee rule to the same verified input and output shapes.
 fn conventional_fee(
     pczt: &Pczt,
@@ -801,6 +812,81 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
         key: keys::origin(network, account.account_index, index),
         commitment,
     })
+}
+
+/// One post-quantum output of an ordinary round payment, as review shows it.
+pub(crate) struct RoundPqOutput {
+    pub(crate) address: String,
+    pub(crate) value: u64,
+    pub(crate) commitment: [u8; 32],
+    /// Whether the output names one of this account's keys. Review cannot prove it.
+    pub(crate) claimed_own_key: bool,
+}
+
+/// A key of this account that an ordinary round payment claims to pay. It carries no
+/// authority: signing derives the key from the seed and refuses a false claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PqOwnKeyClaim {
+    index: u32,
+    commitment: [u8; 32],
+}
+
+/// Reviews the post-quantum outputs of an ordinary round payment. An own key must be
+/// the account's receiving key, exactly as for a move-in: no post-quantum coin is
+/// spent, so no spent key bounds a higher index.
+pub(crate) fn round_pq_outputs(
+    pczt: &Pczt,
+    account: &PqAccount,
+) -> Result<(Vec<RoundPqOutput>, Vec<PqOwnKeyClaim>), PqError> {
+    if !pczt.transparent().outputs().is_empty() || !pczt.transparent().inputs().is_empty() {
+        return Err(PqError::Unsupported);
+    }
+    let (reviewed, claims) = outputs(pczt, account, PqKeyIndex::ZERO)?;
+    if reviewed.len() != pczt.pq_transparent().outputs().len() {
+        return Err(PqError::Unsupported);
+    }
+    let outputs = reviewed
+        .iter()
+        .zip(pczt.pq_transparent().outputs())
+        .map(|(output, paid)| RoundPqOutput {
+            address: output.address.clone(),
+            value: output.value,
+            commitment: *paid.txout().commitment(),
+            claimed_own_key: output.claimed_own_key,
+        })
+        .collect();
+    let claims = claims
+        .into_iter()
+        .map(|claim| PqOwnKeyClaim {
+            index: u32::from(claim.key.index),
+            commitment: claim.commitment,
+        })
+        .collect();
+    Ok((outputs, claims))
+}
+
+/// Derives every claimed key from the seed and refuses any claim that it does not own.
+pub fn prove_own_keys(
+    seed: &[u8],
+    account: &PqAccount,
+    claims: &[PqOwnKeyClaim],
+) -> Result<(), PqError> {
+    if claims.is_empty() {
+        return Ok(());
+    }
+    let network = account.params().network_type();
+    let claims = claims
+        .iter()
+        .map(|claim| {
+            let index = PqKeyIndex::new(claim.index).ok_or(PqError::KeyOrigin)?;
+            Ok(Claim {
+                key: keys::origin(network, account.account_index, index),
+                commitment: claim.commitment,
+            })
+        })
+        .collect::<Result<Vec<_>, PqError>>()?;
+    let seed = SecretVec::new(seed.to_vec());
+    prove_ownership(&seed, account, &claims)
 }
 
 /// Re-derives the key each claim names. Only that proves ownership.

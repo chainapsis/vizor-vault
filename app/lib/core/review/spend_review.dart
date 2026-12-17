@@ -30,11 +30,27 @@ enum SpendInputAuthorization { required, preauthorizedDummy }
 /// Native-verified address derivation purpose, not an economic refund claim.
 enum SpendInputAddressSource { standard, oneTime, refund }
 
-enum SpendOutputRole { externalPayment, ownedExternalPayment, ownedInternal }
+enum SpendOutputRole {
+  externalPayment,
+  ownedExternalPayment,
+  ownedInternal,
 
-enum SpendAddressKind { unified, sapling, transparent, tex }
+  /// A Quantum-Safe output that names this account's receiving key. Native
+  /// signing proves the key; the value still counts as leaving.
+  claimedOwnPayment,
+}
 
-enum SpendReceiverKind { transparent, sapling, orchard }
+extension SpendOutputRolePayee on SpendOutputRole {
+  /// A recipient payment: external, or a Quantum-Safe payment claimed as this
+  /// vault's, which only signing proves and which still counts as leaving.
+  bool get paysRecipient =>
+      this == SpendOutputRole.externalPayment ||
+      this == SpendOutputRole.claimedOwnPayment;
+}
+
+enum SpendAddressKind { unified, sapling, transparent, tex, quantumSafe }
+
+enum SpendReceiverKind { transparent, sapling, orchard, quantumSafe }
 
 sealed class SpendScope {
   const SpendScope();
@@ -258,8 +274,8 @@ final class SpendReview {
       final requestDigest = _bytes(value['request_digest'], 32);
       final network = _network(value['network']);
       final accountCommitment = _bytes(value['account_commitment'], 32);
-      final transactionVersion = _uint(value['transaction_version'], 6);
-      if (transactionVersion != 5 && transactionVersion != 6) {
+      final transactionVersion = _uint(value['transaction_version'], 7);
+      if (transactionVersion < 5) {
         throw const FormatException();
       }
       final consensusBranchId = _uint(
@@ -394,9 +410,7 @@ final class SpendReview {
         resourceUsage: resourceUsage,
         payments: List<SpendOutput>.unmodifiable(
           frozenOutputs.where(
-            (output) =>
-                output.role == SpendOutputRole.externalPayment ||
-                output.role == SpendOutputRole.ownedExternalPayment,
+            (output) => output.role != SpendOutputRole.ownedInternal,
           ),
         ),
         internalOutputs: List<SpendOutput>.unmodifiable(
@@ -693,14 +707,21 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
   final receiverLength = switch (receiverKind) {
     SpendReceiverKind.transparent => const {23, 25},
     SpendReceiverKind.sapling || SpendReceiverKind.orchard => const {43},
+    SpendReceiverKind.quantumSafe => const {32},
   };
   final receiver = _bytesOneOf(map['receiver'], receiverLength);
+  final quantumSafe = receiverKind == SpendReceiverKind.quantumSafe;
   final expectedReceiver = switch (pool) {
-    SpendPool.transparent => SpendReceiverKind.transparent,
+    SpendPool.transparent =>
+      quantumSafe
+          ? SpendReceiverKind.quantumSafe
+          : SpendReceiverKind.transparent,
     SpendPool.orchard || SpendPool.ironwood => SpendReceiverKind.orchard,
     SpendPool.sapling => SpendReceiverKind.sapling,
   };
   final addressKindMatchesPool = switch (pool) {
+    SpendPool.transparent when quantumSafe =>
+      addressKind == SpendAddressKind.quantumSafe,
     SpendPool.transparent =>
       addressKind == SpendAddressKind.transparent ||
           (allowOwnedTransparent && addressKind == SpendAddressKind.tex),
@@ -711,6 +732,9 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
           addressKind == SpendAddressKind.unified,
   };
   final roleMatchesPool = switch (pool) {
+    _ when role == SpendOutputRole.claimedOwnPayment => quantumSafe,
+    SpendPool.transparent when quantumSafe =>
+      role == SpendOutputRole.externalPayment,
     SpendPool.transparent =>
       role == SpendOutputRole.externalPayment ||
           (allowOwnedTransparent &&
@@ -972,6 +996,24 @@ void _validateTopology({
       (scope is DependentSpendScope || countByPool[SpendPool.ironwood] != 0)) {
     throw const FormatException();
   }
+  // Quantum-Safe outputs exist only in a version 7 payment, which spends
+  // Ironwood notes alone and pays at least one Quantum-Safe output.
+  final quantumSafeOutputs = outputs.where(
+    (output) => output.receiverKind == SpendReceiverKind.quantumSafe,
+  );
+  if (transactionVersion == 7
+      ? (hasSapling ||
+            countByPool[SpendPool.orchard] != 0 ||
+            transparentInputs.isNotEmpty ||
+            quantumSafeOutputs.isEmpty ||
+            outputs.any(
+              (output) =>
+                  output.pool == SpendPool.transparent &&
+                  output.receiverKind != SpendReceiverKind.quantumSafe,
+            ))
+      : quantumSafeOutputs.isNotEmpty) {
+    throw const FormatException();
+  }
 
   final inputIdentities = <String>{};
   final inputNullifiers = <String>{};
@@ -1071,11 +1113,11 @@ void _validateTopology({
     if (outputTotals[output.pool]! > _maximumMoney) {
       throw const FormatException();
     }
-    if (output.role == SpendOutputRole.externalPayment ||
-        output.role == SpendOutputRole.ownedExternalPayment) {
+    if (output.role != SpendOutputRole.ownedInternal) {
       computedExternalPayment += output.amountZat;
     }
-    if (output.role == SpendOutputRole.externalPayment) {
+    if (output.role == SpendOutputRole.externalPayment ||
+        output.role == SpendOutputRole.claimedOwnPayment) {
       nonownedExternalPayment += output.amountZat;
     }
   }
@@ -1261,6 +1303,7 @@ SpendOutputRole _outputRole(Object? value) => switch (value) {
   'external_payment' => SpendOutputRole.externalPayment,
   'owned_external_payment' => SpendOutputRole.ownedExternalPayment,
   'owned_internal' => SpendOutputRole.ownedInternal,
+  'claimed_own_payment' => SpendOutputRole.claimedOwnPayment,
   _ => throw const FormatException(),
 };
 
@@ -1269,6 +1312,7 @@ SpendAddressKind _addressKind(Object? value) => switch (value) {
   'sapling' => SpendAddressKind.sapling,
   'transparent' => SpendAddressKind.transparent,
   'tex' => SpendAddressKind.tex,
+  'quantum_safe' => SpendAddressKind.quantumSafe,
   _ => throw const FormatException(),
 };
 
@@ -1276,6 +1320,7 @@ SpendReceiverKind _receiverKind(Object? value) => switch (value) {
   'transparent' => SpendReceiverKind.transparent,
   'sapling' => SpendReceiverKind.sapling,
   'orchard' => SpendReceiverKind.orchard,
+  'quantum_safe' => SpendReceiverKind.quantumSafe,
   _ => throw const FormatException(),
 };
 

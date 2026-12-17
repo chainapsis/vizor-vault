@@ -361,6 +361,62 @@ impl PqWallet {
         Ok(FullViewingKey::from(&key))
     }
 
+    /// A note of this account at its first external address, with a made-up path.
+    fn own_note(&self, value: u64) -> Result<(FullViewingKey, Note, MerklePath)> {
+        let key = self.orchard()?;
+        let rho = Rho::from_bytes(&NOTE_RHO).into_option().context("rho")?;
+        let seed = RandomSeed::from_bytes([3; 32], &rho).into_option();
+        let note = Note::from_parts(
+            key.address_at(0u32, Scope::External),
+            NoteValue::from_raw(value),
+            rho,
+            seed.context("random seed")?,
+            NoteVersion::V3,
+        );
+        let node = MerkleHashOrchard::from_bytes(&[0; 32]).into_option();
+        Ok((
+            key,
+            note.into_option().context("note")?,
+            MerklePath::from_parts(0, [node.context("node")?; 32]),
+        ))
+    }
+
+    /// Signs this account's unsigned Ironwood spends as an ordinary round signer does,
+    /// each over its own digest, and returns each signature by action index.
+    pub fn sign_own_ironwood(&self, pczt: &[u8]) -> Result<Vec<(u32, [u8; 64])>> {
+        let mut parsed = Pczt::parse(pczt, &Schedule(self.network), TARGET_HEIGHT.into())
+            .map_err(|e| anyhow!("{e:?}"))?;
+        let unsigned: Vec<bool> = parsed
+            .ironwood_bundle()
+            .map_err(|e| anyhow!("{e:?}"))?
+            .context("Ironwood bundle")?
+            .actions()
+            .iter()
+            .map(|action| action.spend().spend_auth_sig().is_none())
+            .collect();
+        let key =
+            SpendingKey::from_zip32_seed(self.seed(), self.network.coin_type(), AccountId::ZERO)
+                .map_err(|e| anyhow!("{e:?}"))?;
+        parsed
+            .sign_ironwood(&orchard::keys::SpendAuthorizingKey::from(&key))
+            .map_err(|e| anyhow!("{e:?}"))?;
+        let signed = parsed
+            .ironwood_bundle()
+            .map_err(|e| anyhow!("{e:?}"))?
+            .context("Ironwood bundle")?;
+        Ok(signed
+            .actions()
+            .iter()
+            .zip(unsigned)
+            .enumerate()
+            .filter(|(_, (_, unsigned))| *unsigned)
+            .filter_map(|(index, (action, _))| {
+                let signature = action.spend().spend_auth_sig().as_ref()?;
+                Some((index as u32, signature.into()))
+            })
+            .collect())
+    }
+
     /// The account's Orchard viewing key, as viewing data holds it.
     pub fn orchard_viewing_key(&self) -> Result<[u8; 96]> {
         Ok(self.orchard()?.to_bytes())
@@ -499,11 +555,30 @@ impl PqWallet {
         )
     }
 
+    /// Builds a payment whose shielded note belongs to this wallet's own account
+    /// instead of the public key, so the account can sign its spend.
+    pub fn build_spending_own_note(&self, payment: &Payment) -> Result<Unsigned> {
+        self.build_with_note_owner(payment, &FeeRule::standard(), None, true)
+    }
+
     fn build_with_rule<FR: zcash_primitives::transaction::fees::FeeRule>(
         &self,
         payment: &Payment,
         rule: &FR,
         tex: Option<String>,
+    ) -> Result<Unsigned>
+    where
+        FR::Error: std::fmt::Debug,
+    {
+        self.build_with_note_owner(payment, rule, tex, false)
+    }
+
+    fn build_with_note_owner<FR: zcash_primitives::transaction::fees::FeeRule>(
+        &self,
+        payment: &Payment,
+        rule: &FR,
+        tex: Option<String>,
+        own_note: bool,
     ) -> Result<Unsigned>
     where
         FR::Error: std::fmt::Debug,
@@ -527,7 +602,11 @@ impl PqWallet {
         } else {
             MemoBytes::from_bytes(&payment.memo).map_err(|e| anyhow!("{e:?}"))?
         };
-        let note = payment.note.map(public_note).transpose()?;
+        let note = match (payment.note, own_note) {
+            (Some(value), true) => Some(self.own_note(value)?),
+            (Some(value), false) => Some(public_note(value)?),
+            (None, _) => None,
+        };
         let shields = payment
             .outputs
             .iter()

@@ -349,7 +349,9 @@ final class NativeSigningRoundReview {
             .fold<int>(0, (memberSum, output) => memberSum + output.amountZat);
   });
 
-  /// Whether any member contains a verified externally owned payment output.
+  /// Whether any member contains a verified externally owned payment output,
+  /// or a Quantum-Safe payment claimed as this vault's that still counts as
+  /// leaving until signing proves its key.
   ///
   /// Output role, rather than its amount, distinguishes a zero-value external
   /// payment from an internal move for presentation.
@@ -358,7 +360,8 @@ final class NativeSigningRoundReview {
       members.any(
         (member) => member.review.review.paymentDestinations.any(
           (output) =>
-              output.role == SpendOutputRole.externalPayment &&
+              (output.role == SpendOutputRole.externalPayment ||
+                  output.role == SpendOutputRole.claimedOwnPayment) &&
               !isIntermediateOutput(member.ordinal, output),
         ),
       );

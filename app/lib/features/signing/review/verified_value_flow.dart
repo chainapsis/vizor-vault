@@ -421,6 +421,8 @@ class VerifiedOutputDetails extends StatelessWidget {
                       SpendAddressKind.transparent =>
                         ReviewInputAddressKind.transparent,
                       SpendAddressKind.tex => ReviewInputAddressKind.tex,
+                      SpendAddressKind.quantumSafe =>
+                        ReviewInputAddressKind.quantumSafe,
                     },
                   ),
                 ],

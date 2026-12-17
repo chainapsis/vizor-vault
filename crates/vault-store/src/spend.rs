@@ -56,6 +56,13 @@ pub(crate) fn sign_revalidated_spend_prepared(
     validated: ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<SignedSpend, SpendError> {
+    if validated.is_v7() {
+        let sk = keys
+            .orchard_spending_key()
+            .map_err(|_| SpendError::SeedMismatch)?;
+        let ask = InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()));
+        return sign_v7_spend(validated, ask.as_ref());
+    }
     let ask = {
         let sk = keys
             .orchard_spending_key()
@@ -141,6 +148,79 @@ fn sign_revalidated_spend(
         transparent_signatures,
         Vec::new(),
     )
+}
+
+/// Signs each required Ironwood action of a revalidated version 7 member over its own
+/// digest, and verifies every signature against the original request before any
+/// leaves. The caller proved each claimed own Quantum-Safe key beforehand.
+fn sign_v7_spend(
+    validated: ValidatedSpend,
+    ask: &SpendAuthorizingKey,
+) -> Result<SignedSpend, SpendError> {
+    use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
+    let params =
+        vault_core::consensus_parameters::network_parameters(validated.account_context().network());
+    let target = params
+        .activation_height(NetworkUpgrade::Nu8)
+        .ok_or(SpendError::UnsupportedConsensusBranch)?;
+    let mut pczt = pczt::v3::Pczt::parse(validated.pczt(), &params, target)
+        .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
+    let mut bundle = pczt
+        .ironwood_bundle()
+        .map_err(|error| SpendError::Parse(format!("{error:?}")))?
+        .ok_or(SpendError::UnsupportedInputPool)?;
+    let mut signatures = Vec::with_capacity(validated.required_signatures().len());
+    for location in validated.required_signatures() {
+        if location.pool != ReviewPool::Ironwood {
+            return Err(SpendError::UnsupportedInputPool);
+        }
+        let index = location.action_index as usize;
+        let digest = pczt
+            .ironwood_sighash(index)
+            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        let action = bundle
+            .actions_mut()
+            .get_mut(index)
+            .ok_or(SpendError::MissingSignature {
+                pool: location.pool,
+                action_index: location.action_index,
+            })?;
+        action
+            .sign(
+                digest,
+                ask,
+                getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+            )
+            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        let signature: [u8; 64] = action
+            .spend()
+            .spend_auth_sig()
+            .as_ref()
+            .map(Into::into)
+            .ok_or(SpendError::MissingSignature {
+                pool: location.pool,
+                action_index: location.action_index,
+            })?;
+        // Upstream rechecks the signature against the original request's digest.
+        pczt.apply_ironwood_signature(index, signature)
+            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        signatures.push(ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: location.action_index,
+            signature,
+        });
+    }
+    Ok(SignedSpend {
+        #[cfg(test)]
+        request_id: *validated.request_id(),
+        #[cfg(test)]
+        account_commitment: validated.account_context().account_commitment(),
+        #[cfg(test)]
+        request_digest: *validated.request_digest(),
+        #[cfg(test)]
+        review_hash: *validated.review_hash(),
+        signatures,
+    })
 }
 
 fn finish_revalidated_spend(
