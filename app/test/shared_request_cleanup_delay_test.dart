@@ -30,10 +30,9 @@ Future<void> _flush() async {
 
 final class _Rig {
   _Rig() {
-    native =
-        RecordingSharedSpendService(canonicalRound: true)
-          ..installChannel()
-          ..onTerminate = (_) => terminal.future;
+    native = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel()
+      ..onTerminate = (_) => terminal.future;
     controller = SharedRequestController(
       native,
       camera: _AllowedCamera(),
@@ -270,19 +269,18 @@ Future<void> _delayedCloseScreen(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
-      home:
-          selected
-              ? UnifiedScanScreen(
-                controller: unified,
-                selectedController: controller,
-                onExit: () async {},
-                cameraBuilder: (_, _) => const SizedBox.shrink(),
-              )
-              : SharedRequestScreen(
-                controller: controller,
-                onExit: () async {},
-                cameraBuilder: (_, _) => const SizedBox.shrink(),
-              ),
+      home: selected
+          ? UnifiedScanScreen(
+              controller: unified,
+              selectedController: controller,
+              onExit: () async {},
+              cameraBuilder: (_, _) => const SizedBox.shrink(),
+            )
+          : SharedRequestScreen(
+              controller: controller,
+              onExit: () async {},
+              cameraBuilder: (_, _) => const SizedBox.shrink(),
+            ),
     ),
   );
   SharedScanPresentation scan() => tester.widget<SharedScanPresentation>(
