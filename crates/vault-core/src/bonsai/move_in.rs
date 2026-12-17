@@ -1,8 +1,11 @@
-//! Ordinary transparent coins of the account, moved to its own post-quantum keys.
+//! Ordinary transparent coins of the account, moved to its own post-quantum key or
+//! paid to another wallet's post-quantum address.
 //!
 //! Every input and every transparent output is proven ours from the account's public
-//! key. Every post-quantum output must claim to be ours, and signing proves the
-//! claim. So a signature made here can pay nobody else.
+//! key. A post-quantum output that claims to be ours must name the account's
+//! receiving key, and signing proves the claim. One without a claim is an external
+//! payment: review shows its full address and amount and counts it as leaving. Every
+//! input signs SIGHASH_ALL, so a signature made here pays only the outputs reviewed.
 //!
 //! The coins come without the transactions that created them. A v7 signature commits
 //! to the value and script of every ordinary coin spent and to the fee, so a request
@@ -94,12 +97,11 @@ fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
     Ok(keys)
 }
 
-/// Requires every output to pay the account's keys, independently of the
-/// conservative review classification of an external PQ payment as leaving.
-/// Transparent change must return to the address of an input, all of which are
-/// proven ours. The transparent outputs come first in both lists. Every post-quantum
-/// output must claim this seed's key: `outputs` makes one claim for each that does.
-/// How the review shows such an output plays no part here.
+/// Requires every transparent output to return to the address of an input, all of
+/// which are proven ours. The transparent outputs come first in both lists. A
+/// post-quantum output may pay another wallet; review shows it as a recipient. Every
+/// post-quantum output shown as ours must be one of the claims that signing proves:
+/// `outputs` makes one claim for each that names this seed's key.
 fn keep(
     pczt: &Pczt,
     input_keys: &[Key],
@@ -119,7 +121,11 @@ fn keep(
         // The matching input proves the return path even when the output omits it.
         reviewed.unusual_index |= key.unusual_index();
     }
-    if claims.len() != pczt.pq_transparent().outputs().len() {
+    let shown_as_ours = outputs
+        .iter()
+        .filter(|output| output.claimed_own_key)
+        .count();
+    if claims.len() != shown_as_ours {
         return Err(PqError::KeyOrigin);
     }
     Ok(())
@@ -333,27 +339,30 @@ mod tests {
     }
 
     #[test]
-    fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
+    fn every_output_shown_as_ours_is_a_claim_that_signing_proves() {
         let (wallet, request, _) = move_in();
         let params = account(&wallet).params();
         let target = crate::bonsai::nu8_target(params).unwrap();
         let pczt = Pczt::parse(request.pczt(), &params, target).unwrap();
         let (mut outputs, claims) =
             crate::bonsai::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
-        // Clearing a display claim cannot replace the independently checked origins.
-        for output in &mut outputs {
-            output.claimed_own_key = false;
-        }
         let input_keys = keys(&account(&wallet), &pczt).unwrap();
+        assert!(!claims.is_empty());
         keep(&pczt, &input_keys, &mut outputs, &claims).unwrap();
-        // An output without a claim leaves the account, however it is shown.
-        for output in &mut outputs {
-            output.claimed_own_key = true;
-        }
+        // An output shown as ours without a claim to prove would never be checked.
         assert_eq!(
             keep(&pczt, &input_keys, &mut outputs, &[]),
             Err(PqError::KeyOrigin)
         );
+        // A claim the review does not show as ours is refused as well.
+        for output in &mut outputs {
+            output.claimed_own_key = false;
+        }
+        assert_eq!(
+            keep(&pczt, &input_keys, &mut outputs, &claims),
+            Err(PqError::KeyOrigin)
+        );
+        keep(&pczt, &input_keys, &mut outputs, &[]).unwrap();
     }
 
     #[test]

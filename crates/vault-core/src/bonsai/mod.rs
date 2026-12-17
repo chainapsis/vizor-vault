@@ -1,9 +1,10 @@
 //! Review and signing of one experimental post-quantum transparent transaction, and
 //! export of the public keys and the address a wallet receives at.
 //!
-//! A transaction spends a few post-quantum coins, or moves ordinary transparent coins
-//! of the account to its own post-quantum keys. Spent post-quantum coins can also move
-//! to the account's own transparent or shielded balance.
+//! A transaction spends a few post-quantum coins, or spends ordinary transparent coins
+//! of the account to its own post-quantum key or to another wallet's post-quantum
+//! address. Spent post-quantum coins can also move to the account's own transparent or
+//! shielded balance.
 //!
 //! Review and signing use the selected account's network and require the request,
 //! transaction and account key origins to agree with it.
@@ -26,6 +27,7 @@ mod transparent_key;
 mod signature_tests;
 
 pub use keys::{account_keys, receive_address};
+pub(crate) use preflight::round_payment;
 
 use crate::consensus_parameters::network_parameters;
 use crate::signing_round_verification::SigningRoundVerifiedIntermediate;
@@ -126,7 +128,8 @@ impl PqAccount {
 pub enum PqSpend {
     /// Post-quantum coins.
     PqCoins { inputs: usize },
-    /// Ordinary coins of the account, paying its own external PQ keys.
+    /// Ordinary coins of the account, paying its own external PQ key, another
+    /// wallet's PQ address, or both.
     MoveIn { inputs: usize },
     /// Post-quantum coins of A, then the one ordinary input of the linked TEX
     /// payment B that spends A's intermediate output.
@@ -146,8 +149,9 @@ pub enum PqOutputKind {
     Ephemeral = 5,
 }
 
-/// What the user approves. A transparent-funded request moves in; a payment to
-/// an own external PQ key still sends value in the conservative review total.
+/// What the user approves. A transparent-funded request moves in unless it pays
+/// another wallet, when it sends; a payment to an own external PQ key still sends
+/// value in the conservative review total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PqAction {
@@ -291,9 +295,15 @@ impl PqReview {
     }
 
     pub fn action(&self) -> PqAction {
+        let pays_another_wallet = self
+            .outputs
+            .iter()
+            .any(|output| output.role() == PqOutputRole::Recipient);
         if matches!(self.spend, PqSpend::LinkedTex { .. }) {
             PqAction::TexPayment
-        } else if matches!(self.spend, PqSpend::MoveIn { .. }) {
+        } else if matches!(self.spend, PqSpend::MoveIn { .. }) && !pays_another_wallet {
+            // A move-in that also pays another wallet is a payment, and its
+            // headline counts that recipient too.
             PqAction::MoveIn
         } else if self.recipient_count() != 0 {
             PqAction::Send
@@ -594,6 +604,16 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     })
 }
 
+/// The pinned NU8 fee rule for an ordinary round payment's verified shapes.
+pub(crate) fn conventional_round_fee(
+    pczt: &Pczt,
+    params: &Network,
+    target: BlockHeight,
+    ironwood_actions: usize,
+) -> Result<u64, PqError> {
+    conventional_fee(pczt, *params, target, ironwood_actions)
+}
+
 /// Applies the pinned NU8 fee rule to the same verified input and output shapes.
 fn conventional_fee(
     pczt: &Pczt,
@@ -801,6 +821,81 @@ fn claim(account: &PqAccount, origin: &KeyOrigin, commitment: [u8; 32]) -> Resul
         key: keys::origin(network, account.account_index, index),
         commitment,
     })
+}
+
+/// One post-quantum output of an ordinary round payment, as review shows it.
+pub(crate) struct RoundPqOutput {
+    pub(crate) address: String,
+    pub(crate) value: u64,
+    pub(crate) commitment: [u8; 32],
+    /// Whether the output names one of this account's keys. Review cannot prove it.
+    pub(crate) claimed_own_key: bool,
+}
+
+/// A key of this account that an ordinary round payment claims to pay. It carries no
+/// authority: signing derives the key from the seed and refuses a false claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PqOwnKeyClaim {
+    index: u32,
+    commitment: [u8; 32],
+}
+
+/// Reviews the post-quantum outputs of an ordinary round payment. An own key must be
+/// the account's receiving key, exactly as for a move-in: no post-quantum coin is
+/// spent, so no spent key bounds a higher index.
+pub(crate) fn round_pq_outputs(
+    pczt: &Pczt,
+    account: &PqAccount,
+) -> Result<(Vec<RoundPqOutput>, Vec<PqOwnKeyClaim>), PqError> {
+    if !pczt.transparent().outputs().is_empty() || !pczt.transparent().inputs().is_empty() {
+        return Err(PqError::Unsupported);
+    }
+    let (reviewed, claims) = outputs(pczt, account, PqKeyIndex::ZERO)?;
+    if reviewed.len() != pczt.pq_transparent().outputs().len() {
+        return Err(PqError::Unsupported);
+    }
+    let outputs = reviewed
+        .iter()
+        .zip(pczt.pq_transparent().outputs())
+        .map(|(output, paid)| RoundPqOutput {
+            address: output.address.clone(),
+            value: output.value,
+            commitment: *paid.txout().commitment(),
+            claimed_own_key: output.claimed_own_key,
+        })
+        .collect();
+    let claims = claims
+        .into_iter()
+        .map(|claim| PqOwnKeyClaim {
+            index: u32::from(claim.key.index),
+            commitment: claim.commitment,
+        })
+        .collect();
+    Ok((outputs, claims))
+}
+
+/// Derives every claimed key from the seed and refuses any claim that it does not own.
+pub fn prove_own_keys(
+    seed: &[u8],
+    account: &PqAccount,
+    claims: &[PqOwnKeyClaim],
+) -> Result<(), PqError> {
+    if claims.is_empty() {
+        return Ok(());
+    }
+    let network = account.params().network_type();
+    let claims = claims
+        .iter()
+        .map(|claim| {
+            let index = PqKeyIndex::new(claim.index).ok_or(PqError::KeyOrigin)?;
+            Ok(Claim {
+                key: keys::origin(network, account.account_index, index),
+                commitment: claim.commitment,
+            })
+        })
+        .collect::<Result<Vec<_>, PqError>>()?;
+    let seed = SecretVec::new(seed.to_vec());
+    prove_ownership(&seed, account, &claims)
 }
 
 /// Re-derives the key each claim names. Only that proves ownership.

@@ -113,6 +113,7 @@ fn output_role(value: OutputRole) -> &'static str {
         OutputRole::ExternalPayment => "external_payment",
         OutputRole::OwnedExternalPayment => "owned_external_payment",
         OutputRole::OwnedInternal => "owned_internal",
+        OutputRole::ClaimedOwnPayment => "claimed_own_payment",
     }
 }
 
@@ -122,6 +123,7 @@ fn address_kind(value: AddressKind) -> &'static str {
         AddressKind::Sapling => "sapling",
         AddressKind::Transparent => "transparent",
         AddressKind::Tex => "tex",
+        AddressKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -130,6 +132,7 @@ fn receiver_kind(value: ReceiverKind) -> &'static str {
         ReceiverKind::Transparent => "transparent",
         ReceiverKind::Sapling => "sapling",
         ReceiverKind::Orchard => "orchard",
+        ReceiverKind::QuantumSafe => "quantum_safe",
     }
 }
 

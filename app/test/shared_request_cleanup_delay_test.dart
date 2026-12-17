@@ -7,12 +7,16 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/private_operation.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
+import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
+import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
+import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';
+import 'support/unified_scan_fakes.dart';
 
 final class _AllowedCamera implements CameraPermissionClient {
   @override
@@ -239,20 +243,48 @@ void main() {
       await _delayedCloseScreen(tester);
     });
   }
+
+  testWidgets('the selected unified scan explains a delayed close', (
+    tester,
+  ) async {
+    await _delayedCloseScreen(tester, selected: true);
+  });
 }
 
-Future<void> _delayedCloseScreen(WidgetTester tester) async {
+Future<void> _delayedCloseScreen(
+  WidgetTester tester, {
+  bool selected = false,
+}) async {
   final rig = _Rig();
   final controller = rig.controller;
+  // A request adopted from Home's unified scan keeps that scan's screen while
+  // it closes; it reads the same controller state as the request screen.
+  final unifiedService = RecordingUnifiedScanService();
+  final unified = UnifiedScanController(
+    unifiedService,
+    camera: _AllowedCamera(),
+    waitForHiddenFrame: () async {},
+    prepareSelection: (_) => throw StateError('No selection in this test'),
+  );
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
-      home: SharedRequestScreen(
-        controller: controller,
-        onExit: () async {},
-        cameraBuilder: (_, _) => const SizedBox.shrink(),
-      ),
+      home: selected
+          ? UnifiedScanScreen(
+              controller: unified,
+              selectedController: controller,
+              onExit: () async {},
+              cameraBuilder: (_, _) => const SizedBox.shrink(),
+            )
+          : SharedRequestScreen(
+              controller: controller,
+              onExit: () async {},
+              cameraBuilder: (_, _) => const SizedBox.shrink(),
+            ),
     ),
+  );
+  SharedScanPresentation scan() => tester.widget<SharedScanPresentation>(
+    find.byType(SharedScanPresentation),
   );
   // Hold the native scan cancellation that this close waits on.
   rig.native.onCancel = (_) => rig.terminal.future;
@@ -267,9 +299,21 @@ Future<void> _delayedCloseScreen(WidgetTester tester) async {
   expect(controller.phase, RequestPhase.closing);
   expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
 
+  if (selected) {
+    expect(scan().message, 'Point your camera at the request');
+    expect(scan().viewfinderNotice, isFalse);
+    expect(scan().cancelEnabled, isFalse);
+  }
+
   rig.native.emitCleanupDelayed(id);
   await tester.pump();
   expect(find.text(ScreenCopy.closingTakingLonger), findsOneWidget);
+  if (selected) {
+    expect(scan().message, ScreenCopy.closingTakingLonger);
+    expect(scan().viewfinderNotice, isTrue);
+    expect(scan().verifying, isFalse);
+    expect(scan().cancelEnabled, isFalse);
+  }
 
   rig.terminal.complete();
   await tester.runAsync(_flush);
@@ -278,5 +322,7 @@ Future<void> _delayedCloseScreen(WidgetTester tester) async {
   expect(find.text(ScreenCopy.closingTakingLonger), findsNothing);
 
   await tester.pumpWidget(const SizedBox.shrink());
+  unified.dispose();
+  await tester.runAsync(unifiedService.dispose);
   await tester.runAsync(rig.dispose);
 }

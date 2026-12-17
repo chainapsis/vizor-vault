@@ -54,6 +54,15 @@ fn capture_voting(index: usize) -> Value {
     capture_voting_with_mismatch(index, None)
 }
 
+/// The live reviews of the single and multi-member delegations on Testnet.
+/// Only the Mainnet pair is pinned as the adapter contract sample.
+pub(super) fn testnet_voting_reviews() -> Vec<Value> {
+    [4, 6]
+        .into_iter()
+        .map(|index| capture_voting(index)["review"].take())
+        .collect()
+}
+
 fn capture_voting_with_mismatch(index: usize, mismatch: Option<ReviewMismatch>) -> Value {
     capture_voting_with_authority_faults(index, mismatch, false)
 }
@@ -65,8 +74,13 @@ fn capture_voting_with_authority_faults(
 ) -> Value {
     let foreign_review = authority_faults.then(fixture_tests::retired_review_capability);
     let _guard = crate::lock_process_owner_for_test();
-    let selection = install_base_selection();
     let source = &recoverable::FIXTURES[index];
+    // Both helpers leave the public account selected on the fixture's network.
+    let _selection = if recoverable::request(source).network() == NetworkId::Testnet {
+        install_one_time_testnet_selection()
+    } else {
+        install_base_selection()
+    };
     let manifest: Value = serde_json::from_str(source.manifest).unwrap();
     assert_eq!(manifest["synthetic_only"], true);
     assert_eq!(
@@ -85,7 +99,13 @@ fn capture_voting_with_authority_faults(
     );
     let request = recoverable::request(source);
     assert_eq!(request.network(), crate::selected_network());
-    assert_eq!(request.account_commitment(), selection.account_commitment);
+    assert_eq!(
+        request.account_commitment(),
+        fixture_tests::public_bip39_vault(request.network())
+            .account_export()
+            .unwrap()
+            .account_commitment
+    );
     let identity = RoundRequestIdentity::from_request(&request).unwrap();
     let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
     let fragments: Vec<_> = (0..encoder.fragment_count())

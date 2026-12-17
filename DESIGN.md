@@ -503,6 +503,9 @@ radius and a 3-point stroke.
   public on chain; the review's info note under the amount says so. The note at
   the end that Vault checks the address at signing appears only for
   Quantum-Safe outputs claimed as this vault's, since signing checks no others.
+  The same card and note apply to Quantum-Safe outputs of an ordinary
+  payment review. ReviewInputAddressBadge has a Quantum-Safe variant: the
+  Quantum-Safe pool sign and "Quantum-Safe address" in primary ink.
   A Quantum-Safe payment to a TEX address is one review and one approval,
   like an ordinary linked-TEX payment. It uses the Send title and approval
   verb, and leads with the amount the recipient gets, the full TEX address

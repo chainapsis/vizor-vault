@@ -123,6 +123,16 @@ impl RevalidatedSigningMember {
         }
     }
 
+    /// Own Quantum-Safe keys this member's outputs claim, for proof before signing.
+    pub(crate) fn collect_pq_own_key_claims(
+        &self,
+        claims: &mut Vec<vault_core::bonsai::PqOwnKeyClaim>,
+    ) {
+        if let Some(payment) = self.validated.as_payment() {
+            claims.extend_from_slice(payment.pq_own_key_claims());
+        }
+    }
+
     pub(crate) fn as_ref(&self) -> &ValidatedMember {
         &self.validated
     }

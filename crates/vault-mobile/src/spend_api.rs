@@ -93,6 +93,7 @@ fn output_role(value: OutputRole) -> &'static str {
         OutputRole::ExternalPayment => "external_payment",
         OutputRole::OwnedExternalPayment => "owned_external_payment",
         OutputRole::OwnedInternal => "owned_internal",
+        OutputRole::ClaimedOwnPayment => "claimed_own_payment",
     }
 }
 
@@ -102,6 +103,7 @@ fn address_kind(value: AddressKind) -> &'static str {
         AddressKind::Sapling => "sapling",
         AddressKind::Transparent => "transparent",
         AddressKind::Tex => "tex",
+        AddressKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -110,6 +112,7 @@ fn receiver_kind(value: ReceiverKind) -> &'static str {
         ReceiverKind::Transparent => "transparent",
         ReceiverKind::Sapling => "sapling",
         ReceiverKind::Orchard => "orchard",
+        ReceiverKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -165,6 +168,7 @@ enum JsonOutputRole {
     ExternalPayment,
     OwnedExternalPayment,
     OwnedInternal,
+    ClaimedOwnPayment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -174,6 +178,7 @@ enum JsonAddressKind {
     Sapling,
     Transparent,
     Tex,
+    QuantumSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -182,6 +187,7 @@ enum JsonReceiverKind {
     Transparent,
     Sapling,
     Orchard,
+    QuantumSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -220,6 +226,7 @@ fn json_output_role_name(value: JsonOutputRole) -> &'static str {
         JsonOutputRole::ExternalPayment => "external_payment",
         JsonOutputRole::OwnedExternalPayment => "owned_external_payment",
         JsonOutputRole::OwnedInternal => "owned_internal",
+        JsonOutputRole::ClaimedOwnPayment => "claimed_own_payment",
     }
 }
 
@@ -229,6 +236,7 @@ fn json_address_kind_name(value: JsonAddressKind) -> &'static str {
         JsonAddressKind::Sapling => "sapling",
         JsonAddressKind::Transparent => "transparent",
         JsonAddressKind::Tex => "tex",
+        JsonAddressKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -237,6 +245,7 @@ fn json_receiver_kind_name(value: JsonReceiverKind) -> &'static str {
         JsonReceiverKind::Transparent => "transparent",
         JsonReceiverKind::Sapling => "sapling",
         JsonReceiverKind::Orchard => "orchard",
+        JsonReceiverKind::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -1423,7 +1432,7 @@ fn strict_round_review_json(
                 != expected.resource_usage.required_signatures
             || member.resource_usage.review_cbor_bytes != expected.resource_usage.review_cbor_bytes
             || !matches!(member.scope.kind, JsonScopeKind::Single)
-            || !matches!(member.transaction_version, 5 | 6)
+            || !matches!(member.transaction_version, 5..=7)
             || !is_lower_hex(&member.request_id, Some(32))
             || !is_lower_hex(&member.request_digest, Some(32))
             || !is_lower_hex(&member.review_hash, Some(32))

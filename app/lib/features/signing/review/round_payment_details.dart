@@ -39,7 +39,7 @@ class _RoundPaymentDetails extends StatelessWidget {
               for (final output in member.review.review.outputs)
                 if (!round.isIntermediateOutput(member.ordinal, output)) ...[
                   IntentSummaryRow(
-                    label: output.role != SpendOutputRole.externalPayment
+                    label: !output.role.paysRecipient
                         ? ScreenCopy.backToYou
                         : ScreenCopy.intentTo(_addressType(output.addressKind)),
                     amountZat: output.amountZat,
