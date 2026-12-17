@@ -411,6 +411,126 @@ fn external_ironwood_payment_is_reviewed_signed_and_received() {
 }
 
 #[test]
+fn ironwood_policy_binds_send_approval_to_the_reviewed_payment() {
+    use sha2::{Digest, Sha256};
+
+    let wallet = wallet();
+    let other = other_wallet();
+    let mut payment = wallet.shield().unwrap();
+    payment.outputs[0].to = other.own_shielded(Scope::External, 0).unwrap();
+    let unsigned = wallet.build(&payment).unwrap();
+    let request = export(&unsigned);
+    let send = accept(&request);
+    assert_eq!(send.action(), PqAction::Send);
+    let [paid] = send.outputs() else {
+        panic!("one payment")
+    };
+    assert_eq!(paid.role(), PqOutputRole::Recipient);
+
+    // Hold the request bytes and signature digest fixed. Only the viewing
+    // key changes which role the verifier proves for this same output.
+    let shielding = review(
+        PqAccount {
+            orchard_viewing_key: other.orchard_viewing_key().unwrap(),
+            ..account()
+        },
+        &request,
+    )
+    .unwrap();
+    assert_eq!(shielding.action(), PqAction::Shielding);
+    assert_eq!(shielding.outputs()[0].role(), PqOutputRole::VerifiedReturn);
+    assert_eq!(shielding.outputs()[0].address(), paid.address());
+    assert_eq!(shielding.outputs()[0].value(), paid.value());
+    assert_ne!(shielding.hash(), send.hash());
+    assert_eq!(
+        sign(wallet.seed(), account(), &request, shielding.hash()).unwrap_err(),
+        PqError::ReviewChanged
+    );
+
+    // Independently encode the protocol's single-input, single-recipient
+    // preimage. A request digest alone would not bind the review policy.
+    let params = vault_core::consensus_parameters::network_parameters(NetworkId::Testnet);
+    let mut pczt = pczt::v3::Pczt::parse(request.pczt(), &params, TESTNET_NU8.into()).unwrap();
+    let mut digests = Vec::new();
+    pczt.sign_bonsai::<()>(|input| {
+        digests.push(*input.digest());
+        Ok(None)
+    })
+    .unwrap();
+    let [digest] = digests.as_slice() else {
+        panic!("one input")
+    };
+    let amount = COIN_VALUE - unsigned.fee;
+    let address = paid.address().as_bytes();
+    let expected = Sha256::new()
+        .chain_update(b"vizor-vault/pq-transparent-review/v1\0")
+        .chain_update(request.request_digest().as_bytes())
+        .chain_update([1]) // PQ coins
+        .chain_update(1u32.to_be_bytes())
+        .chain_update(digest)
+        .chain_update(COIN_VALUE.to_be_bytes())
+        .chain_update(unsigned.fee.to_be_bytes())
+        .chain_update(payment.expiry_height.to_be_bytes())
+        .chain_update([0]) // Send
+        .chain_update(amount.to_be_bytes())
+        .chain_update(1u32.to_be_bytes()) // recipient count
+        .chain_update(0u64.to_be_bytes()) // kept
+        .chain_update(COIN_VALUE.to_be_bytes()) // total leaving
+        .chain_update(1u32.to_be_bytes()) // output count
+        .chain_update([6, 0]) // external Ironwood, recipient
+        .chain_update(amount.to_be_bytes())
+        .chain_update((address.len() as u32).to_be_bytes())
+        .chain_update(address)
+        .finalize();
+    assert_eq!(send.hash(), ReviewHash::new(expected.into()));
+    sign(wallet.seed(), account(), &request, send.hash()).unwrap();
+}
+
+#[test]
+fn ironwood_policy_rejects_substituted_recipient_value_or_rseed() {
+    let wallet = wallet();
+    let other = other_wallet();
+    let mut payment = wallet.shield().unwrap();
+    let receiver = |index| {
+        let Receiver::IronwoodAddress(raw) = other.own_shielded(Scope::External, index).unwrap()
+        else {
+            panic!("Ironwood")
+        };
+        raw
+    };
+    let raw = receiver(0);
+    payment.outputs[0].to = Receiver::IronwoodAddress(raw);
+    let unsigned = wallet.build(&payment).unwrap();
+    let approved = accept(&export(&unsigned)).hash();
+
+    // Preserve the committed ciphertext. Change only the explicit output
+    // fields, using a different valid receiver and a same-width value.
+    let value = COIN_VALUE - unsigned.fee;
+    let at = find(&unsigned.pczt, &raw);
+    let value_at = at + raw.len() + 1;
+    let rseed_at = value_at + varint(value).len() + 1;
+    let mut changed_value = unsigned.pczt.clone();
+    changed_value[value_at..rseed_at - 1].copy_from_slice(&varint(value - 1));
+    let mut changed_rseed = unsigned.pczt.clone();
+    changed_rseed[rseed_at] ^= 1;
+    for bytes in [
+        replace_once(&unsigned.pczt, &raw, &receiver(1)),
+        changed_value,
+        changed_rseed,
+    ] {
+        let altered = request(&bytes, &unsigned.funding);
+        assert_eq!(
+            review(account(), &altered).unwrap_err(),
+            PqError::Unsupported
+        );
+        assert_eq!(
+            sign(wallet.seed(), account(), &altered, approved).unwrap_err(),
+            PqError::Unsupported
+        );
+    }
+}
+
+#[test]
 fn external_ironwood_rejects_mismatched_ciphertext_and_hidden_memo() {
     let mut payment = wallet().shield().unwrap();
     let to = other_wallet().own_shielded(Scope::External, 0).unwrap();
