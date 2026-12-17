@@ -578,7 +578,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           current.generation == admission.generation,
           current.handle != admission.handle,
           sourceFenced,
-          bridge.canStartCamera(admission),
+          bridge.cameraAdmissions.isActive(admission),
+          bridge.canTransferSigningCamera(admission, paused: !captureLifecycle.canReceive()),
           !captureLifecycle.isClosed() else { return false }
     cameraAdmission = admission
     sourceFenced = false
@@ -597,10 +598,16 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         metadataObjects: values, connection: connection)
     }
     let proxy = metadataProxy
-    sessionQueue.sync {
-      metadataOutput.setMetadataObjectsDelegate(proxy, queue: metadataQueue)
+    if captureLifecycle.canReceive() {
+      sessionQueue.sync {
+        metadataOutput.setMetadataObjectsDelegate(proxy, queue: metadataQueue)
+      }
+      publishFirstVideoFrameIfCurrent()
+    } else {
+      // The fenced unified source cannot restart. Resume only its selected
+      // successor, here if already foreground or on the next custody resume.
+      resumeRetainedCapture()
     }
-    publishFirstVideoFrameIfCurrent()
     return true
   }
 
@@ -610,10 +617,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     return current.purpose == .unified && admission.purpose == .requestReview &&
       current.token == admission.token && current.viewId == admission.viewId &&
       current.generation == admission.generation && current.handle != admission.handle &&
-      sourceFenced && !captureLifecycle.isClosed() && captureSession.isRunning &&
+      sourceFenced && captureLifecycle.canTransfer(sessionRunning: captureSession.isRunning) &&
       captureSession.outputs.contains(where: { $0 === metadataOutput }) &&
       coordinator.canResumeTransferred &&
-      bridge.canAcceptTransferredCamera(current, to: admission) &&
+      bridge.canAcceptTransferredCamera(current, to: admission, paused: !captureLifecycle.canReceive()) &&
       captureRecord?.currentConsumer.handle == admission.handle
   }
 

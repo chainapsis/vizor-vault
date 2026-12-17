@@ -62,9 +62,14 @@ extension NativeBridge {
         scanHandle.close()
         DispatchQueue.main.async {
           defer { reply?.close(); frameUse.close() }
-          guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(admissionTicket), self.cameraAdmissions.isActive(admission),
-                let reply, let value = self.signingRounds.acceptFrame(reply.value, handle: handle),
+          // A frame already consumed by Rust must advance this exact scanner
+          // even under cover. A skipped dispatch can be scanned again.
+          let retained = frameUse.isCurrent && self.rustAdmission.isCurrent(admissionTicket) &&
+            self.cameraAdmissions.isActive(admission) && self.signingRounds.canPauseCamera(handle)
+          if retained, reply == nil, !self.lifecycleGate.isCurrent(ticket) {
+            completion(IOSQrCameraResponse.error("camera_inactive")); return
+          }
+          guard retained, let reply, let value = self.signingRounds.acceptFrame(reply.value, handle: handle),
                 let response = Self.jsonData(value),
                 IOSQrCameraResponse.classify(response) != .invalid else {
             self.releaseCamera(admission)
@@ -185,13 +190,23 @@ extension NativeBridge {
 
   func canAcceptTransferredCamera(
     _ source: IOSCameraAdmission,
-    to selected: IOSCameraAdmission
+    to selected: IOSCameraAdmission,
+    paused: Bool = false
   ) -> Bool {
     precondition(Thread.isMainThread)
     return source.purpose == .unified && selected.purpose == .requestReview &&
       source.token == selected.token && source.viewId == selected.viewId &&
       source.generation == selected.generation && source.handle != selected.handle &&
-      cameraAdmissions.isActive(source) && cameraCanStart(selected.handle)
+      cameraAdmissions.isActive(source) && canTransferSigningCamera(selected, paused: paused)
+  }
+
+  // Transfer of a paused camera changes ownership only. It cannot authorize
+  // starting a session or delivering a frame under the cover.
+  func canTransferSigningCamera(_ selected: IOSCameraAdmission, paused: Bool) -> Bool {
+    if paused && !lifecycleGate.foregroundActive {
+      return selected.purpose == .requestReview && signingRounds.canPauseCamera(selected.handle)
+    }
+    return cameraCanStart(selected.handle)
   }
 
   /// A frame refused by transient inactivity keeps a retained unified or

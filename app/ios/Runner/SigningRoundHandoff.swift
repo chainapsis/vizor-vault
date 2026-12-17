@@ -98,7 +98,7 @@ extension IOSSigningRoundCoordinator {
       return .failure(hasCleanupFault ? .storage : (result.status == 5 ? .expired : .native))
     }
 
-    guard round.operation == nil, round.foreground(), !hasCleanupFault, storageOwner.isCurrent,
+    guard round.operation == nil, !hasCleanupFault, storageOwner.isCurrent,
           storageOwner.privateWork?.kind == VAULT_WORK_UNIFIED_SCAN, storageOwner.privateWork?.live == true,
           IOSSharedSpendBytes.isDigest(alias),
           alias != stopped?.handle else {
@@ -174,6 +174,12 @@ extension IOSSigningRoundCoordinator {
                       drainAsynchronously: stage.phase == .preparing)
   }
 
+  func retainsReview(id: String, reviewId: String, binding: String) -> Bool {
+    guard let current = round.operation, current.id == id, current.retained,
+          let stage = current.stage, stage.phase == .reviewing else { return false }
+    return stage.reviewId == reviewId && stage.review?.bindingHex == binding && stage.reviewToken != nil
+  }
+
   func reviewScanAlias(id: String, reviewId: String) -> String? {
     guard let current = round.operation, current.id == id, let stage = current.stage,
           stage.reviewId == reviewId else { return nil }
@@ -183,8 +189,7 @@ extension IOSSigningRoundCoordinator {
   func isPresentationReady(id: String, handle: String) -> Bool {
     guard let current = round.operation, current.id == id, let stage = current.stage,
           stage.alias == handle, stage.phase == .reviewing, stage.review != nil,
-          current.storageOwner.isCurrent, current.storageOwner.privateWork?.live == true,
-          round.foreground() else { return false }
+          current.retained else { return false }
     return true
   }
 
@@ -199,8 +204,7 @@ extension IOSSigningRoundCoordinator {
   /// A live scanning stage stays paused across transient inactivity.
   func canPauseCamera(_ alias: String) -> Bool {
     guard !hasCleanupFault, let current = round.operation, let stage = current.stage,
-          stage.alias == alias, stage.phase == .scanning, current.storageOwner.isCurrent,
-          current.storageOwner.privateWork?.live == true else { return false }
+          stage.alias == alias, stage.phase == .scanning, current.retained else { return false }
     return true
   }
 
@@ -221,7 +225,7 @@ extension IOSSigningRoundCoordinator {
       round.rollbackStage(current, stage: stage, failure: canonical ? failure : .native)
       return nil
     }
-    guard round.foreground(), current.storageOwner.isCurrent else {
+    guard current.retained else {
       round.terminateCurrent(.cancelled); return nil
     }
     if result.status == 5 { round.terminateCurrent(.expired); return nil }
@@ -281,7 +285,7 @@ extension IOSSigningRoundCoordinator {
       else { round.rollbackStage(current, stage: stage, failure: .native) }
       return false
     }
-    guard completeCamera(), round.foreground(), current.storageOwner.isCurrent else {
+    guard completeCamera(), current.retained else {
       round.terminateCurrent(.cancelled)
       return false
     }
@@ -301,7 +305,7 @@ extension IOSSigningRoundCoordinator {
           stage.alias == alias, stage.phase == .awaitingHidden, let hidden = stage.hidden else {
       completion(.failure(round.operation == nil ? .cancelled : .busy)); return
     }
-    guard round.foreground(), current.storageOwner.isCurrent else {
+    guard current.retained else {
       completion(.failure(.cancelled)); round.terminateCurrent(.cancelled); return
     }
     round.endKeepAwake(current.id)
@@ -443,9 +447,8 @@ extension IOSSigningRoundCoordinator {
         } else { self.round.review(token, deadline, owner, done) }
       }
       let preparedRead = stage.prepared != nil
-      if preparedRead { stage.nativeCallbacks += 1 }
       var readPending = true
-      read(native.review, actionDeadline, current.storageOwner) { result in
+      let receiveReview: (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void = { result in
         guard readPending else { return }
         readPending = false
         defer { if preparedRead { self.round.finishPreparedCallback(stage) } }
@@ -510,6 +513,19 @@ extension IOSSigningRoundCoordinator {
           ]))
         }
       }
+      func startRead() {
+        guard current.retained, let token = stage.reviewToken else {
+          self.round.rollbackStage(current, stage: stage, failure: .cancelled); return
+        }
+        guard self.round.now() < actionDeadline else {
+          self.round.rollbackStage(current, stage: stage, failure: .expired); return
+        }
+        if preparedRead { stage.nativeCallbacks += 1 }
+        read(token.value, actionDeadline, current.storageOwner, receiveReview)
+      }
+      if stage.prepared != nil && !self.round.foreground() {
+        stage.resumePreparation = startRead
+      } else { startRead() }
     }
     if let handoff = round.preparedHandoff {
       stage.originalId = id
@@ -584,9 +600,16 @@ extension IOSSigningRoundCoordinator {
     guard let deadline = stage.actionDeadline, round.now() < deadline else {
       review.close(); round.rollbackStage(current, stage: stage, failure: .expired); return
     }
-    guard review.binding == binding, round.foreground(), current.storageOwner.isCurrent,
-          !current.lifecycleTerminating, current.pendingTermination == nil else {
+    guard review.binding == binding, current.retained else {
       review.close(); round.rollbackStage(current, stage: stage, failure: .cancelled); return
+    }
+    if !round.foreground() {
+      stage.review = review
+      stage.resumePreparation = {
+        stage.review = nil
+        self.commitDecodedReview(review, current: current, stage: stage, replacement: replacement)
+      }
+      return
     }
     guard review.pinSigningDetail != nil else {
       review.close(); round.rollbackStage(current, stage: stage, failure: .native); return
@@ -636,9 +659,13 @@ extension IOSSigningRoundCoordinator {
         guard self.round.now() < deadline else {
           self.round.rollbackStage(current, stage: stage, failure: .expired); return
         }
-        guard self.round.foreground(), current.storageOwner.isCurrent,
-              !current.lifecycleTerminating, current.pendingTermination == nil else {
+        guard current.retained else {
           self.round.rollbackStage(current, stage: stage, failure: .cancelled); return
+        }
+        if !self.round.foreground() {
+          let held = IOSNativeHandle(receipt)
+          stage.resumePreparation = { defer { held.close() }; resolve(held.value, queried: queried) }
+          return
         }
         stage.reviewToken?.close(); stage.requestRetire?.close()
         stage.reviewToken = IOSNativeHandle(receipt.review)
@@ -676,13 +703,23 @@ extension IOSSigningRoundCoordinator {
         completion?(.failure(.storage))
       }
     }
-    stage.nativeCallbacks += 1
-    var commitPending = true
-    handoff.commit(candidate.candidate, binding, deadline, current.storageOwner) {
-      guard commitPending else { return }; commitPending = false
-      defer { self.round.finishPreparedCallback(stage) }
-      resolve($0, queried: false)
+    func submit() {
+      guard self.round.operation === current, current.stage === stage, stage.phase == .committing else { return }
+      guard current.retained, self.round.now() < deadline else {
+        self.round.rollbackStage(current, stage: stage, failure: current.retained ? .expired : .cancelled)
+        return
+      }
+      if !self.round.foreground() { stage.resumePreparation = submit; return }
+      stage.nativeCallbacks += 1
+      var commitPending = true
+      handoff.commit(candidate.candidate, binding, deadline, current.storageOwner) { receipt in
+        guard commitPending else { return }; commitPending = false
+        defer { self.round.finishPreparedCallback(stage) }
+        if let receipt { resolve(receipt, queried: false) }
+        else { submit() }
+      }
     }
+    submit()
   }
 
   func finish(id: String, reviewId: String, binding: String,
@@ -696,13 +733,12 @@ extension IOSSigningRoundCoordinator {
           let reviewToken = stage.reviewToken else {
       completion(.failure(round.operation == nil ? .cancelled : .native)); return
     }
+    guard current.retained else {
+      completion(.failure(.storage)); round.terminateCurrent(.cancelled); return
+    }
+    guard round.foreground() else { completion(.failure(.inactive)); return }
     let diagnostics = IOSPhraseDiagnosticTrace(signing: true)
     stage.diagnostics = diagnostics
-    guard round.foreground(), current.storageOwner.isCurrent else {
-      diagnostics.mark("signing-admission")
-      diagnostics.fail("cancelled")
-      completion(.failure(.cancelled)); round.terminateCurrent(.cancelled); return
-    }
     // Matching approval arguments acknowledge delivery. The camera's original
     // scan alias no longer has authority over this review or later signing work.
     stage.prepared?.close(); stage.prepared = nil
@@ -740,7 +776,7 @@ extension IOSSigningRoundCoordinator {
       case .failure(let failure):
         diagnostics.fail(failure.diagnosticReason)
         if failure == .cancelled {
-          guard self.round.foreground(), current.storageOwner.isCurrent else {
+          guard current.retained else {
             let terminalFailure: IOSVaultFailure = current.storageOwner.isCurrent ? .cancelled : .storage
             completion(.failure(terminalFailure)); self.round.terminateCurrent(terminalFailure)
             return
@@ -805,10 +841,10 @@ extension IOSSigningRoundCoordinator {
     guard let current = round.operation, current.id == id, !current.lifecycleTerminating,
       let response = current.response, response.displayId == displayId,
       let metadata = response.metadata, !metadata.isClosed, !response.framePending,
-      let count = metadata.identity.countForSlot(index), round.foreground(),
-      current.storageOwner.isCurrent else {
+      let count = metadata.identity.countForSlot(index), current.retained else {
       reply(.failure(round.operation == nil ? .cancelled : .native)); return
     }
+    guard round.foreground() else { reply(.failure(.inactive)); return }
     let fence = response.frameFence
     response.framePending = true
     var replied = false
@@ -835,7 +871,7 @@ extension IOSSigningRoundCoordinator {
       guard self.round.operation === current, current.id == id, current.response === response,
         response.frameFence === fence, fence.isCurrent, !current.lifecycleTerminating,
         response.displayId == displayId, response.metadata === metadata, !metadata.isClosed,
-        self.round.foreground(), current.storageOwner.isCurrent else {
+        current.retained else {
         if case .success(let frame) = result { frame.close() }
         reply(.failure(.cancelled)); return
       }
@@ -845,6 +881,7 @@ extension IOSSigningRoundCoordinator {
         reply(.failure(failure))
       case .success(let frame):
         defer { frame.close() }
+        guard self.round.foreground() else { reply(.failure(.inactive)); return }
         guard let modules = frame.typedData() else {
           reply(.failure(.native)); return
         }
@@ -874,9 +911,10 @@ extension IOSSigningRoundCoordinator {
     guard let current = round.operation, current.id == id, let response = current.response else {
       completion(.failure(.cancelled)); return
     }
-    guard current.stage == nil, !response.framePending, response.metadata == nil, round.foreground(), current.storageOwner.isCurrent,
+    guard current.stage == nil, !response.framePending, response.metadata == nil, current.retained,
           let actionDeadline = IOSProtectedAction.deadline(now: round.now())
     else { completion(.failure(.busy)); return }
+    guard round.foreground() else { completion(.failure(.inactive)); return }
     response.frameFence.close()
     let presentation = IOSSigningRoundFrameFence()
     response.frameFence = presentation

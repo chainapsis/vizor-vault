@@ -679,6 +679,7 @@ extension NativeBridge {
     session.connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
     cameraPermission.willResignActive()
+    session.credentialOperations.suspend()
     lifecycleGate.didBecomeInactive()
     session.multiWalletForegroundResumePending = false
     session.sessionLockForegroundRetryPending = false

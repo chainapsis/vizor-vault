@@ -97,6 +97,14 @@ extension NativeBridge {
       } else { result(Self.flutterError(code: "vault_busy", message: "Credential work is already active.")) }
       return
     }
+    // Rust refuses new credential tickets under cover. Preserve the exact
+    // review before attempting to register a child that would report busy.
+    if method == "finishSharedSpend", !lifecycleGate.foregroundActive,
+       let request = IOSSigningRoundRequest.finish(arguments),
+       signingRounds.retainsReview(id: request.id, reviewId: request.reviewId, binding: request.binding) {
+      observeContext(result)(Self.sharedSpendError(id: request.id, failure: .inactive))
+      return
+    }
     guard routing.credentialOperations.begin(id: operation, current: current, cancel: { [weak self] allowRewind, reason in
       guard let self, self.routing.credentialOperations.operationID == operation else { return false }
       return self.cancelCredentialOperation(method: method, parentID: parentID, allowRewind: allowRewind, reason: reason)

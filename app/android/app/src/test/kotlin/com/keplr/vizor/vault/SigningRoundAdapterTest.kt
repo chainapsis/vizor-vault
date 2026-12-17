@@ -1046,6 +1046,63 @@ class SigningRoundAdapterTest {
         assertFalse(f.coordinator.hasOwner)
     }
 
+    @Test fun coveredFrameRefusesBeforeAndAfterWorkAndResumesTheSameDisplay() {
+        val f = Fixture()
+        val display = f.response()["displayId"] as String
+        var failure: VaultFailureCode? = null
+        fun request() = f.requestFrame(display, 0) { failure = (it.exceptionOrNull() as VaultFailure).code }
+        f.foreground = false
+        request()
+        assertEquals(VaultFailureCode.INACTIVE, failure)
+        assertEquals(0, f.native.frameCalls)
+        assertEquals(VaultFailureCode.INACTIVE, (f.coordinator.redisplay(f.id).exceptionOrNull() as VaultFailure).code)
+        f.foreground = true
+        failure = null
+        request()
+        f.scheduler.workers.removeFirst()()
+        f.foreground = false
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.INACTIVE, failure)
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        f.foreground = true
+        assertNotNull(f.frame(display, 0))
+        assertEquals(1, f.native.approvals)
+    }
+
+    @Test fun coveredApprovalRequiresFreshGestureAndCancelledApprovalRollsBack() {
+        val f = Fixture()
+        val alias = f.capture()
+        var pending: Result<Map<String, Any?>>? = null
+        f.foreground = false
+        f.coordinator.acknowledgeHidden(f.id, alias) { pending = it }
+        f.scheduler.drain()
+        assertNull(pending)
+        f.foreground = true
+        f.coordinator.restoreKeepAwake()
+        f.scheduler.drain()
+        val review = pending!!.getOrThrow()
+        fun finish(coverAfterAdmission: Boolean): Result<Map<String, Any?>> {
+            var result: Result<Map<String, Any?>>? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String,
+                { if (coverAfterAdmission) f.foreground = false }) { result = it }
+            return result!!
+        }
+        f.foreground = false
+        assertEquals(VaultFailureCode.INACTIVE, (finish(false).exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.approvals)
+        f.foreground = true
+        f.protected.failure = VaultFailureCode.CANCELLED
+        assertEquals(VaultFailureCode.CANCELLED, (finish(true).exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.native.rollbacks)
+        f.foreground = true
+        f.protected.failure = null
+        val display = finish(true).getOrThrow()["displayId"] as String
+        assertNull(f.frame(display, 0))
+        f.foreground = true
+        assertNotNull(f.frame(display, 0))
+        assertEquals(0, f.native.terminals)
+    }
+
     @Test fun backgroundResponsePublishesTheExactEmptyRevocationContract() {
         val f = Fixture()
         f.response(); f.events.clear(); f.foreground = false
@@ -1519,6 +1576,8 @@ class SigningRoundAdapterTest {
         val review = f.reviewed()
         f.protected.failure = VaultFailureCode.CANCELLED
         f.foreground = false
+        f.coordinator.interrupt()
+        f.scheduler.drain()
         var cancelled: Result<Map<String, Any?>>? = null
 
         f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) {
@@ -1600,7 +1659,7 @@ class SigningRoundAdapterTest {
             var frame: Result<RoundResponseFrame>? = null
             f.requestFrame(display, 0) { frame = it }
             f.scheduler.workers.removeFirst()()
-            if (background) f.foreground = false else f.coordinator.terminate(f.id) {}
+            if (background) { f.foreground = false; f.coordinator.interrupt() } else f.coordinator.terminate(f.id) {}
             f.scheduler.mains.removeFirst()()
             assertTrue(frame!!.isFailure)
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })

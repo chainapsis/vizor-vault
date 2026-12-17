@@ -623,6 +623,7 @@ final class _ScreenRig {
     null => null,
   };
   int finishCalls = 0;
+  Completer<void>? frameGate;
 
   Future<Map<String, dynamic>> _finish(String operationId) async {
     finishCalls++;
@@ -646,6 +647,9 @@ final class _ScreenRig {
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
     final operationId = arguments['id'] as String;
     id ??= operationId;
+    if (call.method == 'sharedSpendResponseFrame' && frameGate != null) {
+      await frameGate!.future;
+    }
     return switch (call.method) {
       'startSigningScan' => {
         'version': 1,
@@ -5497,6 +5501,43 @@ void main() {
     expect(value.exitCalls, 1);
     expect(value.finishCalls, 0);
   });
+
+  testWidgets(
+    'signed response repaints after cover while the old frame drains',
+    (tester) async {
+      final value = rig();
+      final gate = value.frameGate = Completer<void>();
+      await _reachReview(tester, value);
+      await value.controller.approve();
+      await _pumpFrames(tester, count: 8);
+      final response = value.controller.response!;
+      final matrix = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is QrMatrixPainter,
+      );
+      int reads() => value.calls
+          .where((c) => c.method == 'sharedSpendResponseFrame')
+          .length;
+      expect(reads(), 1);
+      // A second interruption can also cover the waiting replacement.
+      for (var cycle = 0; cycle < 2; cycle++) {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        value.controller.onLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(matrix, findsNothing);
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        value.controller.onLifecycle(AppLifecycleState.resumed);
+        await _pumpFrames(tester, count: 8);
+        expect(reads(), 1);
+      }
+      gate.complete();
+      await _pumpFrames(tester, count: 8);
+      expect(reads(), 2);
+      expect(matrix, findsOneWidget);
+      expect(value.controller.response, same(response));
+      expect(value.finishCalls, 1);
+      await _closeController(tester, value.controller);
+    },
+  );
 
   testWidgets('signed response stays in one window segment on resize', (
     tester,

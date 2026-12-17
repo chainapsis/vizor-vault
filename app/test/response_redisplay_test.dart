@@ -130,6 +130,37 @@ void main() {
     }
   }
 
+  test('covered redisplay keeps the exact owner until a safe return', () async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: RequestCamera(),
+    );
+    addTearDown(() async {
+      await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await _sign(controller, service);
+    final id = controller.operationId!;
+    await controller.hideResponse();
+    service.onRedisplay = (_) async => throw const NativeFailure('inactive');
+    await controller.redisplayResponse();
+    expect(controller.canRedisplayResponse, isTrue);
+    service.onRedisplay = null;
+    final pending = controller.redisplayResponse();
+    controller.onLifecycle(AppLifecycleState.inactive);
+    await _flush();
+    expect(controller.response, isNull);
+    controller.onLifecycle(AppLifecycleState.resumed);
+    await pending;
+    expect(controller.phase, RequestPhase.responded);
+    expect(controller.response?.id, id);
+    expect(service.approvals, [id]);
+  });
+
   test('terminal close wins while refused redisplay settles', () async {
     final service = RecordingSharedSpendService(canonicalRound: true)
       ..installChannel();

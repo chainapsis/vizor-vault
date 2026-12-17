@@ -216,6 +216,11 @@ final class IOSQrCaptureLifecycle {
     return closed
   }
 
+  func canTransfer(sessionRunning: Bool) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return !closed && (paused || sessionRunning)
+  }
+
   func canReceive() -> Bool {
     lock.lock(); defer { lock.unlock() }
     return !closed && !paused

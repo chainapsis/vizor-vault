@@ -334,7 +334,14 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       }
     }
 
-    if (current && (failure != null || closed)) {
+    if (current && !closed && failure?.code == 'inactive') {
+      // Native can cover the screen before Flutter sees inactive. Erase the
+      // matrix now. The lifecycle transition cancels this foreground retry.
+      _frame?.close();
+      _frame = null;
+      setState(() {});
+      _timer = Timer(widget.frameInterval, () => _queueOrStart(request));
+    } else if (current && (failure != null || closed)) {
       _fail(
         rebuild: true,
         failure: failure ?? const NativeFailure('response_frame_unavailable'),
