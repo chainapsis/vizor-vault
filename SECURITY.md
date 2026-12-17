@@ -61,7 +61,10 @@ a crafted signing request or by getting around Vault's own authentication.
   Sapling recipients, new Sapling funding and net inflow to Orchard. The
   [Quantum-Safe signing rules](docs/SECURITY.md#experimental-post-quantum-transparent-signing)
   require Vault to prove ownership of each post-quantum input and each
-  output claimed for the selected account before signing.
+  output claimed for the selected account before signing. Signing an
+  [external Ironwood payment](docs/SECURITY.md#ironwood-payments-from-quantum-safe-coins)
+  under a shielding approval or exceeding the single external output limit
+  also violates this policy.
 - Any channel other than QR: network, Bluetooth, NFC, USB, deep links, sharing
   or the clipboard.
 - Test-only custody or test code reachable in a release build. The authorized

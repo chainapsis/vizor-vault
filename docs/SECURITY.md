@@ -1441,8 +1441,15 @@ So no signature exists for a review that showed a false label. A host can make t
 user approve a request that is then refused; it cannot make the vault sign one whose
 labels are false.
 
-A payment from Quantum-Safe coins may pay an external Ironwood receiver and
-return value to this account. Review checks each action's value commitment
+#### Ironwood payments from Quantum-Safe coins
+
+Shielding is restricted to this account. An external Ironwood output requires
+a **Send** review, even alongside a verified return. A shielding approval
+cannot authorize it. The signer derives the action from verified output roles
+and checks the approved hash again before signing. The hash binds the action,
+recipient, amount, fee and total leaving. The host cannot choose the action.
+
+Review checks each action's value commitment
 and recomputes the note commitment from its recipient, value, rseed and the
 spend nullifier. Every funded ciphertext must authenticate as that version 3
 note with the canonical empty memo. For an external receiver, Vault recovers
@@ -1469,6 +1476,8 @@ randomized key using the dummy spend's viewing data. It verifies each
 signature against that action's Ironwood digest. Vault refuses a request
 that still holds a dummy spending key. The network checks the anchor and
 proof. Review ignores outputs proven to hold nothing, which only pad the bundle.
+
+#### Transparent-funded Quantum-Safe payments
 
 A move-in spends ordinary transparent coins without the checks of an ordinary
 payment. Review proves from the account's public key that every input is ours and that
