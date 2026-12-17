@@ -414,17 +414,15 @@ void main() {
     expect(app.setupCompletionSerial, 0);
   });
 
-  test(
-    'native inactive setup uses the approved generic interruption notice',
-    () async {
-      await prepareSetup();
-      recovery.onLaunch = () async =>
-          throw const NativeFailure('vault_inactive');
-      await launchRecoveryThroughLock(app, RecoveryMode.create);
-      expect(app.recoveryMessage, AppMessage.setupInterrupted);
-      expect(app.setupCompletionSerial, 0);
-    },
-  );
+  test('native inactive setup uses the approved generic interruption notice', () async {
+    await prepareSetup();
+    // A refused admission has no parent to keep. A refused public action
+    // under transient cover pauses instead (setup_action_transient_cover_test).
+    recovery.onBegin = () async => throw const NativeFailure('vault_inactive');
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
+    expect(app.recoveryMessage, AppMessage.setupInterrupted);
+    expect(app.setupCompletionSerial, 0);
+  });
 
   test('cancelled setup does not emit completion', () async {
     await prepareSetup();
