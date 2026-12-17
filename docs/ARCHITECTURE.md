@@ -820,7 +820,7 @@ Stage-specific rollback, viewing invalidation, local errors and display
 remain with their callers. Status 33 is a signing refusal and stays outside
 the unified scan failure vocabulary.
 
-On both networks, Connect preserves both Quantum-storage and Shielded-only choices
+On both networks, Connect preserves both Quantum-Safe keys and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
 purpose 6 on every reveal and emits keys 0/1 with their [binding](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys). Ordinary
 `revealAccount` preserves verification-only kind 8 and omits both fields.

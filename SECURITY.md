@@ -119,7 +119,7 @@ address needs no additional authorization during an open, active
 [viewing session](docs/SECURITY.md#one-custody-record-and-derived-networks).
 The user must tap the Quantum-Safe seal. Displaying the address requires
 no new protected read and grants no signing authority. Read purpose 5 is
-retired. Showing the account QR with Quantum storage keys still requires
+retired. Showing the account QR with Quantum-Safe keys still requires
 [fresh purpose-6 authorization](docs/SECURITY.md#authorization-and-shared-attempt-budget).
 
 Someone holding an unlocked phone while the vault is open can reveal and

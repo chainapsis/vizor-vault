@@ -70,7 +70,7 @@ final class _AccountReveal {
   /// Quantum-Safe receive is available for the selected viewing context.
   bool get quantumSafeReceiveAvailable => _showReceiveAddress;
 
-  /// Connect Vizor Wallet offers the account QR with Quantum storage keys
+  /// Connect Vizor Wallet offers the account QR with Quantum-Safe keys
   /// beside the shielded-only one, under the same conditions.
   bool get accountQuantumStorageAvailable => !_showReceiveAddress;
 
@@ -167,7 +167,7 @@ final class _AccountReveal {
   }
 
   /// Shows the account QR, or My address. [quantumStorage] asks for the account
-  /// QR with Quantum storage keys, which only Connect Vizor Wallet offers.
+  /// QR with Quantum-Safe keys, which only Connect Vizor Wallet offers.
   Future<void> reveal({bool quantumStorage = false}) async {
     if (_app.busy ||
         biometricPolicyChanged ||

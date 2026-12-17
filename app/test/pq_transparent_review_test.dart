@@ -410,7 +410,7 @@ void main() {
     expect(find.text('Payment to your own address'), findsOneWidget);
     expect(row(tester, 'Total leaving').value, startsWith('0.015 '));
     expect(find.textContaining('change address'), findsNothing);
-    expect(find.text('Back to Quantum storage'), findsNothing);
+    expect(find.text('Back to Quantum-Safe funds'), findsNothing);
   });
 
   for (final (name, verb, amount, total, first) in [
@@ -511,17 +511,17 @@ void main() {
     (
       'payment',
       _review(),
-      [ScreenCopy.transparentAddress, ScreenCopy.quantumStorage],
+      [ScreenCopy.transparentAddress, ScreenCopy.quantumSafeAddress],
     ),
     (
       'return',
       _moveOut(),
-      [ScreenCopy.transparentYours, ScreenCopy.quantumStorage],
+      [ScreenCopy.transparentYours, ScreenCopy.quantumSafeAddress],
     ),
     (
       'shielding',
       _shielding(),
-      [ScreenCopy.quantumStorage, ScreenCopy.shieldedYours],
+      [ScreenCopy.quantumSafeAddress, ScreenCopy.shieldedYours],
     ),
   ]) {
     testWidgets('PQ details keep each $name output address and kind at 200%', (
@@ -593,7 +593,7 @@ void main() {
     expect(find.text('Public vault'), findsOne);
     expect(row(tester, ScreenCopy.networkLabel).value, ScreenCopy.zcashTestnet);
     expect(
-      row(tester, 'Inputs · ${ScreenCopy.quantumStorage}').value,
+      row(tester, 'Inputs · ${ScreenCopy.quantumSafeFunds}').value,
       startsWith('0.015 '),
     );
     expect(row(tester, ScreenCopy.toRecipient).value, startsWith('0.005 '));
@@ -613,7 +613,7 @@ void main() {
         ),
       ),
     );
-    // A move-in puts coins into Quantum storage; nothing comes back to it.
+    // A move-in puts coins into Quantum-Safe funds; nothing comes back to it.
     expect(find.text('Inputs · ${ScreenCopy.transparent}'), findsOne);
     expect(find.text(ScreenCopy.paymentToOwnAddress), findsOne);
     expect(find.text(ScreenCopy.toOwnAddress), findsNothing);
@@ -634,7 +634,7 @@ void main() {
       lessThan(tester.getTopLeft(find.text('Tx fee')).dy),
     );
     expect(
-      find.widgetWithText(Note, ScreenCopy.quantumStoragePaymentNote),
+      find.widgetWithText(Note, ScreenCopy.quantumSafeFundsPaymentNote),
       findsOne,
     );
     // Both payments contribute to the headline, so each card shows its amount.
@@ -649,27 +649,27 @@ void main() {
     expect(row(tester, 'Expires at block').value, '5,000,100');
     expect(find.textContaining('Experimental'), findsNothing);
     expect(
-      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
       findsOne,
     );
   });
 
   for (final scale in [1.0, 2.0]) {
-    testWidgets('a move-in leads with Quantum storage at $scale', (
+    testWidgets('a move-in leads with Quantum-Safe funds at $scale', (
       tester,
     ) async {
       await pumpReview(tester, _moveIn(changeIndexUnusual: true), scale: scale);
       expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsOneWidget);
       expect(headline(tester).action, ScreenCopy.youMove);
       expect(headline(tester).amountZat, _returned);
-      expect(find.text(ScreenCopy.quantumStorageMoveInNote), findsOne);
+      expect(find.text(ScreenCopy.quantumSafeFundsMoveInNote), findsOne);
       expect(cards(tester), [
         (_change, ScreenCopy.paymentToOwnAddress, null, true),
         (_payee, ScreenCopy.transparentYours, ScreenCopy.backToYou, false),
       ]);
       expect(row(tester, 'Total leaving').value, startsWith('0.01 '));
       expect(
-        find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+        find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
         findsOne,
       );
     });
@@ -684,7 +684,7 @@ void main() {
         );
         expect(headline(tester).action, ScreenCopy.youSend);
         expect(headline(tester).amountZat, _returned);
-        expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
+        expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOne);
         expect(cards(tester), [
           (_change, ScreenCopy.paymentToOwnAddress, null, true),
           (_payee, ScreenCopy.transparentYours, ScreenCopy.backToYou, false),
@@ -700,7 +700,7 @@ void main() {
       await pumpReview(tester, _shielding(), scale: scale);
       expect(headline(tester).action, ScreenCopy.youSend);
       expect(headline(tester).amountZat, _returned);
-      expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
+      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOne);
       expect(cards(tester), [
         (_change, ScreenCopy.paymentToOwnAddress, null, true),
         (_shielded, ScreenCopy.shieldedYours, ScreenCopy.backToYou, false),
@@ -717,7 +717,7 @@ void main() {
     expect(headline(tester).amountZat, _sent * 2 + _returned);
     expect(cards(tester), [
       (_payee, ScreenCopy.transparentAddress, ScreenCopy.toRecipient, false),
-      (_change, ScreenCopy.quantumStorage, ScreenCopy.toRecipient, true),
+      (_change, ScreenCopy.quantumSafeAddress, ScreenCopy.toRecipient, true),
       (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
     ]);
   });
@@ -727,7 +727,7 @@ void main() {
   ) async {
     await pumpReview(tester, _moveWithin());
     expect(headline(tester).action, ScreenCopy.youSend);
-    expect(find.text(ScreenCopy.quantumStoragePaymentNote), findsOne);
+    expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOne);
     expect(cards(tester), [
       (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
       (_change, ScreenCopy.paymentToOwnAddress, ScreenCopy.toOwnAddress, true),
@@ -735,7 +735,7 @@ void main() {
     expect(find.text(ScreenCopy.toRecipient), findsNothing);
   });
 
-  testWidgets('an external Quantum storage recipient gets no ownership note', (
+  testWidgets('an external Quantum-Safe recipient gets no ownership note', (
     tester,
   ) async {
     await pumpReview(
@@ -748,11 +748,11 @@ void main() {
       ),
     );
     expect(
-      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
       findsNothing,
     );
     expect(
-      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
       findsNothing,
     );
     await pumpReview(
@@ -762,12 +762,12 @@ void main() {
       ),
     );
     expect(
-      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
       findsOne,
     );
   });
 
-  testWidgets('without a Quantum storage output there is no signing note', (
+  testWidgets('without a Quantum-Safe output there is no signing note', (
     tester,
   ) async {
     await pumpReview(
@@ -777,7 +777,7 @@ void main() {
       ),
     );
     expect(
-      find.text(ScreenCopy.quantumStorageOwnPaymentCheckedAtSigning),
+      find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
       findsNothing,
     );
   });
@@ -838,26 +838,26 @@ void main() {
   });
 
   final requests = <String, (Map<String, dynamic> Function(), String)>{
-    'a payment': (_review, ScreenCopy.sendFromQuantumStorage),
-    // Its change leaves Quantum storage, but it still pays someone else.
+    'a payment': (_review, ScreenCopy.sendFromQuantumSafeFunds),
+    // Its change leaves Quantum-Safe funds, but it still pays someone else.
     'a payment with transparent change': (
       () => _review(
         outputs: [_output('transparent', _payee, _sent), _transparentReturn()],
       ),
-      ScreenCopy.sendFromQuantumStorage,
+      ScreenCopy.sendFromQuantumSafeFunds,
     ),
-    'a move-in': (_moveIn, ScreenCopy.moveToQuantumStorage),
-    'a move inside Quantum storage': (
+    'a move-in': (_moveIn, ScreenCopy.moveToQuantumSafeFunds),
+    'a move inside Quantum-Safe funds': (
       _moveWithin,
-      ScreenCopy.sendFromQuantumStorage,
+      ScreenCopy.sendFromQuantumSafeFunds,
     ),
     'an own payment beside a transparent return': (
       _moveOut,
-      ScreenCopy.sendFromQuantumStorage,
+      ScreenCopy.sendFromQuantumSafeFunds,
     ),
     'an own payment beside shielding': (
       _shielding,
-      ScreenCopy.sendFromQuantumStorage,
+      ScreenCopy.sendFromQuantumSafeFunds,
     ),
   };
   for (final (name, scale) in [
@@ -933,10 +933,10 @@ void main() {
       expect(controller.response, isNotNull);
       expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
       for (final reviewNote in [
-        ScreenCopy.quantumStoragePaymentNote,
-        ScreenCopy.quantumStorageShieldNote,
-        ScreenCopy.quantumStorageMoveInNote,
-        ScreenCopy.quantumStorageMoveOutNote,
+        ScreenCopy.quantumSafeFundsPaymentNote,
+        ScreenCopy.quantumSafeFundsShieldNote,
+        ScreenCopy.quantumSafeFundsMoveInNote,
+        ScreenCopy.quantumSafeFundsMoveOutNote,
         'Sapling activity',
         ' public',
       ]) {
@@ -997,66 +997,62 @@ void main() {
     );
   });
 
-  testWidgets(
-    'a Quantum storage address the seed does not own ends the request',
-    (tester) async {
-      final service = RecordingSharedSpendService(
-        canonicalRound: true,
-        roundReviewBuilder: (id) => {
-          ..._review(),
-          'operation_id': id,
-          'review_binding': sharedSpendFixtureHandle,
-        },
-      );
-      service.onFinish = (_, _) async =>
-          throw const NativeFailure('pq_transparent_not_owned');
-      service.installChannel();
-      final controller = SharedRequestController(
-        service,
-        expectedNetwork: SpendNetwork.testnet,
-        camera: _AllowedCamera(),
-        waitForHiddenFrame: () async {},
-      );
-      addTearDown(() async {
-        if (controller.hasOwner) await controller.close(terminal: true);
-        controller.dispose();
-        await service.dispose();
-      });
-      Future<void> frames() async {
-        for (var i = 0; i < 8; i++) {
-          await tester.pump(const Duration(milliseconds: 16));
-        }
+  testWidgets('a Quantum-Safe address the seed does not own ends the request', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ..._review(),
+        'operation_id': id,
+        'review_binding': sharedSpendFixtureHandle,
+      },
+    );
+    service.onFinish = (_, _) async =>
+        throw const NativeFailure('pq_transparent_not_owned');
+    service.installChannel();
+    final controller = SharedRequestController(
+      service,
+      expectedNetwork: SpendNetwork.testnet,
+      camera: _AllowedCamera(),
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    Future<void> frames() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
       }
+    }
 
-      await controller.start();
-      service.emitScanReady(controller.operationId!);
-      await frames();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: SharedRequestScreen(
-            controller: controller,
-            onExit: () async {},
-          ),
-        ),
-      );
-      await frames();
-      unawaited(controller.approve());
-      await frames();
-      expect(
-        controller.message,
-        SharedRequestController.quantumStorageNotOwnedMessage,
-      );
-      expect(controller.response, isNull);
-      expect(find.text(ScreenCopy.quantumStorageNotOwnedTitle), findsOne);
-      expect(
-        find.text('Nothing was signed. Create a new request in Vizor Wallet.'),
-        findsOne,
-      );
-      // Signing again cannot help: the wallet has to prepare a new request.
-      expect(find.text(ScreenCopy.tryAgain), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+    await controller.start();
+    service.emitScanReady(controller.operationId!);
+    await frames();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedRequestScreen(controller: controller, onExit: () async {}),
+      ),
+    );
+    await frames();
+    unawaited(controller.approve());
+    await frames();
+    expect(
+      controller.message,
+      SharedRequestController.quantumStorageNotOwnedMessage,
+    );
+    expect(controller.response, isNull);
+    expect(find.text(ScreenCopy.quantumSafeAddressNotOwnedTitle), findsOne);
+    expect(
+      find.text('Nothing was signed. Create a new request in Vizor Wallet.'),
+      findsOne,
+    );
+    // Signing again cannot help: the wallet has to prepare a new request.
+    expect(find.text(ScreenCopy.tryAgain), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

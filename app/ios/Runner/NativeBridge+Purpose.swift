@@ -17,7 +17,7 @@ extension NativeBridge {
     "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount",
     "finishSharedSpend", "continueSetupFlow", "networkSwitch",
   ]
-  /// Account QR with or without Quantum storage keys, My address and its
+  /// Account QR with or without Quantum-Safe keys, My address and its
   /// Quantum-Safe view share one private display owner.
   private static let accountRevealMethods: Set<String> = [
     "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount",

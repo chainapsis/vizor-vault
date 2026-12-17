@@ -141,7 +141,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
     return (
       icon: VaultGlyph.poolQuantumSafe,
-      title: ScreenCopy.quantumStorageNotOwnedTitle,
+      title: ScreenCopy.quantumSafeAddressNotOwnedTitle,
     );
   }
   if (message == SharedRequestController.resourceLimitMessage) {

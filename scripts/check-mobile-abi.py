@@ -1158,7 +1158,7 @@ def main():
                    "account finish-before-auth, read-grant reuse and ACK replay rejected",
                    "corrupt protected payload rejected",
                    "prepared Quantum-Safe address buffer, repeated reveal and malformed intent refusals",
-                   "Quantum storage account QR buffer and fresh purpose-6 grant consumption",
+                   "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
                    "camera stop then hidden ACK before review", "round exact binding and one-use finish",
                    "bounded response metadata and native mutable frames with paired free"],
