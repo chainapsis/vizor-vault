@@ -8,13 +8,25 @@ import 'app_appearance_controller.dart';
 
 /// Installation-wide, public presentation preference. Never holds a keypad.
 final class PinShuffleController extends ChangeNotifier {
-  // Startup can settle without a value. Only an observed preference admits PIN input.
+  // The first-run offer reflects the saved choice, never a prompt fallback.
   bool? _confirmed;
   bool? get confirmed => _confirmed;
   bool get enabled => _confirmed ?? false;
 
   @visibleForTesting
   set enabled(bool value) => _confirmed = value;
+
+  // A failed read covers one prompt, including a read completed at startup.
+  // The next prompt must read again without changing the saved choice.
+  bool _fallbackAvailable = false;
+
+  bool? takePromptChoice() {
+    if (busy) return null;
+    if (_confirmed != null) return _confirmed;
+    if (!_fallbackAvailable) return null;
+    _fallbackAvailable = false;
+    return true;
+  }
 
   bool _setupComplete = false;
   bool get setupComplete => _setupComplete;
@@ -78,6 +90,7 @@ final class PinShuffleController extends ChangeNotifier {
   Future<bool> _update(bool? value) async {
     if (busy || _disposed) return false;
     busy = true;
+    _fallbackAvailable = false;
     notifyListeners();
     try {
       final marker = value == null ? _loadSetupMarker() : null;
@@ -101,6 +114,7 @@ final class PinShuffleController extends ChangeNotifier {
     } catch (_) {
       // A lost write and failed readback leave the committed setting unknown.
       if (value != null) _confirmed = null;
+      _fallbackAvailable = value == null && _confirmed == null;
       error = value == null
           ? PinShuffleCopy.readError
           : PinShuffleCopy.saveError;

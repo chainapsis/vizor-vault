@@ -69,14 +69,18 @@ void main() {
   });
 
   testWidgets(
-    'inert prompts cannot retry and refresh retains confirmed shuffle',
+    'only active prompts consume a failed read and retry after an uncertain write',
     (tester) async {
       var malformed = true;
+      var reads = 0;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
-        (call) async => {
-          'version': 1,
-          'enabled': call.method == 'pinShuffleRead' && malformed ? 1 : true,
+        (call) async {
+          if (call.method == 'pinShuffleRead') reads++;
+          if (call.method == 'pinShuffleWrite') {
+            throw PlatformException(code: 'lost_reply');
+          }
+          return {'version': 1, 'enabled': malformed ? 1 : false};
         },
       );
       final pin = PinShuffleController();
@@ -103,22 +107,31 @@ void main() {
 
       expect(await pin.load(), isFalse);
       await mount(false);
-      expect(find.text('Retry'), findsNothing);
+      final shuffled = find.bySemanticsLabel('PIN keypad, digits shuffled.');
       expect(find.text('1'), findsNothing);
+      expect(reads, 1);
       await mount(true);
-      expect(find.text('Retry'), findsOneWidget);
+      expect(shuffled, findsOneWidget);
+      expect(reads, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await mount(true);
+      expect(shuffled, findsOneWidget);
+      expect(reads, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
       malformed = false;
       expect(await pin.load(), isTrue);
-      await tester.pumpAndSettle();
-      await tester.pumpWidget(const SizedBox.shrink());
       malformed = true;
-      expect(await pin.load(), isFalse);
+      expect(await pin.set(true), isFalse);
+      expect(pin.confirmed, isNull);
+      expect(reads, 4);
+      malformed = false;
+      await mount(false);
+      expect(reads, 4);
       await mount(true);
-      expect(
-        find.bySemanticsLabel('PIN keypad, digits shuffled.'),
-        findsOneWidget,
-      );
-      expect(find.text('Retry'), findsNothing);
+      expect(reads, 5);
+      expect(pin.confirmed, isFalse);
+      expect(shuffled, findsNothing);
+      expect(find.text('1'), findsOneWidget);
     },
   );
 

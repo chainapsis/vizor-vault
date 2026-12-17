@@ -126,23 +126,14 @@ class _UnlockInputOptionsState extends State<_UnlockInputOptions> {
         : VaultSemanticIds.settingsPinShuffle;
     final busy = _password ? keyboard.busy : pin.busy;
     final enabled = widget.active && !busy;
-    final value = _password
-        ? keyboard.enabled
-        : !pin.ready || pin.error == PinShuffleCopy.readError
-        ? null
-        : pin.confirmed;
+    final value = _password ? keyboard.enabled : (pin.confirmed ?? true);
     if (value == null) {
-      final last = _password ? null : pin.confirmed;
       return _Row(
         title: title,
         icon: icon,
         identifier: id,
-        value: busy
-            ? ShellCopy.loading
-            : last == null
-            ? ShellCopy.couldnTLoadTapToRetry
-            : "Last confirmed: ${last ? 'On' : 'Off'}. Tap to retry.",
-        onPressed: enabled ? (_password ? keyboard.load : pin.load) : null,
+        value: busy ? ShellCopy.loading : ShellCopy.couldnTLoadTapToRetry,
+        onPressed: enabled ? keyboard.load : null,
       );
     }
     return _BoolRow(

@@ -38,7 +38,7 @@ void main() {
           configureCaptureViewport(tester, viewport, safeArea: true);
           const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
           final saved = {'pinShuffle': false, 'passwordKeyboard': false};
-          var failRead = false;
+          var failRead = !password;
           final writes = <String>[];
           final messenger = tester.binding.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(channel, (call) async {
@@ -157,6 +157,17 @@ void main() {
             );
           }
 
+          if (!password) {
+            expect(rig.app.pinShuffle.confirmed, isNull);
+            await show(pin);
+            check(pin, true);
+            await capture('unknown', pin);
+            await tap(pin);
+            expect(saved['pinShuffle'], isFalse);
+            expect(rig.app.pinShuffle.confirmed, isFalse);
+            expect(writes, ['pinShuffle']);
+            failRead = false;
+          }
           check(first, false);
           await tap(first);
           check(first, true);
@@ -165,15 +176,8 @@ void main() {
             expect(await rig.app.pinShuffle.load(), isFalse);
             await tester.pumpAndSettle();
             await show(pin);
-            expect(
-              find.text('Last confirmed: On. Tap to retry.'),
-              findsOneWidget,
-            );
-            await capture('refresh', pin);
-            failRead = false;
-            await tap(pin);
             check(pin, true);
-            expect(writes, ['pinShuffle']);
+            await capture('refresh', pin);
           }
           await tap(option(other));
           check(other, false);
@@ -202,7 +206,10 @@ void main() {
             findsOneWidget,
           );
           expect(saved.values, everyElement(isTrue));
-          expect(writes, unorderedEquals(saved.keys));
+          expect(
+            writes,
+            unorderedEquals([...saved.keys, if (!password) 'pinShuffle']),
+          );
         },
       );
     }
