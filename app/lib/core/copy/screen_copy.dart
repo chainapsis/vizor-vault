@@ -67,11 +67,11 @@ abstract final class ScreenCopy {
   static const networkConnection = 'Network connection';
   static const connectedToNetwork = 'Connected to a network';
   static const online = 'Online';
-  static const ignoredUntilYouLock = 'Ignored until you lock';
-  static const connectedUntilVaultLocks = '$online · $ignoredUntilYouLock';
+  static const ignored = 'Ignored';
+  static const onlineIgnored = '$online · $ignored';
   static const locationSettingsAdvice =
       'Location Services is in Settings › Privacy & Security.';
-  static const ignoreAndProceed = 'Ignore until Vizor Vault locks';
+  static const ignoreAndProceed = 'Ignore until Vizor Vault closes';
   static const locationServices = 'Location Services';
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
@@ -663,7 +663,7 @@ abstract final class ScreenCopy {
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
-      'On Vizor Wallet, send a smaller amount or fund fewer gift cards, then scan the new request.';
+      'In Vizor Wallet, send a smaller amount or split it into separate requests.';
   static const externalSaplingRecipientRefusal =
       "Vault can't send Sapling funds to a Sapling address";
   static const externalSaplingRecipientRefusalDetail =
@@ -674,10 +674,11 @@ abstract final class ScreenCopy {
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
       "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
-  static const upgradeExpiryRefusal =
-      'This request would expire during a network upgrade';
+  static const upgradeExpiryRefusal = 'This request expires too early';
   static const upgradeExpiryRefusalDetail =
-      'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor Wallet.';
+      'This request expires before the required Zcash network upgrade starts. $prepareNewRequest';
+  static const unsupportedRequestRefusal = "This request isn't supported";
+  static const roundContinuationRefusal = "Signing can't continue here";
   static const expiryOutOfRangeRefusal =
       'This request has no valid expiry height';
   static const expiryOutOfRangeRefusalDetail =

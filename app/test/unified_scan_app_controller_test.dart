@@ -737,6 +737,67 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  Future<_Rig> openPendingRequest() async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.app.requests.presentationPending, isTrue);
+    return rig;
+  }
+
+  test('transient cover preserves the pending multipart request', () async {
+    final rig = await openPendingRequest();
+    final id = rig.unified.session.id;
+    final requests = rig.app.requests;
+    rig.request.emitProgress(id, uniqueFragments: 3, expectedFragments: 9);
+    await _flush();
+    expect(requests.uniqueFragments, 3);
+
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await _flush();
+    expect(requests.operationId, id);
+    expect(requests.presentationPending, isTrue);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _flush();
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(requests.phase, RequestPhase.scanning);
+    expect(requests.presentationPending, isTrue);
+    expect(requests.operationId, id);
+    expect(requests.scanHandle, rig.unified.selected.selectedHandle);
+    expect(requests.uniqueFragments, 3);
+    expect(requests.expectedFragments, 9);
+    expect(requests.message, isNull);
+    expect(requests.responseFailureCode, isNull);
+    expect(rig.request.cancellations, isEmpty);
+    expect(rig.request.terminated, isEmpty);
+    expect(rig.request.starts, isEmpty);
+    expect(rig.unified.starts, hasLength(1));
+  });
+
+  test('background terminates the pending multipart request', () async {
+    final rig = await openPendingRequest();
+    final id = rig.unified.session.id;
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    await _flush();
+    expect(rig.request.terminated, [id]);
+    expect(rig.app.requests.hasOwner, isFalse);
+
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _flush();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(rig.app.requests.scanHandle, isNull);
+    expect(rig.request.starts, isEmpty);
+    expect(rig.unified.starts, hasLength(1));
+  });
+
   testWidgets(
     'pending scan survives transient cover until native revocation closes the request',
     (tester) async {

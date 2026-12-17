@@ -91,10 +91,12 @@ internal class ExtraWordInputOwner(
         var first: ByteBuffer? = null
         var second: ByteBuffer? = null
         try {
-            val primaryBuffer = ByteBuffer.allocateDirect(maxOf(1, primary.size)).apply { put(primary); flip() }
+            val primaryBuffer = ByteBuffer.allocateDirect(maxOf(1, primary.size))
             first = primaryBuffer
-            val confirmationBuffer = ByteBuffer.allocateDirect(maxOf(1, confirmation.size)).apply { put(confirmation); flip() }
+            primaryBuffer.put(primary).flip()
+            val confirmationBuffer = ByteBuffer.allocateDirect(maxOf(1, confirmation.size))
             second = confirmationBuffer
+            confirmationBuffer.put(confirmation).flip()
             coordinator.submitPassphrase(id, primaryBuffer, primary.size, confirmationBuffer, confirmation.size) { outcome ->
                 val accepted = outcome.getOrNull()
                 if (outcome.isFailure) {

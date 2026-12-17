@@ -372,8 +372,8 @@ radius and a 3-point stroke.
   and its spoken equivalent for restricted Unlock method rows. Ask before signing
   and Security log have no right-hand values. Testnet keeps its visible on/off control in every vault.
 - **Vault display identity.** Every vault uses its own name, short ID and picture
-  in the same positions. An extra-word selection defaults to Vault N, using the
-  selected base slot's number, and never borrows its custom name or picture.
+  in the same positions. For extra-word selections, follow the
+  [hidden-vault presentation rules](docs/SECURITY.md#accepted-hidden-vault-presentation-differences).
   A base vault preserves its editable name and
   chosen picture; its default picture and every short ID come from the selected
   public account projection. Show uppercase hex as XXXX XXXX, using callout
@@ -545,7 +545,9 @@ radius and a 3-point stroke.
   `SlideToApprove` control is a deliberate action and has an accessible
   alternative. Its normal track and metal knob are 64 points high, edge
   aligned, with the caption centered on the full track. Keep native approval
-  admission and one-use binding intact.
+  admission and one-use binding intact. After cancellation, wait for the
+  knob to return to rest before accepting a new slide. Each slide starts
+  at zero.
   Preserve full captions at large text by growing the track around the 64-point
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
@@ -589,10 +591,7 @@ radius and a 3-point stroke.
   same review. Conceal review and response QR on inactivity and clear all
   matrices. Restore only [eligible displays](docs/SECURITY.md#auto-lock-and-background-privacy)
   after the cover lifts.
-  All signing responses use the canonical QR layout with one catalog title
-  and caption. Mark them **Signed**, or **Signed n of N** for continuing
-  requests; voting keeps its native round label. Retain their continuation
-  action and help/playback row. QR presentation has no countdown.
+  Use the canonical QR layout for every [signing response](#scan-review-and-response).
 - **Round details.** The shared read-only content groups native aggregate/member
   or voting facts with Section and DetailRow. It preserves selected-vault and
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
@@ -703,11 +702,9 @@ entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
 On both networks, My address shows a Shielded | Quantum-Safe switch above the plate.
-Choosing Quantum-Safe closes the shielded display, then shows the selected
-network's prepared [post-quantum key 0 address](crates/vault-core/src/bonsai/keys.rs)
-like the shielded address: no cover, second tap or credential prompt in the
-active vault. A cancelled reveal leaves **Show Quantum-Safe address** above
-Done as the retry. The owner row reads "{wallet} · transparent" beside the
+Follow the [Quantum-Safe receive address policy](docs/SECURITY.md#quantum-safe-receive-address).
+When retry is available, place **Show Quantum-Safe address** above **Done**.
+The owner row reads "{wallet} · transparent" beside the
 Quantum-Safe pool sign, and the view has no rotation. The two choices stack
 when either label cannot fit on one line; in a row one thumb slides under them over 160 ms. Switching views moves the
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
@@ -716,8 +713,8 @@ address, as the chosen one comes forward. Reduce Motion switches at once.
 On both networks, Connect Vizor Wallet offers **Shielded + Quantum-Safe keys** and
 **Shielded only** for both base and hidden vaults. The first choice warns that
 Quantum-Safe payments are public on chain.
-Each account QR reveal requires the vault's credential and any
-biometric check required by its signing policy. An account QR
+Follow the [account disclosure policy](docs/SECURITY.md#account-profile-and-disclosure).
+An account QR
 whose native display reports Quantum-Safe keys shows Shielded and Quantum-Safe
 keys pills above its details; one without keys shows none.
 
@@ -830,7 +827,7 @@ bounded exit. When a response changes density or closes, clear the old QR
 immediately. Keep the empty plate during a short wait. Done dissolves the
 empty plate over stationary Home.
 
-### Native secret screens
+### Secret screens
 
 PIN and app-password entry may render in Flutter only under the
 [credential-entry security contract](docs/SECURITY.md#flutter-credential-entry),
@@ -838,9 +835,9 @@ including its own numeric keypad, obscured password fields and input disposal.
 The 24-word display may render in Flutter only under the
 [recovery-word display contract](docs/SECURITY.md#flutter-recovery-word-display),
 with position-only semantics. The backup quiz uses the same display-word
-exception and its platform-specific accessibility rules. Keep recovery-word
-entry native. Extra-word entry uses the
-[bounded Flutter input contract](docs/SECURITY.md#flutter-extra-word-entry).
+exception and its platform-specific accessibility rules. Flutter also owns
+[recovery-word entry](docs/SECURITY.md#flutter-recovery-word-entry)
+and [extra-word entry](docs/SECURITY.md#flutter-extra-word-entry).
 Privacy cover/capture handling,
 the camera viewport and OS biometric prompts remain native.
 An iOS screenshot under a confirmed [screenshot shield](docs/SECURITY.md#ios-screenshot-shield)
@@ -994,8 +991,8 @@ credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
-cleanup remain the route owner's responsibility. Recovery input remains native;
-extra-word input reuses the value-excluded field with Unicode/raw-byte bounds.
+cleanup remain the route owner's responsibility. Extra-word input reuses the
+value-excluded field with Unicode/raw-byte bounds.
 
 Extra-word fields require exact raw confirmation equality before Open or keyboard
 Done can submit. Rust retains authoritative normalization and validation.
@@ -1037,7 +1034,7 @@ submission, validation or reading input. Native code reports keyboard frames and
 prepares suppression traits; Flutter owns the check's layout and semantics.
 The toolbar publishes this viewport inset to its content; screen layout owns
 scrolling and bottom action placement.
-PIN's own keypad and remaining native word screens are excluded.
+Exclude the PIN keypad and read-only word display.
 
 ### Unlock method and optional Vault keyboard
 
@@ -1068,10 +1065,10 @@ With no confirmed choice, the switch reflects the shuffled layout. Changing
 it writes the preference directly.
 
 The Password view offers **Vault keyboard for passwords**.
-The installation preference defaults off. Wait for a pending read before
+The installation preference defaults on. Wait for a pending read before
 opening an editor. If the read fails, use the built-in keyboard for that
 prompt without saving a preference. Retry silently on the next password prompt.
-Keep the chosen keyboard stable while editing. Settings shows the effective
+Preference changes never replace a live editor. Settings shows the effective
 choice and allows an explicit change. PIN, extra words, recovery words and
 OS prompts remain independent.
 
@@ -1084,6 +1081,17 @@ Backspace deletes at the caret and Enter advances or submits through the
 existing form action. The panel uses focusable buttons
 with static character names, distinct case, named punctuation and selected
 page and Shift semantics. Do not announce typed values or add key sounds.
+
+Place a 44-point toolbar above the keys. Show **Vault keyboard** on the
+left in secondary caption text. Omit it above 140% text or in a four-column
+pane. Keep **System keyboard** and the existing keyboard icon on the right
+on one line. Above 200% the row grows with the text. The switch is the first
+control in keyboard traversal and announces “Use system keyboard for this
+entry. Clears what you typed.”
+
+Clear both editors before connecting the system keyboard and focus the first
+field. The switch lasts for the current prompt only. Leave the saved preference
+untouched and use it again on the next prompt.
 
 Keep a fixed letter order, one-shot Shift, Delete, ABC, 123 and #+= pages.
 Together they cover all 94 visible ASCII characters without a space key.
@@ -1114,11 +1122,10 @@ The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
 520 pt content maximum. The native setup owner remains admitted while this
 public page is visible. Continue uses its exact native owner/revision;
-conceal the preceding input and semantics before credential entry. On iOS,
-Set Back erases input and returns to the same owner's Flutter Lock;
-Confirm Back returns to Set. Android Set/password Back cancels setup,
-while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
-uses opaque ground, never a captured secret image. Creation's covered-word
+conceal the preceding input and semantics before credential entry.
+Follow the [setup Back contract](docs/ARCHITECTURE.md#exact-operation-wire)
+and the [Android test for returning to the same Lock choice](app/android/app/src/test/kotlin/com/keplr/vizor/vault/SetupFlowOwnerTest.kt).
+A phase handoff uses opaque ground, never a captured secret image. Creation's covered-word
 introduction, Check your paper and Backup confirmed use the shared Flutter
 scaffold under the same native owner. Render only fixed decorative placeholders
 before Show words. Authorized W uses the shared Flutter scaffold and a read-only
@@ -1127,8 +1134,8 @@ available width and text scale. Keep word styling and the full warning; expose
 only Word 1–24 semantics and the public accessibility privacy notice on the card. Hide/Back
 and Continue dispose before native cleanup or Q handoff, with no snapshot or
 outgoing reveal. Quiz choices use the same Security exception; draft authority and proof stay
-native. Restore keeps its
-native word-24/checksum/Continue form through its covered-word busy state.
+native. Restore keeps its Flutter entry form visible with the words covered
+while native code checks the submission.
 Match the shared roles, palette, scale and progress. For creation and restore,
 use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill
 25% when choosing a method, 50% when setting a PIN and 75% when confirming it,
@@ -1164,15 +1171,16 @@ Use a 14/16 medium label in ghost ink, or disabled text ink while busy, without
 a background or capsule. At enlarged text sizes, wrap and grow vertically
 within the screen margins.
 
-**Shuffle PIN keypad** is an installation preference, off by default. Read it
+**Shuffle PIN keypad** is an installation preference, on by default. Read it
 before unlocking. Show empty key shapes while the read is pending. If the read
 fails or times out without a confirmed choice, shuffle and accept input for
 this prompt. Leave the preference unchanged and read again silently on the
 next PIN prompt.
 
 Offer it under **Extra security** only for PIN on first vault
-creation, independently of biometric availability. Remember completed first
-setup separately across vault removal, including password setup and recovery.
+creation, independently of biometric availability. Users can turn it off
+during setup or later in Settings. Remember completed first setup separately
+across vault removal, including password setup and recovery.
 Cancellation leaves the offer available. The PIN view in Unlock method
 controls the same preference for all vaults.
 Apply changes on the next prompt. Never persist the permutation.
@@ -1186,7 +1194,7 @@ This option does not affect password, phrase, biometric or OS input.
 
 Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
-has two tall native inputs with persistent labels, a show or hide control on
+has two tall Flutter inputs with persistent labels, a show or hide control on
 each, and live password rules. Use the system sans face and a strong ink
 outline on the focused field. Keep only the rules below the fields. The match
 rule reads **Both entries match** and is met only for equal, nonempty entries;
@@ -1293,8 +1301,9 @@ input capability after both drafts have been erased.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its Flutter entry has two obscured fields and a leading Back
-action. Fold the typo warning into the introduction instead of a separate
-dashed notice. Open becomes available after both fields contain input. Keep
+action. Use only the **Open with extra word** introduction to explain that
+a typo opens an empty vault and that leaving the app closes the vault.
+Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
 **Opening…** inside the disabled Open button and disabled fields.
@@ -1391,13 +1400,13 @@ design and keep their recovery presentation.
   animation used for the designed results.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
-  the vault in the native flow. After word 24, **Continue** on the entry screen.
+  the vault through the native owner. After word 24, **Continue** on the entry screen.
   An invalid checksum offers **Start over** in the same screen. Open Home with
   a persisted random **Adjective Archetype** name and one of the 15 profile
   pictures after native open and inventory checks succeed. Create and restore
   assign this pair at the setup commit; reopening keeps it. Rename the vault
-  in Settings under **Name and picture**. Hidden vaults keep their fixed label
-  and have no stored name or profile picture.
+  in Settings under **Name and picture**. See
+  [hidden-vault presentation](docs/SECURITY.md#accepted-hidden-vault-presentation-differences).
 - Home puts the selected vault's picture and name at the top and Settings at
   the trailing edge, level with the 40 pt picture. Keep the header, lock,
   Scan request and both shortcuts in one clear window segment. Render the bundled 3D
@@ -1435,14 +1444,14 @@ design and keep their recovery presentation.
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
   occupies Scan's place and reads **Connected to a network**.
-  **Ignore until Vizor Vault locks** restores Scan and keeps the status below
-  it as **Connected to a network · Until Vizor Vault locks**. Clear the choice
-  on offline observation or Lock. Give the persistent status room from the
-  decorative lock so default-size Home at 375×812 does not scroll. Large text
-  keeps deliberate, stable scrolling. An online scanner shows **Connected to
-  a network**; admitted reviews put that one-line note directly below their
-  amount. Corrective instructions stay in the connection sheet. Preserve
-  blocking connection facts and security-log history.
+  **Ignore until Vizor Vault closes** restores Scan. Show **Online · Ignored**
+  below Scan and on scanners while an ignored cause is present, including after
+  unlocking. When a new cause blocks entry again, restore the blocking strip
+  and show **Connected to a network** on an active scanner. Give the status
+  room from the decorative lock so default-size Home at 375×812 does not
+  scroll. Large text keeps deliberate, stable scrolling. Admitted reviews keep
+  **Connected to a network** directly below the amount. Corrective instructions
+  stay in the connection sheet. Preserve blocking facts and security-log history.
 - The app starts on Zcash Mainnet. Settings > Experimental exposes a Testnet
   switch for an open, idle base vault; disable it while a hidden vault or a
   request/address/scan is open. Enabling it uses the existing selected-vault
@@ -1503,7 +1512,12 @@ design and keep their recovery presentation.
   votes, shielding and pool moves with their matching review sections.
   Keep the fee, recipient amounts, change and external debit distinct.
   Use the complete verified address and decision facts in Details. Exclude zero padding from
-  recipient lists and summaries.
+  recipient lists and summaries. A transparent input that only pays the fee
+  on a shielded pool move does not increase shielded value. Show the moved
+  amount. Keep opaque zero-value outputs in the full review and in Details.
+  For an owned move, label verified destinations **To this vault** even
+  when an opaque zero-value output is present. Reserve **Change** for
+  funds returned by a payment.
 - Payment review shows the serif amount and a recipient card with the pool sign,
   address-type label and full grouped address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
@@ -1535,17 +1549,24 @@ design and keep their recovery presentation.
   refused successor with **This request wasn't signed.** Keep the correction
   action and never imply that the earlier signature was undone.
   Name a service-specific payment only when Vault can verify its purpose.
+
+  | Pre-sign refusal | Heading | Detail |
+  | --- | --- | --- |
+  | Resource limit | This request is too large to sign at once | In Vizor Wallet, send a smaller amount or split it into separate requests. |
+  | Unsupported request | This request isn't supported | Return to Vizor Wallet to prepare a new request. |
+  | Unavailable continuation | Signing can't continue here | This signing session has ended. Cancel the request in Vizor Wallet, then start again. |
+  | Expiry below the required upgrade's activation height | This request expires too early | This request expires before the required Zcash network upgrade starts. Return to Vizor Wallet to prepare a new request. |
+
 - Deliberate approval leads to fresh native authorization and then **Show to
-  Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above
-  the plate; voting retains its round label. Keep the QR whole at large text,
-  shrinking to the space left by its heading when needed. The same Account
+  Vizor Wallet**. Put a green check with **Signed** above the plate.
+  Use [**Done**](docs/SECURITY.md#qr-presentation-and-protected-actions) for every response.
+  Keep the QR whole at large text, shrinking to the space left by its
+  heading when needed. The same Account
   help/player row follows it. **Scan not working?** selects only the first
   existing coarser density and reveals playback for multipart responses.
   Keep response pacing and the complete native frame-count metadata.
-  Response [player limits](docs/QR_TRANSPORT.md#native-signed-response-qr-conversion)
-  follow the family: up to 96 primary parts for an ordinary round and 219
-  for post-quantum. Repair slots do not increase the displayed
-  part count. Below the row, use the viewing warning when applicable. Otherwise retain **Screen
+  Follow the [response player limits](docs/QR_TRANSPORT.md#native-signed-response-qr-conversion).
+  Repair slots do not increase the displayed part count.part count. Below the row, use the viewing warning when applicable. Otherwise retain **Screen
   stays awake. Scan this with Vizor Wallet to finish this request.** Signed
   labels use the existing positive ink in both themes.
   Size the plate from the body height left after the rendered heading,
@@ -1554,6 +1575,3 @@ design and keep their recovery presentation.
   place the instruction after it. This footer does not shrink the plate.
   When the complete content exceeds the available body height, scroll it
   above the fixed action Dock.
-  A continuing vote offers **Sign next round** and **Done**; other continuing
-  requests retain **Scan next request** and **Done**. **Done**
-  ends the acknowledged exchange and returns to Home.

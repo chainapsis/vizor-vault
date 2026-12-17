@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
@@ -45,9 +46,9 @@ void main() {
   );
 
   testWidgets(
-    'readback resolves a lost write without replay and unknown is not off',
+    'Vault keyboard starts on and a lost opt-out reply does not replay the write',
     (tester) async {
-      var stored = false, invalid = false, writes = 0;
+      var stored = true, invalid = false, writes = 0;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
         (call) async {
@@ -61,25 +62,30 @@ void main() {
       );
       final pref = PasswordKeyboardPreference();
       addTearDown(pref.dispose);
+      expect(pref.enabled, isNull);
+      expect(pref.useVaultKeyboard, isTrue);
       await pref.load();
-      expect(pref.enabled, isFalse);
-      final change = pref.set(true);
-      await pref.set(false);
-      await change;
       expect(pref.enabled, isTrue);
+      expect(pref.useVaultKeyboard, isTrue);
+      final change = pref.set(false);
+      await pref.set(true);
+      await change;
+      expect(pref.enabled, isFalse);
       expect(writes, 1);
       final restart = PasswordKeyboardPreference();
       addTearDown(restart.dispose);
       await restart.load();
-      expect(restart.enabled, isTrue);
+      expect(restart.enabled, isFalse);
+      expect(restart.useVaultKeyboard, isFalse);
       invalid = true;
       await restart.load();
       expect(restart.enabled, isNull);
+      expect(restart.useVaultKeyboard, isTrue);
     },
   );
 
   testWidgets(
-    'enlarged pages start at the top and one-shot Shift preserves the row',
+    'at 200% the toolbar stays fixed while Shift preserves the scrolled row',
     (tester) async {
       int? typed;
       await tester.pumpWidget(
@@ -94,6 +100,7 @@ void main() {
                 child: VaultPasswordKeyboard(
                   onKey: (code) => typed = code,
                   onDelete: () {},
+                  onSystemKeyboard: () {},
                 ),
               ),
             ),
@@ -106,29 +113,36 @@ void main() {
         await tester.pump();
       }
 
+      final system = key('system');
+      final toolbar = tester.getRect(system);
+      expect(toolbar.height, 44);
+      expect(find.text('Vault keyboard'), findsNothing);
+      expect(tester.getSize(find.text('System keyboard')).height, lessThan(40));
+      expect(system.hitTestable(), findsOneWidget);
       final list = Scrollable.of(tester.element(key('key.113'))).position;
-      expect(list.viewportDimension, 217);
-      expect(list.maxScrollExtent, 191);
+      expect(list.viewportDimension, 173);
+      expect(list.maxScrollExtent, 235);
       final bottom = tester.getCenter(key('delete')).dy;
       for (final id in ['shift', 'page.0', 'page.1', 'page.2']) {
         expect(tester.getCenter(key(id)).dy, bottom);
       }
       list.jumpTo(list.maxScrollExtent);
       await tester.pump();
+      expect(tester.getRect(system), toolbar);
       final m = tester.getRect(key('key.109'));
       await press('shift');
-      expect(list.pixels, 191);
+      expect(list.pixels, 235);
       expect(tester.getRect(key('key.77')), m);
       await press('key.77');
       expect(typed, 77);
-      expect(list.pixels, 191);
+      expect(list.pixels, 235);
       expect(tester.getRect(key('key.109')), m);
       for (final (id, first, extent) in [
-        ('page.2', 34, 55),
-        ('page.1', 49, 191),
-        ('page.0', 113, 191),
-        ('page.2', 34, 55),
-        ('return', 113, 191),
+        ('page.2', 34, 99),
+        ('page.1', 49, 235),
+        ('page.0', 113, 235),
+        ('page.2', 34, 99),
+        ('return', 113, 235),
       ]) {
         await press(id);
         expect(list.pixels, 0);
@@ -144,6 +158,33 @@ void main() {
     },
   );
 
+  testWidgets('the system switch is the first control in keyboard traversal', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: VaultPasswordKeyboard(
+          onKey: (_) {},
+          onDelete: () {},
+          onSystemKeyboard: () {},
+        ),
+      ),
+    );
+    expect(find.text('Vault keyboard'), findsOneWidget);
+    const base = VaultSemanticIds.passwordKeyboard;
+    final controls = tester.semantics
+        .simulatedAccessibilityTraversal()
+        .map((node) => node.getSemanticsData())
+        .where((data) => data.identifier.startsWith('$base.'));
+    expect(controls.first.identifier, '$base.system');
+    expect(
+      controls.first.label,
+      'Use system keyboard for this entry. Clears what you typed.',
+    );
+    expect(controls.map((data) => data.identifier), contains('$base.key.113'));
+  });
+
   for (final theme in Brightness.values) {
     testWidgets('held Vault keys keep their pixels in ${theme.name}', (
       tester,
@@ -158,7 +199,11 @@ void main() {
               child: SizedBox(
                 width: 390,
                 height: VaultPasswordKeyboard.height(390, 1),
-                child: VaultPasswordKeyboard(onKey: (_) {}, onDelete: () {}),
+                child: VaultPasswordKeyboard(
+                  onKey: (_) {},
+                  onDelete: () {},
+                  onSystemKeyboard: () {},
+                ),
               ),
             ),
           ),
@@ -220,6 +265,7 @@ void main() {
                 child: VaultPasswordKeyboard(
                   onKey: (code) => actual = code,
                   onDelete: () => actual = null,
+                  onSystemKeyboard: () {},
                 ),
               ),
             ),

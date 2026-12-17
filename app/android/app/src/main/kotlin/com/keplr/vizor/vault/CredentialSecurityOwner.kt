@@ -76,13 +76,16 @@ internal class CredentialSecurityOwner(
         waitingForSafety = false
         token?.fill(0)
         val issued = ByteArray(32)
-        random(issued)
-        if (!CredentialOperationProtocol.token(issued)) {
-            issued.fill(0)
-            interrupt(VaultFailure(VaultFailureCode.NATIVE))
-            return
+        try {
+            random(issued)
+            if (!CredentialOperationProtocol.token(issued)) {
+                interrupt(VaultFailure(VaultFailureCode.NATIVE))
+                return
+            }
+            token = issued
+        } finally {
+            if (token !== issued) issued.fill(0)
         }
-        token = issued
         val purpose = when (input.purpose) {
             WalletPasscodePurpose.UNLOCK -> "unlock"
             WalletPasscodePurpose.OLD_PASSCODE -> "current"
@@ -129,9 +132,9 @@ internal class CredentialSecurityOwner(
             request.attempt(bytes) { outcome ->
                 if (!settled.compareAndSet(false, true)) { outcome.getOrNull()?.fill(0); return@attempt }
                 // The first callback owns its result independently of duplicate aliases.
-                val owned = outcome.map { it?.copyOf() }
-                outcome.getOrNull()?.fill(0)
-                if (!main.post { finishAttempt(owned) }) owned.getOrNull()?.fill(0)
+                val owned = try { outcome.map { it?.copyOf() } }
+                    finally { outcome.getOrNull()?.fill(0) }
+                owned.getOrNull().eraseUnlessQueued { main.post { finishAttempt(owned) } }
             }
         } catch (_: Exception) {
             interrupt(VaultFailure(VaultFailureCode.NATIVE))

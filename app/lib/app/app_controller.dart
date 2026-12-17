@@ -344,16 +344,9 @@ class AppController extends ChangeNotifier {
 
   void _connectionObservationChanged() {
     if (_disposed) return;
-    final observation = connections?.observation;
-    final observedOffline =
-        observation != null &&
-        observation.homeBlockingCauses.isEmpty &&
-        (observation.networkStatus == NetworkConnectionStatus.notDetected ||
-            (observation.wifi == ConnectionSetting.off &&
-                observation.bluetooth == ConnectionSetting.off &&
-                observation.locationServices == ConnectionSetting.off));
-    if (_offlineWarningOverrideEpoch != null && observedOffline) {
-      _offlineWarningOverrideEpoch = null;
+    if (_ignoredConnectionCauses.isNotEmpty &&
+        !_ignoredConnectionCauses.containsAll(_connectionCauses)) {
+      _ignoredConnectionCauses = const {};
     }
     notifyListeners();
   }
@@ -371,14 +364,15 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  int? _offlineWarningOverrideEpoch;
+  // The choice belongs to this app process. Only the sheet is wallet-scoped.
+  Set<ConnectionWarningCause> _ignoredConnectionCauses = const {};
 
-  bool get ignoredOfflineRisk =>
-      _offlineWarningOverrideEpoch == walletPresentationEpoch;
+  Set<ConnectionWarningCause> get _connectionCauses =>
+      connections?.observation.homeBlockingCauses ?? const {};
 
-  bool get homeConnectionBlocked =>
-      !ignoredOfflineRisk &&
-      (connections?.observation.homeBlockingCauses.isNotEmpty ?? false);
+  bool get hasConnectionWarning => _connectionCauses.isNotEmpty;
+  bool get ignoredOfflineRisk => _ignoredConnectionCauses.isNotEmpty;
+  bool get homeConnectionBlocked => hasConnectionWarning && !ignoredOfflineRisk;
 
   void ignoreHomeConnectionWarning({required int walletEpoch}) {
     if (_disposed ||
@@ -389,7 +383,7 @@ class AppController extends ChangeNotifier {
         !homeConnectionBlocked) {
       return;
     }
-    _offlineWarningOverrideEpoch = walletEpoch;
+    _ignoredConnectionCauses = _connectionCauses;
     _securitySignals.ignored(securityLogSession);
     notifyListeners();
   }

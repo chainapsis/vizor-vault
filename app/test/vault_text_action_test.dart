@@ -117,7 +117,7 @@ void main() {
               child: SizedBox(
                 width: 180,
                 child: VaultTextAction(
-                  label: 'Ignore until Vizor Vault locks',
+                  label: 'Ignore until Vizor Vault closes',
                   icon: const Icon(Icons.info_outline),
                   onPressed: () {},
                 ),

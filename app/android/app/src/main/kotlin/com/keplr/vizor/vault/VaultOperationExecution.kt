@@ -243,11 +243,12 @@ internal sealed class VaultOperationExecution(
                 }
                 val owned = passcode.copyOf()
                 passcode.fill(0)
-                scheduler.worker {
-                    val result = runCatching {
-                        prepared.prepareWithCredential(owned, lifetime, current.ticket)
+                val prepareAttempt = {
+                    val result = try {
+                        runCatching { prepared.prepareWithCredential(owned, lifetime, current.ticket) }
+                    } finally {
+                        owned.fill(0)
                     }
-                    owned.fill(0)
                     scheduler.main {
                         if (operation !== current || current.phase != Phase.AUTHENTICATING) {
                             result.getOrNull()?.let { closeLater(it, current.reservation.owner) }
@@ -295,6 +296,10 @@ internal sealed class VaultOperationExecution(
                             }
                         }
                     }
+                }
+                owned.eraseUnlessQueued {
+                    scheduler.worker(prepareAttempt)
+                    true
                 }
             }, { completed ->
                 scheduler.requireMain()
@@ -730,27 +735,7 @@ internal sealed class VaultOperationExecution(
                     val status = try { admission.transition { sessions.commitPassphrase(intent.token) } }
                     catch (_: Exception) { -1 }
                     if (status != 0) {
-                        val failure = when (status) {
-                            1 -> VaultFailureCode.INVALID_INPUT
-                            3 -> VaultFailureCode.BINDING_MISMATCH
-                            8 -> VaultFailureCode.SIGNING_FAILED
-                            9 -> VaultFailureCode.STORAGE
-                            11 -> VaultFailureCode.NETWORK_MISMATCH
-                            13 -> VaultFailureCode.RESOURCE_LIMIT
-                            19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-                            27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-                            28 -> VaultFailureCode.ORCHARD_INFLOW
-                            29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-                            20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                            31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-                            21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-                            22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-                            23 -> VaultFailureCode.UNSUPPORTED_VERSION
-                            4 -> VaultFailureCode.BUSY
-                            5 -> VaultFailureCode.EXPIRED
-                            7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-                            else -> VaultFailureCode.NATIVE
-                        }
+                        val failure = vaultPassphraseCommitFailure(status)
                         retire(current, VaultFailure(failure))
                         notifyCleanupWaiters()
                         return@main
@@ -840,7 +825,10 @@ internal sealed class VaultOperationExecution(
             cleanupsPending--
             val authorization = current.walletAuthorization.getAndSet(null)
             try {
-                callback?.invoke(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
+                if (callback == null || hasCleanupFault) {
+                    result.getOrNull()?.fill(0)
+                    callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                } else callback(result)
             } finally {
                 authorization?.fill(0)
                 notifyCleanupWaiters()

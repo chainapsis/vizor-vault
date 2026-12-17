@@ -23,6 +23,7 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
   private var record: Data?
   private var metadata: [String: Any]?
   var onCopy: (() -> Void)?
+  weak var returnedRoot: NSData?
   var preflightCopyFailure: OSStatus?
   var copyFailure: OSStatus?
   var protectedCopyFailure: OSStatus?
@@ -76,7 +77,10 @@ private final class MultiWalletRoot64Keychain: IOSVaultKeychain {
       protectedCopyCount += 1
       onCopy?()
       if let protectedCopyFailure { return (protectedCopyFailure, nil) }
-      metadata[kSecValueData as String] = (protectedReadPrefixLength.map { Data(record.prefix($0)) } ?? record) as CFData
+      let bytes = protectedReadPrefixLength.map { Data(record.prefix($0)) } ?? record
+      let returned = NSData(data: bytes)
+      returnedRoot = returned
+      metadata[kSecValueData as String] = returned
     }
     return (errSecSuccess, metadata as CFDictionary)
   }
@@ -354,6 +358,38 @@ final class MultiWalletTests: XCTestCase {
       attributes(number(1)), requireData: true))
     XCTAssertThrowsError(try IOSWalletRootQueries.validate(
       attributes("0" as CFString), requireData: true))
+  }
+
+  func testRootBorrowReleasesKeychainResultAndErasesNativeInputOnReturnAndThrow() throws {
+    let keychain = MultiWalletRoot64Keychain()
+    let roots = IOSWalletRootStore(keychain: keychain)
+    let generated = try IOSWalletNative.call(0)
+    defer { generated.close() }
+    _ = try roots.add(generated)
+
+    for cancel in [false, true] {
+      var retainedInput: IOSWalletBytes?
+      do {
+        try roots.withFreshRoot { root in
+          let source = try XCTUnwrap(keychain.returnedRoot)
+          XCTAssertEqual(root.baseAddress, CFDataGetBytePtr(source))
+          var fields = Array(repeating: UnsafeBufferPointer<UInt8>(start: nil, count: 0), count: 8)
+          fields[0] = root
+          try IOSWalletNative.withEncodedInput(fields) { input in
+            retainedInput = input
+            XCTAssertTrue(input.withBytes { $0[4..<68].elementsEqual(root) })
+            if cancel { throw IOSVaultFailure.cancelled }
+            return
+          }
+        }
+        XCTAssertFalse(cancel)
+      } catch IOSVaultFailure.cancelled {
+        XCTAssertTrue(cancel)
+      }
+      XCTAssertNil(keychain.returnedRoot)
+      let input = try XCTUnwrap(retainedInput)
+      XCTAssertTrue(input.withBytes { $0.allSatisfy { $0 == 0 } })
+    }
   }
 
   func testRootReadsMapAuthenticationStatusesToTerminalCustodyFailure() throws {

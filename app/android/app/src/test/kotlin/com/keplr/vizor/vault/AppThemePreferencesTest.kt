@@ -204,7 +204,7 @@ class AppThemePreferencesTest {
         }
     }
 
-    @Test fun keypadPreferenceIsIndependentOfThemeAndDefaultsOff() = withActivity { activity ->
+    @Test fun keypadPreferenceIsIndependentOfThemeAndDefaultsOn() = withActivity { activity ->
         val channel = AppAppearanceChannel(activity, Messenger()) { error("No theme repaint") }
         try {
             fun invoke(method: String, args: Map<String, Any>): Result = Result().also {
@@ -214,14 +214,16 @@ class AppThemePreferencesTest {
             val version = mapOf("version" to 1)
             val off = version + ("enabled" to false)
             val on = version + ("enabled" to true)
-            assertEquals(off, invoke("pinShuffleRead", version).value)
-            assertEquals("invalid_argument", invoke("pinShuffleWrite", version + ("enabled" to 1)).error)
-            assertEquals(on, invoke("pinShuffleWrite", on).value)
-            AppThemePreferences.write(activity, AppTheme.DARK)
             assertEquals(on, invoke("pinShuffleRead", version).value)
             assertEquals(off, invoke("pinShuffleSetupRead", version).value)
-            assertEquals(on, invoke("pinShuffleSetupComplete", version).value)
+            assertEquals("invalid_argument", invoke("pinShuffleWrite", version + ("enabled" to 1)).error)
             assertEquals(off, invoke("pinShuffleWrite", off).value)
+            AppThemePreferences.write(activity, AppTheme.DARK)
+            assertEquals(off, invoke("pinShuffleRead", version).value)
+            assertEquals(off, invoke("pinShuffleSetupRead", version).value)
+            assertEquals(on, invoke("pinShuffleSetupComplete", version).value)
+            assertEquals(off, invoke("pinShuffleRead", version).value)
+            assertEquals(on, invoke("pinShuffleWrite", on).value)
             assertEquals(on, invoke("pinShuffleSetupRead", version).value)
             assertEquals(AppTheme.DARK, AppThemePreferences.read(activity))
         } finally {
@@ -255,7 +257,7 @@ class AppThemePreferencesTest {
         } finally { channel.dispose() }
     }
 
-    @Test fun keyboardPreferenceIsIndependentOfThemeAndDefaultsOff() = withActivity { activity ->
+    @Test fun keyboardPreferenceIsIndependentOfThemeAndDefaultsOn() = withActivity { activity ->
         val channel = AppAppearanceChannel(activity, Messenger()) { error("No theme repaint") }
         try {
             fun invoke(method: String, args: Map<String, Any>): Result = Result().also {
@@ -265,12 +267,12 @@ class AppThemePreferencesTest {
             val version = mapOf("version" to 1)
             val off = version + ("enabled" to false)
             val on = version + ("enabled" to true)
-            assertEquals(off, invoke("passwordKeyboardRead", version).value)
-            assertEquals("invalid_argument", invoke("passwordKeyboardWrite", version + ("enabled" to 1)).error)
-            assertEquals(on, invoke("passwordKeyboardWrite", on).value)
-            AppThemePreferences.write(activity, AppTheme.DARK)
             assertEquals(on, invoke("passwordKeyboardRead", version).value)
+            assertEquals("invalid_argument", invoke("passwordKeyboardWrite", version + ("enabled" to 1)).error)
             assertEquals(off, invoke("passwordKeyboardWrite", off).value)
+            AppThemePreferences.write(activity, AppTheme.DARK)
+            assertEquals(off, invoke("passwordKeyboardRead", version).value)
+            assertEquals(on, invoke("passwordKeyboardWrite", on).value)
             assertEquals(AppTheme.DARK, AppThemePreferences.read(activity))
         } finally {
             channel.dispose()

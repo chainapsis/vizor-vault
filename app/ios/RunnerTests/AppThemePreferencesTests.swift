@@ -5,11 +5,12 @@ import Flutter
 
 @MainActor
 final class AppThemePreferencesTests: XCTestCase {
-  func testPinShuffleDefaultsOffAndPersistsIndependentlyOfTheme() throws {
+  func testPinShuffleDefaultsOnAndPersistsIndependentlyOfTheme() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: path) }
     let store = IOSVaultPresentationStore(directory: path)
-    XCTAssertFalse(try store.pinShuffle())
+    XCTAssertTrue(try store.pinShuffle())
+    XCTAssertFalse(try store.pinShuffle(setupMarker: true))
     let preference = AppThemePreferences { store }
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
@@ -20,6 +21,7 @@ final class AppThemePreferencesTests: XCTestCase {
     try store.writeAppTheme(.dark)
     XCTAssertTrue(try IOSVaultPresentationStore(directory: path).pinShuffle())
     XCTAssertFalse(try store.pinShuffle(writing: false))
+    XCTAssertFalse(try IOSVaultPresentationStore(directory: path).pinShuffle())
     XCTAssertTrue(try IOSVaultPresentationStore(directory: path).pinShuffle(setupMarker: true))
     XCTAssertEqual(try store.readAppTheme(), .dark)
   }
@@ -39,11 +41,24 @@ final class AppThemePreferencesTests: XCTestCase {
     XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
   }
 
-  func testPasswordKeyboardDefaultsOffAndPersistsIndependentlyOfTheme() throws {
+  func testFreshInstallDefaultsHoldWhileOnlyOtherPreferencesExist() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: path) }
     let store = IOSVaultPresentationStore(directory: path)
-    XCTAssertFalse(try store.passwordKeyboard())
+    try store.writeAppTheme(.dark)
+    XCTAssertTrue(try store.pinShuffle())
+    XCTAssertTrue(try store.passwordKeyboard())
+    XCTAssertFalse(try store.pinShuffle(setupMarker: true))
+    XCTAssertFalse(try store.pinShuffle(writing: false))
+    XCTAssertFalse(try store.pinShuffle())
+    XCTAssertTrue(try store.passwordKeyboard())
+  }
+
+  func testPasswordKeyboardDefaultsOnAndPersistsIndependentlyOfTheme() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let store = IOSVaultPresentationStore(directory: path)
+    XCTAssertTrue(try store.passwordKeyboard())
     let preference = AppThemePreferences { store }
     let messenger = ThemeTestMessenger()
     preference.bind(messenger: messenger)
@@ -52,6 +67,7 @@ final class AppThemePreferencesTests: XCTestCase {
     try store.writeAppTheme(.dark)
     XCTAssertTrue(try IOSVaultPresentationStore(directory: path).passwordKeyboard())
     XCTAssertFalse(try store.passwordKeyboard(writing: false))
+    XCTAssertFalse(try IOSVaultPresentationStore(directory: path).passwordKeyboard())
     XCTAssertEqual(try store.readAppTheme(), .dark)
   }
 

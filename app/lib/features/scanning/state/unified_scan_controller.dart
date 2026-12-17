@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../native/camera_permission_client.dart';
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../native/unified_scan_client.dart';
@@ -144,6 +145,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'camera_result_invalid',
   };
   static const _admittedSupportCodes = {
+    ...vaultUnifiedScanRefusalNames,
     'inactive',
     'busy',
     'cancelled',
@@ -151,25 +153,9 @@ final class UnifiedScanController extends ChangeNotifier {
     'denied',
     'unavailable',
     'camera_permission',
-    'network_mismatch',
-    'resource_limit',
-    'unsupported_address',
-    'external_sapling_recipient',
-    'orchard_inflow',
-    'sapling_new_funds',
-    'consensus_branch_expiry',
-    'expiry_out_of_range',
     'unsupported_qr',
-    'unsupported_request',
-    'unsupported_version',
-    'one_time_address_verification_disabled',
-    'round_continuation_unavailable',
     'storage',
     'native',
-    'invalid_input',
-    'binding_mismatch',
-    'mixed_purpose',
-    'signing_failed',
     'scan_purpose_request_not_allowed',
   };
   static const _localSupportCodes = {

@@ -91,7 +91,6 @@ class _SlideToApproveState extends State<SlideToApprove>
   late final AnimationController _settlement;
   int? _activePointer;
   double _dragStartX = 0;
-  double _dragStartPosition = 0;
   bool _dragging = false;
   bool _completed = false;
 
@@ -357,14 +356,9 @@ class _SlideToApproveState extends State<SlideToApprove>
     final box = _trackBox;
     if (box == null) return false;
     final local = box.globalToLocal(event.position);
-    final travel = math.max(
-      0.0,
-      box.size.width - _knobDiameter - _knobInset * 2,
-    );
-    final center = Offset(
-      _knobInset + _knobDiameter / 2 + travel * _position.value,
-      box.size.height / 2,
-    );
+    // A canceled slide must finish returning before another can begin.
+    if (_position.value != 0) return false;
+    final center = Offset(_knobInset + _knobDiameter / 2, box.size.height / 2);
     return Rect.fromCenter(
       center: center,
       width: _knobDiameter,
@@ -388,7 +382,6 @@ class _SlideToApproveState extends State<SlideToApprove>
     _position.stop();
     _activePointer = event.pointer;
     _dragStartX = _trackBox!.globalToLocal(event.position).dx;
-    _dragStartPosition = _position.value;
     _dragging = true;
     setState(() {});
   }
@@ -418,10 +411,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     final travel = box.size.width - _knobDiameter - _knobInset * 2;
     if (travel <= 0) return null;
     if (local.dx >= box.size.width) return 1;
-    return (_dragStartPosition + (local.dx - _dragStartX) / travel).clamp(
-      0.0,
-      1.0,
-    );
+    return ((local.dx - _dragStartX) / travel).clamp(0.0, 1.0);
   }
 
   void _handlePointerUp(PointerUpEvent event) {

@@ -24,7 +24,7 @@ class SharedScanViewport extends StatelessWidget {
     this.fullScreen = false,
     this.addressViewfinder = false,
     this.viewfinderNotice = false,
-    this.connectionOnline = false,
+    this.connectionStatus,
   });
   final Widget camera;
   final String message, title;
@@ -42,7 +42,7 @@ class SharedScanViewport extends StatelessWidget {
   final QrCameraTorchController? torch;
   final bool torchEnabled;
   final bool fullScreen, addressViewfinder, viewfinderNotice;
-  final bool connectionOnline;
+  final String? connectionStatus;
   double? get effectiveProgress =>
       verifying || completionVisual?.received == true ? 1 : progress;
 
@@ -117,14 +117,9 @@ class SharedScanViewport extends StatelessWidget {
       color: Colors.white,
       fontWeight: FontWeight.w500,
     );
-    final warningHeight = connectionOnline
-        ? 24 +
-              _height(
-                context,
-                ScreenCopy.connectedToNetwork,
-                warningStyle,
-                math.max(1, width - 106),
-              )
+    final warning = connectionStatus;
+    final warningHeight = warning != null
+        ? 24 + _height(context, warning, warningStyle, math.max(1, width - 106))
         : 0.0;
     final titleTop = math.max(height >= 650 ? 84.0 : 24.0, 24 + warningHeight);
     final scaler = MediaQuery.textScalerOf(context);
@@ -295,12 +290,15 @@ class SharedScanViewport extends StatelessWidget {
               const IgnorePointer(
                 child: ColoredBox(color: VaultColors.cameraVerifyingScrim),
               ),
-            if (connectionOnline)
+            if (warning != null)
               Positioned(
                 top: insets.top + 12,
                 left: 24,
                 right: 24,
-                child: _ViewfinderConnectionNote(style: warningStyle),
+                child: _ViewfinderConnectionNote(
+                  label: warning,
+                  style: warningStyle,
+                ),
               ),
             Positioned(
               top: fullScreen ? window.center.dy - titleHeight / 2 : titleTop,

@@ -44,7 +44,9 @@ class RoundDetailsScreen extends StatelessWidget {
         ? round.members
         : const <NativeSigningRoundMember>[];
     final spends = paymentMembers.map((member) => member.review.review);
-    final owned = vote == null && reviewProvesOwnedDestinations(spends);
+    final compact = vote == null && reviewProvesOwnedDestinations(spends);
+    final ownedDestinations =
+        vote == null && decodedDestinationsAreOwned(spends);
     final route = TexPaymentRoute.forRound(round);
     final page = StepScaffold(
       title: vote == null
@@ -142,7 +144,7 @@ class RoundDetailsScreen extends StatelessWidget {
           if (route != null)
             ..._transferDetails(round.members.first.review.review)
           else ...[
-            if (!owned)
+            if (!compact)
               Section(
                 children: [
                   if (round.externalOutgoingZat > 0)
@@ -164,24 +166,24 @@ class RoundDetailsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-            if (!owned) sectionGap,
+            if (!compact) sectionGap,
             for (final (index, member) in round.members.indexed) ...[
               Section(
                 label: ScreenCopy.transactionOf(
                   index + 1,
                   round.members.length,
                 ),
-                footer: !owned || index == round.members.length - 1
-                    ? '${ScreenCopy.offlineChainLimit}${(owned ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
+                footer: !compact || index == round.members.length - 1
+                    ? '${ScreenCopy.offlineChainLimit}${(compact ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
                     : null,
                 children: [
                   ...reviewOutputRows(
                     member.review.review,
                     move:
-                        owned ||
+                        ownedDestinations ||
                         (fromBatchSummary &&
                             member.review.review.paymentDestinations.isEmpty &&
-                            reviewProvesOwnedDestinations([
+                            decodedDestinationsAreOwned([
                               member.review.review,
                             ])),
                     isIntermediate: (output) =>

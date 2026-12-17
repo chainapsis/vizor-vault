@@ -1396,6 +1396,73 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun throwingFailureReportErasesTheUntransferredReadGrant() = fixture().use { fixture ->
+        fixture.installRootAndDocument()
+        fixture.wallet.ackExtra = byteArrayOf(1)
+        fixture.onClearedFailures = { throw VaultFailure(VaultFailureCode.NATIVE) }
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+        val read = fixture.store.preparePhraseReveal(ByteArray(32) { 1 })
+        read.use {
+            (read as VaultWordRead).prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                expect(VaultFailureCode.NATIVE) { attempt.commit(lifetime, ticket) }
+            }
+        }
+        val reply = checkNotNull(fixture.wallet.ackReply)
+        assertTrue(reply.token.all { it == 0.toByte() })
+        assertTrue(reply.extra.all { it == 0.toByte() })
+        lifetime.cancel(ticket)
+    }
+
+    @Test fun throwingCancellationErasesBothPreparedAttemptsBeforeTheParentCloses() {
+        for (selected in listOf(true, false)) fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            val wallet = fixture.wallet
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            val read = if (selected) fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 1 })
+                else fixture.store.prepareWalletAction(1, PIN.copyOf(), ByteArray(0))
+            read.use {
+                val attempt = if (selected) (read as VaultSelectedAuthorization)
+                    .prepareWithCredential(PIN.copyOf(), lifetime, ticket)
+                else (read as VaultCredentialAction).prepareFirstFactor(null, lifetime, ticket)
+                val identity = checkNotNull(attempt.binding).walletId
+                assertTrue(identity.any { it != 0.toByte() })
+                wallet.failCancellation = true
+                expect(VaultFailureCode.NATIVE) { attempt.close() }
+                assertTrue(identity.all { it == 0.toByte() })
+                wallet.assertAttemptErased()
+                attempt.close()
+                assertEquals(1, wallet.cancelCount)
+            }
+            lifetime.cancel(ticket)
+        }
+    }
+
+    @Test fun settlementFailureErasesPreparedFieldsEvenWhenCancellationThrows() {
+        for (selected in listOf(true, false)) fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            val wallet = fixture.wallet
+            fixture.replaceFiles {
+                if (it == WalletWriteStage.WRITTEN && wallet.preparedReply != null)
+                    throw java.io.IOException("settlement fault")
+            }
+            wallet.failCancellation = true
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            if (selected) {
+                fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 1 }).use { read ->
+                    expect(VaultFailureCode.NATIVE) { read.prepareWithCredential(PIN.copyOf(), lifetime, ticket) }
+                }
+            } else {
+                expect(VaultFailureCode.NATIVE) { fixture.finishAction(1) }
+            }
+            assertEquals(1, wallet.cancelCount)
+            wallet.assertAttemptErased()
+            lifetime.cancel(ticket)
+        }
+    }
+
     @Test fun cancellingPreparedAccountVerificationCancelsOnlyItsWalletAttempt() {
         val fixture = fixture(); fixture.installRootAndDocument()
         val lifetime = activeLifetime(); val ticket = lifetime.reserve()
@@ -1604,6 +1671,7 @@ class AndroidMultiWalletStoreTest {
             private set
         var onRetireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {}
         val clearedFailures = mutableListOf<Int>()
+        var onClearedFailures: (Int) -> Unit = { clearedFailures += it }
         var store = createStore()
             private set
 
@@ -1747,7 +1815,7 @@ class AndroidMultiWalletStoreTest {
             clock = { CLOCK.copyOf() },
             selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
-            clearedFailures = { clearedFailures += it },
+            clearedFailures = { onClearedFailures(it) },
         )
 
         override fun close() {
@@ -1845,6 +1913,20 @@ class AndroidMultiWalletStoreTest {
         var afterAck: (() -> Unit)? = null
         var busy = false
         var cancelCount = 0
+        var failCancellation = false
+        var preparedReply: WalletReply? = null
+        private lateinit var borrowedRoot: ByteArray
+        private lateinit var borrowedCredential: ByteArray
+        private lateinit var cancellationToken: ByteArray
+
+        fun assertAttemptErased() {
+            val prepared = checkNotNull(preparedReply)
+            for (bytes in listOf(borrowedRoot, borrowedCredential, cancellationToken,
+                    prepared.token, prepared.document, prepared.counter, prepared.extra)) {
+                assertTrue(bytes.isNotEmpty() && bytes.all { it == 0.toByte() })
+            }
+        }
+
         var lockCount = 0
         var lastReserveCounter: ByteArray? = null
         var lastCancelProof: ByteArray? = null
@@ -1875,6 +1957,7 @@ class AndroidMultiWalletStoreTest {
         var accountAckToken = ByteArray(32)
         /** The one-byte cleared-failure count Rust adds to a successful check, or empty. */
         var ackExtra = ByteArray(0)
+        var ackReply: WalletReply? = null
         var selectedReadCalls = 0
         private var selectedAuthorizationMismatch = false
         private var selectedGrant = ByteArray(0)
@@ -1903,9 +1986,11 @@ class AndroidMultiWalletStoreTest {
             3 -> {
                 selectedAuthorizationMismatch =
                     selectedAuthorization && !supplied[3].contentEquals(PIN)
-                prepare(supplied)
+                borrowedRoot = supplied[0]
+                borrowedCredential = supplied[3]
+                prepare(supplied).also { preparedReply = it }
             }
-            4 -> acknowledge()
+            4 -> acknowledge().also { ackReply = it }
             5 -> {
                 selectedReadCalls++
                 selectedReadNetworkTokens.add(supplied.getOrNull(6)?.copyOf() ?: ByteArray(0))
@@ -1976,6 +2061,11 @@ class AndroidMultiWalletStoreTest {
 
         override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
             cancelCount++
+            if (failCancellation) {
+                assertTrue(token.any { it != 0.toByte() })
+                cancellationToken = token
+                throw VaultFailure(VaultFailureCode.NATIVE)
+            }
             lastCancelProof?.fill(0)
             lastCancelProof = originalDocument?.copyOf()
             if (requireProofForCancel && originalDocument == null) return false

@@ -9,10 +9,10 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 
 - Signing admits `vv-round-request`, and `vv-pq-request` on
   [both networks](SECURITY.md#experimental-post-quantum-transparent-signing).
-  Both use one owner and the rules below. Refuse flat `vv-sign-request`,
-  `vv-batch-request`, linked-TEX and transparent-operation envelopes before
-  adoption/review/protected retrieval. TEX dependencies inside rounds remain
-  supported under their local policy.
+  Both use one owner and the rules below. Follow the [protocol exclusions](../crates/vault-protocol/PROTOCOL.md#vault-protocol-v1)
+  before adoption, review or protected retrieval. The retired standalone
+  linked-TEX family is distinct from TEX dependencies in ordinary rounds
+  and [linked TEX payments](../crates/vault-protocol/PROTOCOL.md#linked-tex-payment) inside `vv-pq-request`.
 - Round children retain exact request, account, network, policy and review
   bindings. A QR cannot select the native network or change the local account.
 - The bounded JSON bridge accepts only `reset`; it cannot replace a live round
@@ -77,10 +77,12 @@ too late to preserve an already replaced owner or erased predecessor response.
 
 ## QR presentation lifetime
 
-QR screens stay open until their completion or exit action, Lock, replacement
-or process death retires their exact owner. Actual background retires them
-except for [eligible signing displays](SECURITY.md#auto-lock-and-background-privacy). Elapsed display time does not close
-an exchange. Review and QR display retain no seed or spending key.
+QR screens stay open until a completion or exit action, Lock, replacement
+or process death retires their exact owner. Actual background retires all
+except [eligible signing displays](SECURITY.md#auto-lock-and-background-privacy).
+See [signing response actions](SECURITY.md#qr-presentation-and-protected-actions).
+Elapsed display time does not close an exchange. Review and QR display
+retain no seed or spending key.
 
 Retained responses and replay preserve exact request, round and account
 bindings. Redisplaying a retained response reopens the same signed response
@@ -100,17 +102,14 @@ from one epoch and reject clock regression without imposing a presentation
 deadline. Transaction expiry and all fragment, attempt, allocation and action
 caps remain independent.
 
-Protected read/authentication/signing actions keep a finite 120s cap. Setup,
-recovery/passphrase input and cleanup budgets follow the
-[security contract](SECURITY.md#qr-presentation-and-protected-actions).
+For deadlines and cleanup budgets, see [protected actions](SECURITY.md#qr-presentation-and-protected-actions).
 
 Request scanning, response QR and account QR keep the screen awake for their
 visible presentation ownership, independently of user input or elapsed idle
 time. Scan adoption transfers that grant only to a still-scanning request;
 rendered-hidden review handoff releases it. Dismissal, Lock and background
-release the exact presentation grants. Any inactivity revokes them;
-[transient inactivity](SECURITY.md#transient-inactivity) reacquires them on
-return only for retained live work. This does not renew the protected approval-to-signing action deadline.
+release the exact presentation grants. For revocation and reacquisition, follow
+[transient inactivity](SECURITY.md#transient-inactivity).
 
 ## Plain receive-address scan
 
@@ -134,25 +133,9 @@ Home inventory refresh. Stale cancellation or results preserve a successor.
 
 ## Bounds
 
-The [protocol encoding limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
-and `vault-protocol/src/lib.rs` constants are authoritative. These are software
-caps, not measured device capacity; do not raise them from fixture success.
-The ordinary member and signature caps equal the largest counts measured on
-devices, and every ordinary response bound is derived from them.
-
-| Limit | Ordinary and PQ signing, both directions | Account transport |
-| --- | ---: | ---: |
-| UR text per fragment | 4,096 bytes | 4,096 bytes |
-| Source parts | 256 | 128 |
-| Sequence number | 1,024 | 1,024 |
-| Accepted unique fragments | 512 | 256 |
-| Ingest attempts, including duplicates | 1,024 | 512 |
-| Cumulative UR text | 1.5 MiB | 512 KiB |
-| Envelope | 128 KiB; an ordinary response 57,570 bytes | 70 KiB |
-
-Within these envelopes, ordinary rounds allow 64 KiB per signer PCZT and
-130,843 bytes across all signer PCZTs. A PQ PCZT is at most 8 KiB. The
-account body is at most 2 KiB. QR displays retire on owner exit or revocation.
+Apply the [protocol encoding limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
+and [transport constants](../crates/vault-protocol/src/lib.rs).
+Fixture success alone cannot establish device capacity or justify raising a cap.
 
 Native scan results and one-member review are capped at 128 KiB; round review
 at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
@@ -206,18 +189,13 @@ available QR square including the quiet zone is at least 320 logical pixels.
 Smaller screens and ordinary mobile requests use Mobile. Desktop always uses
 Desktop. Freeze the profile for the signing session.
 
-| Request family | Mobile | Desktop / MobileWide | Source-part cap |
-| --- | ---: | ---: | ---: |
-| Ordinary round | 300 B | 600 B | 256 |
-| Post-quantum | 300 B | 600 B | 256 |
+The Wallet uses 300-byte fragments for Mobile (76,800 bytes maximum) and
+600-byte fragments for MobileWide and Desktop (131,072 bytes maximum).
+Vault enforces the [shared signing limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
+regardless of sender profile. The profile does not establish optical capacity.
 
-Every signing request must fit both the encoded byte and source-part caps.
-Mobile admits 76,800 bytes. MobileWide and Desktop admit 131,072 bytes.
-A payment spends at most 16 post-quantum coins. A larger payment needs a new
-proposal and review. The response always uses 600-byte primary fragments.
-
-The envelope and family-specific inner limits still apply; the profile is not
-permission to fill every source part or an optical capacity measurement.
+Exceeding the [PQ input limit](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
+requires a new proposal and review.
 
 ## Platform adapters and privacy
 
@@ -243,28 +221,12 @@ modules, and `quantumStorage:true` only when the QR carries
 [Quantum-Safe keys](../crates/vault-protocol/PROTOCOL.md#quantum-safe-keys).
 Keep viewing data out of diagnostics.
 
-| Limit | Cap |
-| --- | ---: |
-| Canonical account CBOR | 2 KiB |
-| Generated density cycle frames | 2, 4, 8 |
-| QR side / typed presentation | 117 modules / 96 KiB |
+Follow the [account size and density limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits).
+Render black square modules on white with a four-module quiet zone.
+See [account disclosure](SECURITY.md#account-profile-and-disclosure) and
+[Quantum-Safe receive address](SECURITY.md#quantum-safe-receive-address).
 
-Use Orchard + Sapling + P2PKH UFVK, EC M, black square modules, white background
-and four-module quiet zone. Account disclosure includes no proof-generation
-key. On both networks, base and hidden accounts offer the Quantum-Safe keys
-variant under fresh purpose-6 authorization and the plain variant under its
-existing verification-only authorization.
-Ordinary receive addresses use only Orchard. The Quantum-Safe address
-is prepared with its viewing identity and shown as soon as Quantum-Safe is
-selected on My address, with no second tap, fresh authentication or protected
-retrieval. Its export kind 3 renders
-only the selected paired address, with the same private publication and cleanup
-rules; the cache contains no QR. See the
-[viewing lifetime](SECURITY.md#one-custody-record-and-derived-networks).
-Native generates and validates all three cycles. New disclosure starts at
-2 frames; **Scan not working?** selects the 4-frame cycle at frame 1 within
-the same lease. Flutter offers that change once. The generated 8-frame cycle
-is not selectable in the current screen.
+**Scan not working?** restarts at frame 1 of the coarser cycle in the same lease.
 Playback is 500 ms with pause/play and next controls. Privacy, hidden ACK
 and owned-buffer cleanup apply at every density. Hiding cannot revoke a copy.
 Clear owned mutable module buffers without writing borrowed read-only engine
@@ -280,24 +242,16 @@ one conversion and recheck owner after generation. Dart cannot supply arbitrary
 response bytes; raw CBOR stays native. EC M, square binary modules and explicit
 white quiet zone are mandatory. Like the account QR, the UR is drawn in uppercase.
 
-Round responses are lazy metadata plus one regenerated indexed frame, with
-600-byte fragment data and 117-module sides. An ordinary round's response is at
-most 57,570 bytes (96 primary frames). A post-quantum response is at most
-131,072 bytes (219 primary frames). Rust applies each family's limit before
-review. Kotlin, Swift and Dart bound shared metadata at 219 frames and classified
-reviews at their family's limit. Kotlin and Swift show only the
-response whose geometry was reviewed. A 16-input payment produces 209 primary
-frames and no coarser cycle. A 200-byte cycle fits through 25,600 bytes and
-a 100-byte cycle through 12,800 bytes.
+Native sends metadata and regenerates one indexed frame at a time.
+Apply the [protocol response limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
+before review. Kotlin, Swift and Dart bound shared metadata by the largest
+supported cycle and classified reviews by their family's limit. Kotlin and
+Swift show only the response whose geometry was reviewed. A 16-input payment
+produces 209 primary frames and no coarser cycle.
 
-A round allows up to 64 members and 817 aggregate signatures, with at most
-64 signatures per child. These equal the largest counts measured on devices:
-64 members, and 817 signatures in a 96-frame response. The 57,570-byte response
-limit is the widest response those counts admit: two-byte action indices below
-64, the most two-byte signature counts and both Sapling proof keys. Wallet
-should pack the fewest requests that fit the encoded request, projected
-response, review and action budgets. The actual encoder frame count is
-authoritative.
+Wallet should pack the fewest requests that fit the encoded request,
+[projected response](../crates/vault-protocol/PROTOCOL.md#scoped-sapling-proof-key-responses),
+review and action budgets. The actual encoder frame count is authoritative.
 
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame
 count. Finish encodes real signatures, requires those two counts to match,

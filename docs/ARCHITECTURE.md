@@ -132,8 +132,8 @@ Native production code is limited to these six responsibilities:
    verification and storage, attempt limits, key derivation and zeroization.
    Never return keys or secrets outside the bounded Security exceptions to Dart.
 2. **OS-only features.** Camera frames, biometric system prompts,
-   Keychain/Keystore and file protection, observed connectivity state, and the
-   iOS keyboard checkmark toolbar belong in native code when they require an
+   Keychain/Keystore and file protection, observed connectivity state and
+   iOS keyboard frame notifications belong in native code when they require an
    OS API.
 3. **One app-wide privacy cover.** Synchronously cover the app on inactivity,
    backgrounding, app switching and capture, and enforce Android `FLAG_SECURE`.
@@ -151,8 +151,7 @@ Native production code is limited to these six responsibilities:
 Native code must not own screen selection, transitions, copy, layout, error
 presentation or completion screens. Ordinary screen transitions must not use
 per-screen presentation tickets or conceal/show acknowledgement round trips.
-Native UI is limited to the app-wide privacy cover, OS system prompts and the
-remaining secret-word surfaces above.
+Native UI is limited to the app-wide privacy cover and OS system prompts.
 
 Before adding native code, ask: **Does this need an OS API or handle a secret?
 If neither, implement it in Flutter.**
@@ -161,7 +160,7 @@ Every PR that changes native code must report iOS and Android production-code
 additions, deletions and net change in its description, excluding tests. Each
 stage must actually reduce native production LOC from its preceding stage.
 
-Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
+Flutter targets Android and iOS (iPhone only).
 Keep host proving/network dependencies out of mobile builds and verify their
 feature graphs independently. Pinned versions live in manifests and Cargo.lock.
 Vizor uses protocol/core only; mobile uses store/core, and the fixture host
@@ -225,10 +224,9 @@ foreground return.
 
 ### Operation-scoped credential boundary
 
-This current-only cutover is one atomic architecture stage across Dart, iOS and
-Android. Intermediate Draft slices are not independently releasable. Flutter owns
-credential routes, method choice, copy, input, retries and completion. Native keeps
-the security phase machine, candidate/confirmation comparison, durable attempts,
+Flutter owns credential routes, method choice, copy, input, retries and
+completion. Native keeps the security phase machine, candidate/confirmation
+comparison, durable attempts,
 biometrics, storage, original deadlines and actual worker drain. The security
 exception in [SECURITY.md](SECURITY.md#flutter-credential-entry) remains bounded to
 whole PIN/app-password input. Individual recovery display words have the separate
@@ -237,11 +235,12 @@ extra-word input has its bounded transient exception. Roots, seed bytes
 and Rust read grants never cross this boundary.
 
 The [PIN shuffle preference](../DESIGN.md#unlock-method-and-optional-vault-keyboard)
-is independent of native admission and attempt accounting. Keep keys empty
-during a read (up to 1.5 seconds). A failed refresh retains a confirmed choice.
-Without one, a failed or timed-out read gives one prompt a shuffled keypad
-that accepts input. Never save that choice. The next active prompt silently
-reads again. If a write and its readback both fail, discard the previous
+is independent of native admission and attempt accounting. Shuffle defaults
+to on. The independent setup completion marker defaults to false. Keep keys
+empty during a read (up to 1.5 seconds). A failed refresh retains a confirmed
+choice. Without one, a failed or timed-out read gives one prompt a shuffled
+keypad that accepts input. Never save that choice. The next active prompt
+silently reads again. If a write and its readback both fail, discard the previous
 choice and read afresh on the next prompt without replaying the write.
 A prompt keeps its layout through edits and rebuilds.
 
@@ -530,11 +529,8 @@ residue and the independent Android accessibility/keyboard runtime checks.
 
 ### Recovery-word display boundary
 
-The W cutover builds on the credential stage and the individual display-word
-exception in [Security](SECURITY.md#flutter-recovery-word-display). Recovery input
-uses the separate one-way boundary above; extra-word entry is a separate cutover.
-W replaces the native viewing renderer;
-its purpose terminal observation is separate from the credential child.
+Flutter renders recovery words under the [display-word exception](SECURITY.md#flutter-recovery-word-display).
+The W purpose terminal observation is separate from the credential child.
 
 Settings authentication completes with word-free
 `{version:1,id,status:readAuthorized}` in the child purpose value. Create
@@ -542,8 +538,7 @@ Settings authentication completes with word-free
 `wordsReady` at an increased revision of the same parent/generation. Only an
 exact create wordsReady snapshot accepts W release and then `beginQuiz` through
 the joined handoff below. It promptly returns `quizReady`, never mounts native
-Q and never waits for quiz completion. Draft 1 credential messages and
-CredentialPurpose are unchanged; choices never enter CredentialResult.value.
+Q and never waits for quiz completion. Quiz choices never enter `CredentialResult.value`.
 
 All W messages use StandardMethodCodec on the existing bounded `/secret`
 transport, with one incoming credential/privacy handler:
@@ -610,12 +605,11 @@ only public fault guidance is allowed until native confirms cleanup. Resume
 never restores words. Create need not have an open selected-vault privacy state.
 
 Physical iOS VoiceOver/recording, paired protection observations and integrated
-native/signing gates remain cutover requirements, not host-test claims.
+native/signing gates require separate verification.
 
 ### Backup quiz boundary
 
-Q uses W's accepted display-word/residue exception. Recovery input uses its
-separate boundary above; extra-word entry is a separate cutover.
+Q uses W's accepted display-word and residual-memory exception.
 Native/Rust owns the exact create draft, RNG, stable per-position choice sets, challenge generation,
 slot verification, three shared mistakes across 24 rounds, completion proof
 and erase. Flutter owns presentation, feedback and reference retirement.
@@ -741,8 +735,7 @@ selected, result, enabled/disabled, value/hint/tooltip semantics; announce publi
 tries only after wrong answers. Use ordinal widget/test identifiers and no
 editable/selectable/copy/autofill path. No outgoing secret animation/snapshot.
 Immutable String, layout, semantics and engine copies cannot be reliably wiped;
-reference retirement is not zeroization. Follow the paired exposure cutover
-gate in Security; the ended heap/owner-zero study is not a gate.
+reference retirement is not zeroization. Follow the [paired exposure checks](SECURITY.md#flutter-recovery-word-display).
 
 ## Validation and signing
 
@@ -814,31 +807,23 @@ the transparent edge check.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
 
-The existing Rust viewing identity owns its optional zeroizing PQ receive
-address. Consuming viewing derivation prepares the selected network's key 0 from the same seed
-and erases seed/material before publication. Base, hidden, staged and retained network contexts keep that
-exact identity/address pair. Cache activation and base restoration rebind it to
-the current generation; cleanup drops it with its identity. There is no address
-persistence, second seed derivation, cached PQ key or cached QR.
-
-`revealQuantumSafeAddress` uses viewing export kind 3 and the existing private
-account operation envelope, completing without a credential step. Counted
-selected-context claims retain origin/network/activation/generation ownership
-through rendering and reject stale publication. Choosing the Quantum-Safe
-address reveals it directly, with no second tap. Display concealment
-and the hidden-frame ACK remain. The former purpose-5 read ABI and
-signing setting are removed; raw status 32 is unknown. See the
-[viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
+For `revealQuantumSafeAddress`, follow the [Quantum-Safe receive address policy](SECURITY.md#quantum-safe-receive-address).
 
 [Rust native statuses](../crates/vault-mobile/src/native_api.rs) define request
-refusal membership through `refusal_name`. Run
-`python3 scripts/generate-native-status.py` after a reviewed status change,
-then run it with `--check` and run `python3 scripts/check-native-refusal-names.py`.
-The generator owns the Dart enum and the marked Kotlin and Swift numeric
-groups. Review changes to the independent expected sets explicitly.
-Stage-specific rollback, viewing invalidation, local errors and display
-remain with their callers. Status 33 is a signing refusal and stays outside
-the unified scan failure vocabulary.
+refusal membership and the one cause key per refusal through `refusal_name`.
+[`status_table.rs`](../crates/vault-mobile/src/native_api/status_table.rs)
+generates `VaultNativeStatusTable.kt`, `VaultNativeStatusTable.swift` and
+`vault_native_status.dart`: each status's category, general-purpose channel
+code and refusal cause, and every call site's status-to-failure table with one
+explicit row per Rust status, including folds. Its exhaustive matches stop a new
+status from compiling until each site classifies it. After a reviewed status
+change run `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib
+native_status_table`; the same test fails on a missing row or a stale file.
+`scripts/check-native-refusal-names.py` keeps the Dart refusal-name sets derived
+from the generated table, and copy stays in Dart. Stage-specific rollback,
+viewing invalidation, local errors and display remain with their callers.
+Status 33 is a signing refusal and stays outside the unified scan failure
+vocabulary.
 
 On both networks, Connect preserves both Quantum-Safe keys and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes
@@ -914,7 +899,7 @@ setting applies to the next background epoch, never extends an existing one.
 
 The public `app_appearance` channel accepts `passwordKeyboardRead {version:1}`
 and `passwordKeyboardWrite {version:1,enabled:bool}`. Both return
-`{version:1,enabled:bool}`. An absent value defaults to off. Flutter shares the
+`{version:1,enabled:bool}`. An absent value defaults to on. Flutter shares the
 startup read with the first password prompt and waits for an outstanding
 request. A failed read leaves the stored value unknown. The form uses the Vault
 keyboard for that prompt and the next prompt requests a fresh read. Only an
@@ -946,8 +931,10 @@ platform serializes theme storage off the main thread. Only a current request
 within its 1500 ms budget can publish an observed palette on the main thread
 to the active Android owner or registered iOS windows.
 
-Flutter holds its first owned frame until the initial read completes, fails
-or reaches the existing 1500 ms public-read budget. Initial failure starts
+[`_releaseInitialFrameWhenReady`](../app/lib/app/app.dart) waits for both
+appearance and PIN shuffle initialization. It also requires a ready initial
+presentation, an opaque credential screen or the privacy cover. The initial
+appearance read has a 1500 ms budget. Initial failure starts
 with local System selection without overwriting native storage; later read
 failure keeps a confirmed selection. Late replies are ignored. Writes and
 their one readback attempt use the same bound; Dart never repeats a write

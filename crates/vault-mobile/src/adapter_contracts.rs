@@ -1,6 +1,4 @@
-//! Run VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib adapter_contract_matches
-//! to regenerate the public review and response samples and the PQ content and signing review
-//! field lists from the production adapters.
+//! See fixtures/README.md#adapter-contracts to regenerate the public samples and field lists.
 
 use std::{fs, path::Path};
 

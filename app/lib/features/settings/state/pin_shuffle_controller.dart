@@ -8,10 +8,10 @@ import 'app_appearance_controller.dart';
 
 /// Installation-wide, public presentation preference. Never holds a keypad.
 final class PinShuffleController extends ChangeNotifier {
-  // The first-run offer reflects the saved choice, never a prompt fallback.
+  // Match the native default without treating a failed read as a saved choice.
   bool? _confirmed;
   bool? get confirmed => _confirmed;
-  bool get enabled => _confirmed ?? false;
+  bool get enabled => _confirmed ?? true;
 
   @visibleForTesting
   set enabled(bool value) => _confirmed = value;

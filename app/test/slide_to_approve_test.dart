@@ -1007,6 +1007,55 @@ void main() {
     expect(approvals, 0);
   });
 
+  for (final (name, fraction) in [
+    ('past the completion threshold', 1.0),
+    ('mid-track', 0.5),
+  ]) {
+    testWidgets('a canceled slide $name does not seed the next gesture', (
+      tester,
+    ) async {
+      var approvals = 0;
+      await tester.pumpWidget(
+        subject(
+          reviewBinding: 'review-a',
+          currentReviewAppearance: true,
+          onCompleted: () => approvals++,
+        ),
+      );
+      final rest = knobCenter(tester);
+      final end = completionPoint(tester);
+
+      final canceled = await startSlide(tester);
+      await canceled.moveTo(
+        Offset(rest.dx + (end.dx - rest.dx) * fraction, rest.dy),
+      );
+      await tester.pump();
+      await canceled.cancel();
+      // The eased return has barely begun, so the knob is still advanced.
+      await tester.pump(const Duration(milliseconds: 10));
+      final advanced = knobCenter(tester);
+      expect(advanced.dx, greaterThan(rest.dx + 20));
+
+      // Tapping or nudging the advanced knob must not approve.
+      final tap = await tester.startGesture(advanced, pointer: 2);
+      await tap.up();
+      await tester.pump();
+      expect(approvals, 0);
+      final nudge = await tester.startGesture(advanced, pointer: 3);
+      await nudge.moveTo(end);
+      await nudge.up();
+      await tester.pumpAndSettle();
+      expect(approvals, 0);
+
+      // A deliberate slide from the resting knob still approves.
+      final fresh = await startSlide(tester, pointer: 4);
+      await fresh.moveTo(completionPoint(tester));
+      await fresh.up();
+      await tester.pump();
+      expect(approvals, 1);
+    });
+  }
+
   testWidgets('keyboard activation uses current binding and completes once', (
     tester,
   ) async {

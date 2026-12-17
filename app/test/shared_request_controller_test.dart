@@ -2182,26 +2182,28 @@ void main() {
     },
   );
 
-  test(
-    'consensus branch expiry closes before review with actionable copy',
-    () async {
-      final value = rig();
-      await value.controller.start();
-      await value.emit(
-        _event(value.id!, 'error', {'code': 'consensus_branch_expiry'}),
-      );
-      await value.waitForClosed();
-      expect(
-        value.controller.message,
-        SharedRequestController.consensusBranchExpiryMessage,
-      );
-      expect(value.controller.review, isNull);
-      expect(
-        value.calls.where((call) => call.method == 'finishSharedSpend'),
-        isEmpty,
-      );
-    },
-  );
+  test('consensus branch expiry closes before review with actionable copy', () async {
+    final value = rig();
+    await value.controller.start();
+    await value.emit(
+      _event(value.id!, 'error', {'code': 'consensus_branch_expiry'}),
+    );
+    await value.waitForClosed();
+    expect(
+      value.controller.message,
+      SharedRequestController.consensusBranchExpiryMessage,
+    );
+    expect(
+      controllerMessageText(value.controller.message!),
+      'This request expires before the required Zcash network upgrade starts. '
+      'Return to Vizor Wallet to prepare a new request.',
+    );
+    expect(value.controller.review, isNull);
+    expect(
+      value.calls.where((call) => call.method == 'finishSharedSpend'),
+      isEmpty,
+    );
+  });
 
   test(
     'close reclaims a finish reply that wins during the hidden frame',

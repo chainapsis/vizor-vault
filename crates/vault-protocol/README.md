@@ -1,32 +1,20 @@
 # Vault protocol SDK
 
-The QR contract is specified in [PROTOCOL.md](PROTOCOL.md).
-Its three typed UR families are `vv-account`, `vv-round-request` and
-`vv-round-response`, using deterministic CBOR maps.
-Message bodies, logical manifests and semantic hash preimages carry no format
-version element. Software versions are not transmitted in QR data.
+The [QR contract](PROTOCOL.md) defines five typed UR messages using
+deterministic CBOR maps. They cover `vv-account`, `vv-round-request`,
+`vv-round-response`, `vv-pq-request` and `vv-pq-response`. The experimental
+[PQ request](PROTOCOL.md#vv-pq-request-and-vv-pq-response) is accepted on
+either selected network. See also [refused message types](PROTOCOL.md#refused-message-types).
 
-The current Vault application admits `vv-round-request`, and the experimental
-`vv-pq-request` on Testnet without a signing setting. It refuses the
-retired flat `vv-sign-*` and `vv-batch-*` types before review or protected
-retrieval. Those types have no SDK codec; see
-[refused message types](PROTOCOL.md#refused-message-types).
-
-Signing-round responses retain their operation, network, account, manifest,
-round, review and accepted-prefix bindings. Their children are ordered signature
-arrays; consumers must compare the request member count and their independently
-computed bindings and verify every signature against the original request.
-The core SDK supplies the complete cryptographic verification path.
+For independent signing requests, follow the [round response verification rules](PROTOCOL.md#vv-round-response).
+The core SDK supplies the cryptographic verification path.
 
 The protocol crate provides bounded canonical codecs, typed UR reassembly and
 semantic binding primitives. Type-header classification alone is not message
 validation or signing authority. Unknown `vv-*` families are distinguished by a
 bounded vendor-header helper; they have no numeric wire-version fallback.
 
-Public fixtures are generated through the host-only coordinated
-`generate_protocol_v1_fixtures` entrypoint. Production builds exclude host fixture
-constructors and test authorization. The current pass omits the three retired
-flat mobile DTO outputs. Fixture regeneration and retained external snapshots
-are described in [fixtures](../../fixtures/README.md).
+Production builds exclude host fixture constructors and test authorization.
+See [fixtures](../../fixtures/README.md) for regeneration and retained inputs.
 Native bridge/MethodChannel versions and
 consensus transaction versions are separate from this QR contract.

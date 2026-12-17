@@ -338,12 +338,7 @@ final class IOSCredentialOperationOwner {
       "biometricEnrollmentRetired": retired, "value": value as Any? ?? NSNull()]]
   }
 
-  private static let requestRefusalCodes = Set([
-    IOSVaultFailure.invalidInput, .bindingMismatch, .signingFailed, .networkMismatch, .resourceLimit,
-    .unsupportedAddress, .consensusBranchExpiry, .oneTimeAddressVerificationDisabled, .unsupportedRequest,
-    .unsupportedVersion, .roundContinuationUnavailable, .externalSaplingRecipient, .orchardInflow,
-    .saplingNewFunds, .mixedPurpose, .expiryOutOfRange, .pqTransparentNotOwned,
-  ].compactMap { $0.signingErrorResult["code"] as? String })
+  private static let requestRefusalCodes = IOSVaultFailure.rustRefusalCauses
 
   private static func failureCode(_ code: String) -> String {
     switch code {
