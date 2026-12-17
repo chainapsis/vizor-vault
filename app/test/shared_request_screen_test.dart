@@ -4422,7 +4422,7 @@ void main() {
       'linked TEX decision review shows transfer change unusual=$unusual',
       (tester) async {
         const viewport = (
-          name: 'linked-tex-change',
+          name: '390-light',
           size: Size(390, 844),
           textScale: 1.0,
           brightness: Brightness.light,
