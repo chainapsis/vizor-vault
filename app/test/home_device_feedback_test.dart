@@ -101,10 +101,10 @@ void main() {
           );
           final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
           if (ignored) {
-            const copy = 'Online · Ignored until you lock';
+            const copy = 'Online · Ignored';
             expect(warning, findsNothing);
             expect(
-              find.textContaining(ScreenCopy.connectedUntilVaultLocks),
+              find.textContaining(ScreenCopy.onlineIgnored),
               findsOneWidget,
             );
             final paragraph = tester.renderObject<RenderParagraph>(

@@ -96,7 +96,7 @@ void main() {
                     ),
                     secondaryActions: [
                       VaultResultAction(
-                        label: 'Ignore until Vizor Vault locks',
+                        label: 'Ignore until Vizor Vault closes',
                         onPressed: () => choices++,
                       ),
                     ],
@@ -111,9 +111,9 @@ void main() {
       await t.tap(find.text('Open notice'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      await t.ensureVisible(find.text('Ignore until Vizor Vault locks'));
+      await t.ensureVisible(find.text('Ignore until Vizor Vault closes'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Ignore until Vizor Vault locks').hitTestable());
+      await t.tap(find.text('Ignore until Vizor Vault closes').hitTestable());
       expect(choices, 1);
       expect(t.takeException(), isNull);
     },

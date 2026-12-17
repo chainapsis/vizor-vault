@@ -22,7 +22,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     this.cameraBuilder,
     this.selectedController,
     this.addressCheckScope,
-    this.connectionOnline = false,
+    this.connectionStatus,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
     this.onOpenApplicationSettings,
   });
@@ -32,7 +32,7 @@ final class UnifiedScanScreen extends StatelessWidget {
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
   final String? addressCheckScope;
-  final bool connectionOnline;
+  final String? connectionStatus;
   final String cancelIdentifier;
   final Future<void> Function()? onOpenApplicationSettings;
 
@@ -49,7 +49,7 @@ final class UnifiedScanScreen extends StatelessWidget {
       }
       if (addressCheckScope case final scope?) {
         return SharedScanPresentation(
-          connectionOnline: connectionOnline,
+          connectionStatus: connectionStatus,
           addressViewfinder: true,
           contextLabel: scope,
           title: ScreenCopy.checkReceiveAddress,
@@ -82,7 +82,7 @@ final class UnifiedScanScreen extends StatelessWidget {
           ControllerMessageCode.cameraPermissionRequired;
       final cameraRetry = isScanPermissionNotice(controller.message?.code);
       return SharedScanPresentation(
-        connectionOnline: connectionOnline,
+        connectionStatus: connectionStatus,
         permissionPending: controller.phase == UnifiedScanPhase.permission,
         permissionRequired: cameraRetry,
         cameraDenied: permissionDenied,
@@ -154,7 +154,7 @@ final class UnifiedScanScreen extends StatelessWidget {
         ? 'Point your camera at the request'
         : 'Receiving request… ${(estimate * 100).floor()}% estimated';
     return SharedScanPresentation(
-      connectionOnline: connectionOnline,
+      connectionStatus: connectionStatus,
       requestViewfinder: true,
       camera: receiving
           ? _EntryCamera(

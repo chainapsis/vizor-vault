@@ -1,7 +1,5 @@
-//! Run VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib adapter_contract_matches
-//! to regenerate the public review and response samples and the PQ content and signing review
-//! field lists from the production adapters. The same variable with the `round_api::tests`
-//! filter regenerates the independent native payment reviews and their manifest.
+//! See fixtures/README.md#adapter-contracts to regenerate the public samples and field lists,
+//! and its independent-native-reviews row for the shared payment reviews.
 
 use std::{fs, path::Path};
 

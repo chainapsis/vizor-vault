@@ -30,6 +30,7 @@ producer or silently rewrite its provenance.
 
 | Directory | Regeneration entry point / retained input |
 | --- | --- |
+| adapter-contracts/pq-inputs | [Frozen PQ inputs and current adapter exports](#adapter-contracts) |
 | account-export | No local generator is retained. Synthetic parser vectors from an independent CBOR encoder; mainnet-named-former-start-height is an account QR from a version that sent key 22; testnet-quantum-storage is testnet with key 23 holding two synthetic 40-byte keys, written by hand. |
 | android-e2e | vault-test-host native-producer-response-qr-fixture maximum-no-change `<response.cbor>` `<fresh-output>` produces frames.json and expected-matrices.json. Write each text fixture as payload, side and row-major modules, one per line; frame 1 is the corruption control and frame 2 the pure-barcode control. |
 | android-e2e/qr-decoder | No local image-plane generator is retained. Keep the recorded compressed planes and adjacent expected-text files; each .y.z is zlib-compressed 8-bit row-major luminance, row stride=width and pixel stride=1. Preserve the rotation metadata in the instrumentation fixture. |
@@ -42,6 +43,7 @@ producer or silently rewrite its provenance.
 | independent-native-review-inputs | owned-transparent-mainnet.payment.pczt is the retained payment child of one linked TEX pair from vault-test-host's round_tex_fixture builder, which randomizes the funding transaction. Only its review is regenerated. |
 | native-immediate-producer | Coordinated restaging. Original Companion producer: cee14604d3e6ef7855f44a277ce63f9303a1183e, tree 222a51431c5614aac3194b7b040978ddb268af40. INDEX.json binds captured files; it is not another transaction producer. |
 | native-producer-roundtrip | Coordinated restaging; retained originals come from Companion cee14604d3e6ef7855f44a277ce63f9303a1183e. Revalidate signatures and proof-only continuity against those originals. |
+| hash-domains-v1/adapter-contracts | [Review samples and PQ inputs including linked TEX](#adapter-contracts) |
 | mobile/pq-public-vault-testnet.json | Pinned by [the core Bonsai key tests](../crates/vault-core/tests/bonsai/keys.rs), which derive key 0 of the public test mnemonic with the test wallet; vault-mobile and the iOS tests read it. Change it only together with that test. |
 | native-vault | vault-test-host vault-fixture `<fresh-output>` generates the proved public vault corpus; vault-receive-fixture `<fresh-json>` generates receive-address cases. QR helpers are in [main.rs](../crates/vault-test-host/src/main.rs). The retained account is explicitly Orchard-only, not the product's general UFVK profile. |
 | native-vault-producer | Immutable Companion capture; use its INDEX.json source/lock/file bindings. A new producer export is a separately reviewed replacement, not in-repo regeneration. |
@@ -52,6 +54,26 @@ producer or silently rewrite its provenance.
 | sapling-self-only | cargo run --locked -p vault-test-host --bin measure_sapling_signing -- testnet `<sapling-or-ironwood>` 2 `<verified-params>` `<fresh-output>`. Keep the refused orchard capture as a negative control below. |
 | transparent-operations | Coordinated, or stage_protocol_v1_transparent_rounds `<repo-root>` `<fresh-output>`, restages retained originals/proofs/signatures with current round envelopes. It does not create a new online producer run. |
 | transparent-tex-operations | Same restager. These cases derive TEX restrictions from the retained ordinary P2PKH originals; they are not fresh Companion TEX producer captures. |
+
+## Adapter contracts
+
+[The frozen PQ manifest](adapter-contracts/pq-inputs/manifest.json) covers
+`send`, `move_in`, `move_out` and `shielding`. Its original producer
+[`export_pq_adapter_capture`](../crates/vault-mobile/src/round_api/tests/pq_contract.rs)
+refuses to overwrite that directory. [`export_hash_domain_captures`](../crates/vault-protocol/tests/hash_domain_captures.rs)
+rebinds these four requests for the current hash domains.
+
+The fifth input, [`tex_payment.request.cbor`](hash-domains-v1/adapter-contracts/pq-inputs/tex_payment.request.cbor),
+and its review [`bonsai-tex.json`](hash-domains-v1/adapter-contracts/bonsai-tex.json) come from
+[`linked_tex_adapter_contract_signs_both_transactions_in_one_approval`](../crates/vault-mobile/src/round_api/pq_tests/linked_tex.rs).
+The four-input export alone cannot reproduce them.
+
+Regenerate the [review and response samples](hash-domains-v1/adapter-contracts)
+including linked TEX from the repository root.
+
+```sh
+VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib adapter_contract
+```
 
 ## Captured facts that regeneration cannot replace
 

@@ -71,7 +71,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.progress,
     this.fragmentCounts,
     this.verifying = false,
-    this.connectionOnline = false,
+    this.connectionStatus,
     this.mutedCorners = false,
     this.progressStrokeWidth = 4,
     this.onProgressComplete,
@@ -99,7 +99,7 @@ class SharedScanPresentation extends StatelessWidget {
   final ({int received, int expected})? fragmentCounts;
   final bool verifying, mutedCorners, cancelEnabled, permissionRequired;
   final bool permissionPending;
-  final bool connectionOnline;
+  final String? connectionStatus;
   final bool requestViewfinder,
       addressViewfinder,
       viewfinderNotice,
@@ -194,7 +194,7 @@ class SharedScanPresentation extends StatelessWidget {
                   value: SystemUiOverlayStyle.light,
                   child: LayoutBuilder(
                     builder: (context, bounds) => SharedScanViewport(
-                      connectionOnline: connectionOnline,
+                      connectionStatus: connectionStatus,
                       fullScreen: true,
                       torch: torch,
                       torchEnabled: cancelEnabled && !verifying,
@@ -272,7 +272,7 @@ class SharedScanPresentation extends StatelessWidget {
                                         ),
                                   )
                                 : SharedScanViewport(
-                                    connectionOnline: connectionOnline,
+                                    connectionStatus: connectionStatus,
                                     maxSide: bounds.maxWidth,
                                     maxHeight: bounds.maxHeight,
                                     camera: cameraReady
