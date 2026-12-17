@@ -82,6 +82,17 @@ fn retained(case: &str, network: NetworkId) -> Outcome {
         "ephemeral_refund_shielding" => RetainedRoundCase::EphemeralRefundShielding,
         "linked_transparent_parent" => RetainedRoundCase::LinkedTransparentParent,
         "linked_shielded_parent" => RetainedRoundCase::LinkedShieldedParent,
+        // The same row shape from a coin of each transparent key scope.
+        "shielding" => {
+            return all([
+                "shield_external",
+                "shield_internal",
+                "ephemeral_refund_shielding",
+            ]
+            .map(|case| retained(case, network)));
+        }
+        "shield_external" => RetainedRoundCase::ShieldExternal,
+        "shield_internal" => RetainedRoundCase::ShieldInternal,
         other => panic!("unknown retained sample {other}"),
     };
     let _guard = crate::lock_process_owner_for_test();
@@ -89,6 +100,93 @@ fn retained(case: &str, network: NetworkId) -> Outcome {
     let fixture = retained_round_fixture(case);
     assert_eq!(fixture.network, network);
     run_round(fixture.request, SpendPolicy::provisional(network))
+}
+
+/// Every capture of one row must be reviewed.
+fn all(outcomes: impl IntoIterator<Item = Outcome>) -> Outcome {
+    let mut reviews = Vec::new();
+    for outcome in outcomes {
+        match outcome {
+            Outcome::Reviewed(shown) => reviews.extend(shown),
+            refused => return refused,
+        }
+    }
+    Outcome::Reviewed(reviews)
+}
+
+/// The retained Immediate migration captures of the public account: every
+/// Orchard note to the account's own Ironwood address, with no change.
+fn immediate_migration(network: NetworkId) -> Outcome {
+    let name = match network {
+        NetworkId::Mainnet => "main",
+        NetworkId::Testnet => "test",
+    };
+    all([3, 17].map(|inputs| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../fixtures/hash-domains-v1/native-immediate-producer/{name}-immediate-{inputs}/request.cbor"
+        ));
+        let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = select(network);
+        let outcome = run_round(request, SpendPolicy::provisional(network));
+        if let Outcome::Reviewed(reviews) = &outcome {
+            let content = &reviews[0]["content"];
+            let review = &content["members"][0]["review"];
+            let notes = review["inputs"].as_array().unwrap();
+            assert_eq!(notes.iter().filter(|n| zat(&n["value_zat"]) > 0).count(), inputs);
+            // No change and nothing external: only the fee leaves.
+            assert_eq!(content["total_leaving_zat"], content["fee_zat"]);
+            assert!(
+                review["outputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|output| zat(&output["amount_zat"]) > 0)
+                    .all(|output| output["role"] == "owned_internal")
+            );
+        }
+        outcome
+    }))
+}
+
+/// One payment to an external P2PKH address, built live for the public
+/// account.
+fn external_transparent(network: NetworkId) -> Outcome {
+    let pczt = vault_test_host::fixture::build_external_transparent_vault_nu7_signer_pczt(network)
+        .unwrap();
+    live_nu7(0x73, pczt, network)
+}
+
+/// One payment to several external receivers, built live for the public
+/// account.
+fn multiple_recipients(network: NetworkId) -> Outcome {
+    let built =
+        vault_test_host::fixture::build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
+            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            4,
+            network,
+        )
+        .unwrap();
+    live_nu7(0x74, built.signer_pczt, network)
+}
+
+fn live_nu7(id: u8, pczt: Vec<u8>, network: NetworkId) -> Outcome {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = select(network);
+    let account = fixture_tests::public_bip39_vault(network)
+        .account_export()
+        .unwrap();
+    let request = SigningRequest::new(
+        RequestId::new([id; 32]),
+        network,
+        account.account_commitment,
+        pczt,
+    )
+    .unwrap();
+    run_round(
+        fixture_tests::final_one_child_round(request),
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu7),
+    )
 }
 
 /// The retained public Sapling captures are Testnet NU7 rounds.
@@ -173,6 +271,11 @@ fn pq(case: &str, network: NetworkId) -> Outcome {
 /// Batch and voting rows use the live producers of their adapter-contract
 /// samples, which also pin those samples to the live owner.
 fn adapter(case: &str, network: NetworkId) -> Outcome {
+    // The voting adapter sample is Mainnet; Testnet runs the same producer on
+    // the Testnet governance fixtures without pinning a second sample.
+    if case == "voting" && network == NetworkId::Testnet {
+        return Outcome::Reviewed(voting_contract::testnet_voting_reviews());
+    }
     let (name, contract) = match case {
         "batch" => (
             "batch-review.json",
@@ -210,6 +313,18 @@ fn run(sample: &str, network: NetworkId) -> Outcome {
         "sapling_payment" => sapling("sapling-payments", case, network),
         "sapling_self_only" => sapling("sapling-self-only", case, network),
         "pq" => pq(case, network),
+        "immediate_migration" => {
+            assert_eq!(case, "native", "unknown migration sample");
+            immediate_migration(network)
+        }
+        "external_transparent" => {
+            assert_eq!(case, "ironwood", "unknown transparent payment sample");
+            external_transparent(network)
+        }
+        "multiple_recipients" => {
+            assert_eq!(case, "4", "unknown multiple-recipient sample");
+            multiple_recipients(network)
+        }
         "adapter" => adapter(case, network),
         other => panic!("unknown sample family {other}"),
     }

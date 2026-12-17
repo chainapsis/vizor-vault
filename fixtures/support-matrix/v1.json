@@ -45,6 +45,22 @@
       "known_gap": null
     },
     {
+      "id": "ordinary-orchard-multiple-shielded-ua",
+      "mode": "ordinary", "funding": "orchard", "recipient": "shielded_ua", "output_pool": "ironwood",
+      "shape": "One Ironwood note to four external Ironwood receivers in one transaction, Ironwood change",
+      "networks": ["mainnet", "testnet"], "sample": "multiple_recipients:4",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
+      "known_gap": null
+    },
+    {
+      "id": "ordinary-orchard-transparent",
+      "mode": "ordinary", "funding": "orchard", "recipient": "transparent", "output_pool": "transparent",
+      "shape": "Ironwood note to an external P2PKH address, Ironwood change",
+      "networks": ["mainnet", "testnet"], "sample": "external_transparent:ironwood",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
+      "known_gap": null
+    },
+    {
       "id": "ordinary-orchard-tex",
       "mode": "ordinary", "funding": "orchard", "recipient": "tex", "output_pool": "transparent",
       "shape": "Ironwood note to an ephemeral coin, then the ephemeral coin to the TEX script",
@@ -57,6 +73,14 @@
       "mode": "ordinary", "funding": "orchard", "recipient": "own_shielded", "output_pool": "ironwood",
       "shape": "Orchard note to the account's own Ironwood address, Orchard change",
       "networks": ["mainnet", "testnet"], "sample": "retained:self_payment",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
+      "known_gap": null
+    },
+    {
+      "id": "migration-orchard-own-ironwood-immediate",
+      "mode": "ordinary", "funding": "orchard", "recipient": "own_shielded", "output_pool": "ironwood",
+      "shape": "Immediate migration: every Orchard note to the account's own Ironwood address, no change",
+      "networks": ["mainnet", "testnet"], "sample": "immediate_migration:native",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
@@ -127,10 +151,10 @@
     {
       "id": "ordinary-transparent-own-shielded",
       "mode": "ordinary", "funding": "transparent", "recipient": "own_shielded", "output_pool": "ironwood",
-      "shape": "Ephemeral P2PKH coin shielded to the account's own Ironwood address",
-      "networks": ["mainnet", "testnet"], "sample": "retained:ephemeral_refund_shielding",
+      "shape": "P2PKH coin shielded to the account's own Ironwood address",
+      "networks": ["mainnet", "testnet"], "sample": "retained:shielding",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet refuses transparent funding for a Vault account"}
+      "known_gap": null
     },
     {
       "id": "ordinary-transparent-own-quantum-safe",
@@ -138,7 +162,7 @@
       "shape": "Move-in: P2PKH coins to the account's first Quantum-Safe key",
       "networks": ["mainnet", "testnet"], "sample": "pq:move_in",
       "vault": {"processes": true, "review": "pq_transparent:move_in", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet refuses transparent funding for a Vault account"}
+      "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-transparent",
@@ -154,7 +178,7 @@
       "shape": "Linked Bonsai payment: Quantum-Safe coin to an ephemeral coin, then to the TEX script, in one request",
       "networks": ["mainnet", "testnet"], "sample": "pq:linked_tex",
       "vault": {"processes": true, "review": "pq_transparent:tex_payment", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet does not build the linked Bonsai TEX request yet"}
+      "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-quantum-safe",
@@ -170,7 +194,7 @@
       "shape": "Quantum-Safe coin to the account's own first Quantum-Safe key",
       "networks": ["mainnet", "testnet"], "sample": "pq:own_quantum_safe",
       "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet builds a payment to its own Quantum-Safe address without a key origin, which Vault reviews as a payment to another wallet"}
+      "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-own-transparent",
@@ -178,7 +202,7 @@
       "shape": "Move-out: Quantum-Safe coin to the account's own P2PKH address with its path",
       "networks": ["mainnet", "testnet"], "sample": "pq:move_out",
       "vault": {"processes": true, "review": "pq_transparent:move_out", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet builds a payment to its own transparent address without a derivation path, which Vault reviews as a send, not a move-out"}
+      "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-own-shielded",
@@ -186,7 +210,7 @@
       "shape": "Shielding: Quantum-Safe coin to the account's own internal Ironwood address",
       "networks": ["mainnet", "testnet"], "sample": "pq:shielding",
       "vault": {"processes": true, "review": "pq_transparent:shielding", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet refuses an Ironwood destination for Vault Quantum-Safe funds"}
+      "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-shielded-ua",
@@ -208,14 +232,14 @@
       "id": "voting-orchard-hotkey",
       "mode": "voting", "funding": "orchard", "recipient": "shielded_ua", "output_pool": null,
       "shape": "Voting delegation of Orchard-protocol notes to a hotkey, single and multi-member",
-      "networks": ["mainnet"], "sample": "adapter:voting",
+      "networks": ["mainnet", "testnet"], "sample": "adapter:voting",
       "vault": {"processes": true, "review": "voting_delegation", "total_rule": "voting_delegated_sum", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet's voting flow has no Vault signer"}
+      "known_gap": null
     }
   ],
   "unlisted": [
     {
-      "network": ["mainnet", "testnet"], "mode": ["ordinary"], "funding": ["orchard"], "recipient": ["transparent", "quantum_safe", "own_transparent", "own_quantum_safe"],
+      "network": ["mainnet", "testnet"], "mode": ["ordinary"], "funding": ["orchard"], "recipient": ["quantum_safe", "own_transparent", "own_quantum_safe"],
       "reason": "no public sample for the current account profile"
     },
     {
@@ -249,10 +273,6 @@
     {
       "network": ["mainnet", "testnet"], "mode": ["batch"], "funding": ["quantum_safe"], "recipient": ["shielded_ua", "transparent", "tex", "quantum_safe", "own_shielded", "own_transparent", "own_quantum_safe"],
       "reason": "not a request shape: a vv-pq-request carries one payment"
-    },
-    {
-      "network": ["testnet"], "mode": ["voting"], "funding": ["orchard"], "recipient": ["shielded_ua"],
-      "reason": "the public voting adapter sample is Mainnet only"
     },
     {
       "network": ["mainnet", "testnet"], "mode": ["voting"], "funding": ["orchard"], "recipient": ["transparent", "tex", "quantum_safe", "own_shielded", "own_transparent", "own_quantum_safe"],
