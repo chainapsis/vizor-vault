@@ -144,6 +144,18 @@ class SigningIntentReview extends StatelessWidget {
             if (!round.isIntermediateOutput(member.ordinal, output)) output,
       if (review != null) ..._primaryOutputs(review!),
     ];
+    // Owned internal change outside the recipients and verified intermediates.
+    final internalChange = outputs.isEmpty
+        ? 0
+        : <SpendOutput>[
+            if (round?.isPayment == true)
+              for (final member in round!.members)
+                ...member.review.review.internalOutputs.where(
+                  (output) =>
+                      !round.isIntermediateOutput(member.ordinal, output),
+                ),
+            ...?review?.internalOutputs,
+          ].fold<int>(0, (total, output) => total + output.amountZat);
     // Exclude only intermediates identified by the frozen native round. Final
     // owned destinations stay visible; dependencies remain in the details.
     if (outputs.isEmpty && round?.isPayment == true) {
@@ -494,18 +506,13 @@ class SigningIntentReview extends StatelessWidget {
           ],
           Section(
             children: [
-              ReviewFactWithWarning(
-                fact: DetailRow(
-                  label: ScreenCopy.signingWith,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  valueContent: VaultIdentityValue(
-                    inheritNameStyle: true,
-                    fallbackName: walletName ?? accountName.signingLabel,
-                  ),
+              DetailRow(
+                label: ScreenCopy.signingWith,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                valueContent: VaultIdentityValue(
+                  inheritNameStyle: true,
+                  fallbackName: walletName ?? accountName.signingLabel,
                 ),
-                warning: changeIndexUnusual
-                    ? const ChangeIndexUnusualWarning()
-                    : null,
               ),
               DetailRow(
                 label: ScreenCopy.networkLabel,
@@ -518,6 +525,16 @@ class SigningIntentReview extends StatelessWidget {
                 fact: DetailRow(label: 'Tx fee', value: network.amount(fee!)),
                 warning: feeAboveStandard ? const NetworkFeeWarning() : null,
               ),
+              if (internalChange > 0 || changeIndexUnusual)
+                ReviewFactWithWarning(
+                  fact: DetailRow(
+                    label: ScreenCopy.change,
+                    value: network.amount(internalChange),
+                  ),
+                  warning: changeIndexUnusual
+                      ? const ChangeIndexUnusualWarning()
+                      : null,
+                ),
               ..._expiryAndTotalRows(
                 network: network,
                 spends: spends,
