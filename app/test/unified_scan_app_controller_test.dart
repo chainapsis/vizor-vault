@@ -799,6 +799,62 @@ void main() {
   });
 
   testWidgets(
+    'pending scan survives transient cover until native revocation closes the request',
+    (tester) async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      final opening = rig.app.openUnifiedScan();
+      await tester.pump();
+      await opening;
+      final id = rig.unified.session.id;
+      rig.unified.emitCandidate();
+      await tester.pump();
+      await tester.pump();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.presentationPending, isTrue);
+
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      await tester.pump();
+      await tester.pump();
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.scanning);
+      expect(rig.app.requests.operationId, id);
+      expect(rig.request.cancellations, isEmpty);
+      rig.request.emitRevoked(id);
+      await tester.pump();
+      await tester.pump();
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        controllerMessageText(rig.app.requests.message!),
+        'Request closed. Start a new scan when you are ready.',
+      );
+      expect(rig.app.requests.responseFailureCode, isNull);
+      expect(rig.request.cancellations, [id]);
+      expect(rig.request.terminated, isEmpty);
+      expect(rig.request.starts, isEmpty);
+      expect(rig.unified.starts, hasLength(1));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Request closed'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Details for support'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+      expect(find.text('Code: inactive'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'post-commit selected read failure closes visibly with bounded diagnostic',
     (tester) async {
       final rig = _Rig(selectionKind: 'request');

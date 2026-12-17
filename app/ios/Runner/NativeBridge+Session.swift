@@ -539,6 +539,7 @@ extension NativeBridge {
     allScenesBackground = Self.allScenesBackground
     #endif
     guard allScenesBackground else { return }
+    signingRounds.reportBackgroundDisplay()
     // Failure is strict immediate lock, never a silently restored grace default.
     let delay = Result { try session.readAutoLockDelay() }
     session.autoLock.didEnterBackground(delaySeconds: try? delay.get()) { self.retireSensitiveState() }
@@ -571,7 +572,7 @@ extension NativeBridge {
       session.walletPasscodeChange != nil || session.biometricSettings != nil || vault.isBusy ||
       session.recoveryAdmission.isBusy || session.setupFlow?.isTerminal == false ||
       session.phraseAdmission.isBusy || session.passphraseAdmission.isBusy ||
-      signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner
+      (signingRounds.hasOwner && !signingRounds.hasSigningDisplay) || addressScans.hasOwner || unifiedScans.hasOwner
   }
 
   /// Each check first drains work already queued on the Rust worker.

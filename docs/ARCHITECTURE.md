@@ -180,7 +180,10 @@ flowchart TD
   Retained -->|redisplay: same response, no new approval| Response
   Retained -->|next scan| Scan
   Retained -->|Done or terminal exit| Retire[Revoke, hide, acknowledge and drain]
-  Lifecycle[Background, Lock or selection replacement] --> Retire
+  Lifecycle[Lock, grace expiry, capture or replacement] --> Retire
+  Review -->|eligible background return| Review
+  Retained -->|eligible background return| Response
+  Auth -->|approval timeout and exact rollback| Review
 ```
 
 - Flutter's presentation lease follows opening, native ownership, closing and
@@ -397,6 +400,16 @@ existing launch/continue API with a fresh child operation. It never replays old
 input or tokens. Native permits this only at the retained credential-Set
 checkpoint. Change Current/Set use Cancel for whole-change cancellation;
 Change Confirm uses Back. Setup Set Back returns lockChoice as above.
+
+#### Signing cleanup notice
+
+Android sends `sharedSpendEvent` with phase `cleanupDelayed` and an empty
+result when a signing cleanup or response hide is still draining at its notice
+deadline ([`SigningCleanupWatch`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningCleanupWatch.kt)).
+It is non-terminal: the pending close reply still carries the only cleanup
+result. Dart records it only while a close or hide is waiting and clears it
+when that wait settles. The [security rule](SECURITY.md#native-ownership-lifecycle-and-secret-memory)
+owns the deadline and blocking behavior.
 
 #### One global privacy host
 
@@ -741,6 +754,9 @@ authorization and an intent-bound one-use grant precede protected retrieval;
 store derives a fresh context from that material and compares it with the
 current authorization identity. Plain completion APIs are fixture-only.
 Cancellation, Lock, background, expiry and replacement invalidate approval.
+Before signing, the protected worker drains credential work and Rust consumes
+the exact expired lease by restoring its immutable prepared request. A new
+slide starts a separate authorization with a new deadline and credential.
 
 | Boundary | Required checks |
 | --- | --- |
@@ -869,9 +885,10 @@ share one epoch. Temporary inactivity does not start a grace period. A stale
 timer carries an old epoch and can neither lock nor reschedule. Native keeps
 callback coalescing, the one timer and the lock request fence.
 
-The global cover and private-input/operation retirement remain immediate during
-grace, including closure of the hidden passphrase context. Only the selected
-vault session may survive. Expiry, protected-data unavailability and preference
+The global cover, private-input retirement and hidden passphrase closure
+remain immediate during grace. The selected base vault and its
+[eligible signing display](SECURITY.md#auto-lock-and-background-privacy)
+may survive. Expiry, protected-data unavailability and preference
 failure fence admission before invoking the existing native selection lock and
 worker drain. Public cleanup/guidance uses OS foreground truth independently
 of protected admission, so a lock fence cannot hold its own cleanup hostage.
@@ -952,8 +969,13 @@ registration refuses the operation and retires any already-acquired lease.
 The registry records address scans, secret reveals, signing rounds, unified
 scans, captured credential operations and setup. Native reports an actual
 private or retained phase. Address/reveal work cannot claim retention. Rust
-marks private work retired on transient inactivity, every kind on actual
-background (including grace), and every kind at the existing Lock fence.
+marks private work retired on transient inactivity and every kind at the
+Lock fence. At actual background, Android and iOS mark only the settled
+review or visible response on its signing or transferred unified-scan ticket.
+Rust checks the current base selection and session phase under Viewing then
+Session, including the actual response proof-key set. During grace only a
+matching display survives. Active return resets that ticket to transient
+retention. Flutter erases matrices and blocks frame loads while covered.
 Foreground never revives retired tickets. An inactive process or a pending
 session fence refuses new registrations. Registration does not grant custody
 or wallet-context admission.

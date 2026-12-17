@@ -757,7 +757,7 @@ extension NativeBridge {
         switch completion {
         case .failure(let failure):
           if failure == .expired, !protectedAdmitted, !approvalRefused {
-            result(Self.flutterError(code: "vault_expired", message: "Review expired. Scan a new request."))
+            result(Self.flutterError(code: "vault_expired", message: "Approval timed out. Slide to sign again."))
           } else {
             result(Self.sharedSpendError(id: request.id, failure: failure,
               diagnostic: self.signingRounds.diagnostic(id: request.id)))

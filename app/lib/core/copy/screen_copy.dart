@@ -564,6 +564,8 @@ abstract final class ScreenCopy {
   static const tryAgain = 'Try again';
   static const closeRequest = 'Close request';
   static const requestHidden = 'Request hidden';
+  static const closingTakingLonger =
+      'Closing is taking longer than expected. If this screen does not change, close and reopen the app.';
   static const shieldVerb = 'shield';
   static const moveFundsVerb = 'move funds';
   static String sendAmountVerb(String amount, {String? unit}) =>
@@ -617,6 +619,8 @@ abstract final class ScreenCopy {
   static const scanARequest = 'Scan a request';
   static const signedResponseUnavailable = 'Signed response unavailable';
   static const reviewExpired = 'Review expired';
+  static const reviewExpiredDetail =
+      'Scan the request again to start a new review.';
   static const wrongNetwork = 'Wrong network';
   static const cameraAccessNeeded = 'Camera access needed';
   static const allowCameraToScan = 'Allow the camera to scan';

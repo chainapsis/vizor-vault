@@ -77,6 +77,8 @@ final class _SharedRequestOperation {
   String? displayId;
   Future<void>? cleanup;
   int? cleanupGeneration;
+  bool cleanupDelayed = false;
+  bool concealPending = false;
   bool awaitingNativeFailure = false;
   bool revokedWhileSigning = false;
   CustodyFault? terminalFault;
@@ -168,6 +170,9 @@ final class SharedRequestController extends ChangeNotifier {
 
   static const captureMessage = ControllerMessage(
     ControllerMessageCode.requestCaptureActive,
+  );
+  static const approvalTimedOutMessage = ControllerMessage(
+    ControllerMessageCode.approvalTimedOut,
   );
   static const expiredMessage = ControllerMessage(
     ControllerMessageCode.requestExpired,
@@ -290,6 +295,16 @@ final class SharedRequestController extends ChangeNotifier {
   PrivateCloseOutcome? get settledOutcome => _settledOutcome;
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
+
+  /// Native reported that this close is still draining past its deadline.
+  /// The owner stays blocked and hidden until the real cleanup reply.
+  bool get cleanupDelayed {
+    final current = _operation;
+    return current != null &&
+        current.cleanupDelayed &&
+        (phase == RequestPhase.closing || current.concealPending);
+  }
+
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   Object? get unconfirmedAttentionOccurrence =>
       _hasUnconfirmedResponse ? _unconfirmedAttentionOccurrence : null;
@@ -300,6 +315,7 @@ final class SharedRequestController extends ChangeNotifier {
       !_disposed &&
       _active &&
       !_responseCompletedNormally &&
+      !cleanupDelayed &&
       phase == RequestPhase.idle &&
       hasRetainedResponse &&
       _operation?.cleanup == null;
@@ -328,6 +344,7 @@ final class SharedRequestController extends ChangeNotifier {
       _active &&
       !_cleanupFault &&
       _custodyFault == null &&
+      !cleanupDelayed &&
       phase == RequestPhase.idle &&
       (_operation == null ||
           (_operation!.cleanup == null &&
@@ -784,6 +801,16 @@ final class SharedRequestController extends ChangeNotifier {
   void _acceptEvent(SharedSpendEvent event) {
     final current = _operation;
     if (_disposed || current == null || event.id != current.id) return;
+    if (event is SharedSpendCleanupDelayed) {
+      // Only a close that is waiting can be delayed. Native repeats the
+      // notice when a later close joins the same overdue cleanup.
+      if ((current.cleanup != null || current.concealPending) &&
+          !current.cleanupDelayed) {
+        current.cleanupDelayed = true;
+        _notify();
+      }
+      return;
+    }
     if (current.cleanup != null) {
       if (event is SharedSpendRevoked && current.canonicalRound) {
         current.terminalCleanup = true;
@@ -855,6 +882,7 @@ final class SharedRequestController extends ChangeNotifier {
         unawaited(_acceptScanReady(current, event));
       case SharedSpendRevoked():
       case SharedSpendError():
+      case SharedSpendCleanupDelayed():
         break;
     }
   }
@@ -1196,15 +1224,19 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
-        final retryable =
+        final timedOut =
             failure is NativeFailure &&
-            (failure.code == 'cancelled' || failure.code == 'inactive');
+            NativeFailureInfo(failure).kind == NativeFailureKind.expired;
+        final retryable =
+            timedOut ||
+            failure is NativeFailure &&
+                (failure.code == 'cancelled' || failure.code == 'inactive');
         if (retryable &&
             identical(_review, frozen) &&
             current.cleanup == null) {
           _approvalAttempt++;
           phase = RequestPhase.reviewing;
-          message = null;
+          message = timedOut ? approvalTimedOutMessage : null;
           _notify();
           return;
         }
@@ -1250,11 +1282,26 @@ final class SharedRequestController extends ChangeNotifier {
     current.displayId = null;
     phase = RequestPhase.idle;
     _notify();
+    current.concealPending = true;
     try {
       await _service.concealResponse(current.id, shown.displayId);
     } catch (failure) {
+      _endConceal(current);
       _recordFailure(failure);
       await close(message: _failureMessage(failure));
+      return;
+    }
+    _endConceal(current);
+  }
+
+  /// Native settles a delayed hide before replying; the next close is a new
+  /// wait with its own notice.
+  void _endConceal(_SharedRequestOperation current) {
+    final delayed = current.cleanupDelayed && current.cleanup == null;
+    current.concealPending = false;
+    if (delayed) {
+      current.cleanupDelayed = false;
+      _notify();
     }
   }
 
@@ -1842,12 +1889,26 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
+  // Native owns the grace deadline and revokes the exact operation on Lock.
+  // Keep only settled presentation state behind the privacy cover.
+  bool get canRetainDisplay {
+    final review = _review;
+    if (review is! SharedRoundReviewReady || !hasOwner || presentationPending) {
+      return false;
+    }
+    return phase == RequestPhase.reviewing ||
+        (phase == RequestPhase.responded &&
+            _responseSource?.isClosed == false &&
+            !review.review.disclosesSaplingViewing);
+  }
+
   void onLifecycle(
     AppLifecycleState state, {
     bool preservePermissionPrompt = false,
   }) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
+      _responseSource?.resume();
       _wake();
 
       final deferred = _inactiveEvent;
@@ -1856,10 +1917,9 @@ final class SharedRequestController extends ChangeNotifier {
         scheduleMicrotask(() => _acceptEvent(deferred));
       }
       _notify();
-    } else if (state == AppLifecycleState.inactive) {
+    } else if (state == AppLifecycleState.inactive ||
+        (state != AppLifecycleState.detached && canRetainDisplay)) {
       _responseSource?.cover();
-      // A transient system interruption keeps the exact native owner. The
-      // app-level privacy cover hides its contents until resume.
       _notify();
     } else if (preservePermissionPrompt &&
         phase == RequestPhase.permission &&

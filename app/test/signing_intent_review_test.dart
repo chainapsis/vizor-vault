@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
@@ -953,6 +954,66 @@ void main() {
       }
     },
   );
+
+  for (final path in [
+    'sapling-self.json',
+    'sapling-consolidation.json',
+    'owned-external.json',
+    'mixed.json',
+  ]) {
+    testWidgets('decision Change never repeats a shown recipient ($path)', (
+      tester,
+    ) async {
+      final source = currentPaymentRound(path);
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: VaultIdentityScope(
+                name: 'Vault 1',
+                shortId: null,
+                child: SigningIntentReview(
+                  amountZat: round.externalOutgoingZat,
+                  action: ScreenCopy.youSend,
+                  roundReview: round,
+                  accountName: AccountDisplayName.defaultAccount0,
+                  detailsContent: SigningRoundReviewBody(review: round),
+                  onOpenDetails: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final change = find.widgetWithText(DetailRow, ScreenCopy.change);
+      if (change.evaluate().isEmpty) return;
+      final shown = tester
+          .widgetList<DetailRow>(
+            find.descendant(
+              of: find.byType(SigningIntentReview),
+              matching: find.byType(DetailRow),
+            ),
+          )
+          .where((row) => row.label != ScreenCopy.change)
+          .map((row) => row.value)
+          .toSet();
+      final changeValue = tester.widget<DetailRow>(change).value;
+      final internal = round.members
+          .expand((member) => member.review.review.internalOutputs)
+          .fold<int>(0, (sum, output) => sum + output.amountZat);
+      expect(
+        internal,
+        greaterThan(0),
+        reason: 'A Change row needs owned internal change',
+      );
+      expect(shown, isNot(contains(changeValue)), reason: path);
+    });
+  }
 
   testWidgets(
     'independent review shows recipients and the native aggregate debit',

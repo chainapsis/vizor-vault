@@ -504,6 +504,61 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
   return result;
 }
 
+final _transferChangeAddress = 'tm${'2' * 33}';
+
+/// [_sameRoundLinkedTexReview] whose transfer also returns 0.0005 owned
+/// internal change before the TEX intermediate output.
+Map<String, dynamic> _linkedTexReviewWithTransferChange(
+  Map<String, dynamic> source, {
+  bool transparentFunding = false,
+  bool changeIndexUnusual = false,
+}) {
+  const changeZat = 50000;
+  final result = _sameRoundLinkedTexReview(
+    source,
+    transparentFunding: transparentFunding,
+  );
+  final content = result['content'];
+  final transfer = content['members'][0]['review'];
+  final outputs = transfer['outputs'] as List;
+  outputs.single['action_index'] = 1;
+  outputs.insert(0, {
+    ...outputs.single as Map<String, Object?>,
+    'action_index': 0,
+    'role': 'owned_internal',
+    'address': _transferChangeAddress,
+    'amount_zat': changeZat,
+  });
+  content['verified_intermediates'].single['action_index'] = 1;
+  content['members'][1]['review']['transparent_inputs'][0]['prevout_index'] = 1;
+  transfer['action_counts'][0]['actions'] = 2;
+  transfer['resource_usage']['total_actions'] += 1;
+  final pool = transparentFunding ? 'transparent' : 'ironwood';
+  final inputs =
+      transfer[transparentFunding ? 'transparent_inputs' : 'inputs'] as List;
+  inputs.firstWhere((input) => input['value_zat'] > 0)['value_zat'] +=
+      changeZat;
+  for (final balance in transfer['pool_balances'] as List) {
+    if (balance['pool'] == pool) balance['input_zat'] += changeZat;
+    if (balance['pool'] == 'transparent') balance['output_zat'] += changeZat;
+    balance['net_zat'] = balance['input_zat'] - balance['output_zat'];
+  }
+  for (final balance in content['pools'] as List) {
+    if (balance['pool'] == pool) balance['input_zat'] += changeZat;
+    if (balance['pool'] == 'transparent') {
+      balance['owned_output_zat'] += changeZat;
+    }
+    balance['net_zat'] =
+        '${balance['input_zat'] - balance['owned_output_zat']}';
+  }
+  if (changeIndexUnusual) {
+    content['change_index_unusual'] = true;
+    content['members'][0]['change_index_unusual'] = true;
+    transfer['change_index_unusual'] = true;
+  }
+  return result;
+}
+
 void _expectApprovalCaptionAndAmount(WidgetTester tester, String exact) {
   final label = find.byKey(const ValueKey('slide-to-approve-label'));
   final paragraphs = find.descendant(
@@ -651,11 +706,15 @@ final class _ScreenRig {
     final frames? => frames[index % frames.length],
     null => null,
   };
+  bool expireFirstApproval = false;
   int finishCalls = 0;
   Completer<void>? frameGate;
 
   Future<Map<String, dynamic>> _finish(String operationId) async {
     finishCalls++;
+    if (expireFirstApproval && finishCalls == 1) {
+      throw PlatformException(code: 'vault_expired');
+    }
     if (cancelFirstPasscode && finishCalls == 1) {
       throw PlatformException(code: 'vault_cancelled');
     }
@@ -3272,6 +3331,10 @@ void main() {
             expect(warning, findsOneWidget);
             expect(find.text(ScreenCopy.responseInstruction), findsNothing);
             await checkResponseLayout();
+            controller.onLifecycle(AppLifecycleState.paused);
+            await _pumpFrames(tester);
+            expect(controller.response, isNull);
+            expect(service.terminated, hasLength(1));
           }
           await _closeController(tester, controller);
         },
@@ -3463,6 +3526,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(PaymentDetailsScreen), findsNothing);
         expect(find.text('Review expired'), findsOneWidget);
+        expect(
+          find.text('Scan the request again to start a new review.'),
+          findsOneWidget,
+        );
         expect(value.finishCalls, 0);
       });
     }
@@ -4311,45 +4378,11 @@ void main() {
       (tester) async {
         final service = RecordingSharedSpendService(canonicalRound: true);
         addTearDown(service.dispose);
-        final source = _sameRoundLinkedTexReview(
+        final source = _linkedTexReviewWithTransferChange(
           service.defaultRoundReview(sharedSpendFixtureHandle),
           transparentFunding: transparent,
         );
-        final content = source['content'];
-        final transfer = content['members'][0]['review'];
-        final outputs = transfer['outputs'] as List;
-        final change = 'tm${'2' * 33}';
-        outputs.single['action_index'] = 1;
-        outputs.insert(0, {
-          ...outputs.single as Map<String, Object?>,
-          'action_index': 0,
-          'role': 'owned_internal',
-          'address': change,
-          'amount_zat': 50000,
-        });
-        content['verified_intermediates'].single['action_index'] = 1;
-        content['members'][1]['review']['transparent_inputs'][0]['prevout_index'] =
-            1;
-        transfer['action_counts'][0]['actions'] = 2;
-        transfer['resource_usage']['total_actions'] += 1;
-        final pool = transparent ? 'transparent' : 'ironwood';
-        final inputs =
-            transfer[transparent ? 'transparent_inputs' : 'inputs'] as List;
-        inputs.firstWhere((input) => input['value_zat'] > 0)['value_zat'] +=
-            50000;
-        for (final balance in transfer['pool_balances'] as List) {
-          if (balance['pool'] == pool) balance['input_zat'] += 50000;
-          if (balance['pool'] == 'transparent') balance['output_zat'] += 50000;
-          balance['net_zat'] = balance['input_zat'] - balance['output_zat'];
-        }
-        for (final balance in content['pools'] as List) {
-          if (balance['pool'] == pool) balance['input_zat'] += 50000;
-          if (balance['pool'] == 'transparent') {
-            balance['owned_output_zat'] += 50000;
-          }
-          balance['net_zat'] =
-              '${balance['input_zat'] - balance['owned_output_zat']}';
-        }
+        final change = _transferChangeAddress;
         final round = NativeSigningRoundReview.fromNative(
           source,
           expectedBinding: sharedSpendFixtureHandle,
@@ -4392,6 +4425,108 @@ void main() {
             findsOneWidget,
           );
         }
+      },
+    );
+  }
+
+  for (final unusual in [false, true]) {
+    testWidgets(
+      'linked TEX decision review shows transfer change unusual=$unusual',
+      (tester) async {
+        const viewport = (
+          name: '390-light',
+          size: Size(390, 844),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        );
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final boundary = GlobalKey();
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) => _linkedTexReviewWithTransferChange(
+            service.defaultRoundReview(id),
+            changeIndexUnusual: unusual,
+          ),
+        )..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _AllowedCamera(),
+        );
+        addTearDown(() async {
+          if (controller.hasOwner) await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await controller.start();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: SharedRequestScreen(
+                controller: controller,
+                onExit: controller.close,
+                cameraBuilder: _CameraPreview().build,
+                presentationService: _PresentationService(),
+              ),
+            ),
+          ),
+        );
+        service.emitScanReady(controller.operationId!);
+        await _pumpFrames(tester);
+        await _finishScanCompletion(tester);
+        expect(controller.phase, RequestPhase.reviewing);
+        // Capture first so the same test records the pre-fix surface.
+        if (unusual) {
+          final scroll = Scrollable.of(
+            tester.element(find.byKey(const ValueKey('verified-value-source'))),
+          );
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'linked-tex-change-review',
+            viewport: viewport,
+            primaryControls: const ['Slide to approve', 'Transaction details'],
+          );
+        }
+        final review = (controller.review! as SharedRoundReviewReady).review;
+        expect(review.intermediates, isNotEmpty);
+        expect(review.changeIndexUnusual, unusual);
+
+        // The decision surface keeps the change distinct from the payment.
+        final changeRow = find.widgetWithText(DetailRow, ScreenCopy.change);
+        expect(changeRow, findsOneWidget);
+        expect(
+          find.descendant(of: changeRow, matching: find.text('0.0005 TAZ')),
+          findsOneWidget,
+        );
+        final warnings = find.byType(ChangeIndexUnusualWarning);
+        expect(warnings, unusual ? findsOneWidget : findsNothing);
+        if (unusual) {
+          final owner = find.ancestor(
+            of: warnings,
+            matching: find.byType(ReviewFactWithWarning),
+          );
+          expect(
+            find.descendant(of: owner, matching: changeRow),
+            findsOneWidget,
+            reason: 'The change-address warning belongs to the Change fact',
+          );
+          expect(
+            find.descendant(
+              of: owner,
+              matching: find.text(ScreenCopy.signingWith),
+            ),
+            findsNothing,
+          );
+        }
+        expect(service.approvals, isEmpty);
+        await _closeController(tester, controller);
       },
     );
   }
@@ -6124,6 +6259,26 @@ void main() {
       },
     );
   }
+
+  testWidgets('approval timeout requires another slide on the frozen review', (
+    tester,
+  ) async {
+    final value = rig()..expireFirstApproval = true;
+    await _reachReview(tester, value);
+    final review = value.controller.review;
+    await _completeApprovalSlide(tester, pointer: 41);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Approval timed out. Slide to sign again.'),
+      findsOneWidget,
+    );
+    expect(value.controller.review, same(review));
+    expect(value.finishCalls, 1);
+    await _completeApprovalSlide(tester, pointer: 42);
+    expect(value.finishCalls, 2);
+    expect(value.controller.phase, RequestPhase.responded);
+    await _closeController(tester, value.controller);
+  });
 
   testWidgets(
     'review cancellation restores the same review for a fresh slide',

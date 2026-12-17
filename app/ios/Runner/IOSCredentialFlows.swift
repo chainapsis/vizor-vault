@@ -114,6 +114,9 @@ final class IOSWalletPINAttemptFlow {
     if !running { finishCancelledCleanup() }
   }
 
+  func expireSigningApproval() {
+    controller?.interrupt(.expired)
+  }
 
   func cancelReporting(completion: @escaping Completion) {
     precondition(Thread.isMainThread)

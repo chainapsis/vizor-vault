@@ -57,7 +57,7 @@ internal class AndroidSigningRoundAdapter(
                     result.getOrNull()?.fill(0); completion(failure(VaultFailureCode.CANCELLED)); return@synchronized
                 }
                 val failure = (result.exceptionOrNull() as? VaultFailure)?.code
-                if (failure == VaultFailureCode.CANCELLED && retained(current)) {
+                if (failure in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.EXPIRED) && retained(current)) {
                     val rolledBack = runCatching { rollbackApproval(lease) }
                     if (rolledBack.isSuccess) {
                         current.lease?.fill(0)
@@ -108,7 +108,12 @@ internal class AndroidSigningRoundAdapter(
         val response = current?.response
         if (current == null || response == null || response.displayId != displayId) { completion(false); return }
         response.displayId = null
-        afterFrame(current) { completion(true) }
+        // Hiding waits behind a running frame worker; give that wait the same notice.
+        if (current.frameRunning) watchCleanup(current)
+        afterFrame(current) {
+            completion(true)
+            settleCleanupWatchIfIdle(current)
+        }
     }
 
     @Synchronized fun redisplay(id: String): Result<Map<String, Any?>> = runCatching {

@@ -1678,6 +1678,7 @@ class AppController extends ChangeNotifier {
       _preparationSettingsVisit = null;
     }
     final cameraPermissionCover = _cameraPermissionOwnsPresentation;
+    final hiddenWallet = hasPassphraseWallet;
     autoLock.onLifecycle(state);
     unified.onLifecycle(state, preservePermissionPrompt: cameraPermissionCover);
     requests.onLifecycle(
@@ -1730,9 +1731,11 @@ class AppController extends ChangeNotifier {
           AppLifecycleState.detached,
         }.contains(state) &&
         stage == AppStage.requestReview &&
-        !cameraPermissionCover) {
-      // Close the retired request route even while Rust retains the base
-      // selection during grace. Exact request cleanup still owns the exit.
+        !cameraPermissionCover &&
+        (state == AppLifecycleState.detached ||
+            hiddenWallet ||
+            autoLock.delay == AutoLockDelay.immediately ||
+            !requests.canRetainDisplay)) {
       unawaited(closeRequestReview());
     }
   }
