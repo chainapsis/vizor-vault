@@ -9,7 +9,7 @@ import org.junit.Assert.*
 
 /** Raw producer reviews have a separate manifest from the adapter mutation corpora. */
 internal object IndependentNativeReviews {
-    private const val MANIFEST_SHA256 = "025c5e6d30ef5d0f41ad85a6dcccd9479d709a4bd218632b2d92df2c6e77f8d9"
+    private const val MANIFEST_SHA256 = "faf0cf3e22c7f9dbc872d2dc43da4ae856f62d2841586bc27616dfd61795dd5e"
     private val paths = setOf(
         "mixed.json", "owned-external.json", "owned-transparent.json", "plain-t-mainnet.json",
         "payments/external-ironwood.json", "payments/owned-transparent.json",
