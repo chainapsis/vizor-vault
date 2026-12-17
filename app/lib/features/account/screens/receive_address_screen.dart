@@ -31,7 +31,6 @@ import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../widgets/quantum_safe_seal.dart';
 
 part 'receive_address_switch.dart';
 part 'receive_address_layout.dart';
@@ -73,8 +72,6 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   double? _concealedTextHeight;
   bool _rotating = false;
   String? _availableDisplayId;
-  // The Quantum-Safe display whose seal has finished opening.
-  String? _openedDisplayId;
 
   @override
   void didUpdateWidget(covariant ReceiveAddressScreen oldWidget) {
@@ -85,7 +82,6 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
       _rotating = false;
       _turns = 0;
       _availableDisplayId = null;
-      _openedDisplayId = null;
     }
   }
 
@@ -291,17 +287,6 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                               ),
                             ),
                           )
-                        else if (controller.receiveQuantumSafe &&
-                            message == null &&
-                            !blocked)
-                          _addressBody(
-                            context,
-                            null,
-                            wallet,
-                            opacity: 0,
-                            availableHeight:
-                                bounds.maxHeight - _nonAddressBodyHeight,
-                          )
                         else if (message != null)
                           Semantics(
                             liveRegion: true,
@@ -354,9 +339,11 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
           ),
         ),
         actions: [
-          if (showRetry && !controller.receiveQuantumSafe)
+          if (showRetry)
             VaultButton.secondary(
-              label: ScreenCopy.showMyAddress,
+              label: controller.receiveQuantumSafe
+                  ? ScreenCopy.showQuantumSafeAddress
+                  : ScreenCopy.showMyAddress,
               onPressed: controller.busy ? null : controller.revealAccount,
             ),
           done,
@@ -383,9 +370,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               MediaQuery.textScalerOf(context).scale(16) <= 16
           ? _largePlate
           : _compactPlate,
-      qr: quantumSafe
-          ? _sealedQr(display, opacity)
-          : display != null
+      qr: display != null
           ? _qr(display, opacity)
           : const VaultQrPlate(
               size: _largePlate,
@@ -431,38 +416,17 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: display == null
-                    ? quantumSafe && _concealedTextHeight == null
-                          // Same height as the address it stands in for.
-                          ? const ExcludeSemantics(
-                              child: Opacity(
-                                opacity: 0,
-                                child: AddressBlock(_sealedAddressPlaceholder),
-                              ),
-                            )
-                          : SizedBox(height: _concealedTextHeight)
+                    ? SizedBox(height: _concealedTextHeight)
                     : Semantics(
                         identifier: VaultSemanticIds.receiveAddressValue,
                         label: display.receiveAddress,
                         excludeSemantics: true,
                         child: KeyedSubtree(
                           key: _addressTextKey,
-                          child: quantumSafe
-                              ? AnimatedOpacity(
-                                  opacity:
-                                      _openedDisplayId ==
-                                          controller.accountDisplayId
-                                      ? opacity
-                                      : 0,
-                                  duration: VaultMotion.reduced(context)
-                                      ? Duration.zero
-                                      : VaultMotion.entrance,
-                                  curve: VaultMotion.easeOut,
-                                  child: AddressBlock(display.receiveAddress!),
-                                )
-                              : Opacity(
-                                  opacity: opacity,
-                                  child: AddressBlock(display.receiveAddress!),
-                                ),
+                          child: Opacity(
+                            opacity: opacity,
+                            child: AddressBlock(display.receiveAddress!),
+                          ),
                         ),
                       ),
               ),
@@ -474,42 +438,6 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
   }
 
   static const _largePlate = 312.0;
-  static const _sealedAddressPlaceholder =
-      'tutest1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
-
-  // The Quantum-Safe plate stays sealed until its display is adopted, then the
-  // seal opens over it. Before a display exists the seal asks for one.
-  Widget _sealedQr(AccountDisplay? display, double opacity) {
-    final id = display == null ? null : controller.accountDisplayId;
-    final opened = id != null && _openedDisplayId == id;
-    final seal = QuantumSafeSeal(
-      label: ScreenCopy.quantumSafeSealHint,
-      semanticLabel: ScreenCopy.showQuantumSafeAddress,
-      identifier: VaultSemanticIds.receiveAddressQuantumSafeSeal,
-      opening: id != null && _availableDisplayId == id,
-      onOpened: () {
-        if (mounted && controller.accountDisplayId == id) {
-          setState(() => _openedDisplayId = id);
-        }
-      },
-      onPressed:
-          display == null &&
-              !controller.busy &&
-              !controller.homeConnectionBlocked
-          ? () => unawaited(controller.revealAccount())
-          : null,
-    );
-    if (display == null) return seal;
-    return Stack(
-      clipBehavior: Clip.none,
-      fit: StackFit.expand,
-      children: [
-        _qr(display, opacity),
-        if (!opened) Positioned.fill(child: seal),
-      ],
-    );
-  }
-
   Widget _qr(AccountDisplay display, double opacity) => QrFramePlayer(
     frames: display.frames,
     isClosed: () => display.isClosed,

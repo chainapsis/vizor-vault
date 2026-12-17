@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:flutter/services.dart';
@@ -16,6 +17,158 @@ import 'support/vault_semantic_finders.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  for (final password in [true, false]) {
+    final name = password ? 'passwordKeyboard' : 'pinShuffle';
+    testWidgets('$name separates read-only recovery from explicit changes', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, captureViewports[1], safeArea: true);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      var stored = false;
+      var failRead = false;
+      var commit = false;
+      Completer<void>? pending;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'appAppearanceRead') {
+          return {'version': 1, 'theme': 'system'};
+        }
+        calls.add(call.method);
+        if (call.method == '${name}Write') {
+          if (commit) stored = call.arguments['enabled'] as bool;
+          throw PlatformException(code: 'lost_reply');
+        }
+        if (call.method == '${name}Read') {
+          await pending?.future;
+          if (failRead) throw PlatformException(code: 'read_failed');
+        }
+        return {'version': 1, 'enabled': stored};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      rig.vault.unlockSettings = VaultUnlockSettings(
+        usesPassword: password,
+        biometricAvailable: true,
+        biometricEnabled: false,
+        biometricName: 'Biometrics',
+      );
+      await rig.app.refreshInventory();
+      rig.app.selectSection(AppSection.settings);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final main = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+      await tester.ensureVisible(main);
+      await tester.pumpAndSettle();
+      await tester.tap(main);
+      await tester.pumpAndSettle();
+      final control = vaultControl(
+        password
+            ? VaultSemanticIds.settingsPasswordKeyboard
+            : VaultSemanticIds.settingsPinShuffle,
+      );
+      final link = find.bySemanticsLabel('Check again');
+      final description = password
+          ? 'Replace the system keyboard for all vaults.'
+          : 'Shuffle digits for each PIN entry in all vaults.';
+      final unknown = password
+          ? 'Couldn’t confirm. Using Vault for now.'
+          : 'Couldn’t confirm. Shuffling for now.';
+      final option = password ? 'the Vault keyboard' : 'PIN shuffle';
+      void check(bool value, String status) {
+        final node = tester.getSemantics(control).getSemanticsData();
+        expect(
+          node.flagsCollection.isToggled,
+          value ? Tristate.isTrue : Tristate.isFalse,
+        );
+        expect(node.hint, isEmpty);
+        expect(find.bySemanticsLabel(status), findsOneWidget);
+        expect(
+          tester
+              .getSemantics(find.text(status))
+              .getSemanticsData()
+              .flagsCollection
+              .isLiveRegion,
+          isTrue,
+        );
+        expect(link, status == unknown ? findsOneWidget : findsNothing);
+      }
+
+      calls.clear();
+      await tester.tap(
+        find.text(
+          password ? 'Vault keyboard for passwords' : 'Shuffle PIN keypad',
+        ),
+      );
+      await tester.tap(find.text(description));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      check(false, 'Couldn’t turn on $option.');
+      expect(calls, ['${name}Write', '${name}Read']);
+      failRead = true;
+      calls.clear();
+      await tester.drag(control, const Offset(42, 0));
+      await tester.pumpAndSettle();
+      check(true, unknown);
+      expect(calls, ['${name}Write', '${name}Read']);
+      expect(tester.getSize(link).height, greaterThanOrEqualTo(48));
+      calls.clear();
+      pending = Completer();
+      await tester.tap(link);
+      await tester.pump();
+      check(true, 'Checking setting…');
+      expect(
+        tester
+            .getSemantics(control)
+            .getSemanticsData()
+            .flagsCollection
+            .isEnabled,
+        Tristate.isFalse,
+      );
+      await tester.tapAt(tester.getCenter(control));
+      pending.complete();
+      await tester.pumpAndSettle();
+      check(true, unknown);
+      expect(calls, ['${name}Read']);
+      failRead = false;
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(calls, ['${name}Read', '${name}Read']);
+      expect(stored, isFalse);
+      expect(find.text(description), findsOneWidget);
+      expect(link, findsNothing);
+      expect(
+        tester
+            .getSemantics(control)
+            .getSemanticsData()
+            .flagsCollection
+            .isToggled,
+        Tristate.isFalse,
+      );
+      calls.clear();
+      commit = true;
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(stored, isTrue);
+      expect(find.text(description), findsOneWidget);
+      expect(calls, ['${name}Write', '${name}Read']);
+      commit = false;
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      check(true, 'Couldn’t turn off $option.');
+      expect(stored, isTrue);
+    });
+  }
+
   const baseline = bool.fromEnvironment('VAULT_CAPTURE_BASELINE');
   const capturing = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY') != '';
   for (final viewport in [

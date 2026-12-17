@@ -25,7 +25,7 @@ import 'support/design_capture.dart' show precacheVisibleImages;
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
-/// The selected network's account display, with or without Quantum storage keys.
+/// The selected network's account display, with or without Quantum-Safe keys.
 AccountDisplay _display({required bool quantumStorage}) =>
     AccountDisplay.fromNative({
       ...currentAccountDisplayFixture(),
@@ -181,7 +181,7 @@ void main() {
   ]) {
     for (final quantum in [true, false]) {
       testWidgets(
-        'Testnet $size at $scale reaches ${quantum ? "Quantum storage" : "Shielded only"}',
+        'Testnet $size at $scale reaches ${quantum ? "Quantum-Safe keys" : "Shielded only"}',
         (tester) async {
           final harness = await _open(
             tester,
@@ -247,7 +247,7 @@ void main() {
           final done = vaultControl(VaultSemanticIds.accountExportHide);
           expect(done.hitTestable(), findsOneWidget);
           if (quantum) {
-            final badge = find.text(ScreenCopy.carriesQuantumStorage);
+            final badge = find.text(ScreenCopy.carriesQuantumSafeKeys);
             await tester.ensureVisible(badge);
             await tester.pumpAndSettle();
             expect(badge.hitTestable(), findsOneWidget);
@@ -256,7 +256,7 @@ void main() {
               lessThanOrEqualTo(size.width - 24),
             );
           } else {
-            expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
+            expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
           }
           expect(done.hitTestable(), findsOneWidget);
           await tester.tap(done);
@@ -283,7 +283,7 @@ void main() {
     expect(harness.controller.accountDisplay!.carriesQuantumStorage, isFalse);
   });
 
-  test('Quantum storage must match the selected network', () async {
+  test('Quantum-Safe keys must match the selected network', () async {
     await _selectNetwork(2);
     final plain = _display(quantumStorage: false);
     expect(plain.carriesQuantumStorage, isFalse);
@@ -377,7 +377,7 @@ void main() {
     final display = harness.controller.accountDisplay!;
     expect(display.carriesQuantumStorage, isTrue);
     expect(find.text(ScreenCopy.carriesShielded), findsOneWidget);
-    expect(find.text(ScreenCopy.carriesQuantumStorage), findsOneWidget);
+    expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsOneWidget);
   });
 
   testWidgets('shielded only takes the account QR without keys', (
@@ -392,7 +392,7 @@ void main() {
     expect(harness.account.quantumStorageReveals, isEmpty);
     expect(harness.controller.accountDisplay!.carriesQuantumStorage, isFalse);
     expect(find.text(ScreenCopy.carriesShielded), findsNothing);
-    expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
+    expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
     expect(find.text(ScreenCopy.done), findsOneWidget);
   });
 
@@ -415,7 +415,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(harness.controller.accountDisplay, isNull);
       expect(harness.controller.accountMessage, isNotNull);
-      expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
+      expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }
     // Mainnet shielded-only export carries no keys.
@@ -426,11 +426,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(plain.account.reveals, hasLength(1));
     expect(plain.controller.accountDisplay!.carriesQuantumStorage, isFalse);
-    expect(find.text(ScreenCopy.carriesQuantumStorage), findsNothing);
+    expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
   });
 
   testWidgets(
-    'a refused Quantum storage account QR is unavailable, not a custody warning',
+    'a refused Quantum-Safe keys account QR is unavailable, not a custody warning',
     (tester) async {
       for (final code in ['vault_unavailable', 'vault_denied']) {
         final harness = await _open(tester, network: 2);

@@ -414,7 +414,8 @@ radius and a 3-point stroke.
   and neutral outcomes. Pair the icon ink and fill from the same status role.
   A caller may supply an outcome glyph while retaining that role's palette;
   existing neutral ownership marks keep their own glyph. Full-screen results
-  share ResultScaffold and announce their outcome heading. VaultResult fixes
+  share ResultScaffold and announce their outcome heading. The heading shrinks
+  only when a word would otherwise break across lines. VaultResult fixes
   five presentations: retry uses a caution exclamation mark and a filled retry;
   close-only uses a neutral bare i (Material Symbols Rounded info_i, U+F59B) and a filled Close; recovery-blocked uses a
   danger X and the existing admitted recovery action; pre-sign refusal uses a
@@ -496,12 +497,12 @@ radius and a 3-point stroke.
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
   and dashed-circle-Z geometry.
-  A Quantum storage (post-quantum) address card is PayeeCard
-  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum storage" in
+  A Quantum-Safe (post-quantum) address card is PayeeCard
+  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum-Safe address" in
   primary ink, not the transparent warning ink. Its address and amount are still
   public on chain; the review's info note under the amount says so. The note at
-  the end that Vault checks the address at signing appears only for Quantum
-  storage outputs claimed as this vault's, since signing checks no others.
+  the end that Vault checks the address at signing appears only for
+  Quantum-Safe outputs claimed as this vault's, since signing checks no others.
   Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with
@@ -520,7 +521,7 @@ radius and a 3-point stroke.
   ReviewDetailsEntry.transaction centers “Pools, inputs, outputs, expiry”
   below the label and chevron in the same tap target. Use it for payments,
   transfers, collections, batch members and linked transactions. Delegation
-  and Quantum storage details omit this subtitle because they do not show pools.
+  and Quantum-Safe funds details omit this subtitle because they do not show pools.
   SigningReviewLayout shares the value, tags, warnings, key rows
   and Details regions across payment, collection, special and embedded round
   reviews. ReviewDetailsEntry supplies one 24-point gap after the kind's last
@@ -687,33 +688,23 @@ entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
 On both networks, My address shows a Shielded | Quantum-Safe switch above the plate.
-Quantum-Safe closes the shielded display and covers the plate with a seal:
-a dark plate whose fixed hexagon is lit from behind by slowly moving light.
-In light mode the plate is white, the
-light is a lavender glow (about #BFBBE0 at the hexagon's edge) that fades
-before the plate's edge, and the label uses ink. While the seal is still, the
-light-mode glow swings and ripples more than the dark light so its motion still
-shows on white; it calms to the dark motion as the seal opens. Choosing the
-view leaves the address concealed. Tapping the seal shows the prepared address
-without another credential prompt in the active vault. Once the native display is
-adopted, the light brightens, the hexagon turns 60 degrees and settles, and
-the plate breaks from the centre outward into squares that drift away inside
-the plate over 1.6 s, uncovering the selected network's [post-quantum key 0 address](crates/vault-core/src/bonsai/keys.rs). The address text
-then fades in. The QR and address never move. Reduce Motion holds the light
-still and replaces the opening with a 100 ms fade. The owner row reads
-"{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
-no rotation. The two choices stack when either label cannot fit on one line;
-in a row one thumb slides under them over 160 ms. Switching views moves the
+Choosing Quantum-Safe closes the shielded display, then shows the selected
+network's prepared [post-quantum key 0 address](crates/vault-core/src/bonsai/keys.rs)
+like the shielded address: no cover, second tap or credential prompt in the
+active vault. A cancelled reveal leaves **Show Quantum-Safe address** above
+Done as the retry. The owner row reads "{wallet} · transparent" beside the
+Quantum-Safe pool sign, and the view has no rotation. The two choices stack
+when either label cannot fit on one line; in a row one thumb slides under them over 160 ms. Switching views moves the
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
 curve: the view being left steps back 6% and half fades, drawn without its
 address, as the chosen one comes forward. Reduce Motion switches at once.
-On both networks, Connect Vizor Wallet offers **Show QR with Quantum storage** and
-**Shielded only** for both base and hidden vaults. The footnote warns that
-Quantum storage payments are public on chain.
+On both networks, Connect Vizor Wallet offers **Shielded + Quantum-Safe keys** and
+**Shielded only** for both base and hidden vaults. The first choice warns that
+Quantum-Safe payments are public on chain.
 Each account QR reveal requires the vault's credential and any
 biometric check required by its signing policy. An account QR
-whose native display reports Quantum storage keys shows Shielded and Quantum
-storage pills above its details; one without keys shows none.
+whose native display reports Quantum-Safe keys shows Shielded and Quantum-Safe
+keys pills above its details; one without keys shows none.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
@@ -853,8 +844,12 @@ retain the shared raised shadow in light mode. Fit PIN keys to both the availabl
 width and the remaining height after the rendered heading and method action,
 within 44–76 points. Ordinary 375×812 PIN entry has no vertical overflow;
 shorter windows and enlarged text keep scrolling with full-size guidance and
-at least 44-point targets. PIN layout uses the full safe-area viewport from its
-first frame while a previous password keyboard closes; its keys do not resize
+at least 44-point targets. Allow 6 points above and below the scaled digit
+line within the width limit (68-point circles for a 56-point line at 200%).
+When enlarged unlock content overflows, start with the prompt, dots, four
+rows and method switch in view. Keep the logo and title reachable by scrolling
+up and preserve the position through edits. PIN layout uses the full safe-area
+viewport from its first frame while a previous password keyboard closes; its keys do not resize
 or move with that keyboard inset. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with its persistent public
 label above the input inside the raised card and a trailing eye/eye-off reveal
@@ -953,8 +948,12 @@ its native 28-point erase vector. Hide the control while the PIN is empty.
 The global credential form scrolls the focused label, entire input and reveal
 control into the body viewport with at least 12 points above its visible bottom
 (the keyboard or action dock)
-after focus or viewport changes. Use the reported keyboard inset; do not infer
-system-keyboard visibility from input focus or bypass the inset.
+after focus or viewport changes. If scrolling hides any part of the active
+card, the next successful insertion or deletion aligns that card once, 8 points
+below the body top with at least 12 points of bottom clearance where it fits.
+Leave visible cards, reading, selection and rejected edits undisturbed. Apply
+this independently to each password field. Use the reported keyboard inset.
+Do not infer system-keyboard visibility from input focus or bypass the inset.
 Its purpose-only activation button never advertises a text-field semantics
 role: a native text-input proxy can expose live input despite an empty Dart
 semantics value. Keep its static public purpose, focus and activation; an optional
@@ -1040,6 +1039,15 @@ Viewing another option never changes the credential or its change flow.
 Converting an enrolled PIN to a password or vice versa requires a separate
 authentication contract across Rust, Android and iOS.
 
+Only the switch changes a preference. Keep the switch position and disable
+input while reading. Replace the description with a single live status,
+separate from switch semantics. Only an unconfirmed value offers an
+underlined **Check again** action with its own focus and a minimum 48-point
+target. It reads just that preference. Reconcile a lost write reply with one
+read, never a repeated write. If the confirmed value differs from the request,
+identify the failed direction. Keep a confirmed value distinct from temporary
+behavior when no choice is known.
+
 The PIN view keeps **Shuffle PIN keypad** usable even after a read failure.
 With no confirmed choice, the switch reflects the shuffled layout. Changing
 it writes the preference directly.
@@ -1065,7 +1073,12 @@ page and Shift semantics. Do not announce typed values or add key sounds.
 Keep a fixed letter order, one-shot Shift, Delete, ABC, 123 and #+= pages.
 Together they cover all 94 visible ASCII characters without a space key.
 Use seven columns at regular phone widths, five for narrow or enlarged layouts,
-and four in tighter panes. Keep page controls reachable while rows scroll.
+and four in tighter panes. Start each page change at its first row. Preserve
+the scroll position through Shift and the return to lowercase. In the enlarged
+five-column panel, pin Shift or Return to letters, the three page buttons and
+Delete in one bottom row. Scroll all characters together. ABC and 123 each use
+six rows, and #+= uses four. Center the last six characters as four then two. Show a
+persistent 4-point scroll indicator only when the list overflows.
 Use ordinary press colors without key travel or character pop-ups. Place the
 keyboard under the form or in the companion pane on a fitting wide window.
 Keep input and focus in the same form across rotation and hinge changes.
@@ -1487,8 +1500,8 @@ design and keep their recovery presentation.
   Mention amounts moving between pools once if any transaction crosses
   pools, including a transfer from Sapling to Ironwood.
   Keep the verified pool direction. Keep fee, connection and change-index
-  warnings with their own facts. Leave public transaction facts and Quantum
-  storage guidance off the response. Show the viewing warning on the account
+  warnings with their own facts. Leave public transaction facts and Quantum-Safe
+  funds guidance off the response. Show the viewing warning on the account
   QR and in the caption of signed responses that carry Sapling proof keys.
   Keep it off review and details.
 - Pair each typed refusal with its own heading, detail and action. An account

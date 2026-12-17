@@ -29,6 +29,7 @@ import '../state/credential_form_state.dart';
 import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
 import 'credential_pin_layout.dart';
+import 'credential_scroll_controller.dart';
 
 typedef _PasswordSpacing = ({
   double headingInset,
@@ -73,7 +74,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   final _passwordTitle = GlobalKey();
   final _passwordMark = GlobalKey();
   final _passwordMessage = GlobalKey();
-  final _passwordScroll = _CredentialScrollController();
+  final _passwordScroll = CredentialScrollController();
   final _passwordViewport = GlobalKey();
   final _pageShape = GlobalKey();
   final _keypadShape = GlobalKey();
@@ -90,6 +91,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   double _anchorOffset = 0;
   int _scrollDirection = 0;
   bool _revealRequested = true;
+  bool _edited = false;
   bool _setupHeadingPinned = true;
   late _PasswordSpacing _pairedCurrentSpacing, _pairedEndpointSpacing;
   bool _pairedSeenKeyboard = false;
@@ -401,7 +403,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   }
 
   void _passwordChanged() {
-    if (_enabled) setState(() => _feedbackDismissed = true);
+    if (!_enabled) return;
+    setState(() {
+      _feedbackDismissed = true;
+      _edited = true;
+    });
   }
 
   bool _passwordReady(VaultPasswordController input) {
@@ -1018,6 +1024,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     );
   }
 
+  // Consume only actual edits. Reading guidance, moving the caret and
+  // pressing Delete on an empty field must leave the scroll position alone.
+  double? _editOffset(Rect field, double current, double viewport) {
+    if (!_edited) return null;
+    _edited = false;
+    if (field.top >= current && field.bottom <= current + viewport) return null;
+    final gap = (viewport - field.height - 12).clamp(0.0, 8.0);
+    return math.max(0.0, field.top - gap);
+  }
+
   Widget _passwordScrollTail(
     BuildContext context,
     SliverConstraints constraints,
@@ -1113,6 +1129,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                     fraction.clamp(0.0, 1.0);
     } else {
       _passwordScroll.layoutOffset = null;
+    }
+    final edit = _editOffset(
+      field,
+      current,
+      constraints.viewportMainAxisExtent,
+    );
+    if (edit != null) {
+      _passwordScroll.layoutOffset = edit;
+      if (progress == 0) _restOffset = edit;
+      target = edit;
     }
     _lastProgress = progress;
     _lastViewport = constraints.viewportMainAxisExtent;
@@ -1273,14 +1299,24 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         targetInset == _pairedLastTarget &&
         _pairedLastDestination != null &&
         (destination - _pairedLastDestination!).abs() < .01;
-    final offset = _pairedScrollMotion.resolve(
-      inset: inset,
-      targetInset: targetInset,
-      initial: current,
-      target: targetInset > 0 ? destination : _restOffset,
+    final edit = _editOffset(
+      field,
+      current,
+      constraints.viewportMainAxisExtent,
     );
-    _passwordScroll.layoutOffset = stable ? null : offset;
-    if (stable) _pairedScrollMotion.retain(current, inset);
+    if (edit != null && targetInset == 0) _restOffset = edit;
+    final offset =
+        edit ??
+        _pairedScrollMotion.resolve(
+          inset: inset,
+          targetInset: targetInset,
+          initial: current,
+          target: targetInset > 0 ? destination : _restOffset,
+        );
+    _passwordScroll.layoutOffset = edit ?? (stable ? null : offset);
+    if (edit != null || stable) {
+      _pairedScrollMotion.retain(edit ?? current, inset);
+    }
     _pairedHadFeedback = hasFeedback;
     _pairedLastDestination = destination;
     _pairedLastInset = inset;
@@ -1880,39 +1916,6 @@ class _InsetLayoutValue<T> {
   void retain(T value, double inset) {
     _value = value;
     _lastInset = inset;
-  }
-}
-
-class _CredentialScrollController extends ScrollController {
-  double? layoutOffset;
-
-  @override
-  ScrollPosition createScrollPosition(
-    ScrollPhysics physics,
-    ScrollContext context,
-    ScrollPosition? oldPosition,
-  ) => _CredentialScrollPosition(this, physics, context, oldPosition);
-}
-
-class _CredentialScrollPosition extends ScrollPositionWithSingleContext {
-  _CredentialScrollPosition(
-    this.owner,
-    ScrollPhysics physics,
-    ScrollContext context,
-    ScrollPosition? oldPosition,
-  ) : super(physics: physics, context: context, oldPosition: oldPosition);
-
-  final _CredentialScrollController owner;
-
-  @override
-  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
-    final target = owner.layoutOffset?.clamp(minScrollExtent, maxScrollExtent);
-    owner.layoutOffset = null;
-    if (target != null && (target - pixels).abs() > .01) {
-      correctPixels(target);
-      return false;
-    }
-    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
   }
 }
 

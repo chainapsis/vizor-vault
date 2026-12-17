@@ -610,12 +610,12 @@ slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
 budget.
 
 Signing, account-QR disclosure, recovery-phrase viewing and the account QR with
-Quantum storage keys require a fresh credential for the exact selected vault.
+Quantum-Safe keys require a fresh credential for the exact selected vault.
 Signing and both account disclosure choices follow the per-vault
 authorization policy below; recovery-phrase viewing still requires any enrolled
 biometric check. Bind one intent—signing request completion (read purpose 3 for
 ordinary, shared, ordered, voting and PQ finishes), phrase viewing (4),
-account QR with Quantum storage keys (6) or verification-only account
+account QR with Quantum-Safe keys (6) or verification-only account
 disclosure (kind 8)—to the existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
@@ -624,7 +624,7 @@ is a charged mismatch and never changes selection.
 For signing, phrase viewing or the account QR with keys, after attempt
 settlement Rust issues a random 32-byte one-use read grant.
 It releases secret material once for only that intent and unchanged session.
-Rust binds Quantum-storage account disclosure to its purpose-6 read, allowing one
+Rust binds Quantum-Safe keys account disclosure to its purpose-6 read, allowing one
 reveal call with a record whose bytes have the same SHA-256 digest as the
 record it released, for that purpose, before the
 grant's deadline and only while the wallet action the read's credential
@@ -1051,7 +1051,7 @@ activation and generation checks; failed or cancelled derivation publishes neith
 No keygen runs under viewing/session mutexes. A cached network return or hidden
 close rebinds its own retained pair to the new active generation.
 
-An explicit tap on the Quantum-Safe seal starts viewing export kind 3. It
+Selecting Quantum-Safe on My address starts viewing export kind 3. It
 captures the selected base or hidden pair with a counted disclosure claim,
 renders outside owner locks and rechecks publication authority. It requires no
 credential, protected read, seed derivation or keygen. The existing private
@@ -1101,7 +1101,7 @@ key 23 includes this label. No birthday or start height is added.
 Plain account QR generation needs both the selected viewing identity and its
 selected slot's name/derivation metadata, and reads no seed. The PQ account QR
 path separately requires its existing authorized protected read to derive the
-public Quantum storage keys; this is not authority held by plain reveal.
+public Quantum-Safe keys; this is not authority held by plain reveal.
 Credential verification releases nothing, derives nothing from slot plaintext
 and issues no protected-read grant. It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
@@ -1121,9 +1121,8 @@ read and adds keys 23 and 24. **Shielded only** uses verification-only kind 8 an
 omits both. Both [account displays](../crates/vault-mobile/src/display.rs#L243-L253)
 use local `protocolVersion` 1. This field is outside the account QR wire format.
 
-Showing the prepared Quantum-Safe receive address requires
-an explicit tap, with no fresh authorization. Selecting the address type alone
-does not reveal it. Both account QR
+Selecting Quantum-Safe on My address shows the prepared Quantum-Safe receive
+address, with no second tap or fresh authorization. Both account QR
 variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
 payloads out of Dart and storage. Both variants use the same revocation,
 hidden-frame ACK and cleanup barriers for private wallet data.
@@ -1294,7 +1293,7 @@ account-key formats. `vault_core::bonsai` keeps its upstream cryptographic types
 private. `vault-store` and `vault-mobile` use the vault crates' own types
 for custody and signing.
 
-The account QR with Quantum storage keys spends nothing. It carries the selected
+The account QR with Quantum-Safe keys spends nothing. It carries the selected
 account export's network, account index 0, ZIP 32 seed fingerprint, canonical
 Orchard + Sapling + P2PKH UFVK and account ID, plus public keys 0 and 1 in
 field 23 and their [binding signature](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys) in field 24.
@@ -1520,7 +1519,7 @@ a vault credential or OS prompt, discards the base seed and caches no spending
 key. Each signing uses its own fresh selected-vault authorization and protected
 read. Ordinary account disclosure uses only the hidden viewing identity.
 Hidden open prepares only its matching Quantum-Safe receive address; it grants
-no account disclosure. A Quantum-storage account reveal uses the active hidden
+no account disclosure. A Quantum-Safe keys account reveal uses the active hidden
 passphrase with its fresh purpose-6 authorized read. Persist no verifier,
 registry, passphrase, derived key or last-selected marker. Actual background
 begins retirement of the hidden session immediately; the base session and its

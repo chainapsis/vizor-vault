@@ -347,7 +347,126 @@ fn voting_adapter_contract() -> Value {
         "normalized_fields": [], "families": [voting_family_contract(0), voting_family_contract(2)]})
 }
 
+type ReviewKeys<'a> = std::collections::BTreeSet<&'a str>;
+
+fn object_keys(value: &Value) -> ReviewKeys<'_> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+fn agreed_keys<'a>(sets: Vec<ReviewKeys<'a>>, len: usize, name: &str) -> ReviewKeys<'a> {
+    let mut sets = sets.into_iter();
+    let keys = sets.next().unwrap();
+    assert_eq!(keys.len(), len, "{name} key count changed");
+    for set in sets {
+        assert_eq!(set, keys, "voting captures disagree on {name} keys");
+    }
+    for key in &keys {
+        assert!(
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        );
+    }
+    keys
+}
+
+// Only the field names are shared. Each decoder still validates its own values.
+// Every signing purpose serializes the same `RoundReviewJson` envelope.
+fn review_keys(contract: &Value) -> (ReviewKeys<'_>, ReviewKeys<'_>) {
+    let mut envelopes = Vec::new();
+    let mut members = Vec::new();
+    for family in contract["families"].as_array().unwrap() {
+        let valid = &family["cases"][0];
+        assert_eq!(valid["id"], "valid");
+        assert_eq!(valid["status"], 0);
+        envelopes.push(object_keys(&valid["review"]));
+        for member in valid["review"]["content"]["members"].as_array().unwrap() {
+            members.push(object_keys(&member["review"]));
+        }
+    }
+    assert_eq!(envelopes.len(), 2);
+    assert_eq!(members.len(), 3);
+    (
+        agreed_keys(envelopes, 11, "review envelope"),
+        agreed_keys(members, 19, "voting member"),
+    )
+}
+
+const REVIEW_KEY_SOURCES: [&str; 3] = [
+    "android/app/src/main/kotlin/com/keplr/vizor/vault/SigningReviewKeys.kt",
+    "ios/Runner/SigningReviewKeys.swift",
+    "lib/core/review/signing_review_keys.dart",
+];
+
+fn review_key_sources(envelope: &ReviewKeys<'_>, voting_member: &ReviewKeys<'_>) -> [String; 3] {
+    let header = "// Generated from voting-review.json by voting_adapter_contract_matches_live_owner. Do not edit.\n";
+    let fields = |keys: &ReviewKeys<'_>, quote: char, indent: &str| {
+        keys.iter()
+            .map(|key| format!("{indent}{quote}{key}{quote},\n"))
+            .collect::<String>()
+    };
+    [
+        format!(
+            "{header}package com.keplr.vizor.vault\n\ninternal val signingReviewEnvelopeKeys = setOf(\n{})\n\ninternal val votingMemberReviewKeys = setOf(\n{})\n",
+            fields(envelope, '"', "    "),
+            fields(voting_member, '"', "    "),
+        ),
+        format!(
+            "{header}enum SigningReviewKeys {{\n  static let envelope: Set<String> = [\n{}  ]\n  static let votingMember: Set<String> = [\n{}  ]\n}}\n",
+            fields(envelope, '"', "    "),
+            fields(voting_member, '"', "    "),
+        ),
+        format!(
+            "{header}const signingReviewEnvelopeKeys = <String>{{\n{}}};\n\nconst votingMemberReviewKeys = <String>{{\n{}}};\n",
+            fields(envelope, '\'', "  "),
+            fields(voting_member, '\'', "  "),
+        ),
+    ]
+}
+
+fn app_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app")
+}
+
 #[test]
 fn voting_adapter_contract_matches_live_owner() {
-    crate::adapter_contracts::check("voting-review.json", voting_adapter_contract());
+    let contract = voting_adapter_contract();
+    let (envelope, voting_member) = review_keys(&contract);
+    let root = app_root();
+    for (path, source) in REVIEW_KEY_SOURCES
+        .into_iter()
+        .zip(review_key_sources(&envelope, &voting_member))
+    {
+        crate::adapter_contracts::check_file(&root.join(path), source.as_bytes());
+    }
+    crate::adapter_contracts::check("voting-review.json", contract);
+}
+
+/// A Rust field added to the envelope or a voting member changes every pinned
+/// platform source, so `voting_adapter_contract_matches_live_owner` fails until
+/// the sources are regenerated.
+#[test]
+fn review_key_sources_reject_an_unregenerated_rust_field() {
+    let contract = voting_adapter_contract();
+    let (envelope, voting_member) = review_keys(&contract);
+    let live = review_key_sources(&envelope, &voting_member);
+    let mut grown_envelope = envelope.clone();
+    assert!(grown_envelope.insert("unregenerated_field"));
+    let mut grown_member = voting_member.clone();
+    assert!(grown_member.insert("unregenerated_field"));
+    for grown in [
+        review_key_sources(&grown_envelope, &voting_member),
+        review_key_sources(&envelope, &grown_member),
+    ] {
+        for ((path, live), grown) in REVIEW_KEY_SOURCES.into_iter().zip(&live).zip(grown) {
+            assert_ne!(live, &grown, "{path} does not pin every Rust field");
+            assert!(grown.contains("unregenerated_field"), "{path}");
+        }
+    }
 }

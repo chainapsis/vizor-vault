@@ -1995,7 +1995,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
-                fixture.case == "pq16" -> "Send from Quantum storage"
+                fixture.case == "pq16" -> "Send from Quantum-Safe funds"
                 voting -> "Sign vote"
                 fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
                 fixture.case in setOf(

@@ -2,11 +2,13 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import 'credential_scroll_controller.dart';
 
 /// Shared geometry for the admitted keypad and its empty, inert preparation.
 /// The layout owns no input, focus, credential identity or native operation.
-class CredentialPinLayout extends StatelessWidget {
+class CredentialPinLayout extends StatefulWidget {
   const CredentialPinLayout({
     super.key,
     required this.heading,
@@ -25,8 +27,32 @@ class CredentialPinLayout extends StatelessWidget {
   final double Function(BuildContext, double) switchExtent, statusExtent;
   final bool unlock;
   final double headingReserve;
+
+  @override
+  State<CredentialPinLayout> createState() => _CredentialPinLayoutState();
+}
+
+class _CredentialPinLayoutState extends State<CredentialPinLayout> {
+  final _scroll = CredentialScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final type = context.type.keypad;
+    final line =
+        MediaQuery.textScalerOf(context).scale(type.fontSize!) * type.height!;
+    final minSide = math.max(44.0, line + 12);
+    final enlargedUnlock = widget.unlock && minSide > 44;
+    // The position clamps this once to the measured overflow. Subsequent
+    // edits and rebuilds leave the reader's scroll position alone.
+    if (enlargedUnlock && !_scroll.hasClients) {
+      _scroll.layoutOffset = double.infinity;
+    }
     return LayoutBuilder(
       builder: (context, bounds) {
         final width = math.min(520.0, math.max(0.0, bounds.maxWidth - 48));
@@ -35,26 +61,29 @@ class CredentialPinLayout extends StatelessWidget {
           context,
           safeBottom: MediaQuery.paddingOf(context).bottom,
         );
-        final switchHeight = switchExtent(context, width);
-        final statusHeight = statusExtent(context, width);
+        final switchHeight = widget.switchExtent(context, width);
+        final statusHeight = widget.statusExtent(context, width);
         return CustomScrollView(
+          controller: _scroll,
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
                 // Keep the keypad's resting geometry while the public heading
                 // follows the closing IME. Heading shrink (36pt) and top overlap
                 // (52pt on unlock) never resize or move the keypad.
-                padding: EdgeInsets.fromLTRB(24, 16, 24, headingReserve),
+                padding: EdgeInsets.fromLTRB(24, 16, 24, widget.headingReserve),
                 child: Center(
-                  child: SizedBox(width: width, child: heading(context, width)),
+                  child: SizedBox(
+                    width: width,
+                    child: widget.heading(context, width),
+                  ),
                 ),
               ),
             ),
             SliverLayoutBuilder(
               builder: (context, constraints) {
-                // Like the native keypad, fit keys into the actual space left
-                // after the rendered heading. Keep scrolling when even 44pt keys
-                // and full-size guidance cannot fit at enlarged text or short height.
+                // Let the body scroll before shrinking below the digit line
+                // and its 6pt clearance on each side.
                 final remaining = math.max(
                   0.0,
                   constraints.viewportMainAxisExtent -
@@ -68,17 +97,30 @@ class CredentialPinLayout extends StatelessWidget {
                         48 -
                         32) /
                     4;
-                final side = math.min(widthSide, math.max(44.0, heightSide));
+                final side = math.min(widthSide, math.max(minSide, heightSide));
                 final keypadHeight = side * 4 + 48 + 32;
                 final height = math.max(
                   remaining,
                   statusHeight + keypadHeight + switchHeight + bottom,
                 );
+                // On enlarged unlock prompts, clear the clipped logo/title
+                // above the prompt without spending space needed by the keys.
+                final prompt = context.type.body;
+                final promptHeight =
+                    MediaQuery.textScalerOf(context).scale(prompt.fontSize!) *
+                    prompt.height!;
+                final tail = enlargedUnlock && height > remaining
+                    ? (constraints.viewportMainAxisExtent -
+                              height -
+                              promptHeight -
+                              8)
+                          .clamp(0.0, 40.0)
+                    : 0.0;
                 return SliverToBoxAdapter(
                   child: SizedBox(
-                    height: height,
+                    height: height + tail,
                     child: Padding(
-                      padding: EdgeInsets.fromLTRB(24, 0, 24, bottom),
+                      padding: EdgeInsets.fromLTRB(24, 0, 24, bottom + tail),
                       child: Center(
                         child: SizedBox(
                           width: width,
@@ -90,9 +132,9 @@ class CredentialPinLayout extends StatelessWidget {
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      dots,
+                                      widget.dots,
                                       const SizedBox(height: 12),
-                                      status,
+                                      widget.status,
                                     ],
                                   ),
                                 ),
@@ -101,10 +143,10 @@ class CredentialPinLayout extends StatelessWidget {
                                 child: SizedBox(
                                   width: side * 3 + 48,
                                   height: keypadHeight,
-                                  child: keypad,
+                                  child: widget.keypad,
                                 ),
                               ),
-                              ...switches,
+                              ...widget.switches,
                             ],
                           ),
                         ),

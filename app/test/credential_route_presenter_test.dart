@@ -928,10 +928,20 @@ void main() {
               ).position;
               expect(position.pixels, greaterThan(0));
               position.jumpTo(0);
+              await _paint(tester);
+              // Reading keeps the chosen offset until the next real edit.
+              expect(position.pixels, 0);
+              tester.testTextInput.enterText('P');
+              await _paint(tester);
+              final revealed = tester.getRect(focusedField);
+              expect(revealed.top, closeTo(viewport.top + 8, .01));
+              expect(
+                revealed.bottom,
+                lessThanOrEqualTo(dock.top - lowerClearance),
+              );
               tester.testTextInput.enterText('PublicFixture1!');
               await _paint(tester);
-              // Editing does not fight a deliberate scroll to read the title.
-              expect(position.pixels, 0);
+              expect(tester.getRect(focusedField), revealed);
               expect(submissions, isEmpty);
             }
             expect(tester.takeException(), isNull);

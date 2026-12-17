@@ -18,6 +18,7 @@ import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/copy/controller_messages.dart';
 import 'request_phase.dart';
+import 'response_retention.dart';
 import '../../../core/native/private_operation.dart';
 
 final _responseFailureCodes = {
@@ -88,11 +89,9 @@ final class _SharedRequestOperation {
   bool terminalCleanup = false;
   bool preserveConcealedResponse = false;
   SharedRoundBinding? roundBinding;
-  bool retainedOwner = false;
-  SharedReviewReady? responseReview;
+  ResponseRetention retention = const NoRetention();
   ControllerMessage unconfirmedMessage =
       SharedRequestController.unconfirmedResponseMessage;
-  bool? retainedResponseIsSigningRound;
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
   int selectedStateEpoch = 0;
 }
@@ -292,8 +291,7 @@ final class SharedRequestController extends ChangeNotifier {
   Object? get unconfirmedAttentionOccurrence =>
       _hasUnconfirmedResponse ? _unconfirmedAttentionOccurrence : null;
   bool get hasRetainedResponse =>
-      _operation?.retainedOwner == true &&
-      _operation?.retainedResponseIsSigningRound != null;
+      _operation?.retention is RetainedRoundResponse;
 
   bool get canRedisplayResponse =>
       !_disposed &&
@@ -714,7 +712,7 @@ final class SharedRequestController extends ChangeNotifier {
         throw const NativeFailure('invalid_shared_spend_session');
       }
       if (session.replacementCandidate) {
-        if (!current.canonicalRound || !current.retainedOwner) {
+        if (!current.canonicalRound || !current.retention.holdsOwner) {
           throw const NativeFailure('invalid_shared_spend_session');
         }
       }
@@ -809,7 +807,7 @@ final class SharedRequestController extends ChangeNotifier {
         close(
           // A concealed response has no review or scan to cancel. Ordinary
           // close would leave that owner available after native retirement.
-          terminal: phase == RequestPhase.idle && current.retainedOwner,
+          terminal: phase == RequestPhase.idle && current.retention.holdsOwner,
           message: current.revokedWhileSigning
               ? const ControllerMessage(ControllerMessageCode.signingStopped)
               : const ControllerMessage(ControllerMessageCode.requestClosed),
@@ -958,7 +956,7 @@ final class SharedRequestController extends ChangeNotifier {
           if (replaced) {
             if (!current.replacementCandidate ||
                 !current.canonicalRound ||
-                !current.retainedOwner ||
+                !current.retention.holdsOwner ||
                 current.id == ready.id) {
               throw const NativeFailure('invalid_shared_spend_event');
             }
@@ -971,14 +969,13 @@ final class SharedRequestController extends ChangeNotifier {
           current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
+          final retainedReview = current.retention.redisplayReview;
           if (!current.canonicalRound ||
-              !current.retainedOwner ||
-              current.retainedResponseIsSigningRound != true ||
+              retainedReview == null ||
               current.id != response.id) {
             throw const NativeFailure('invalid_shared_spend_response');
           }
           current.replacementCandidate = false;
-          final retainedReview = current.responseReview;
           current.canonicalRound = true;
           current.id = response.id;
           _publishResponse(
@@ -1022,8 +1019,7 @@ final class SharedRequestController extends ChangeNotifier {
       );
       return;
     }
-    current.responseReview = null;
-    current.retainedResponseIsSigningRound = null;
+    current.retention = current.retention.reviewAdmitted();
 
     _review = event;
     current.roundBinding = event.binding;
@@ -1066,12 +1062,10 @@ final class SharedRequestController extends ChangeNotifier {
             presentedReview.review.projectedResponseFragments) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
-    current.responseReview = presentedReview;
-    current.retainedResponseIsSigningRound = pending.isSigningRound;
+    current.retention = current.retention.published(presentedReview);
     current.finishResult = pending;
     current.displayId = pending.displayId;
     current.roundBinding = null;
-    current.retainedOwner = true;
     current.session = null;
     _review = presentedReview;
     _response = pending;
@@ -1301,13 +1295,14 @@ final class SharedRequestController extends ChangeNotifier {
     phase = RequestPhase.verifying;
     _notify();
     try {
-      final signingRound = current.retainedResponseIsSigningRound;
-      if (signingRound == null) {
+      final retainedReview = current.retention.redisplayReview;
+      if (retainedReview == null) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
+      // Only signing-round responses are published, so only they are retained.
       final pending = await _service.redisplayResponse(
         current.id,
-        signingRound: signingRound,
+        signingRound: true,
       );
       if (_disposed ||
           !identical(_operation, current) ||
@@ -1330,7 +1325,7 @@ final class SharedRequestController extends ChangeNotifier {
         pending,
         generation: generation,
         operationId: operationId,
-        review: current.responseReview,
+        review: retainedReview,
       );
     } catch (failure) {
       if (identical(_operation, current) && current.cleanup == null) {
@@ -1345,9 +1340,7 @@ final class SharedRequestController extends ChangeNotifier {
   ) {
     _recordFailure(failure);
     if (current.canonicalRound &&
-        current.retainedOwner &&
-        current.retainedResponseIsSigningRound == true &&
-        current.responseReview != null &&
+        current.retention is RetainedRoundResponse &&
         current.displayId == null &&
         current.session == null &&
         current.roundBinding == null) {
@@ -1374,8 +1367,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     if (!terminal &&
         message != null &&
-        current?.retainedOwner == true &&
-        current?.retainedResponseIsSigningRound != null &&
+        current?.retention is RetainedRoundResponse &&
         _response == null) {
       // A failed successor makes the concealed verified response the recovery
       // surface again. A plain close is user cancellation and deliberately
@@ -1386,7 +1378,7 @@ final class SharedRequestController extends ChangeNotifier {
         phase == RequestPhase.idle &&
         current != null &&
         current.canonicalRound &&
-        current.retainedOwner &&
+        current.retention.holdsOwner &&
         current.session == null &&
         current.roundBinding == null) {
       // A failed successor stage has already retired its request while
@@ -1517,13 +1509,10 @@ final class SharedRequestController extends ChangeNotifier {
       _operation = !failed && retainOwner
           ? (_SharedRequestOperation(current.id)
               ..canonicalRound = true
-              ..retainedOwner = true
+              ..retention = current.retention.retainedByNative()
               ..preserveConcealedResponse =
                   _cleanupFault && current.preserveConcealedResponse
-              ..responseReview = current.responseReview
-              ..unconfirmedMessage = current.unconfirmedMessage
-              ..retainedResponseIsSigningRound =
-                  current.retainedResponseIsSigningRound)
+              ..unconfirmedMessage = current.unconfirmedMessage)
           : null;
     }
     _custodyFault ??= current.terminalFault;

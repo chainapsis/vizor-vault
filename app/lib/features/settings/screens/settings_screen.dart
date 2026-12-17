@@ -1789,12 +1789,11 @@ class _BoolRow extends StatelessWidget {
     this.detail,
     this.changing = false,
     this.temporarilyBusy = false,
-    this.stackControl = false,
   });
   final IconData icon;
   final String title;
   final String? detail;
-  final bool changing, temporarilyBusy, stackControl;
+  final bool changing, temporarilyBusy;
   final String identifier;
   final bool value, available;
   final ValueChanged<bool>? onChanged;
@@ -1867,9 +1866,7 @@ class _BoolRow extends StatelessWidget {
                   painter.dispose();
                 }
                 // Current Material3 adaptive control: 60pt width plus 4pt padding per side.
-                final stacked =
-                    stackControl ||
-                    widestWord > box.maxWidth - 26 - 14 - 10 - 68;
+                final stacked = widestWord > box.maxWidth - 26 - 14 - 10 - 68;
                 final control = VaultSettingsToggle(
                   value: value,
                   available: available,

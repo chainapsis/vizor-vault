@@ -77,6 +77,72 @@ void main() {
     },
   );
 
+  testWidgets(
+    'enlarged pages start at the top and one-shot Shift preserves the row',
+    (tester) async {
+      int? typed;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Center(
+            child: MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SizedBox(
+                width: 320,
+                height: 301,
+                child: VaultPasswordKeyboard(
+                  onKey: (code) => typed = code,
+                  onDelete: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Finder key(String id) => vaultControl('vault.credential.keyboard.$id');
+      Future<void> press(String id) async {
+        await tester.tap(key(id));
+        await tester.pump();
+      }
+
+      final list = Scrollable.of(tester.element(key('key.113'))).position;
+      expect(list.viewportDimension, 217);
+      expect(list.maxScrollExtent, 191);
+      final bottom = tester.getCenter(key('delete')).dy;
+      for (final id in ['shift', 'page.0', 'page.1', 'page.2']) {
+        expect(tester.getCenter(key(id)).dy, bottom);
+      }
+      list.jumpTo(list.maxScrollExtent);
+      await tester.pump();
+      final m = tester.getRect(key('key.109'));
+      await press('shift');
+      expect(list.pixels, 191);
+      expect(tester.getRect(key('key.77')), m);
+      await press('key.77');
+      expect(typed, 77);
+      expect(list.pixels, 191);
+      expect(tester.getRect(key('key.109')), m);
+      for (final (id, first, extent) in [
+        ('page.2', 34, 55),
+        ('page.1', 49, 191),
+        ('page.0', 113, 191),
+        ('page.2', 34, 55),
+        ('return', 113, 191),
+      ]) {
+        await press(id);
+        expect(list.pixels, 0);
+        expect(list.maxScrollExtent, extent);
+        expect(key('key.$first').hitTestable(), findsOneWidget);
+        list.jumpTo(list.maxScrollExtent);
+        await tester.pump();
+        if (first == 34) {
+          expect(key('key.126').hitTestable(), findsOneWidget);
+          expect(tester.getCenter(key('return')).dy, bottom);
+        }
+      }
+    },
+  );
+
   for (final width in [320.0, 375.0, 393.0]) {
     testWidgets('all 94 public key labels are reachable at $width', (
       tester,

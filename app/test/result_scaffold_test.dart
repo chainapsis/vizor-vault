@@ -30,7 +30,7 @@ Set<String> _resultTitles({required bool ios}) => {
   ScreenCopy.requestMalformed,
   ScreenCopy.requestAccountMismatch,
   ScreenCopy.requestSigningFailed,
-  ScreenCopy.quantumStorageNotOwnedTitle,
+  ScreenCopy.quantumSafeAddressNotOwnedTitle,
   ScreenCopy.requestExceedsLimits,
   ScreenCopy.expiryTooEarly,
   ScreenCopy.expiryOutOfRange,

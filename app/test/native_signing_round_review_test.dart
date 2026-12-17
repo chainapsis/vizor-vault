@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
+import 'package:vizor_vault/core/review/signing_review_keys.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 
@@ -722,6 +723,38 @@ void main() {
       }, expectedBinding: sharedSpendFixtureHandle),
       throwsFormatException,
     );
+  });
+
+  test('voting member requires exactly the generated Rust keys', () {
+    final service = RecordingSharedSpendService();
+    final source = service.votingRoundReview(_id, memberCount: 1);
+    final content = Map<String, dynamic>.from(source['content'] as Map);
+    final envelope = Map<String, dynamic>.from(
+      (content['members'] as List).single as Map,
+    );
+    final member = Map<String, dynamic>.from(envelope['review'] as Map);
+    NativeSigningRoundReview parse(Map<String, dynamic> review) =>
+        NativeSigningRoundReview.fromNative({
+          ...source,
+          'content': {
+            ...content,
+            'members': [
+              {...envelope, 'review': review},
+            ],
+          },
+        }, expectedBinding: sharedSpendFixtureHandle);
+
+    expect(source.keys.toSet(), signingReviewEnvelopeKeys);
+    expect(member.keys.toSet(), votingMemberReviewKeys);
+    expect(parse(member).memberCount, 1);
+    for (final key in votingMemberReviewKeys) {
+      expect(
+        () => parse(Map<String, dynamic>.from(member)..remove(key)),
+        throwsFormatException,
+        reason: key,
+      );
+    }
+    expect(() => parse({...member, 'pczt': 'private'}), throwsFormatException);
   });
 
   test('voting review rejects ballot counts above the native bound', () {

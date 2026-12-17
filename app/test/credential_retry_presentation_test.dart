@@ -159,6 +159,134 @@ void main() {
     return (native, controller);
   }
 
+  final enlarged = captureViewports.singleWhere(
+    (v) => v.name == '320-200-light',
+  );
+  for (final target in ['unlock', 'new', 'confirm']) {
+    testWidgets('only an actual edit reveals the obscured $target card once', (
+      tester,
+    ) async {
+      final keyboard = PasswordKeyboardPreference();
+      addTearDown(keyboard.dispose);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (_) async => {'version': 1, 'enabled': true},
+      );
+      await keyboard.load();
+      final setup = target != 'unlock';
+      await mount(
+        tester,
+        platform: TargetPlatform.android,
+        viewport: enlarged,
+        method: CredentialMethod.password,
+        keyboard: keyboard,
+        flow: setup ? CredentialFlow.setupCreate : CredentialFlow.unlock,
+        purpose: setup ? CredentialPurpose.set : CredentialPurpose.unlock,
+      );
+      Future<void> press(String key) async {
+        await tester.tap(
+          vaultControl('${VaultSemanticIds.passwordKeyboard}.$key'),
+        );
+        await tester.pump();
+      }
+
+      final field = target == 'confirm' ? _confirmation : _primary;
+      if (target == 'confirm') {
+        await tester.ensureVisible(field);
+        await _paint(tester);
+        await tester.tap(field);
+        await _paint(tester);
+      }
+      final editor = tester.widget<VaultSecretTextField>(field);
+      final body = Scrollable.of(tester.element(field)).position;
+      final reading = setup ? body.maxScrollExtent : body.minScrollExtent;
+      body.jumpTo(reading);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(body.pixels, reading);
+      await press('delete');
+      expect(body.pixels, reading);
+      expect(editor.controller.isEmpty, isTrue);
+      await press('key.113');
+      final revealed = tester.getRect(field);
+      expect(revealed.top, closeTo(107, .1));
+      expect(
+        revealed.bottom,
+        lessThanOrEqualTo(
+          tester.getTopLeft(find.byType(VaultButton).last).dy - 12,
+        ),
+      );
+      expect(editor.controller.length, 1);
+      expect(editor.focusNode!.hasFocus, isTrue);
+      await press('key.113');
+      expect(tester.getRect(field), revealed);
+      expect(editor.controller.length, 2);
+      // A visible card at a different scroll offset stays there.
+      body.jumpTo(body.pixels - 4);
+      await tester.pump();
+      final visible = tester.getRect(field);
+      await press('delete');
+      expect(tester.getRect(field), visible);
+      // Clip only the top edge and delete the final character.
+      body.jumpTo(body.pixels + 14);
+      await tester.pump();
+      expect(tester.getRect(field).top, lessThan(99));
+      await press('delete');
+      expect(tester.getRect(field), revealed);
+      expect(editor.controller.isEmpty, isTrue);
+      expect(editor.focusNode!.hasFocus, isTrue);
+    });
+  }
+
+  testWidgets(
+    'enlarged PIN opens on the prompt and fits all digits without clipping',
+    (tester) async {
+      await mount(
+        tester,
+        platform: TargetPlatform.android,
+        viewport: enlarged,
+        shuffle: true,
+      );
+      final prompt = find.text("Enter a vault's PIN");
+      final dots = find.byType(VaultPinDots);
+      final method = find.text('Use a password');
+      expect(tester.getTopLeft(prompt).dy, greaterThanOrEqualTo(99));
+      expect(
+        tester.getBottomLeft(prompt).dy,
+        lessThanOrEqualTo(tester.getTopLeft(dots).dy),
+      );
+      expect(tester.getBottomLeft(method).dy, lessThanOrEqualTo(740 - 34));
+      final keys = <Rect>[];
+      Finder key(int i) => vaultControl('vault.credential.pin.key.$i');
+      for (var i = 0; i < 10; i++) {
+        final rect = tester.getRect(key(i));
+        keys.add(rect);
+        expect(rect.size, const Size.square(68));
+        final glyph = tester.getRect(find.text('$i'));
+        expect(glyph.height, 56);
+        expect(rect.deflate(6).contains(glyph.center), isTrue);
+        expect(glyph.top - rect.top, closeTo(6, .01));
+        expect(rect.bottom - glyph.bottom, closeTo(6, .01));
+        expect(rect.top, greaterThan(tester.getBottomLeft(dots).dy));
+        expect(rect.bottom, lessThan(tester.getTopLeft(method).dy));
+        expect(key(i).hitTestable(), findsOneWidget);
+      }
+      expect(keys.map((r) => r.top).toSet().length, 4);
+      await tester.tap(key(0));
+      await tester.pump();
+      expect(
+        vaultControl(VaultSemanticIds.credentialPinDelete).hitTestable(),
+        findsOneWidget,
+      );
+      for (var i = 0; i < 10; i++) {
+        expect(tester.getRect(key(i)), keys[i]);
+      }
+      final body = Scrollable.of(tester.element(dots)).position;
+      body.jumpTo(0);
+      await tester.pump();
+      expect(tester.getTopLeft(find.text('Vizor Vault')).dy, greaterThan(99));
+    },
+  );
+
   for (final timeout in [false, true]) {
     testWidgets(
       'PIN preference ${timeout ? "timeout" : "error"} shuffles once and re-reads on the next prompt',

@@ -348,7 +348,7 @@ class _AccountQrContentBox extends RenderBox
 }
 
 /// What this account QR hands to Vizor Wallet, as the pools it carries. Shown
-/// only when the QR carries Quantum storage keys.
+/// only when the QR carries Quantum-Safe keys.
 class _CarriesPools extends StatelessWidget {
   const _CarriesPools();
 
@@ -396,7 +396,7 @@ class _CarriesPools extends StatelessWidget {
               color: c.ink,
             ),
           ),
-          ScreenCopy.carriesQuantumStorage,
+          ScreenCopy.carriesQuantumSafeKeys,
         ),
       ],
     );

@@ -7,6 +7,7 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'balanced_text.dart';
+import 'balanced_title.dart';
 import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
@@ -24,7 +25,8 @@ import '../accessibility/vault_semantic_ids.dart';
 ///  * an [assurance] ("Nothing was signed."), in the colour for good news,
 ///    directly over the actions, where it is seen at the moment of deciding.
 ///
-/// Titles scale up to 1.5x so their words fit a narrow phone. Other text
+/// Titles scale up to 1.5x, and shrink further only when a word would
+/// otherwise break, so their words fit a narrow phone. Other text
 /// keeps the system scaler. If the words leave the picture less than its own
 /// height, the picture is drawn smaller; if they don't fit at all (large
 /// text, a short phone) the groups stack and the page scrolls.
@@ -109,6 +111,15 @@ class ResultScaffold extends StatelessWidget {
     final titleScaler = MediaQuery.textScalerOf(context)
         .clamp(maxScaleFactor: 1.5);
     final titleStyle = (this.titleStyle ?? t.title).copyWith(color: c.ink);
+    TextStyle fittedTitle(double width) => balancedTitleLayout(
+      title: title,
+      style: titleStyle,
+      scaler: titleScaler,
+      direction: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxWidth: width,
+      bold: MediaQuery.boldTextOf(context),
+    ).style;
     // Not small print: it says what to do, so it is set large, in the ink,
     // a step heavier than body text.
     final detailStyle = t.lead.copyWith(
@@ -131,10 +142,12 @@ class ResultScaffold extends StatelessWidget {
             liveRegion: announceTitle,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: titleScaler),
-              child: BalancedText(
-                title,
-                textAlign: TextAlign.center,
-                style: titleStyle,
+              child: LayoutBuilder(
+                builder: (context, box) => BalancedText(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: fittedTitle(box.maxWidth),
+                ),
               ),
             ),
           ),
@@ -192,7 +205,7 @@ class ResultScaffold extends StatelessWidget {
           }
 
           final wordsHeight =
-              heightOf(title, titleStyle, textScaler: titleScaler) +
+              heightOf(title, fittedTitle(width), textScaler: titleScaler) +
               _titleGap +
               heightOf(detail, detailStyle);
           final footHeight = assurance == null

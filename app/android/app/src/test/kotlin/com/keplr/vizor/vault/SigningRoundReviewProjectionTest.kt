@@ -203,6 +203,25 @@ class SigningRoundReviewProjectionTest {
         }
     }
 
+    @Test fun votingMemberRequiresExactlyTheGeneratedKeys() {
+        val root = projection()
+        val content = root.getValue("content") as Map<*, *>
+        val members = content["members"] as List<*>
+        val second = members[1] as Map<*, *>
+        val review = second["review"] as Map<*, *>
+        assertEquals(votingMemberReviewKeys, review.keys)
+        fun accepts(changed: Map<*, *>): Boolean {
+            val updated = second.toMutableMap().apply { put("review", changed) }
+            val body = content.toMutableMap().apply { put("members", listOf(members[0], updated)) }
+            return valid(root + ("content" to body))
+        }
+        assertTrue(accepts(review))
+        for (key in votingMemberReviewKeys) {
+            assertFalse(key, accepts(review.toMutableMap().apply { remove(key) }))
+        }
+        assertFalse(accepts(review.toMutableMap().apply { put("pczt", "private") }))
+    }
+
     @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
         for ((key, value) in listOf("schema_version" to 3, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
             assertFalse(key, valid(projection().also { it[key] = value }))

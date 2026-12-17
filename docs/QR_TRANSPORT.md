@@ -235,7 +235,7 @@ Explicit acknowledgement reveals the selected account-0 viewing export as
 matrices before publication. The local receipt includes `protocolVersion:1`,
 network/account index, primary/coarser frames and square row-major binary
 modules, and `quantumStorage:true` only when the QR carries
-[Quantum storage keys](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys).
+[Quantum-Safe keys](../crates/vault-protocol/PROTOCOL.md#quantum-storage-keys).
 Keep viewing data out of diagnostics.
 
 | Limit | Cap |
@@ -246,7 +246,7 @@ Keep viewing data out of diagnostics.
 
 Use Orchard + Sapling + P2PKH UFVK, EC M, black square modules, white background
 and four-module quiet zone. Account disclosure includes no proof-generation
-key. On both networks, base and hidden accounts offer the Quantum-storage
+key. On both networks, base and hidden accounts offer the Quantum-Safe keys
 variant under fresh purpose-6 authorization and the plain variant under its
 existing verification-only authorization.
 Ordinary receive addresses use only Orchard. The Quantum-Safe address

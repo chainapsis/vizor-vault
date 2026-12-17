@@ -117,9 +117,9 @@ Vault precomputes the receive address for key 0 when it prepares the
 selected account for viewing. Like ordinary receive, showing this
 address needs no additional authorization during an open, active
 [viewing session](docs/SECURITY.md#one-custody-record-and-derived-networks).
-The user must tap the Quantum-Safe seal. Displaying the address requires
+Selecting Quantum-Safe on My address displays it. This requires
 no new protected read and grants no signing authority. Read purpose 5 is
-retired. Showing the account QR with Quantum storage keys still requires
+retired. Showing the account QR with Quantum-Safe keys still requires
 [fresh purpose-6 authorization](docs/SECURITY.md#authorization-and-shared-attempt-budget).
 
 Someone holding an unlocked phone while the vault is open can reveal and
