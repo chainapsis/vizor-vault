@@ -107,7 +107,7 @@ internal sealed class VaultDisclosureOperations(
     ) = exportAccount(id, AndroidAccountExportKind.PQ_RECEIVE_ADDRESS, completion)
 
     /**
-     * The account QR with Quantum storage keys: the account reveal's owner, id and
+     * The account QR with Quantum-Safe keys: the account reveal's owner, id and
      * credential policy, but a fresh purpose-6 protected read instead of the verification-only
      * account export. Nothing is stored.
      */

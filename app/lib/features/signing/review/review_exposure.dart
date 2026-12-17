@@ -3,10 +3,10 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
 
 String quantumExposure(PqReviewAction action) => switch (action) {
-  PqReviewAction.send => ScreenCopy.quantumStoragePaymentNote,
-  PqReviewAction.shielding => ScreenCopy.quantumStorageShieldNote,
-  PqReviewAction.moveOut => ScreenCopy.quantumStorageMoveOutNote,
-  PqReviewAction.moveIn => ScreenCopy.quantumStorageMoveInNote,
+  PqReviewAction.send => ScreenCopy.quantumSafeFundsPaymentNote,
+  PqReviewAction.shielding => ScreenCopy.quantumSafeFundsShieldNote,
+  PqReviewAction.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
+  PqReviewAction.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
 };
 
 /// Summarize the whole review once. A linked output is not a final payee.

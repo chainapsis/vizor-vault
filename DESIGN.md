@@ -414,7 +414,8 @@ radius and a 3-point stroke.
   and neutral outcomes. Pair the icon ink and fill from the same status role.
   A caller may supply an outcome glyph while retaining that role's palette;
   existing neutral ownership marks keep their own glyph. Full-screen results
-  share ResultScaffold and announce their outcome heading. VaultResult fixes
+  share ResultScaffold and announce their outcome heading. The heading shrinks
+  only when a word would otherwise break across lines. VaultResult fixes
   five presentations: retry uses a caution exclamation mark and a filled retry;
   close-only uses a neutral bare i (Material Symbols Rounded info_i, U+F59B) and a filled Close; recovery-blocked uses a
   danger X and the existing admitted recovery action; pre-sign refusal uses a
@@ -496,12 +497,12 @@ radius and a 3-point stroke.
   card child through ReviewFactWithWarning, so no divider separates them.
   Pool signs use the approved shield-Z
   and dashed-circle-Z geometry.
-  A Quantum storage (post-quantum) address card is PayeeCard
-  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum storage" in
+  A Quantum-Safe (post-quantum) address card is PayeeCard
+  with `quantumSafe`: the Quantum-Safe pool sign beside "Quantum-Safe address" in
   primary ink, not the transparent warning ink. Its address and amount are still
   public on chain; the review's info note under the amount says so. The note at
-  the end that Vault checks the address at signing appears only for Quantum
-  storage outputs claimed as this vault's, since signing checks no others.
+  the end that Vault checks the address at signing appears only for
+  Quantum-Safe outputs claimed as this vault's, since signing checks no others.
   Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with
@@ -520,7 +521,7 @@ radius and a 3-point stroke.
   ReviewDetailsEntry.transaction centers “Pools, inputs, outputs, expiry”
   below the label and chevron in the same tap target. Use it for payments,
   transfers, collections, batch members and linked transactions. Delegation
-  and Quantum storage details omit this subtitle because they do not show pools.
+  and Quantum-Safe funds details omit this subtitle because they do not show pools.
   SigningReviewLayout shares the value, tags, warnings, key rows
   and Details regions across payment, collection, special and embedded round
   reviews. ReviewDetailsEntry supplies one 24-point gap after the kind's last
@@ -697,13 +698,13 @@ when either label cannot fit on one line; in a row one thumb slides under them o
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
 curve: the view being left steps back 6% and half fades, drawn without its
 address, as the chosen one comes forward. Reduce Motion switches at once.
-On both networks, Connect Vizor Wallet offers **Show QR with Quantum storage** and
-**Shielded only** for both base and hidden vaults. The footnote warns that
-Quantum storage payments are public on chain.
+On both networks, Connect Vizor Wallet offers **Shielded + Quantum-Safe keys** and
+**Shielded only** for both base and hidden vaults. The first choice warns that
+Quantum-Safe payments are public on chain.
 Each account QR reveal requires the vault's credential and any
 biometric check required by its signing policy. An account QR
-whose native display reports Quantum storage keys shows Shielded and Quantum
-storage pills above its details; one without keys shows none.
+whose native display reports Quantum-Safe keys shows Shielded and Quantum-Safe
+keys pills above its details; one without keys shows none.
 
 After native unlock succeeds, retain the cleared input presentation for at most
 15 seconds while adopting destination data. Expiry uses the existing failure
@@ -1499,8 +1500,8 @@ design and keep their recovery presentation.
   Mention amounts moving between pools once if any transaction crosses
   pools, including a transfer from Sapling to Ironwood.
   Keep the verified pool direction. Keep fee, connection and change-index
-  warnings with their own facts. Leave public transaction facts and Quantum
-  storage guidance off the response. Show the viewing warning on the account
+  warnings with their own facts. Leave public transaction facts and Quantum-Safe
+  funds guidance off the response. Show the viewing warning on the account
   QR and in the caption of signed responses that carry Sapling proof keys.
   Keep it off review and details.
 - Pair each typed refusal with its own heading, detail and action. An account

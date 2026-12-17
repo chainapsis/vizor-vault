@@ -250,7 +250,7 @@ enum IOSVaultReadIntent {
   case passphrase(IOSPassphraseContextOwner)
   /// Bound to the reveal id. Rust keeps no lease for this read, only its one-use
   /// reveal grant, which the reveal call, Lock or the next read ends.
-  /// The account QR with Quantum storage keys, bound to the reveal id like the address.
+  /// The account QR with Quantum-Safe keys, bound to the reveal id like the address.
   case pqAccountQr(IOSNativeHandle<VaultNativeToken>)
 
   func closeHandle(_: IOSVaultCoordinator.StoreAccess) {

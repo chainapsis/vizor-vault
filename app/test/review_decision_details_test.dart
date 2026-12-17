@@ -114,7 +114,7 @@ void main() {
           find.text(ScreenCopy.transactionDetails),
           find.text(ScreenCopy.signingWith),
           find.text(ScreenCopy.zcashTestnet),
-          find.text('Inputs · ${ScreenCopy.quantumStorage}'),
+          find.text('Inputs · ${ScreenCopy.quantumSafeFunds}'),
           find.text('0.015 TAZ'),
           find.text(ScreenCopy.toRecipient),
           find.text('0.005 TAZ'),

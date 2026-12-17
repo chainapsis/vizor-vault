@@ -30,26 +30,28 @@ abstract final class ScreenCopy {
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
   static const carriesShielded = 'Shielded';
-  static const carriesQuantumStorage = 'Quantum storage';
+  static const carriesQuantumSafeKeys = 'Quantum-Safe keys';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
-  static const quantumStorage = 'Quantum storage';
-  static const moveToQuantumStorage = 'Move to Quantum storage';
-  static const withdrawFromQuantumStorage = 'Withdraw from Quantum storage';
-  static const sendFromQuantumStorage = 'Send from Quantum storage';
+  static const quantumSafeAddress = 'Quantum-Safe address';
+  static const quantumSafeFunds = 'Quantum-Safe funds';
+  static const moveToQuantumSafeFunds = 'Move to Quantum-Safe funds';
+  static const withdrawFromQuantumSafeFunds =
+      'Withdraw from Quantum-Safe funds';
+  static const sendFromQuantumSafeFunds = 'Send from Quantum-Safe funds';
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
-  static const quantumStorageOwnPaymentCheckedAtSigning =
-      'Vault checks that payments to your own Quantum storage addresses use your keys when you sign.';
-  static const quantumStorageNotOwnedTitle =
-      "Quantum storage address doesn't match";
-  static const quantumStorageMoveInNote =
-      'Funds in Quantum storage are public. Moving them out costs a higher fee.';
-  static const quantumStorageShieldNote =
+  static const quantumSafeOwnPaymentCheckedAtSigning =
+      'Vault checks that payments to your own Quantum-Safe addresses use your keys when you sign.';
+  static const quantumSafeAddressNotOwnedTitle =
+      "Quantum-Safe address doesn't match";
+  static const quantumSafeFundsMoveInNote =
+      'Quantum-Safe funds are public. Moving them out costs a higher fee.';
+  static const quantumSafeFundsShieldNote =
       'This move is public. Once shielded, your funds stay private.';
-  static const quantumStorageMoveOutNote =
+  static const quantumSafeFundsMoveOutNote =
       'This move is public, and so is your transparent balance.';
-  static const quantumStoragePaymentNote =
+  static const quantumSafeFundsPaymentNote =
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';

@@ -99,7 +99,7 @@ internal object NativeBridge {
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int
-    // Status, then the display of the account QR with Quantum storage keys. The
+    // Status, then the display of the account QR with Quantum-Safe keys. The
     // protected record of a fresh purpose-6 read stays in this direct buffer.
     external fun vaultPqAccountQr(authenticated: ByteBuffer): ByteArray
     external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int

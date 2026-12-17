@@ -784,10 +784,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqTransparent != null
                 ? switch (pqTransparent.action) {
-                    PqReviewAction.send => ScreenCopy.sendFromQuantumStorage,
-                    PqReviewAction.moveIn => ScreenCopy.moveToQuantumStorage,
+                    PqReviewAction.send => ScreenCopy.sendFromQuantumSafeFunds,
+                    PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
                     PqReviewAction.moveOut || PqReviewAction.shielding =>
-                      ScreenCopy.withdrawFromQuantumStorage,
+                      ScreenCopy.withdrawFromQuantumSafeFunds,
                   }
                 : collection != null
                 ? collection.title(roundReview!)

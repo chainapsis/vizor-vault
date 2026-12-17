@@ -413,7 +413,7 @@ extension IOSVaultCoordinator {
     exportAccount(id: id, kind: .pqReceiveAddress, completion: completion)
   }
 
-  /// The account QR with Quantum storage keys: the same account export as
+  /// The account QR with Quantum-Safe keys: the same account export as
   /// `exportAccount(kind: .account)`, plus public keys only the seed can derive,
   /// so each reveal is one fresh protected read with purpose 6 under the same
   /// credential policy. The display remains scoped to its owner. Nothing is stored.
