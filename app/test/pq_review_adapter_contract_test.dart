@@ -8,11 +8,13 @@ import 'support/independent_adapter_fixtures.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/wallet_context_fixture.dart';
 
+const _ownPayment = {'send', 'move_in', 'transparent_mixed_send'};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final corpus = independentAdapterCorpus('pq-review.json');
   final families = (corpus['families'] as List).cast<Map<String, dynamic>>();
-  test('PQ corpus retains four actual public camera captures without normalization', () {
+  test('PQ corpus retains six actual public camera captures without normalization', () {
     expect(corpus['schema'], 'vault.pq-review-adapter-contract.v1');
     expect(corpus['public_fixture'], isTrue);
     expect(corpus['normalized_fields'], isEmpty);
@@ -21,6 +23,8 @@ void main() {
       'move_in',
       'move_out',
       'shielding',
+      'transparent_send',
+      'transparent_mixed_send',
     ]);
   });
   for (final family in families) {
@@ -37,7 +41,7 @@ void main() {
       'unknown_output_field',
       'total_leaving_conflict',
       'headline_conflict',
-      if (const {'send', 'move_in'}.contains(name)) 'own_role_conflict',
+      if (_ownPayment.contains(name)) 'own_role_conflict',
       'wrong_fee_type',
       'oversized_outputs',
       'oversized_geometry',
@@ -72,7 +76,27 @@ void main() {
       ]) {
         expect(content[field], proof[field], reason: field);
       }
-      if (const {'send', 'move_in'}.contains(name)) {
+      if (name.startsWith('transparent_')) {
+        // Transparent coins paying another wallet: a send whose external
+        // Quantum-Safe output is a headline recipient, with the fee leaving.
+        expect(content['action'], 'send');
+        expect(content['input_kind'], 'transparent');
+        expect(
+          (content['outputs'] as List).where(
+            (output) =>
+                output['kind'] == 'pq_transparent' &&
+                output['role'] == 'recipient' &&
+                output['headline'] == true &&
+                (output['address'] as String).startsWith('tutest1'),
+          ),
+          hasLength(1),
+        );
+        expect(
+          content['total_leaving_zat'],
+          (content['headline_zat'] as int) + (content['fee_zat'] as int),
+        );
+      }
+      if (_ownPayment.contains(name)) {
         expect(
           (content['outputs'] as List).any(
             (output) =>

@@ -30,8 +30,9 @@ use super::{
     transparent_key::{self, Key},
 };
 
-/// The only key a move-in pays. A restored wallet always watches it, and might not
-/// look as far as any later one.
+/// The only key of this account that a move-in may claim to pay. A restored wallet
+/// always watches it, and might not look as far as any later one. Outputs without a
+/// claim pay other wallets.
 const RECEIVING_KEY: PqKeyIndex = PqKeyIndex::ZERO;
 
 /// One ordinary coin, proven ours, and what signs it.

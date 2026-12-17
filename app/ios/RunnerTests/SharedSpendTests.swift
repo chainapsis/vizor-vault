@@ -545,14 +545,17 @@ enum PqReviewAdapterContract {
     XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
     XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
     let families = try XCTUnwrap(corpus["families"] as? [[String: Any]])
-    XCTAssertEqual(families.compactMap { $0["family"] as? String }, ["send", "move_in", "move_out", "shielding"])
+    // The last two are transparent coins paying another wallet's Quantum-Safe address.
+    XCTAssertEqual(families.compactMap { $0["family"] as? String }, [
+      "send", "move_in", "move_out", "shielding", "transparent_send", "transparent_mixed_send",
+    ])
     return try families.map { family in
       let name = try XCTUnwrap(family["family"] as? String)
       let cases = try XCTUnwrap(family["cases"] as? [[String: Any]])
       var ids = Set(["valid", "wrong_schema", "wrong_binding", "unknown_content_field", "member_count",
         "obsolete_role", "unknown_output_field", "total_leaving_conflict", "headline_conflict",
         "wrong_fee_type", "oversized_outputs", "oversized_geometry", "status_32", "status_33"])
-      if ["send", "move_in"].contains(name) { ids.insert("own_role_conflict") }
+      if ["send", "move_in", "transparent_mixed_send"].contains(name) { ids.insert("own_role_conflict") }
       XCTAssertEqual(cases.count, ids.count)
       XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), ids)
       let proof = try XCTUnwrap(family["binding_proof"] as? [String: Any])

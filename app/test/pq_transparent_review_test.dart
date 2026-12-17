@@ -210,7 +210,14 @@ void main() {
     expect(_corpus['schema'], 'vault.pq-review-adapter-contract.v1');
     expect(
       _captures.keys,
-      unorderedEquals(['send', 'move_in', 'move_out', 'shielding']),
+      unorderedEquals([
+        'send',
+        'move_in',
+        'move_out',
+        'shielding',
+        'transparent_send',
+        'transparent_mixed_send',
+      ]),
     );
     for (final MapEntry(:key, :value) in _captures.entries) {
       expect(value.review['purpose'], 'pq_transparent', reason: key);
@@ -226,6 +233,10 @@ void main() {
         'move_in': (PqReviewAction.moveIn, 2485000, 500000, 2500000),
         'move_out': (PqReviewAction.moveOut, 1450000, 1450000, 50000),
         'shielding': (PqReviewAction.shielding, 1440000, 1440000, 60000),
+        // Transparent coins paying another wallet's Quantum-Safe address are
+        // a send; everything but the fee is sent, and the fee leaves too.
+        'transparent_send': (PqReviewAction.send, 2990000, 0, 3000000),
+        'transparent_mixed_send': (PqReviewAction.send, 2985000, 0, 3000000),
       }[key]!;
       expect(
         (
@@ -243,15 +254,18 @@ void main() {
       expect(review.network, SpendNetwork.testnet);
       expect(
         request.inputKind,
-        key == 'move_in' ? PqInputKind.transparent : PqInputKind.quantumSafe,
+        const {
+              'move_in',
+              'transparent_send',
+              'transparent_mixed_send',
+            }.contains(key)
+            ? PqInputKind.transparent
+            : PqInputKind.quantumSafe,
       );
       expect(
         request.recipientCount,
-        key == 'send'
-            ? 2
-            : key == 'move_in'
-            ? 1
-            : 0,
+        const {'send': 2, 'move_in': 1, 'transparent_send': 1}[key] ??
+            (key == 'transparent_mixed_send' ? 2 : 0),
       );
     }
   });
@@ -439,6 +453,66 @@ void main() {
         );
       },
     );
+  }
+
+  for (final family in ['transparent_send', 'transparent_mixed_send']) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'the Rust $family review shows the external Quantum-Safe payment '
+        'as sent at $scale',
+        (tester) async {
+          final source = _captures[family]!.review;
+          final content = source['content'] as Map<String, dynamic>;
+          final outputs = (content['outputs'] as List)
+              .cast<Map<String, dynamic>>();
+          final external = outputs.singleWhere(
+            (o) => o['role'] == 'recipient',
+          );
+          expect(external['kind'], 'pq_transparent');
+          expect(content['total_leaving_zat'], 3000000);
+          expect(
+            content['total_leaving_zat'],
+            (content['headline_zat'] as int) + (content['fee_zat'] as int),
+          );
+          await pumpReview(tester, source, family: family, scale: scale);
+          expect(headline(tester).action, ScreenCopy.youSend);
+          expect(headline(tester).amountZat, content['headline_zat']);
+          expect(row(tester, 'Total leaving').value, startsWith('0.03 '));
+          final shown = cards(tester);
+          expect(shown, hasLength(outputs.length));
+          // The full address, labeled by its kind, never as our own.
+          final card = shown.singleWhere((c) => c.$1 == external['address']);
+          expect(card.$1, hasLength((external['address'] as String).length));
+          expect(card.$2, ScreenCopy.quantumSafeAddress);
+          expect(card.$4, isTrue);
+          if (family == 'transparent_mixed_send') {
+            expect(card.$3, ScreenCopy.toRecipient);
+            expect(
+              shown.where((c) => c.$2 == ScreenCopy.paymentToOwnAddress),
+              hasLength(1),
+            );
+            expect(
+              find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+              findsOneWidget,
+            );
+            final amount = tester
+                .widgetList<PayeeCard>(find.byType(PayeeCard))
+                .singleWhere((c) => c.address == external['address'])
+                .amount!;
+            expect(amount.value, startsWith('0.005 '));
+          } else {
+            // One headline output: the amount is the headline.
+            expect(card.$3, isNull);
+            expect(find.text(ScreenCopy.paymentToOwnAddress), findsNothing);
+            expect(
+              find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+              findsNothing,
+            );
+          }
+          expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOne);
+        },
+      );
+    }
   }
 
   testWidgets(

@@ -32,8 +32,9 @@ pub(super) use adapter_contract::pq_adapter_contract;
 mod harness;
 mod linked_tex;
 pub(super) use harness::{
-    HIDDEN, account_for, assert_retired, completes, displayed, install_on, move_in, move_out,
-    open_hidden_vault, request_for, review, shielding, sign, take, testnet_account, wallet,
+    HIDDEN, account_for, assert_retired, completes, displayed, install_on, move_in,
+    move_in_external, move_in_mixed, move_out, open_hidden_vault, request_for, review, shielding,
+    sign, take, testnet_account, wallet,
 };
 use harness::{
     Refusal, acknowledge, actions_for, check_candidate, commit_candidate, completes_move_in,

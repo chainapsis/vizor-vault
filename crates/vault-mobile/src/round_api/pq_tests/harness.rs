@@ -38,6 +38,33 @@ pub(in crate::round_api) fn move_in(wallet: &PqWallet) -> Unsigned {
     wallet.build(&payment).unwrap()
 }
 
+/// Two ordinary Testnet coins of the wallet paying only another wallet's post-quantum key,
+/// with no origin of this seed: a send from transparent funds.
+pub(in crate::round_api) fn move_in_external(wallet: &PqWallet) -> Unsigned {
+    let mut payment = wallet.move_in(2).unwrap();
+    payment.outputs[0].to = other_pq_receiver();
+    payment.outputs[0].origin = None;
+    wallet.build(&payment).unwrap()
+}
+
+/// Two ordinary Testnet coins of the wallet paying its own first post-quantum key and another
+/// wallet's: a send from transparent funds beside a claimed own payment.
+pub(in crate::round_api) fn move_in_mixed(wallet: &PqWallet) -> Unsigned {
+    let mut payment = wallet.move_in(2).unwrap();
+    payment.outputs.push(Output {
+        to: other_pq_receiver(),
+        value: Some(SEND_VALUE),
+        origin: None,
+    });
+    wallet.build(&payment).unwrap()
+}
+
+/// The first post-quantum key of another public Testnet wallet.
+fn other_pq_receiver() -> vault_test_host::pq_wallet::Receiver {
+    let other = PqWallet::public_on(NetworkId::Testnet, "other").unwrap();
+    vault_test_host::pq_wallet::Receiver::PqTransparent(other.commitment(0).unwrap())
+}
+
 /// A coin to the wallet's own transparent address.
 pub(in crate::round_api) fn move_out(wallet: &PqWallet) -> Unsigned {
     wallet.build(&wallet.move_out(0, 0).unwrap()).unwrap()

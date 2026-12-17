@@ -34,7 +34,7 @@ class PqRoundReviewTest {
 
     @Test fun rustPqReviewsHaveOneClosedIndependentRequestOfTheirOwn() {
         val families = IndependentAdapterCaptures.load("pq-review.json").getJSONArray("families")
-        assertEquals(listOf("send", "move_in", "move_out", "shielding"),
+        assertEquals(PQ_REVIEW_FAMILIES,
             (0 until families.length()).map { families.getJSONObject(it).getString("family") })
         for (index in 0 until families.length()) {
             val family = families.getJSONObject(index)
@@ -49,6 +49,18 @@ class PqRoundReviewTest {
             assertEquals(name, "pq_transparent", review["purpose"])
             assertTrue(name, accepted("content" to content))
             assertEquals(name, 14, content.size)
+            if (name.startsWith("transparent_")) {
+                // Transparent coins paying another wallet are a send that leaves with its fee.
+                assertEquals(name, "send", content["action"])
+                assertEquals(name, "transparent", content["input_kind"])
+                val outputs = content["outputs"] as List<*>
+                assertEquals(name, 1, outputs.map { it as Map<*, *> }.count {
+                    it["kind"] == "pq_transparent" && it["role"] == "recipient" && it["headline"] == true &&
+                        (it["address"] as String).startsWith("tutest1")
+                })
+                assertEquals(name, (content["headline_zat"] as Number).toLong() + (content["fee_zat"] as Number).toLong(),
+                    (content["total_leaving_zat"] as Number).toLong())
+            }
             for ((key, value) in content) {
                 val missing = content - key
                 val extra = "unexpected_$key" to value
