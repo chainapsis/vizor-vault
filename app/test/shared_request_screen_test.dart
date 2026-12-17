@@ -1953,7 +1953,9 @@ void main() {
     Size size,
   ) async {
     final plate = find.byKey(const ValueKey('qr-plate-square'));
-    final instruction = find.text(ScreenCopy.saplingResponseWarning);
+    final instruction = find.text(
+      "Scan only with your Vizor Wallet. Anyone who scans this can see this vault's Sapling activity.",
+    );
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
     expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
     expect(find.byType(BadgeNote), findsNothing);
@@ -3135,6 +3137,21 @@ void main() {
             await tester.pump(const Duration(milliseconds: 1));
           }
           expect(qr, findsOneWidget);
+          Future<void> checkResponseLayout() async {
+            final viewportRect = tester.getRect(
+              find.byKey(const ValueKey('shared-request-scroll')),
+            );
+            final plate = tester.getRect(
+              find.byKey(const ValueKey('qr-plate-square')),
+            );
+            expect(plate.intersect(viewportRect), plate);
+            await tester.ensureVisible(warning);
+            await _pumpFrames(tester);
+            expect(warning.hitTestable(), findsOneWidget);
+            final caption = tester.getRect(warning);
+            expect(caption.intersect(viewportRect), caption);
+          }
+
           if (viewport.textScale > 1 && scenario != 'consolidation') {
             await captureDesignSurface(
               tester,
@@ -3144,9 +3161,7 @@ void main() {
               primaryControls: const [ScreenCopy.done],
             );
           }
-          await tester.ensureVisible(warning);
-          await _pumpFrames(tester);
-          expect(warning.hitTestable(), findsOneWidget);
+          await checkResponseLayout();
           expect(find.byType(BadgeNote), findsNothing);
           expect(find.textContaining(' public'), findsNothing);
           if (scenario != 'consolidation') {
@@ -3174,9 +3189,7 @@ void main() {
             expect(qr, findsOneWidget);
             expect(warning, findsOneWidget);
             expect(find.text(ScreenCopy.responseInstruction), findsNothing);
-            await tester.ensureVisible(warning);
-            await _pumpFrames(tester);
-            expect(warning.hitTestable(), findsOneWidget);
+            await checkResponseLayout();
           }
           await _closeController(tester, controller);
         },

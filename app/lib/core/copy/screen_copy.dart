@@ -146,7 +146,7 @@ abstract final class ScreenCopy {
       'This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.';
   static const scanResponse = 'Show to Vizor Wallet';
   static const saplingResponseWarning =
-      "Anyone who scans this can see this vault's Sapling activity.";
+      "Scan only with your Vizor Wallet. Anyone who scans this can see this vault's Sapling activity.";
   static const responseInstruction =
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const intentTotal = 'Total', intentNone = 'None';
