@@ -18,6 +18,9 @@ use vault_test_host::round_tex_fixture::{
 #[path = "tests/batch_contract.rs"]
 mod batch_contract;
 
+#[path = "tests/independent_native_reviews.rs"]
+mod independent_native_reviews;
+
 #[path = "tests/review_keys.rs"]
 mod review_keys;
 
@@ -682,9 +685,7 @@ fn mainnet_plain_transparent_external_payment_projects_native_review() {
         review(begun.review()),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    if let Some(path) = std::env::var_os("VAULT_PLAIN_T_MAINNET_REVIEW_EXPORT_PATH") {
-        capture.write_new(path);
-    }
+    independent_native_reviews::check("plain-t-mainnet.json", &capture);
 }
 
 #[test]
@@ -712,9 +713,7 @@ fn mainnet_owned_external_payment_projects_native_review() {
     assert_output(member, "ironwood", "owned_external_payment", 10_000);
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
-    if let Some(path) = std::env::var_os("VAULT_OWNED_EXTERNAL_ROUND_REVIEW_EXPORT_PATH") {
-        capture.write_new(path);
-    }
+    independent_native_reviews::check("owned-external.json", &capture);
 }
 
 #[test]
@@ -752,9 +751,7 @@ fn self_only_sapling_round_projects_strict_native_review_before_approval() {
     assert!(!value.to_string().contains("sapling_proof_keys"));
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
-    if let Some(path) = std::env::var_os("VAULT_SAPLING_NATIVE_REVIEW_EXPORT_PATH") {
-        capture.write_new(path);
-    }
+    independent_native_reviews::check("sapling-self.json", &capture);
 }
 
 #[test]
@@ -791,9 +788,7 @@ fn sapling_consolidation_projects_owned_nonzero_outputs() {
     assert_eq!(moved, 1_990_000);
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
-    if let Some(path) = std::env::var_os("VAULT_SAPLING_CONSOLIDATION_REVIEW_EXPORT_PATH") {
-        capture.write_new(path);
-    }
+    independent_native_reviews::check("sapling-consolidation.json", &capture);
 }
 
 #[test]
@@ -897,9 +892,7 @@ fn sapling_payments_project_native_destination_and_debit() {
         );
         drop(snapshot);
         terminal_cancel(begun.terminal_cancel()).unwrap();
-        if let Some(directory) = std::env::var_os("VAULT_SAPLING_PAYMENT_REVIEW_EXPORT_DIR") {
-            capture.write_new(std::path::Path::new(&directory).join(format!("{case}.json")));
-        }
+        independent_native_reviews::check(&format!("payments/{case}.json"), &capture);
     }
 }
 
@@ -2826,9 +2819,7 @@ fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     assert!(redisplay(&response).is_ok());
     terminal_cancel(begun.terminal_cancel()).unwrap();
     assert!(redisplay(&response).is_err());
-    if let Some(path) = std::env::var_os("VAULT_OTIVK_ROUND_REVIEW_EXPORT_PATH") {
-        capture.write_new(path);
-    }
+    independent_native_reviews::check("mixed.json", &capture);
 }
 
 #[test]
