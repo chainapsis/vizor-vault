@@ -29,3 +29,6 @@ png = "0.17"
 [dev-dependencies]
 # Generate a synthetic version 25 boundary grid, independent of real response sizes.
 qrcode = { version = "=0.14.1", default-features = false }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

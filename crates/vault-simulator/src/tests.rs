@@ -132,6 +132,11 @@ fn public_abi_rounds_and_display() {
     send(s, json!({"op":"done"}), "ready");
     assert_eq!(vault_mobile::vault_work_pending(), 0);
     review(s, false);
+    // Invalid wire syntax fails before calling mobile. A well-formed but
+    // different binding below must still report the product's own status.
+    let invalid = send(s, json!({"op":"approve","binding":"??"}), "error");
+    assert!(invalid["stage"] == "sim" && invalid["code"] == "bad_command");
+    review(s, false);
     let refused = send(
         s,
         json!({"op":"approve","binding":"00".repeat(32)}),

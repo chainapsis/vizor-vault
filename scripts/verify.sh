@@ -118,6 +118,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-core cargo test --locked -p vault-core
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
+  run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
   run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   mkdir -p "$task_root/artifacts"
   abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"

@@ -4,6 +4,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use vault_mobile::*;
 use vault_protocol::{Message, NetworkId, signing_limits::REVIEW_JSON_BYTES};
 
@@ -66,13 +67,54 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option
     usize::deserialize(d).map(Some)
 }
 
+// Match the native scan session's released statuses. Leave time for the
+// reply inside the peer's five-second control-command deadline.
+fn release_until(deadline: Instant, mut cancel: impl FnMut() -> VaultNativeStatus) -> Result<()> {
+    use VaultNativeStatus::{Expired, InvalidHandle, Pending};
+    loop {
+        match cancel() {
+            VaultNativeStatus::Ok | InvalidHandle | Expired => return Ok(()),
+            Pending => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(Pending);
+                }
+                std::thread::sleep(left.min(Duration::from_millis(10)));
+            }
+            status => return Err(status),
+        }
+    }
+}
+
+fn camera_fragment(mut ur: String) -> Result<String> {
+    if !ur.is_ascii() || ur.is_empty() {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    if ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        return Err(VaultNativeStatus::ResourceLimit);
+    }
+    // Match CameraFramePolicy.lowercaseUr, including its case-sensitive prefix.
+    if ur.starts_with("UR:") {
+        ur.make_ascii_lowercase();
+    }
+    Ok(ur)
+}
+
+fn supported(supported: bool, stage: &mut &'static str) -> Result<()> {
+    if !supported {
+        *stage = "sim";
+        return Err(VaultNativeStatus::UnsupportedRequest);
+    }
+    Ok(())
+}
+
 struct Round {
     work: Work,
     review: VaultNativeToken,
     terminal: VaultNativeToken,
 }
 impl Round {
-    fn show(&self) -> Result<Value> {
+    fn show(&self, stage: &mut &'static str) -> Result<Value> {
         let shown = vault_custody_round_review(self.review.clone());
         // SAFETY: Move the unmodified mobile allocation into its sole owner.
         let data = unsafe { Buffer::take(shown.status, shown.review_json) }?;
@@ -87,17 +129,20 @@ impl Round {
             purpose: &'a str,
         }
         let header: Header = serde_json::from_str(raw).map_err(|_| VaultNativeStatus::Internal)?;
-        if !matches!(header.purpose, "payment" | "pq_transparent") {
-            return Err(VaultNativeStatus::UnsupportedRequest);
-        }
+        supported(
+            matches!(header.purpose, "payment" | "pq_transparent"),
+            stage,
+        )?;
         Ok(
             json!({"event":"reviewed","purpose":header.purpose,"binding":hex::encode(shown.review_binding),"review_json":raw}),
         )
     }
     fn sign(&self, wallet: &mut Wallet, binding: &str, stage: &mut &'static str) -> Result<Player> {
+        *stage = "sim";
         let mut observed = [0; 32];
         hex::decode_to_slice(binding, &mut observed)
             .map_err(|_| VaultNativeStatus::InvalidInput)?;
+        *stage = "approve";
         self.work.phase(VAULT_WORK_PHASE_PRIVATE)?;
         // SAFETY: The observed binding is a live immutable 32-byte array.
         let approval =
@@ -109,7 +154,9 @@ impl Round {
         Player::response(handle)
     }
     fn retire(self) -> Result<()> {
-        check(vault_round_terminal_cancel(self.terminal))?;
+        release_until(Instant::now() + Duration::from_secs(4), || {
+            vault_round_terminal_cancel(self.terminal.clone())
+        })?;
         self.work.end()
     }
 }
@@ -155,14 +202,10 @@ impl Device {
     pub fn ready(&self) -> Value {
         json!({"event":"ready","network":"testnet","account_commitment":self.commitment})
     }
-    fn feed(&mut self, mut ur: String, stage: &mut &'static str) -> Result<Value> {
-        if !ur.is_ascii() || ur.is_empty() {
-            return Err(VaultNativeStatus::InvalidInput);
-        }
-        if ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-            return Err(VaultNativeStatus::ResourceLimit);
-        }
-        ur.make_ascii_lowercase();
+    fn feed(&mut self, ur: String, stage: &mut &'static str) -> Result<Value> {
+        *stage = "sim";
+        let ur = camera_fragment(ur)?;
+        *stage = "transport";
         let (work, r) = match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
                 let work = Work::start(VAULT_WORK_UNIFIED_SCAN)?;
@@ -204,16 +247,15 @@ impl Device {
         *stage = "review";
         let ack = vault_round_acknowledge_hidden(hidden.hidden);
         check(ack.status)?;
-        if ack.outcome != 1 {
-            return Err(VaultNativeStatus::Internal);
-        }
+        // Replay and reviewed replacement are valid mobile outcomes outside this shell.
+        supported(ack.outcome == 1, stage)?;
         let round = Round {
             work,
             review: ack.review,
             terminal: ack.terminal_cancel,
         };
         round.work.phase(VAULT_WORK_PHASE_RETAINED)?;
-        let reply = round.show()?;
+        let reply = round.show(stage)?;
         self.state = State::Review(round);
         Ok(reply)
     }
@@ -236,7 +278,7 @@ impl Device {
                 },
             ) => p.next(slot, density, render),
             (Idle | Scan(..), Feed { ur }) => self.feed(ur, stage),
-            (State::Review(round), Review {}) => round.show(),
+            (State::Review(round), Review {}) => round.show(stage),
             (State::Review(_), Approve { binding }) => {
                 let State::Review(round) = std::mem::replace(&mut self.state, Idle) else {
                     unreachable!()
@@ -255,14 +297,17 @@ impl Device {
             }
             (Response(_, player), Redisplay {}) => player.redisplay(),
             (State::Review(_), Reject {}) => {
+                *stage = "retire";
                 self.retire()?;
                 Ok(json!({"event":"rejected"}))
             }
             (Account(_) | Response(..), Done {}) => {
+                *stage = "retire";
                 self.retire()?;
                 Ok(self.ready())
             }
             (_, Cancel {}) => {
+                *stage = "retire";
                 self.retire()?;
                 Ok(json!({"event":"cancelled"}))
             }
@@ -279,5 +324,51 @@ impl Device {
             }
             State::Account(_) | State::Idle => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_scope_is_not_a_product_refusal() {
+        let mut stage = "review";
+        let status = supported(false, &mut stage).unwrap_err();
+        assert_eq!(stage, "sim");
+        assert_eq!(
+            crate::failure(stage, status),
+            ("error", "unsupported_by_simulator", 20)
+        );
+        assert_eq!(crate::failure("review", status), ("refused", "policy", 10));
+    }
+
+    #[test]
+    fn camera_case_matches_android() {
+        for (input, expected) in [
+            ("UR:ABC", "ur:abc"),
+            ("Ur:ABC", "Ur:ABC"),
+            ("ur:ABC", "ur:ABC"),
+        ] {
+            assert_eq!(camera_fragment(input.into()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn retirement_retries_only_pending_until_deadline() {
+        use VaultNativeStatus::{Expired, InvalidHandle, InvalidLease, Pending};
+        for released in [VaultNativeStatus::Ok, InvalidHandle, Expired] {
+            let mut statuses = [Pending, released].into_iter();
+            release_until(Instant::now() + Duration::from_secs(1), || {
+                statuses.next().unwrap()
+            })
+            .unwrap();
+            assert!(statuses.next().is_none());
+        }
+        assert_eq!(release_until(Instant::now(), || Pending), Err(Pending));
+        assert_eq!(
+            release_until(Instant::now(), || InvalidLease),
+            Err(InvalidLease)
+        );
     }
 }

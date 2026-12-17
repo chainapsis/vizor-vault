@@ -23,6 +23,20 @@ use zeroize::Zeroizing;
 const LINE: usize = 8192;
 const REVIEW_LINE: usize = LINE + 2 * vault_protocol::signing_limits::REVIEW_JSON_BYTES;
 
+fn failure(stage: &str, status: VaultNativeStatus) -> (&'static str, &'static str, u8) {
+    match status {
+        VaultNativeStatus::UnsupportedRequest if stage == "sim" => {
+            ("error", "unsupported_by_simulator", 20)
+        }
+        _ if stage == "sim" => ("error", "bad_command", 20),
+        VaultNativeStatus::Pending if stage == "retire" => ("error", "timeout", 30),
+        VaultNativeStatus::InvalidHandle => ("error", "bad_state", 20),
+        VaultNativeStatus::Internal => ("error", "internal", 30),
+        _ if stage == "control" => ("error", "bad_command", 20),
+        _ => ("refused", "policy", 10),
+    }
+}
+
 struct Session {
     device: Option<Device>,
     seq: u32,
@@ -81,12 +95,7 @@ impl Session {
                 (value, exit)
             }
             Err(status) => {
-                let (event, code, exit) = match status {
-                    VaultNativeStatus::InvalidHandle => ("error", "bad_state", 20),
-                    VaultNativeStatus::Internal => ("error", "internal", 30),
-                    _ if stage == "control" => ("error", "bad_command", 20),
-                    _ => ("refused", "policy", 10),
-                };
+                let (event, code, exit) = failure(stage, status);
                 (
                     json!({"event":event,"stage":stage,"code":code,"status":format!("{status:?}")}),
                     Some(exit),
