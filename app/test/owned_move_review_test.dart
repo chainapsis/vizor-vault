@@ -131,7 +131,7 @@ void main() {
         expect(file.lengthSync(), bytes);
         expect(
           hashOf(provenanceFile),
-          '6ae984cbecc09f8362f6c6174e99a47351a68ab7be5d19847486ff37b369d273',
+          'c323ca1ec33cc0a04e7aa59a135924d6ac660676585ef5649831774e5a4d6ef2',
         );
         expect(provenance['syntheticOnly'], isTrue);
         expect(provenance['source'], 'core-only e1e686ff');
