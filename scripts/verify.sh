@@ -114,6 +114,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.rust-format cargo fmt --all -- --check
   unset VAULT_WRITE_RESPONSE_LIMITS_FIXTURE VAULT_WRITE_ADAPTER_CONTRACTS
   run_check host.test-vault-mobile cargo test --locked -p vault-mobile
+  run_check host.test-vault-simulator cargo test --locked --release -p vault-simulator
   run_check host.test-vault-core cargo test --locked -p vault-core
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
