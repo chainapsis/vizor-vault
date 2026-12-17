@@ -469,6 +469,26 @@ key 5 for a move-in, never both, and never carries the PCZT.
   the duplicate 1-frame 200-byte cycle is omitted, so its coarser cycle uses
   100-byte pieces.
 
+**Linked TEX payment.** Keep keys 2–6 of the payment unchanged. Add key 7
+with the exact unsigned child PCZT (bstr). Both PCZTs are ZIP 374 v3, NU8,
+with the same nonzero expiry. Their combined size must fit 8 KiB. Reserve
+room for the second request within the same QR limits.
+
+1. A spends PQ coins to one owned ephemeral P2PKH (scope 2, output 0).
+   Any remaining outputs must be PQ payments claiming this account's keys.
+   B has exactly one ordinary input with the same derivation, script and
+   value, referencing A's v7 effects ID and index 0. Its sole output pays a
+   positive amount to the P2PKH script of its canonical TEX `user_address`.
+2. The first response adds key 6 (compact low-S ECDSA b64) to the key-4
+   response. The account's external transparent key 0 signs
+   `SHA256("vizor-vault/pq-tex-approval/v1" || NUL || first_request_hash)`.
+   This proves approval of the exact pair independently of either spend.
+3. Resend the same request including its ID, adding key 8 with that proof.
+   Vault rechecks the link and proof before review and after fresh approval.
+   Only the key-5 signature for B is returned. Retry this same second request
+   on interruption. Wallet verifies each response against its original request
+   and retains both signed transactions for ordered submission.
+
 Both families use the post-quantum transport limits. A request keeps one
 fragment geometry for the entire scan.
 
@@ -598,6 +618,8 @@ domain version 1 is independent of the message and review schema versions.
 - **Post-quantum request hash**:
   `SHA256("vizor-vault/pq-transparent-request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt, [funding, ...]]))`.
+  For linked TEX append the exact child bytes to this array and, only for
+  the second approval, append the proof bytes after the child.
 - **Post-quantum review**:
   `SHA256("vizor-vault/pq-transparent-review/v1" || NUL ||
   request_hash || spend_kind_u8 || digest_count_u32_be || signature_digests ||
