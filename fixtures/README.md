@@ -70,10 +70,10 @@ builds their requests from the public test wallet and checks them against
 refuses to overwrite that directory. [`export_hash_domain_captures`](../crates/vault-protocol/tests/hash_domain_captures.rs)
 rebinds these four requests for the current hash domains.
 
-The fifth input, [`tex_payment.request.cbor`](hash-domains-v1/adapter-contracts/pq-inputs/tex_payment.request.cbor),
+The linked TEX input, [`tex_payment.request.cbor`](hash-domains-v1/adapter-contracts/pq-inputs/tex_payment.request.cbor),
 and its review [`bonsai-tex.json`](hash-domains-v1/adapter-contracts/bonsai-tex.json) come from
 [`linked_tex_adapter_contract_signs_both_transactions_in_one_approval`](../crates/vault-mobile/src/round_api/pq_tests/linked_tex.rs).
-The four-input export alone cannot reproduce them.
+The export of the other inputs alone cannot reproduce them.
 
 Regenerate the [review and response samples](hash-domains-v1/adapter-contracts)
 including linked TEX from the repository root.
