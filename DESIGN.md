@@ -687,23 +687,13 @@ entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
 On both networks, My address shows a Shielded | Quantum-Safe switch above the plate.
-Quantum-Safe closes the shielded display and covers the plate with a seal:
-a dark plate whose fixed hexagon is lit from behind by slowly moving light.
-In light mode the plate is white, the
-light is a lavender glow (about #BFBBE0 at the hexagon's edge) that fades
-before the plate's edge, and the label uses ink. While the seal is still, the
-light-mode glow swings and ripples more than the dark light so its motion still
-shows on white; it calms to the dark motion as the seal opens. Choosing the
-view leaves the address concealed. Tapping the seal shows the prepared address
-without another credential prompt in the active vault. Once the native display is
-adopted, the light brightens, the hexagon turns 60 degrees and settles, and
-the plate breaks from the centre outward into squares that drift away inside
-the plate over 1.6 s, uncovering the selected network's [post-quantum key 0 address](crates/vault-core/src/bonsai/keys.rs). The address text
-then fades in. The QR and address never move. Reduce Motion holds the light
-still and replaces the opening with a 100 ms fade. The owner row reads
-"{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
-no rotation. The two choices stack when either label cannot fit on one line;
-in a row one thumb slides under them over 160 ms. Switching views moves the
+Choosing Quantum-Safe closes the shielded display, then shows the selected
+network's prepared [post-quantum key 0 address](crates/vault-core/src/bonsai/keys.rs)
+like the shielded address: no cover, second tap or credential prompt in the
+active vault. A cancelled reveal leaves **Show Quantum-Safe address** above
+Done as the retry. The owner row reads "{wallet} · transparent" beside the
+Quantum-Safe pool sign, and the view has no rotation. The two choices stack
+when either label cannot fit on one line; in a row one thumb slides under them over 160 ms. Switching views moves the
 plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
 curve: the view being left steps back 6% and half fades, drawn without its
 address, as the chosen one comes forward. Reduce Motion switches at once.

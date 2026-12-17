@@ -19,7 +19,6 @@ abstract final class ScreenCopy {
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
   static String quantumSafeReceiveWallet(String wallet) =>
       '$wallet · transparent';
-  static const quantumSafeSealHint = 'Tap to show';
   static const shieldedAddressKind = 'Shielded';
   static const quantumSafeAddressKind = 'Quantum-Safe';
   static const showQuantumSafeAddress = 'Show Quantum-Safe address';

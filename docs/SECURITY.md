@@ -1051,7 +1051,7 @@ activation and generation checks; failed or cancelled derivation publishes neith
 No keygen runs under viewing/session mutexes. A cached network return or hidden
 close rebinds its own retained pair to the new active generation.
 
-An explicit tap on the Quantum-Safe seal starts viewing export kind 3. It
+Selecting Quantum-Safe on My address starts viewing export kind 3. It
 captures the selected base or hidden pair with a counted disclosure claim,
 renders outside owner locks and rechecks publication authority. It requires no
 credential, protected read, seed derivation or keygen. The existing private
@@ -1121,9 +1121,8 @@ read and adds keys 23 and 24. **Shielded only** uses verification-only kind 8 an
 omits both. Both [account displays](../crates/vault-mobile/src/display.rs#L243-L253)
 use local `protocolVersion` 1. This field is outside the account QR wire format.
 
-Showing the prepared Quantum-Safe receive address requires
-an explicit tap, with no fresh authorization. Selecting the address type alone
-does not reveal it. Both account QR
+Selecting Quantum-Safe on My address shows the prepared Quantum-Safe receive
+address, with no second tap or fresh authorization. Both account QR
 variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
 payloads out of Dart and storage. Both variants use the same revocation,
 hidden-frame ACK and cleanup barriers for private wallet data.
