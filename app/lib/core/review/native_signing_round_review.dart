@@ -174,6 +174,19 @@ final class NativePqTransparentOutput {
       kind == NativePqTransparentOutputKind.shieldedPayment;
 }
 
+/// Rust's verified fees of a linked TEX payment. B spends the intermediate in
+/// full; display reads these values and derives none of them.
+final class NativePqLinkedTexFees {
+  const NativePqLinkedTexFees._({
+    required this.intermediateZat,
+    required this.transferFeeZat,
+    required this.paymentFeeZat,
+  });
+  final int intermediateZat;
+  final int transferFeeZat;
+  final int paymentFeeZat;
+}
+
 final class NativePqTransparentContent extends NativeSigningRoundContent {
   const NativePqTransparentContent._({
     required super.network,
@@ -189,6 +202,7 @@ final class NativePqTransparentContent extends NativeSigningRoundContent {
     required this.totalLeavingZat,
     required this.keptZat,
     required this.expiryHeight,
+    required this.linkedTexFees,
     required this.outputs,
   });
 
@@ -198,9 +212,10 @@ final class NativePqTransparentContent extends NativeSigningRoundContent {
   /// intermediate output, approved together.
   bool get linkedTex => action == PqReviewAction.texPayment;
 
-  // The verified intermediate is fully consumed. Its excess over the
-  // recipient amount pays the second fee.
-  int get texPaymentFeeZat => outputs.first.amountZat - headlineZat;
+  /// Both fees of a linked TEX payment, as Rust verified them; null for every
+  /// other action. Rust also fixes the outputs: the intermediate first, then
+  /// own-key payments, then the TEX payment last.
+  final NativePqLinkedTexFees? linkedTexFees;
 
   final PqInputKind inputKind;
   final int inputZat;
@@ -672,41 +687,31 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
     changeIndexUnusual: content['change_index_unusual'] as bool,
     totalLeavingZat: _uint(content['total_leaving_zat'], _maximumMoney),
     keptZat: _uint(content['kept_zat'], _maximumMoney),
+    linkedTexFees: _linkedTexFees(content['linked_tex']),
     outputs: List.unmodifiable(outputs.map(_pqOutput)),
   );
-  final bridge = review.outputs.first;
-  final recipient = review.outputs.last;
-  if (review.linkedTex) {
-    if (review.inputKind != PqInputKind.quantumSafe ||
-        review.outputs.length < 2 ||
-        bridge.kind != NativePqTransparentOutputKind.ephemeral ||
-        bridge.role != PqOutputRole.intermediate ||
-        bridge.headline ||
-        recipient.kind != NativePqTransparentOutputKind.transparent ||
-        recipient.role != PqOutputRole.recipient ||
-        !recipient.headline ||
-        recipient.amountZat != review.headlineZat ||
-        review.texPaymentFeeZat < 0 ||
-        review.texPaymentFeeZat > review.feeZat ||
-        review.outputs
-            .skip(1)
-            .take(review.outputs.length - 2)
-            .any(
-              (o) =>
-                  !o.isQuantumSafe ||
-                  o.role != PqOutputRole.ownAddressPayment ||
-                  o.headline,
-            )) {
-      throw const FormatException();
-    }
-  } else if (review.outputs.any(
-    (o) =>
-        o.kind == NativePqTransparentOutputKind.ephemeral ||
-        o.role == PqOutputRole.intermediate,
-  )) {
+  // Rust owns the fees, order and roles. The route reads the fees, so a
+  // linked TEX payment must carry them and no other review may.
+  if (review.linkedTex != (review.linkedTexFees != null) ||
+      (review.linkedTex && review.outputs.length < 2)) {
     throw const FormatException();
   }
   return review;
+}
+
+NativePqLinkedTexFees? _linkedTexFees(Object? value) {
+  if (value == null) return null;
+  final fees = _object(value);
+  _keys(fees, const {
+    'intermediate_zat',
+    'transfer_fee_zat',
+    'payment_fee_zat',
+  });
+  return NativePqLinkedTexFees._(
+    intermediateZat: _positiveMoney(fees['intermediate_zat']),
+    transferFeeZat: _uint(fees['transfer_fee_zat'], _maximumMoney),
+    paymentFeeZat: _uint(fees['payment_fee_zat'], _maximumMoney),
+  );
 }
 
 NativePqTransparentOutput _pqOutput(Object? value) {
@@ -777,8 +782,7 @@ String _boundedText(Object? value, int maximumBytes) {
 
 // Rust admits only NFC titles without invisible or non-text scalars and
 // rereads the projected title; Dart bounds its size.
-String _roundName(Object? value) =>
-    _boundedText(value, _maximumRoundNameBytes);
+String _roundName(Object? value) => _boundedText(value, _maximumRoundNameBytes);
 
 int _signedDecimal(Object? value) {
   if (value is! String || !RegExp(r'^-?(0|[1-9][0-9]*)$').hasMatch(value)) {
