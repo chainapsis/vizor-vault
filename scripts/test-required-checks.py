@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Required-check results must describe execution, not only a parent exit."""
+import contextlib
 import importlib.util
 import os
 from pathlib import Path
+import re
+import shutil
 import unittest
 import tempfile
 import sys
@@ -547,9 +550,19 @@ DISPLAY_CHECKS = {
         "::round_api::tests::review_display::above_standard_fee_display_matches_live_owner",
         "::round_api::tests::review_display::shield_internal_display_matches_live_owner",
         "::round_api::tests::review_display::review_display_directory_lists_only_generated_cases",
+        "::round_api::tests::review_display::unusual_change_index_display_matches_live_owner",
+        "::round_api::tests::review_display::orchard_to_ironwood_migration_display_matches_live_owner",
+        "::round_api::tests::review_display::linked_tex_display_matches_live_owner",
+        "::round_api::tests::one_time_mixed_round_projects_sources_and_verifies_the_native_response",
+        "::round_api::tests::mainnet_owned_external_payment_projects_native_review",
+        "::round_api::tests::sapling_payments_project_native_destination_and_debit",
+        "::round_api::tests::mainnet_plain_transparent_external_payment_projects_native_review",
+        "::round_api::tests::sapling_consolidation_projects_owned_nonzero_outputs",
+        "::round_api::tests::self_only_sapling_round_projects_strict_native_review_before_approval",
+        "::independent_native_reviews::tex_payment_review_matches_live_owner",
     ]),
     "host.flutter": ("anchorPrefixes", [
-        FIXTURE_TEST + "review display corpus covers referenced and ",
+        FIXTURE_TEST + "review display corpus covers referenced and warning rounds",
         FIXTURE_TEST + "decoded review presents the Rust review values: above-standard-fee.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: linked-transparent-parent.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: shield-internal.json",
@@ -563,6 +576,10 @@ DISPLAY_CHECKS = {
         FIXTURE_TEST + "decoded review presents the Rust review values: plain-t-mainnet.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: sapling-consolidation.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: sapling-self.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: unusual-change-index.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: orchard-to-ironwood-migration.json",
+        FIXTURE_TEST + "a linked TEX route presents the Rust review values: pq/linked-tex.json",
+        FIXTURE_TEST + "a linked TEX route presents the Rust review values: pq/linked-tex-fee-limit.json",
         TEX_TEST + "Bonsai standalone 390-light",
         TEX_TEST + "Bonsai standalone 320-200-light",
         TEX_TEST + "Bonsai tex_payment 390-light",
@@ -626,6 +643,16 @@ class DisplayChecks(unittest.TestCase):
                     self.assertFalse(report["complete"])
                     missing = [report["checks"][row] for row in report["notRunChecks"]]
                     self.assertEqual([row.get("anchorSuffix", row.get("anchorPrefix")) for row in missing], [name])
+
+    def test_losing_both_linked_tex_comparisons_fails_the_report(self):
+        anchors = self.rows["host.flutter"]["anchorPrefixes"]
+        linked = [anchor for anchor in anchors if "a linked TEX route" in anchor]
+        self.assertEqual(len(linked), 2)
+        # The corpus test, which only lists the two files, still passes.
+        report = self.report("no-linked", "host.flutter", [a for a in anchors if a not in linked])
+        self.assertFalse(report["complete"])
+        missing = [report["checks"][row]["anchorPrefix"] for row in report["notRunChecks"]]
+        self.assertEqual(sorted(missing), sorted(linked))
 
 
 anchor_spec = importlib.util.spec_from_file_location(
@@ -772,6 +799,150 @@ mod inline {
         rows = [{"id": "host.rust", "format": "rust", "argv": ["cargo", "test", "-p", "a"],
                  "anchorSuffixes": resolved + unresolved}]
         self.assertEqual(anchor_sources.unresolved_anchors(self.root, rows), unresolved)
+
+
+class DisplayCoverage(unittest.TestCase):
+    """Each case breaks one thing in a copy of the real display sources."""
+    DART = "app/" + anchor_sources.CORPUS_TEST
+    TESTS = "crates/vault-mobile/src/round_api/tests.rs"
+
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory(prefix="vault-check-coverage-")
+        cls.addClassCleanup(temporary.cleanup)
+        cls.root = Path(temporary.name)
+        source = Path(__file__).resolve().parents[1]
+        for name in ("crates/vault-mobile", anchor_sources.FIXTURES):
+            shutil.copytree(source / name, cls.root / name)
+        (cls.root / cls.DART).parent.mkdir(parents=True)
+        shutil.copyfile(source / cls.DART, cls.root / cls.DART)
+        cls.rows = checks.load_registry(source)["checks"]
+        directory = cls.root / anchor_sources.FIXTURES
+        cls.fixtures = {path.relative_to(directory).as_posix()
+                        for path in directory.rglob("*") if path.is_file()}
+
+    def uncovered(self, rows=None):
+        return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
+
+    def every(self, side, fixtures=None):
+        return {side + " " + name for name in (self.fixtures if fixtures is None else fixtures)}
+
+    def without(self, check_id, field, anchor):
+        return [{**row, field: [a for a in row[field] if a != anchor]} if row["id"] == check_id else row
+                for row in self.rows]
+
+    @contextlib.contextmanager
+    def edited(self, name, start, end, replacement):
+        path = self.root / name
+        original = path.read_text()
+        path.write_text(original[:start] + replacement + original[end:])
+        try:
+            yield
+        finally:
+            path.write_text(original)
+
+    def calls(self, name, pattern):
+        found = [match.span() for match in re.finditer(pattern, (self.root / name).read_text(), re.S)]
+        self.assertTrue(found, pattern)
+        return found
+
+    def test_the_unchanged_sources_cover_every_fixture(self):
+        self.assertTrue(self.fixtures)
+        self.assertEqual(self.uncovered(), set())
+
+    def test_removing_any_flutter_anchor_is_reported(self):
+        anchors = next(row for row in self.rows if row["id"] == "host.flutter")["anchorPrefixes"]
+        reported = set()
+        for anchor in anchors:
+            if "Rust review values: " in anchor:
+                missing = self.uncovered(self.without("host.flutter", "anchorPrefixes", anchor))
+                self.assertEqual(missing, {"flutter " + anchor.rsplit(": ", 1)[1]})
+                reported |= missing
+        self.assertEqual(reported, self.every("flutter"))
+
+    def test_removing_any_producer_anchor_is_reported(self):
+        row = next(row for row in self.rows if row["id"] == "host.test-vault-mobile")
+        reported = set()
+        for anchor in row["anchorSuffixes"]:
+            reported |= self.uncovered(self.without(row["id"], "anchorSuffixes", anchor))
+        self.assertEqual(reported, self.every("rust"))
+
+    def test_removing_any_producer_call_is_reported(self):
+        display = anchor_sources.PRODUCERS
+        reported = set()
+        for name, pattern in (
+                (self.TESTS, r"independent_native_reviews::check\([^;]*;"),
+                (anchor_sources.REFERENCED_PRODUCERS, r'(?<![\w.:])check\("[^;]*;'),
+                (display, r"check_embedded\(EMBEDDED\[[^;]*;"),
+                (display, r'write\(path, json!\(\{"review"[^;]*;')):
+            for start, end in self.calls(name, pattern):
+                for replacement in ("", "// " + (self.root / name).read_text()[start:end].split("\n")[0]):
+                    with self.edited(name, start, end, replacement):
+                        missing = self.uncovered()
+                    self.assertTrue(missing, (name, start))
+                reported |= missing
+        self.assertEqual(reported, self.every("rust"))
+
+    def test_a_conditional_producer_call_is_reported(self):
+        for start, end in self.calls(anchor_sources.PRODUCERS, r"check_embedded\(EMBEDDED\[[^;]*;"):
+            call = (self.root / anchor_sources.PRODUCERS).read_text()[start:end]
+            for replacement in ("if false { " + call + " }", "return; " + call):
+                with self.edited(anchor_sources.PRODUCERS, start, end, replacement):
+                    self.assertTrue(self.uncovered(), replacement)
+
+    def test_dropping_one_loop_case_is_reported(self):
+        for name, old, new, fixture in (
+                (self.TESTS, '"owned-transparent",\n            include_bytes!',
+                 '"other",\n            include_bytes!', "payments/owned-transparent.json"),
+                (anchor_sources.PRODUCERS, "(PQ_LINKED_TEX[1], ", "(PQ_LINKED_TEX[0], ",
+                 "pq/linked-tex-fee-limit.json")):
+            start = (self.root / name).read_text().index(old)
+            with self.edited(name, start, start + len(old), new):
+                self.assertEqual(self.uncovered(), {"rust " + fixture})
+
+    def test_breaking_a_step_down_to_the_comparison_is_reported(self):
+        steps = [*anchor_sources.CHAIN["referenced"], *anchor_sources.CHAIN["embedded"],
+                 anchor_sources.COMPARE]
+        for name, function, statement in steps:
+            text = (self.root / name).read_text()
+            start = text.index(statement.split("(")[0] + "(", text.index("fn " + function))
+            end = text.index(";", start) + 1
+            with self.edited(name, start, end, ""):
+                self.assertTrue(self.uncovered(), (function, statement))
+
+    def test_removing_a_flutter_comparison_is_reported(self):
+        linked = {name for name in self.fixtures if name.startswith("pq/")}
+        for call, expected in (("_presented", self.fixtures - linked), ("_linkedTex", linked)):
+            (start, end), = self.calls(self.DART, rf"expect\({call}\(review\), file\['display'\]\);")
+            with self.edited(self.DART, start, end, ""):
+                self.assertEqual(self.uncovered(), self.every("flutter", expected))
+
+    def test_deleting_the_linked_tex_loop_is_reported_while_the_file_list_check_remains(self):
+        (start, end), = self.calls(self.DART, r"  for \(final path in linkedTex\) \{.*?\n  \}\n")
+        linked = self.every("flutter", {name for name in self.fixtures if name.startswith("pq/")})
+        with self.edited(self.DART, start, end, ""):
+            self.assertIn("expect(linkedTex, [", (self.root / self.DART).read_text())
+            unresolved = anchor_sources.unresolved_anchors(self.root, [
+                row for row in self.rows if row["id"] == "host.flutter"])
+            self.assertEqual({"flutter " + a.rsplit(": ", 1)[1] for a in unresolved
+                              if "a linked TEX route" in a}, linked)
+            # Removing the two names along with the loop does not hide it.
+            rows = self.rows
+            for anchor in [a for a in unresolved if "a linked TEX route" in a]:
+                rows = [{**row, "anchorPrefixes": [a for a in row["anchorPrefixes"] if a != anchor]}
+                        if row["id"] == "host.flutter" else row for row in rows]
+            self.assertEqual(self.uncovered(rows), linked)
+
+    def test_a_new_fixture_needs_both_checks(self):
+        path = self.root / anchor_sources.FIXTURES / "new.json"
+        path.write_text("{}")
+        self.addCleanup(path.unlink)
+        self.assertEqual(self.uncovered(), {"flutter new.json", "rust new.json"})
+
+    def test_a_file_prefix_does_not_stand_for_its_cases(self):
+        rows = [{**row, "anchorPrefixes": [anchor_sources.CORPUS_TEST + ": "]}
+                if row["id"] == "host.flutter" else row for row in self.rows]
+        self.assertEqual(self.uncovered(rows), self.every("flutter"))
 
 
 class WalletEvidence(unittest.TestCase):
