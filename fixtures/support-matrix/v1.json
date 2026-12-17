@@ -98,7 +98,7 @@
       "shape": "Sapling notes to an external Ironwood receiver on NU7",
       "networks": ["mainnet", "testnet"], "sample": "sapling_payment:external-ironwood",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
+      "known_gap": null
     },
     {
       "id": "ordinary-sapling-transparent",
@@ -106,7 +106,7 @@
       "shape": "Sapling notes to an external P2PKH address on NU7",
       "networks": ["mainnet", "testnet"], "sample": "sapling_payment:transparent",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
+      "known_gap": null
     },
     {
       "id": "ordinary-sapling-tex",
@@ -138,7 +138,7 @@
       "shape": "Sapling notes to the account's own P2PKH address on NU7",
       "networks": ["mainnet", "testnet"], "sample": "sapling_payment:owned-transparent",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
+      "known_gap": {"wallet_creates": false, "reason": "Wallet sets no BIP 32 derivation on the payment output, so Vault reviews it as an external P2PKH payment"}
     },
     {
       "id": "ordinary-sapling-own-ironwood",
@@ -146,7 +146,7 @@
       "shape": "Sapling notes to the account's own Ironwood address",
       "networks": ["mainnet", "testnet"], "sample": "sapling_self_only:ironwood",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
+      "known_gap": null
     },
     {
       "id": "ordinary-sapling-own-sapling",
