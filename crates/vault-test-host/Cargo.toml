@@ -8,6 +8,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# Clears the stdio peer's command lines, frames and leases. RustCrypto; Apache-2.0 OR MIT.
+zeroize = "1.9.1"
 # Error context in fixture binaries, examples and builders. MIT OR Apache-2.0.
 anyhow = "1"
 # Hex encoding of fixture bytes, keys and digests. MIT OR Apache-2.0.
