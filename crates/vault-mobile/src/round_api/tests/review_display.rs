@@ -28,10 +28,12 @@ pub(super) const REFERENCED: [&str; 10] = [
 ];
 
 /// Cases outside that corpus carry their review in the display file.
-const EMBEDDED: [&str; 3] = [
+const EMBEDDED: [&str; 5] = [
     "linked-transparent-parent.json",
     "above-standard-fee.json",
     "shield-internal.json",
+    "unusual-change-index.json",
+    "orchard-to-ironwood-migration.json",
 ];
 
 fn root() -> PathBuf {
@@ -416,6 +418,59 @@ fn shield_internal_display_matches_live_owner() {
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
     check_embedded(EMBEDDED[2], &capture);
+}
+
+/// The public Internal/1001 funding parent of the differing-flags pair, signed
+/// alone: no child in the round consumes its change, so the unusual change
+/// index warning is presented.
+#[test]
+fn unusual_change_index_display_matches_live_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = super::install_one_time_testnet_selection();
+    let linked = vault_test_host::round_fixture::differing_flags_request();
+    assert_eq!(linked.network(), NetworkId::Testnet);
+    let request = final_one_child_round(linked.children()[0].request().clone());
+    let begun = prepare_request(
+        request.clone(),
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    assert_eq!(capture.display["change_index_unusual"], true);
+    assert_eq!(capture.display["members"][0]["change_index_unusual"], true);
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    check_embedded(EMBEDDED[3], &capture);
+}
+
+/// The retained Immediate migration capture: three Orchard notes of the public
+/// account moved to its own Ironwood address.
+#[test]
+fn orchard_to_ironwood_migration_display_matches_live_owner() {
+    use vault_test_host::native_immediate_corpus::NativeImmediateCase;
+    let case = NativeImmediateCase::MainnetThree;
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    assert_eq!(crate::selected_network(), case.network());
+    let request = SigningRoundRequest::decode(case.request_bytes()).unwrap();
+    let begun = prepare_request(
+        request.clone(),
+        SpendPolicy::provisional(case.network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    assert_eq!(capture.display["fee_zat"], case.fee_zat());
+    assert_eq!(
+        capture.display["members"][0]["orchard_to_ironwood_zat"],
+        case.migrated_zat()
+    );
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    check_embedded(EMBEDDED[4], &capture);
 }
 
 #[test]

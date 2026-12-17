@@ -1,0 +1,194 @@
+{
+  "display": {
+    "all_members_internal_move": true,
+    "all_members_shielding": false,
+    "change_index_unusual": true,
+    "discloses_sapling_viewing": false,
+    "external_outgoing_zat": 0,
+    "fee_above_standard": true,
+    "fee_zat": 140000,
+    "has_external_payment": false,
+    "has_payment_recipient": false,
+    "internal_output_zat": 110000,
+    "members": [
+      {
+        "change_index_unusual": true,
+        "external_debit_zat": 140000,
+        "external_payment_zat": 0,
+        "fee_above_standard": true,
+        "fee_zat": 140000,
+        "internal_outputs": [
+          {
+            "action_index": 0,
+            "address": "tmSksEt7B5rHm3o42AYdZ9bWt1NegMnHqTY",
+            "address_kind": "transparent",
+            "amount_zat": 110000,
+            "memo_kind": "none",
+            "pool": "transparent",
+            "role": "owned_internal"
+          }
+        ],
+        "moves_between_pools": false,
+        "orchard_to_ironwood_zat": null,
+        "ordinal": 0,
+        "recipients": [],
+        "sapling_move": false,
+        "sapling_spends": false
+      }
+    ],
+    "payment_output_zat": 0,
+    "shielded_value_increase_zat": 0,
+    "total_leaving_zat": 140000
+  },
+  "review": {
+    "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+    "content": {
+      "change_index_unusual": true,
+      "fee_above_standard": true,
+      "fee_zat": 140000,
+      "members": [
+        {
+          "change_index_unusual": true,
+          "ordinal": 0,
+          "review": {
+            "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+            "action_counts": [
+              {
+                "actions": 1,
+                "pool": "transparent"
+              },
+              {
+                "actions": 0,
+                "pool": "orchard"
+              },
+              {
+                "actions": 0,
+                "pool": "ironwood"
+              }
+            ],
+            "change_index_unusual": true,
+            "consensus_branch_id": 933566043,
+            "conventional_fee_zat": 10000,
+            "effect_hash": "1aed5557ac7e75fef1ea3966881f6a2be1f77dcd727346a3318af244cfb31295",
+            "expiry_height": 4134140,
+            "external_debit_zat": 140000,
+            "external_payment_zat": 0,
+            "fee_above_standard": true,
+            "fee_overpay_zat": 130000,
+            "fee_zat": 140000,
+            "inputs": [],
+            "network": "testnet",
+            "opaque_zero_outputs": [],
+            "outputs": [
+              {
+                "action_index": 0,
+                "address": "tmSksEt7B5rHm3o42AYdZ9bWt1NegMnHqTY",
+                "address_kind": "transparent",
+                "amount_zat": 110000,
+                "memo_hex": null,
+                "memo_kind": "none",
+                "pool": "transparent",
+                "receiver_hex": "76a914baf3efd5ccc02093758c11d1efe98eec3fc57ded88ac",
+                "receiver_kind": "transparent",
+                "role": "owned_internal"
+              }
+            ],
+            "pool_balances": [
+              {
+                "input_zat": 0,
+                "net_zat": 0,
+                "output_zat": 0,
+                "pool": "orchard"
+              },
+              {
+                "input_zat": 0,
+                "net_zat": 0,
+                "output_zat": 0,
+                "pool": "ironwood"
+              },
+              {
+                "input_zat": 250000,
+                "net_zat": 140000,
+                "output_zat": 110000,
+                "pool": "transparent"
+              }
+            ],
+            "request_digest": "f2e5b373ef24b0e2b43cbb9bbc5fe82bd25a8965c06d9955925954076593fb68",
+            "request_id": "0101010101010101010101010101010101010101010101010101010101010101",
+            "required_signatures": [
+              {
+                "action_index": 0,
+                "pool": "transparent"
+              }
+            ],
+            "resource_usage": {
+              "required_signatures": 1,
+              "review_cbor_bytes": 449,
+              "signer_pczt_bytes": 416,
+              "total_actions": 1
+            },
+            "review_hash": "25344c04a4e9fcf1582baea79f37e672d4b11b39941da68d76c1b9e8f054032a",
+            "schema_version": 1,
+            "scope": {
+              "kind": "single"
+            },
+            "shielded_sighash": "3a876c0fc44da7e356d791f791425a53e09a477411b1ab667bcc2c8b0dee8af0",
+            "transaction_version": 6,
+            "transparent_inputs": [
+              {
+                "action_index": 0,
+                "child_index": 0,
+                "prevout_index": 0,
+                "prevout_txid": "3030303030303030303030303030303030303030303030303030303030303030",
+                "pubkey": "035a6f28253f35e2ff1ab0b086b8c87f731159661157e5be2ca98188369625dc32",
+                "scope": "external",
+                "sighash": "d6c88bdca53f5f8af700e0ca42f2c93700603b7a64063fcb21f343d41c311487",
+                "sighash_type": 1,
+                "value_zat": 250000
+              }
+            ]
+          }
+        }
+      ],
+      "pools": [
+        {
+          "external_output_zat": 0,
+          "input_zat": 250000,
+          "net_zat": "140000",
+          "owned_output_zat": 110000,
+          "pool": "transparent"
+        },
+        {
+          "external_output_zat": 0,
+          "input_zat": 0,
+          "net_zat": "0",
+          "owned_output_zat": 0,
+          "pool": "orchard"
+        },
+        {
+          "external_output_zat": 0,
+          "input_zat": 0,
+          "net_zat": "0",
+          "owned_output_zat": 0,
+          "pool": "ironwood"
+        }
+      ],
+      "total_leaving_zat": 140000,
+      "verified_intermediates": []
+    },
+    "member_count": 1,
+    "network": "testnet",
+    "operation_id": "0101010101010101010101010101010101010101010101010101010101010101",
+    "profile": "signing_request",
+    "projected_response_geometry": {
+      "canonical_bytes": 215,
+      "fragment_count": 1,
+      "max_qr_side": null,
+      "qr_payload_bytes": null
+    },
+    "purpose": "payment",
+    "request_digest": "34bdf59935ef32b29366304bcfb6b01e94340313250d63c06ea29c1da3d7b297",
+    "review_binding": "4835f0550d9d5128332d9bbccfa9c81dafc1988f092c9d07780528d316681f68",
+    "schema_version": 1
+  }
+}
