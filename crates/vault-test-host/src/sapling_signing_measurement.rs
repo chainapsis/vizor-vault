@@ -195,6 +195,21 @@ pub fn build_public(network: NetworkId, spends: usize, destination: Destination)
     build_notes(network, spends, destination, None)
 }
 
+/// [`build_public`] at the synthetic NU7 height.
+pub fn build_public_nu7(
+    network: NetworkId,
+    spends: usize,
+    destination: Destination,
+) -> Result<Pczt> {
+    build_notes_at_height(
+        network,
+        spends,
+        destination,
+        None,
+        crate::fixture::synthetic_nu7_target_height(network)?,
+    )
+}
+
 fn build_notes(
     network: NetworkId,
     spends: usize,

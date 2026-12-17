@@ -75,6 +75,11 @@ fn run_round(request: SigningRoundRequest, policy: SpendPolicy) -> Outcome {
 }
 
 fn retained(case: &str, network: NetworkId) -> Outcome {
+    // The retained shielded-parent capture is Testnet; Mainnet builds the same
+    // pair live.
+    if case == "linked_shielded_parent" && network == NetworkId::Mainnet {
+        return shielded_parent_tex(network);
+    }
     let case = match case {
         "ordinary" => RetainedRoundCase::Ordinary,
         "self_payment" => RetainedRoundCase::SelfPayment,
@@ -149,11 +154,19 @@ fn immediate_migration(network: NetworkId) -> Outcome {
     }))
 }
 
-/// One payment to an external P2PKH address, built live for the public
-/// account.
-fn external_transparent(network: NetworkId) -> Outcome {
-    let pczt = vault_test_host::fixture::build_external_transparent_vault_nu7_signer_pczt(network)
-        .unwrap();
+/// One ordinary payment, built live for the public account.
+fn payment_shape(case: &str, network: NetworkId) -> Outcome {
+    use vault_test_host::fixture::{PaymentFunding as From, PaymentRecipient as To};
+    let (funding, recipient) = match case {
+        "note_external_transparent" => (From::IronwoodNote, To::ExternalTransparent),
+        "note_own_transparent" => (From::IronwoodNote, To::OwnTransparent),
+        "coin_external_ironwood" => (From::TransparentCoin, To::ExternalIronwood),
+        "coin_own_transparent" => (From::TransparentCoin, To::OwnTransparent),
+        other => panic!("unknown payment sample {other}"),
+    };
+    let pczt =
+        vault_test_host::fixture::build_vault_nu7_payment_signer_pczt(network, funding, recipient)
+            .unwrap();
     live_nu7(0x73, pczt, network)
 }
 
@@ -210,6 +223,113 @@ fn sapling(family: &str, case: &str, network: NetworkId) -> Outcome {
     run_round(request, policy)
 }
 
+fn member(id: u8, pczt: Vec<u8>, network: NetworkId) -> SigningRequest {
+    let account = fixture_tests::public_bip39_vault(network)
+        .account_export()
+        .unwrap();
+    SigningRequest::new(
+        RequestId::new([id; 32]),
+        network,
+        account.account_commitment,
+        pczt,
+    )
+    .unwrap()
+}
+
+/// A funding member and the TEX member that spends its ephemeral coin.
+fn linked_round(parent: &[u8], child: &[u8], network: NetworkId) -> Outcome {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = select(network);
+    let children: Vec<_> = [parent, child]
+        .into_iter()
+        .zip(0u8..)
+        .map(|(pczt, ordinal)| {
+            let pczt = vault_test_host::fixture::signer_view_bytes(pczt).unwrap();
+            SigningRoundRequestChild::new(ordinal.into(), member(0x81 + ordinal, pczt, network))
+        })
+        .collect();
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0x83; 32]),
+        network,
+        children[0].request().account_commitment,
+        children,
+    )
+    .unwrap();
+    run_round(request, SpendPolicy::provisional(network))
+}
+
+fn shielded_parent_tex(network: NetworkId) -> Outcome {
+    let linked =
+        vault_test_host::round_tex_fixture::build_owned_round_tex_fixture_for_seed_and_network(
+            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            network,
+        )
+        .unwrap();
+    linked_round(&linked.funding_pczt, &linked.payment_pczt, network)
+}
+
+fn sapling_tex(network: NetworkId) -> Outcome {
+    let (parent, child, _) = vault_test_host::sapling_tex_fixture::pair_on(network);
+    linked_round(&parent, &child, network)
+}
+
+/// The Mainnet counterpart of the retained Testnet Sapling captures, built live
+/// with owned padding.
+fn sapling_live(case: &str, network: NetworkId) -> Outcome {
+    use vault_test_host::sapling_signing_measurement::{Destination, build_public_nu7};
+    let destination = match case {
+        "external-ironwood" => Destination::ExternalIronwood,
+        "transparent" => Destination::Transparent,
+        "owned-transparent" => Destination::OwnedTransparent,
+        "ironwood" => Destination::Ironwood,
+        "sapling" => Destination::Sapling,
+        "orchard" => Destination::Orchard,
+        other => panic!("unknown Sapling sample {other}"),
+    };
+    let pczt = build_public_nu7(network, 2, destination)
+        .unwrap()
+        .serialize()
+        .unwrap();
+    live_nu7(
+        0x75,
+        vault_test_host::fixture::signer_view_bytes(&pczt).unwrap(),
+        network,
+    )
+}
+
+/// A Sapling note paying a Quantum-Safe output, which only version 7 can carry.
+fn sapling_quantum_safe(case: &str, network: NetworkId) -> Outcome {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_on(network);
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let (key, origin) = match case {
+        "external" => (PqWallet::public_on(network, "other").unwrap(), None),
+        "own" => (
+            PqWallet::public_on(network, "").unwrap(),
+            Some(wallet.origin(0).unwrap()),
+        ),
+        other => panic!("unknown Sapling Quantum-Safe sample {other}"),
+    };
+    let pczt = wallet
+        .build_sapling_funded(&Output {
+            to: Receiver::PqTransparent(key.commitment(0).unwrap()),
+            value: Some(300_000),
+            origin,
+        })
+        .unwrap();
+    let request = SigningRequest::new(
+        RequestId::new([0x76; 32]),
+        network,
+        account_for(network, None),
+        pczt,
+    )
+    .unwrap();
+    run_round(
+        fixture_tests::final_one_child_round(request),
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8),
+    )
+}
+
 fn pq(case: &str, network: NetworkId) -> Outcome {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_on(network);
@@ -228,6 +348,16 @@ fn pq(case: &str, network: NetworkId) -> Outcome {
         case => {
             let unsigned = match case {
                 "send" => paying(&|_| {}),
+                // Move-in coins paying another wallet's Quantum-Safe key.
+                "move_in_external" => {
+                    let other = PqWallet::public_on(network, "other").unwrap();
+                    let mut payment = wallet.move_in(2).unwrap();
+                    for output in &mut payment.outputs {
+                        output.to = Receiver::PqTransparent(other.commitment(0).unwrap());
+                        output.origin = None;
+                    }
+                    wallet.build(&payment).unwrap()
+                }
                 "move_in" => move_in(&wallet),
                 "move_out" => move_out(&wallet),
                 "shielding" => shielding(&wallet),
@@ -325,7 +455,11 @@ fn adapter(case: &str, network: NetworkId) -> Outcome {
     // The voting adapter sample is Mainnet; Testnet runs the same producer on
     // the Testnet governance fixtures without pinning a second sample.
     if case == "voting" && network == NetworkId::Testnet {
-        return Outcome::Reviewed(voting_contract::testnet_voting_reviews());
+        let reviews = voting_contract::testnet_voting_reviews();
+        for shown in &reviews {
+            assert_eq!(network_id(shown["network"].as_str().unwrap()), network);
+        }
+        return Outcome::Reviewed(reviews);
     }
     let (name, contract) = match case {
         "batch" => (
@@ -359,6 +493,10 @@ fn adapter(case: &str, network: NetworkId) -> Outcome {
 
 fn run(sample: &str, network: NetworkId) -> Outcome {
     let (kind, case) = sample.split_once(':').unwrap();
+    // The retained Sapling captures are Testnet only.
+    if network == NetworkId::Mainnet && (kind == "sapling_payment" || kind == "sapling_self_only") {
+        return sapling_live(case, network);
+    }
     match kind {
         "retained" => retained(case, network),
         "sapling_payment" => sapling("sapling-payments", case, network),
@@ -368,10 +506,12 @@ fn run(sample: &str, network: NetworkId) -> Outcome {
             assert_eq!(case, "native", "unknown migration sample");
             immediate_migration(network)
         }
-        "external_transparent" => {
-            assert_eq!(case, "ironwood", "unknown transparent payment sample");
-            external_transparent(network)
+        "payment" => payment_shape(case, network),
+        "sapling_tex" => {
+            assert_eq!(case, "linked", "unknown Sapling TEX sample");
+            sapling_tex(network)
         }
+        "sapling_quantum_safe" => sapling_quantum_safe(case, network),
         "multiple_recipients" => {
             assert_eq!(case, "4", "unknown multiple-recipient sample");
             multiple_recipients(network)
