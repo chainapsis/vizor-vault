@@ -575,7 +575,7 @@
    "id": "foreground_after_deadline_locks",
    "title": "Return after the deadline passed (phone slept, timer never fired): locked",
    "status": "passes_today",
-   "design": "Foreground return; sleep-inclusive clock (SECURITY.md:69-70)",
+   "design": "Foreground return; sleep-inclusive clock (docs/ARCHITECTURE.md#auto-lock-lifecycle)",
    "start": {
     "viewing": "base",
     "hidden": "none"
@@ -655,7 +655,7 @@
    "id": "duplicate_background_keeps_first_deadline",
    "title": "Two background callbacks (Scene and AppDelegate, or onStop twice) coalesce; the deadline is not pushed out",
    "status": "passes_today",
-   "design": "R5; ARCHITECTURE.md:602-607 (duplicate callbacks share one background epoch)",
+   "design": "R5; docs/ARCHITECTURE.md#auto-lock-lifecycle (duplicate callbacks share one background epoch)",
    "start": {
     "viewing": "base",
     "hidden": "none"
@@ -902,7 +902,7 @@
    "id": "explicit_lock_with_busy_custody_is_accepted",
    "title": "Explicit Lock while custody is busy (an account QR still owned) is accepted and retires the work first",
    "status": "passes_today",
-   "design": "Explicit Lock; SECURITY.md:94-96",
+   "design": "Explicit Lock; docs/SECURITY.md#wallet-custody-and-authorization",
    "start": {
     "viewing": "base",
     "hidden": "none"
@@ -1000,7 +1000,7 @@
    "title": "While a Lock drain is held the cover state is lockUnconfirmed and not releasable",
    "status": "ignored",
    "reason": "The public ABI cannot retain an authorization claim; held-drain Rust unit tests cover this boundary.",
-   "design": "Cover states open|locked|empty|lockUnconfirmed|unavailable (ARCHITECTURE.md:264-268)",
+   "design": "Cover states open|locked|empty|lockUnconfirmed|unavailable (docs/ARCHITECTURE.md#one-global-privacy-host)",
    "start": {
     "viewing": "base",
     "hidden": "open"
@@ -1055,7 +1055,7 @@
    "id": "background_retires_every_pending_work",
    "title": "Background retires every admitted private operation with reason background",
    "status": "passes_today",
-   "design": "Background (SECURITY.md:88-95)",
+   "design": "Background (docs/SECURITY.md#auto-lock-and-background-privacy)",
    "start": {
     "viewing": "base",
     "hidden": "none"
@@ -1137,7 +1137,7 @@
    "id": "fault_latches_only_on_drain_failure",
    "title": "A drain failure latches a fault; the fault is kind-tagged",
    "status": "passes_today",
-   "design": "Cleanup faults; SECURITY.md:661-663 ('Fault only if the drain itself fails or times out')",
+   "design": "Drain failure latches a cleanup fault (docs/SECURITY.md#native-ownership-lifecycle-and-secret-memory)",
    "start": {
     "viewing": "base",
     "hidden": "open"

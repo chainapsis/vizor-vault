@@ -212,7 +212,7 @@ abstract interface class ReceiveAddressAccountClient implements AccountClient {
   Future<AccountDisplay> revealReceiveAddress(String id);
 }
 
-/// Derives the address from the seed, so every call asks for the credential.
+/// Shows the selected viewing identity's prepared address without a new credential.
 abstract interface class QuantumSafeAddressAccountClient
     implements ReceiveAddressAccountClient {
   Future<AccountDisplay> revealQuantumSafeAddress(String id);

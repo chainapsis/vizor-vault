@@ -16,9 +16,10 @@ signing intake, and `vv-pq-request` on either network without a signing setting.
 `vv-sign-*` and `vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
-`ur:bytes`, numeric message kinds, account pairing envelopes, linked-TEX
-messages, transparent-operation messages, and independent-spend-bundle wire
-messages are not v1 compatibility formats.
+`ur:bytes`, numeric message kinds, account pairing envelopes, the retired
+standalone linked-TEX wire family, transparent-operation messages and
+independent-spend-bundle wire messages are outside v1. A [linked TEX payment](#linked-tex-payment)
+travels inside `vv-pq-request`.
 
 ## Encoding and limits
 
@@ -55,7 +56,8 @@ map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
 most 1024 bytes.
 
-An account body is at most 2 KiB. The current Orchard + Sapling + P2PKH
+Account transport allows a 70 KiB envelope. The account body is at most 2 KiB.
+The current Orchard + Sapling + P2PKH
 account display generates exactly 2, 4 and 8 source frames for its primary and
 two coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
 Actual counts and capacity must pass before disclosure. The optical limit is
@@ -912,8 +914,8 @@ A TEX output is admitted only from a transparent-only source. If any
 Orchard, Ironwood or Sapling input contributes value, a TEX output is refused
 as `InvalidInput` (`1`); there is no direct shielded-to-TEX payment.
 
-Ordinary receive addresses use only Orchard. The experimental
-Quantum-Safe address uses post-quantum key 0. All note commitments, values,
+See [account profiles](../../docs/SECURITY.md#account-profile-and-disclosure) and
+[Quantum-Safe keys](#quantum-safe-keys) for receive addresses. All note commitments, values,
 nullifiers, randomized keys, required signature coordinates and the existing
 resource/fee/binding checks remain mandatory.
 

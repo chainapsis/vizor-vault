@@ -16,4 +16,12 @@ Android JVM tests include Robolectric SDK 36 and require JDK 21 or newer. Set
 `JAVA_HOME` to that JDK. The Android lane checks this before building, and Gradle
 supplies the test-worker module export. The app still compiles Java 17 bytecode.
 
-Generate the deterministic Flutter review captures from `app/` with `fvm flutter test --no-pub test/visual_capture_test.dart`. The test loads the Material Icons font from Flutter's bundled `fonts/MaterialIcons-Regular.otf` asset, so plain host verification and focused capture runs produce the same icon rendering. Outputs are written to `artifacts/flutter-captures/` at 390 logical pixels and at 320 logical pixels with 200% text scaling.
+To save Flutter review captures, run this from `app/` with an explicit output directory.
+
+```sh
+fvm flutter test --no-pub --dart-define=VAULT_CAPTURE_DIRECTORY="$PWD/artifacts/flutter-captures" test/visual_capture_test.dart
+```
+
+Without the define, the test writes no captures. It loads Flutter's bundled
+Material Icons font and renders at 390 logical pixels and at 320 logical
+pixels with 200% text scaling.
