@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import '../../settings/state/password_keyboard_preference.dart';
 import 'password_keyboard.dart';
 
 import 'package:flutter/rendering.dart';
@@ -1313,9 +1312,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return ListenableBuilder(
       listenable: preference,
       builder: (context, _) {
-        // Choose once per admitted prompt, including retries. Never silently
-        // attach system input while a stored opt-in is unknown.
-        if (!preference.busy) _builtIn ??= preference.enabled;
+        // A later preference change must not replace a live editor.
+        if (!preference.busy) _builtIn ??= preference.useVaultKeyboard;
         if (_builtIn != true) return _systemForm(context);
         return PasswordKeyboardLayout(
           signing: frame.signing != null,
@@ -1401,29 +1399,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       );
     }
     return _buildPage(context);
-  }
-
-  Widget _preferenceStatus(BuildContext context) {
-    final pref = widget.controller.passwordKeyboard!();
-    if (pref.busy) return const SizedBox.shrink();
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              PasswordKeyboardPreference.unavailable,
-              style: context.type.body,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            VaultButton(label: 'Try again', onPressed: pref.load),
-            ..._switches(context),
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _buildPage(BuildContext context) {
@@ -1797,7 +1772,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               ? null
               : SizedBox(key: _navigationShape, child: navigationControl),
           navigationAtEnd: trailingClose,
-          body: _awaitingPreference ? _preferenceStatus(context) : body,
+          body: _awaitingPreference ? const SizedBox.shrink() : body,
           bodyTopOverlap: pin ? _pinOverlap : _passwordOverlap,
           actions: pin || _awaitingPreference
               ? const []

@@ -10,6 +10,7 @@ import 'package:vizor_vault/features/wallet/widgets/password_keyboard.dart';
 import 'support/vault_semantic_finders.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -158,6 +159,13 @@ void main() {
     await tester.tap(field);
     await _paint(tester);
     tester.testTextInput.enterText(value);
+    await _paint(tester);
+  }
+
+  Future<void> typePassword(WidgetTester tester) async {
+    for (final character in _password.split('')) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: character);
+    }
     await _paint(tester);
   }
 
@@ -532,34 +540,120 @@ void main() {
       },
     );
   }
-  testWidgets('unreadable preference blocks OS attachment and can retry', (
+  testWidgets('waits for the in-flight read before choosing system input', (
     tester,
   ) async {
     final pref = PasswordKeyboardPreference();
     addTearDown(pref.dispose);
-    var fail = true;
+    final reply = Completer<Object?>();
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       PlatformAppAppearanceClient.channel,
-      (_) async {
-        if (fail) return null;
-        return {'version': 1, 'enabled': true};
-      },
+      (_) => reply.future,
     );
-    await pref.load();
+    unawaited(pref.load());
     await mount(
       tester,
       platform: TargetPlatform.android,
       method: CredentialMethod.password,
       keyboard: pref,
     );
-    expect(tester.testTextInput.hasAnyClients, isFalse);
     expect(find.byType(VaultSecretTextField), findsNothing);
-    fail = false;
-    await tester.tap(find.text('Try again'));
-    await _paint(tester);
-    expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+    expect(find.byType(VaultPasswordKeyboard), findsNothing);
     expect(tester.testTextInput.hasAnyClients, isFalse);
+    reply.complete({'version': 1, 'enabled': false});
+    await _paint(tester);
+    expect(find.byType(VaultPasswordKeyboard), findsNothing);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
   });
+
+  testWidgets(
+    'a failed read uses local input and retries only on the next prompt',
+    (tester) async {
+      final pref = PasswordKeyboardPreference();
+      addTearDown(pref.dispose);
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (call) async {
+          calls.add(call.method);
+          if (calls.length == 1) throw PlatformException(code: 'unavailable');
+          return {'version': 1, 'enabled': false};
+        },
+      );
+      await pref.load();
+      final (native, _) = await mount(
+        tester,
+        platform: TargetPlatform.android,
+        method: CredentialMethod.password,
+        keyboard: pref,
+      );
+      expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await tester.tap(
+        vaultControl('${VaultSemanticIds.passwordKeyboard}.key.97'),
+      );
+      await _paint(tester);
+      expect(
+        tester.widget<VaultSecretTextField>(_primary).controller.length,
+        1,
+      );
+      expect(pref.enabled, isNull);
+      expect(calls, ['passwordKeyboardRead']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await typePassword(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _paint(tester);
+      expect(native.comparisons, 1);
+      expect(calls, ['passwordKeyboardRead', 'passwordKeyboardRead']);
+      expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(
+        tester.widget<VaultSecretTextField>(_primary).controller.isEmpty,
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'hardware input edits the focused field and Enter advances then submits',
+    (tester) async {
+      final pref = PasswordKeyboardPreference();
+      addTearDown(pref.dispose);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (_) async => {'version': 1, 'enabled': true},
+      );
+      await pref.load();
+      final (native, _) = await mount(
+        tester,
+        platform: TargetPlatform.iOS,
+        method: CredentialMethod.password,
+        keyboard: pref,
+        flow: CredentialFlow.setupCreate,
+        purpose: CredentialPurpose.set,
+      );
+      for (final field in [_primary, _confirmation]) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.space, character: ' ');
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyE, character: 'é');
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV, character: 'v');
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backquote, character: '~');
+        final editor = tester.widget<VaultSecretTextField>(field).controller;
+        expect(editor.length, 1);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+        expect(editor.isEmpty, isTrue);
+        await typePassword(tester);
+        expect(editor.length, _password.length);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(native.comparisons, 0);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _paint(tester);
+      }
+      expect(native.comparisons, 1);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    },
+  );
   testWidgets(
     'Vault keyboard keeps a single editing owner across rotation and hinges',
     (tester) async {

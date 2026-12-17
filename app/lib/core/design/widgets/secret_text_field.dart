@@ -227,7 +227,7 @@ class VaultPasswordController extends ChangeNotifier {
   }
 }
 
-/// Password-only system input without EditableText's retained UndoHistory.
+/// Secret input without EditableText's retained UndoHistory.
 /// Mount and enable only after native safe-frame admission. The route removes
 /// this widget on submit/revoke/exit; re-admission uses a fresh controller.
 class VaultSecretTextField extends StatefulWidget {
@@ -573,6 +573,35 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     inputAction: widget.textInputAction,
     keyboardAppearance: Theme.of(context).brightness,
   );
+
+  KeyEventResult _vaultKey(FocusNode node, KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (!_enabled ||
+        !node.hasPrimaryFocus ||
+        event is! KeyDownEvent ||
+        event.synthesized ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      widget.onSubmitted?.call();
+      return KeyEventResult.handled;
+    }
+    int? code;
+    if (key != LogicalKeyboardKey.backspace) {
+      final character = event.character;
+      if (character == null || character.length != 1) {
+        return KeyEventResult.ignored;
+      }
+      code = character.codeUnitAt(0);
+    }
+    if (widget.controller.editPassword(code)) widget.onChanged?.call();
+    return KeyEventResult.handled;
+  }
 
   void _openInput() {
     if (!_enabled) return;
@@ -1018,6 +1047,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                   },
                   child: Focus(
                     focusNode: _focusNode,
+                    onKeyEvent: widget.useVaultKeyboard ? _vaultKey : null,
                     canRequestFocus: _enabled,
                     includeSemantics: false,
                     child: Column(
