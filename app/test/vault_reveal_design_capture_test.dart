@@ -100,7 +100,7 @@ void main() {
           expect(find.text('Connect Vizor Wallet'), findsOneWidget);
           expect(
             find.text(
-              "Vizor Wallet will see this vault's balance, activity and messages. One Sapling response permanently lets it create proofs for received funds and change. Vault must still sign.",
+              "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
             ),
             findsOneWidget,
           );
@@ -156,7 +156,7 @@ void main() {
           );
           final dock = tester.getRect(dockFinder);
           const warning =
-              "Vizor Wallet will see this vault's balance, activity and messages. One Sapling response permanently lets it create proofs for received funds and change. Vault must still sign.";
+              "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.";
           await tester.ensureVisible(find.text(warning));
           await tester.pumpAndSettle();
           expect(find.text(warning).hitTestable(), findsOneWidget);

@@ -154,7 +154,7 @@ void main() {
     expect(find.byType(SlideToApprove), findsNothing);
     expect(
       find.text(
-        "Vizor Wallet will see this vault's balance, activity and messages. One Sapling response permanently lets it create proofs for received funds and change. Vault must still sign.",
+        "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
       ),
       findsOneWidget,
     );

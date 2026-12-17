@@ -1475,12 +1475,8 @@ design and keep their recovery presentation.
   pools, including a transfer from Sapling to Ironwood.
   Keep the verified pool direction. Keep fee, connection and change-index
   warnings with their own facts. Leave public transaction facts and Quantum
-  storage guidance off the response. Explain permanent access to Sapling proofs
-  for both received funds and change at account linking. Keep the account
-  QR viewing warning. When a payment requires a Sapling signature, explain
-  disclosure before approval and warn anyone displaying the signed QR,
-  including on redisplay. Distinguish proving from authority to sign.
-  Keep the QR unobstructed and the warning outside its quiet zone.
+  storage guidance off the response. The viewing warning belongs on the
+  account QR only, outside the signing flow.
 - Pair each typed refusal with its own heading, detail and action. An account
   mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
   and **Check the account in Vizor Wallet.** It offers only normal dismissal

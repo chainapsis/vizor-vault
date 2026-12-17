@@ -75,12 +75,6 @@ abstract final class ScreenCopy {
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
-  static const accountLinkDisclosure =
-      "Vizor Wallet will see this vault's balance, activity and messages. One Sapling response permanently lets it create proofs for received funds and change. Vault must still sign.";
-  static const saplingApprovalDisclosure =
-      'Anyone scanning the response can permanently view Sapling activity and create proofs. A paired wallet gains this ability for both received funds and change. It still needs Vault to sign.';
-  static const saplingResponseDisclosure =
-      'Anyone scanning this QR can permanently view Sapling activity and create proofs.';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
   static const later = 'Later';
