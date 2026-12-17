@@ -3405,7 +3405,7 @@ class RecoveryInstrumentation : Instrumentation() {
         walkthroughCheckpoint("round_child_before_scan")
         try {
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutter("This payment can't be signed here")
+            awaitFlutter("Signing can't continue here")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeRejectedContinuation)
             check(activity.appFaultCounters.finishCalls.get() == finishBeforeRejectedContinuation)
             walkthroughCheckpoint("closed_round_continuation_rejected")

@@ -545,7 +545,9 @@ radius and a 3-point stroke.
   `SlideToApprove` control is a deliberate action and has an accessible
   alternative. Its normal track and metal knob are 64 points high, edge
   aligned, with the caption centered on the full track. Keep native approval
-  admission and one-use binding intact.
+  admission and one-use binding intact. After cancellation, wait for the
+  knob to return to rest before accepting a new slide. Each slide starts
+  at zero.
   Preserve full captions at large text by growing the track around the 64-point
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
@@ -1500,7 +1502,12 @@ design and keep their recovery presentation.
   votes, shielding and pool moves with their matching review sections.
   Keep the fee, recipient amounts, change and external debit distinct.
   Use the complete verified address and decision facts in Details. Exclude zero padding from
-  recipient lists and summaries.
+  recipient lists and summaries. A transparent input that only pays the fee
+  on a shielded pool move does not increase shielded value. Show the moved
+  amount. Keep opaque zero-value outputs in the full review and in Details.
+  For an owned move, label verified destinations **To this vault** even
+  when an opaque zero-value output is present. Reserve **Change** for
+  funds returned by a payment.
 - Payment review shows the serif amount and a recipient card with the pool sign,
   address-type label and full grouped address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
@@ -1532,6 +1539,14 @@ design and keep their recovery presentation.
   refused successor with **This request wasn't signed.** Keep the correction
   action and never imply that the earlier signature was undone.
   Name a service-specific payment only when Vault can verify its purpose.
+
+  | Pre-sign refusal | Heading | Detail |
+  | --- | --- | --- |
+  | Resource limit | This request is too large to sign at once | In Vizor Wallet, send a smaller amount or split it into separate requests. |
+  | Unsupported request | This request isn't supported | Return to Vizor Wallet to prepare a new request. |
+  | Unavailable continuation | Signing can't continue here | This signing session has ended. Cancel the request in Vizor Wallet, then start again. |
+  | Expiry below the required upgrade's activation height | This request expires too early | This request expires before the required Zcash network upgrade starts. Return to Vizor Wallet to prepare a new request. |
+
 - Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Put a green check with **Signed** or **Signed n of N** above
   the plate; voting retains its round label. Keep the QR whole at large text,

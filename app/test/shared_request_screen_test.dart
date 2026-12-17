@@ -1099,6 +1099,32 @@ Map<String, dynamic> _paymentFactsRound(
         .padRight(1024, '0');
   }
 
+  if (scenario == 'transparent-fee') {
+    // The transparent input covers only the fee. Orchard funds all of Ironwood.
+    final review = _nativeMigrationReview('migration-orchard');
+    final transparent = member(
+      shieldingRoundForDisplay(source),
+    )['transparent_inputs'];
+    transparent.single['value_zat'] = 10000;
+    review['transparent_inputs'] = transparent;
+    review['inputs'][0]['value_zat'] = 990000;
+    for (final balance in review['pool_balances']) {
+      if (balance['pool'] == 'ironwood') continue;
+      final input = balance['pool'] == 'orchard' ? 990000 : 10000;
+      balance['input_zat'] = input;
+      balance['net_zat'] = input;
+    }
+    for (final count in review['action_counts']) {
+      if (count['pool'] == 'transparent') count['actions'] = 1;
+    }
+    review['required_signatures'].add({
+      'pool': 'transparent',
+      'action_index': 0,
+    });
+    review['resource_usage']['total_actions'] = 3;
+    review['resource_usage']['required_signatures'] = 2;
+    return signingRoundReviewFixture(sharedSpendFixtureHandle, review);
+  }
   if (scenario == 'shield') {
     return shieldingRoundMembersForDisplay(source, count: 2);
   }
@@ -1109,13 +1135,15 @@ Map<String, dynamic> _paymentFactsRound(
     r['transparent_inputs'][0]['scope'] = 'ephemeral';
     return signingRoundReviewFixture(sharedSpendFixtureHandle, r);
   }
-  if (scenario == 'opaque') {
+  if (scenario == 'opaque' || scenario == 'opaque-round') {
     final r = shieldingRoundForDisplay(source);
     member(r)['opaque_zero_outputs'] = [
       {'count': 1, 'pool': 'ironwood'},
     ];
     memo(member(r)['outputs'][0]);
-    return r;
+    return scenario == 'opaque'
+        ? r
+        : repeatIndependentRoundMembers(r, count: 2);
   }
   if (scenario == 'owned' || scenario == 'recipients') {
     final r = _nativeMigrationReview('three-mixed-recipients');
@@ -1270,7 +1298,7 @@ void main() {
     (
       'resource_limit',
       ScreenCopy.requestSizeRefusal,
-      ScreenCopy.requestSizeRefusalDetail,
+      'In Vizor Wallet, send a smaller amount or split it into separate requests.',
       false,
     ),
     (
@@ -1299,8 +1327,10 @@ void main() {
     ),
     (
       'consensus_branch_expiry',
-      ScreenCopy.upgradeExpiryRefusal,
-      ScreenCopy.upgradeExpiryRefusalDetail,
+      'This request expires too early',
+      controllerMessageText(
+        SharedRequestController.consensusBranchExpiryMessage,
+      ),
       false,
     ),
     (
@@ -1323,10 +1353,8 @@ void main() {
     ),
     (
       'unsupported_request',
-      ScreenCopy.paymentCannotBeSigned,
-      controllerMessageText(
-        const ControllerMessage(ControllerMessageCode.unsupportedRequest),
-      ),
+      ScreenCopy.unsupportedRequestRefusal,
+      ScreenCopy.prepareNewRequest,
       false,
     ),
     (
@@ -1337,7 +1365,7 @@ void main() {
     ),
     (
       'round_continuation_unavailable',
-      ScreenCopy.paymentCannotBeSigned,
+      ScreenCopy.roundContinuationRefusal,
       controllerMessageText(
         const ControllerMessage(
           ControllerMessageCode.roundContinuationUnavailable,
@@ -1378,20 +1406,6 @@ void main() {
         await starting;
         expect(find.text(title), findsOneWidget);
         expect(find.text(body), findsOneWidget);
-        final proposal = const {
-          'invalid_input',
-          'resource_limit',
-          'consensus_branch_expiry',
-          'expiry_out_of_range',
-          'unsupported_address',
-          'external_sapling_recipient',
-          'orchard_inflow',
-          'sapling_new_funds',
-        }.contains(code);
-        final ported =
-            proposal ||
-            code == 'binding_mismatch' ||
-            code == 'unsupported_version';
         expect(find.byType(ResultScaffold), findsOneWidget);
         expect(
           find.byType(ResultBadge),
@@ -1403,7 +1417,7 @@ void main() {
         );
         expect(
           find.text(ScreenCopy.nothingWasSigned),
-          ported ? findsOneWidget : findsNothing,
+          code == 'signing_failed' ? findsNothing : findsOneWidget,
         );
         expect(find.byType(SlideToApprove), findsNothing);
         expect(controller.approvalAttempt, 0);
@@ -1483,7 +1497,9 @@ void main() {
       'single',
       'owned',
       'shield',
+      'transparent-fee',
       'opaque',
+      'opaque-round',
       'tex',
       'recipients',
     ]) {
@@ -1630,6 +1646,15 @@ void main() {
             expect(find.text('Memo · Output 2'), findsOneWidget);
             await open(find.text('Back to review'));
             expect(controller.review, same(frozen));
+          case 'transparent-fee':
+            final round = (frozen as SharedRoundReviewReady).review;
+            expect(round.shieldedValueIncreaseZat, 0);
+            expect(round.allMembersShielding, isFalse);
+            expect(find.text(ScreenCopy.reviewInternalMove), findsOneWidget);
+            expect(
+              tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+              '0.0099',
+            );
           case 'opaque':
             expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
             expect(
@@ -1646,6 +1671,30 @@ void main() {
             final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
             expect(card.kind, ScreenCopy.texAddress);
             expect(card.transparent, isTrue);
+        }
+        if (scenario == 'opaque' || scenario == 'opaque-round') {
+          final single = scenario == 'opaque';
+          final count = single ? 1 : 2;
+          await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+          expect(
+            find.byType(single ? PaymentDetailsScreen : RoundDetailsScreen),
+            findsOneWidget,
+          );
+          expect(
+            find.text(ScreenCopy.zeroValueShieldedOutput),
+            findsNWidgets(count),
+          );
+          expect(find.text(ScreenCopy.change), findsNothing);
+          expect(
+            tester
+                .widgetList<DetailRow>(
+                  find.widgetWithText(DetailRow, 'To this vault'),
+                )
+                .map((row) => row.value),
+            List.filled(count, '0.0099 TAZ'),
+          );
+          await open(find.text('Back to review'));
+          expect(controller.review, same(frozen));
         }
         if (scenario == 'shield' || scenario == 'tex') {
           await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
@@ -4618,6 +4667,8 @@ void main() {
     'mixed_purpose',
     'invalid_input',
     'resource_limit',
+    'unsupported_request',
+    'round_continuation_unavailable',
     'unsupported_version',
   ]) {
     testWidgets('$code continuation refusal preserves prior signature truth', (

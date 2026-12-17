@@ -437,6 +437,18 @@ void main() {
         ResultTone.neutral,
       ),
       (
+        'unsupported-request',
+        'unsupported_request',
+        ScreenCopy.unsupportedRequestRefusal,
+        ResultTone.neutral,
+      ),
+      (
+        'round-continuation',
+        'round_continuation_unavailable',
+        ScreenCopy.roundContinuationRefusal,
+        ResultTone.neutral,
+      ),
+      (
         'expiry-out-of-range',
         'expiry_out_of_range',
         ScreenCopy.expiryOutOfRangeRefusal,

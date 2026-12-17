@@ -52,7 +52,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     final c = context.colors;
     final t = context.type;
     final move = moveZat;
-    final owned = reviewProvesOwnedDestinations([review]);
+    final ownedMove = move != null && decodedDestinationsAreOwned([review]);
     final amount = review.network.amount;
     final exposure = reviewExposure([review]);
     final page = StepScaffold(
@@ -148,7 +148,7 @@ class PaymentDetailsScreen extends StatelessWidget {
           children: [
             if (kindLabel == 'Shielding' && move != null)
               DetailRow(label: 'Shielded value increase', value: amount(move)),
-            ...reviewOutputRows(review, move: owned && move != null),
+            ...reviewOutputRows(review, move: ownedMove),
             DetailRow(label: 'Fee', value: amount(review.feeZat)),
           ],
         ),
