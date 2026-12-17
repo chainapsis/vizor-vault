@@ -99,6 +99,16 @@ RequestRefusalPresentation? requestRefusalPresentation(
     detail: ScreenCopy.unreadableQrRefusalDetail,
     action: RefusalAction.scanAgain,
   ),
+  ControllerMessageCode.unsupportedRequest => _refusal(
+    ScreenCopy.unsupportedRequestRefusal,
+    ResultTone.danger,
+    detail: ScreenCopy.prepareNewRequest,
+  ),
+  ControllerMessageCode.roundContinuationUnavailable => _refusal(
+    ScreenCopy.roundContinuationRefusal,
+    ResultTone.danger,
+    detail: controllerMessageText(message!),
+  ),
   ControllerMessageCode.requestResourceLimit => _refusal(
     ScreenCopy.requestSizeRefusal,
     ResultTone.danger,

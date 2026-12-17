@@ -69,7 +69,8 @@ String controllerMessageText(
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.saplingUnsupported =>
     ScreenCopy.saplingNewFundsRefusalDetail,
-  ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to Vizor Wallet to prepare a new request.',
+  ControllerMessageCode.consensusBranchExpiry =>
+    ScreenCopy.upgradeExpiryRefusalDetail,
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>
@@ -95,7 +96,7 @@ String controllerMessageText(
     'Show a signing request or receiving address from Vizor Wallet.',
   ControllerMessageCode.unifiedScanSigningRequest =>
     'This is a signing request. Use Scan request on Home.',
-  ControllerMessageCode.roundContinuationUnavailable => "This request continues signing this phone already closed. Cancel it in Vizor Wallet, then start again.",
+  ControllerMessageCode.roundContinuationUnavailable => "This signing session has ended. Cancel the request in Vizor Wallet, then start again.",
   ControllerMessageCode.unifiedScanPaymentLink => "Payment links can't be checked here. Show the plain address QR in Vizor Wallet.",
   ControllerMessageCode.unifiedScanUnsupported =>
     "This QR isn't a request or address from Vizor Wallet.",
