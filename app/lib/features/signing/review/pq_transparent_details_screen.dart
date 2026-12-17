@@ -74,7 +74,9 @@ class PqTransparentDetailsScreen extends StatelessWidget {
         ),
         sectionGap,
         Section(
-          label: review.linkedTex ? 'Payment route' : ScreenCopy.outputs,
+          label: review.linkedTex
+              ? ScreenCopy.paymentRoute
+              : ScreenCopy.outputs,
           children: [
             for (final output in review.outputs)
               DetailRow(

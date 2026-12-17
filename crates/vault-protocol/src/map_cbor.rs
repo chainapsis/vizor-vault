@@ -29,8 +29,8 @@ impl Schema {
             Self::RoundRequest => 10,
             Self::RoundResponse => 11,
             Self::RoundChild => 4,
-            Self::PqRequest => 8,
-            Self::PqResponse => 6,
+            Self::PqRequest => 7,
+            Self::PqResponse => 5,
         }
     }
     fn child(self, key: u8) -> Option<Self> {

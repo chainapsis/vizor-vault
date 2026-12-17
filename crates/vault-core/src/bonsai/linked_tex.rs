@@ -1,66 +1,24 @@
-//! One mandatory transparent graph edge across two independently approved scans.
-//! A's consensus signatures cannot commit to B. The same account key used for
-//! pairing signs a separate, domain-bound receipt only after signing A.
+//! A Bonsai payment A and the TEX payment B that spends its intermediate output,
+//! reviewed and approved together. A's consensus signatures cannot commit to B,
+//! so one review covers both and one approval signs both.
 
 use super::*;
-use secp256k1::{Message, ecdsa};
-use transparent::keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope};
 use crate::transparent_inputs::TransparentDependency;
+use transparent::keys::TransparentKeyScope;
 use zcash_primitives::transaction::{
     TxVersion,
     txid::{TxIdDigester, to_txid},
 };
 
-fn message(request: &PqTransparentRequest) -> Result<Message, PqError> {
-    request
-        .tex_approval_digest()
-        .map(Message::from_digest)
-        .map_err(|_| PqError::Malformed)
-}
-
-fn verify(
-    account: &PqAccount,
-    request: &PqTransparentRequest,
-    proof: &[u8; 64],
-) -> Result<(), PqError> {
-    let verifier = AccountPubKey::deserialize(&account.transparent_account)
-        .map_err(|_| PqError::WrongAccount)?
-        .derive_address_pubkey(TransparentKeyScope::EXTERNAL, NonHardenedChildIndex::ZERO)
-        .map_err(|_| PqError::WrongAccount)?;
-    let signature = ecdsa::Signature::from_compact(proof).map_err(|_| PqError::ReviewChanged)?;
-    ecdsa::verify(&signature, message(request)?, &verifier).map_err(|_| PqError::ReviewChanged)
-}
-
-pub(super) fn approve(
-    seed: &[u8],
-    account: &PqAccount,
-    request: &PqTransparentRequest,
-    response: PqTransparentResponse,
-) -> Result<PqTransparentResponse, PqError> {
-    let message = message(request)?;
-    let mut slot = move_in::AccountKeySlot::new();
-    let mut secret = slot
-        .derive(seed, account)?
-        .derive_external_secret_key(NonHardenedChildIndex::ZERO)
-        .map_err(|_| PqError::Signing)?;
-    let signature = ecdsa::sign(message, &secret);
-    secret.non_secure_erase();
-    let proof = Zeroizing::new(signature.serialize_compact());
-    verify(account, request, &proof)?;
-    response
-        .with_tex_approval(*proof)
-        .map_err(|_| PqError::Signing)
-}
-
+/// Checks that B spends A's intermediate output in full to one TEX address, and adds
+/// B to A's review. Returns what B's only input signs.
 pub(super) fn check(
     account: &PqAccount,
-    request: &PqTransparentRequest,
     parent: &Pczt,
     bytes: &[u8],
     review: &mut PqReview,
-    signing: &mut Signing,
-) -> Result<(), PqError> {
-    if !matches!(signing, Signing::PqCoins(_)) || parent.has_shielded_activity() {
+) -> Result<move_in::Input, PqError> {
+    if parent.has_shielded_activity() {
         return Err(PqError::Unsupported);
     }
     let [bridge] = parent.transparent().outputs().as_slice() else {
@@ -76,9 +34,6 @@ pub(super) fn check(
         .any(|o| !o.is_claimed_own_key())
     {
         return Err(PqError::KeyOrigin);
-    }
-    if let Some(proof) = request.tex_approval() {
-        verify(account, request, proof)?;
     }
     let params = account.params();
     let target = nu8_target(params)?;
@@ -142,12 +97,8 @@ pub(super) fn check(
     if value == 0 || value.checked_add(fee) != Some(edge.value_zat) {
         return Err(PqError::Amounts);
     }
-    // Compute the exact digest even during A's review, to reject an unsignable child.
+    // The review hash commits to this digest, so it is computed before any approval.
     let input = move_in::tex_input(key, &child)?;
-    if request.tex_approval().is_some() {
-        *signing = Signing::TexPayment(Box::new(input));
-        review.spend = PqSpend::TexPayment;
-    }
     review.fee_above_standard |= fee > conventional_fee(&child, params, target, 0)?;
     review.fee = review.fee.checked_add(fee).ok_or(PqError::Amounts)?;
     review.intermediate = Some(intermediate);
@@ -159,5 +110,5 @@ pub(super) fn check(
         claimed_own_key: false,
         unusual_index: false,
     });
-    Ok(())
+    Ok(input)
 }

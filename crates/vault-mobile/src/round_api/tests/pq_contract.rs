@@ -181,7 +181,6 @@ fn capture_selected_pq(
         assert_eq!(content["kept_zat"], facts.kept_value());
         assert_eq!(content["expiry_height"], facts.expiry_height());
         let action = match facts.action() {
-            PqAction::TexFunding => "tex_funding",
             PqAction::TexPayment => "tex_payment",
             PqAction::Send => "send",
             PqAction::MoveIn => "move_in",

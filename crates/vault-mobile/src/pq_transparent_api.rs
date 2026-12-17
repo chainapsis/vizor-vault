@@ -349,38 +349,31 @@ impl PqPrepared {
 
     /// Every response to a request has one size, known from what it spends.
     pub(crate) fn projected_response_bytes(&self) -> Result<usize, VaultNativeStatus> {
-        match self.review().spend() {
-            PqSpend::PqCoins { inputs } => (0..)
+        let pq = |inputs: usize| -> Result<Vec<_>, _> {
+            (0..)
                 .take(inputs)
                 .map(|index| PqInputSignature::new(index, &[0; PQ_SIGNATURE_BYTES]))
-                .collect::<Result<_, _>>()
-                .and_then(|signatures| PqTransparentResponse::new(self.request(), signatures))
-                .and_then(|response| {
-                    if self.request().tex_child().is_some() {
-                        response.with_tex_approval([0; 64])
-                    } else {
-                        Ok(response)
-                    }
-                }),
-            PqSpend::TexPayment => PqTransparentResponse::for_transparent_inputs(
-                self.request(),
-                vec![ActionSignature {
+                .collect()
+        };
+        let transparent = |inputs: usize| -> Vec<_> {
+            (0..)
+                .take(inputs)
+                .map(|action_index| ActionSignature {
                     pool: PoolId::Transparent,
-                    action_index: 0,
+                    action_index,
                     signature: [0; 64],
-                }],
-            ),
-            PqSpend::MoveIn { inputs } => PqTransparentResponse::for_transparent_inputs(
-                self.request(),
-                (0..)
-                    .take(inputs)
-                    .map(|action_index| ActionSignature {
-                        pool: PoolId::Transparent,
-                        action_index,
-                        signature: [0; 64],
-                    })
-                    .collect(),
-            ),
+                })
+                .collect()
+        };
+        match self.review().spend() {
+            PqSpend::PqCoins { inputs } => pq(inputs)
+                .and_then(|signatures| PqTransparentResponse::new(self.request(), signatures)),
+            PqSpend::LinkedTex { inputs } => pq(inputs).and_then(|parent| {
+                PqTransparentResponse::for_linked_tex(self.request(), parent, transparent(1))
+            }),
+            PqSpend::MoveIn { inputs } => {
+                PqTransparentResponse::for_transparent_inputs(self.request(), transparent(inputs))
+            }
         }
         .and_then(|response| response.encode())
         .map(|canonical| canonical.len())

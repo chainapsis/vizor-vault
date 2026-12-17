@@ -58,12 +58,11 @@ pub(crate) fn encode_pq_transparent_review_json(
             account_commitment: HexBytes(account.as_bytes()),
             expiry_height: review.expiry_height(),
             input_kind: match review.spend() {
-                PqSpend::PqCoins { .. } | PqSpend::TexPayment => "pq_transparent",
+                PqSpend::PqCoins { .. } | PqSpend::LinkedTex { .. } => "pq_transparent",
                 PqSpend::MoveIn { .. } => "transparent",
             },
             input_zat: review.input_value(),
             action: match action {
-                PqAction::TexFunding => "tex_funding",
                 PqAction::TexPayment => "tex_payment",
                 PqAction::Send => "send",
                 PqAction::MoveIn => "move_in",

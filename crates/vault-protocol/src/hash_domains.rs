@@ -6,7 +6,6 @@ pub const ACCOUNT: &[u8] = b"vizor-vault/account/v1\0";
 pub const REQUEST: &[u8] = b"vizor-vault/request/v1\0";
 pub const INDEPENDENT_REQUEST: &[u8] = b"vizor-vault/independent-request/v1\0";
 pub const PQ_REQUEST: &[u8] = b"vizor-vault/pq-transparent-request/v1\0";
-pub const PQ_TEX_APPROVAL: &[u8] = b"vizor-vault/pq-tex-approval/v1\0";
 pub const PQ_REVIEW: &[u8] = b"vizor-vault/pq-transparent-review/v1\0";
 pub const SPEND_REVIEW: &[u8] = b"vizor-vault/spend-review/v1\0";
 pub const INDEPENDENT_REVIEW: &[u8] = b"vizor-vault/independent-review/v1\0";
@@ -56,7 +55,6 @@ mod tests {
             (REQUEST, "request"),
             (INDEPENDENT_REQUEST, "independent-request"),
             (PQ_REQUEST, "pq-transparent-request"),
-            (PQ_TEX_APPROVAL, "pq-tex-approval"),
             (PQ_REVIEW, "pq-transparent-review"),
             (SPEND_REVIEW, "spend-review"),
             (INDEPENDENT_REVIEW, "independent-review"),

@@ -713,12 +713,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final unit = roundReview == null ? null : reviewUnit(roundReview.network);
-      final texStep = pqTransparent?.linkedTex == true
-          ? (pqTransparent!.action == PqReviewAction.texFunding ? 1 : 2)
-          : null;
-      final approvalAction = texStep != null
-          ? 'sign $texStep of 2'
-          : votingRound != null
+      final approvalAction = votingRound != null
           ? ScreenCopy.delegateAmountVerb(approvalAmount, unit: unit)
           : shielding
           ? ScreenCopy.protectAmountVerb(approvalAmount, unit: unit)
@@ -731,9 +726,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     presentationReview.paymentDestinations.isEmpty)
           ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
           : ScreenCopy.sendAmountVerb(approvalAmount, unit: unit);
-      final pendingDescription = texStep != null
-          ? 'Signing transaction $texStep of 2'
-          : votingRound != null
+      final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
@@ -792,9 +785,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqTransparent != null
                 ? switch (pqTransparent.action) {
-                    PqReviewAction.texFunding => ScreenCopy.texFundingTitle,
-                    PqReviewAction.texPayment => ScreenCopy.texPaymentTitle,
-                    PqReviewAction.send => ScreenCopy.sendFromQuantumSafeFunds,
+                    PqReviewAction.send || PqReviewAction.texPayment =>
+                      ScreenCopy.sendFromQuantumSafeFunds,
                     PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
                     PqReviewAction.moveOut || PqReviewAction.shielding =>
                       ScreenCopy.withdrawFromQuantumSafeFunds,

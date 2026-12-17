@@ -144,7 +144,7 @@ enum NativePqTransparentOutputKind {
   shielded,
 }
 
-enum PqReviewAction { send, moveIn, moveOut, shielding, texFunding, texPayment }
+enum PqReviewAction { send, moveIn, moveOut, shielding, texPayment }
 
 enum PqInputKind { transparent, quantumSafe }
 
@@ -188,9 +188,9 @@ final class NativePqTransparentContent extends NativeSigningRoundContent {
 
   final PqReviewAction action;
 
-  bool get linkedTex =>
-      action == PqReviewAction.texFunding ||
-      action == PqReviewAction.texPayment;
+  /// A Bonsai payment and the linked TEX payment that spends its
+  /// intermediate output, approved together.
+  bool get linkedTex => action == PqReviewAction.texPayment;
 
   // The verified intermediate is fully consumed. Its excess over the
   // recipient amount pays the second fee.
@@ -761,7 +761,6 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
     },
     inputZat: _positiveMoney(content['input_zat']),
     action: switch (content['action']) {
-      'tex_funding' => PqReviewAction.texFunding,
       'tex_payment' => PqReviewAction.texPayment,
       'send' => PqReviewAction.send,
       'move_in' => PqReviewAction.moveIn,

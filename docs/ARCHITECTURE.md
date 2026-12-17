@@ -793,7 +793,8 @@ intake admits `vv-round-request` and `vv-pq-request` on
 [both networks](SECURITY.md#experimental-post-quantum-transparent-signing);
 one round owner carries each. Ordinary TEX dependencies travel inside rounds.
 [Linked Bonsai payments](SECURITY.md#linked-bonsai-payment-to-tex) carry
-both transactions in each PQ scan and reuse the transparent edge check.
+both transactions in one PQ request, signed after one approval, and reuse
+the transparent edge check.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
 

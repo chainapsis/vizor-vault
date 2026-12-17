@@ -64,7 +64,6 @@ impl Pair {
         network: NetworkId,
         account: AccountCommitment,
         child: &[u8],
-        proof: Option<&[u8; 64]>,
     ) -> PqTransparentRequest {
         PqTransparentRequest::linked_tex(
             RequestId::new([0x83; 32]),
@@ -78,7 +77,6 @@ impl Pair {
                 .map(Vec::as_slice)
                 .collect::<Vec<_>>(),
             child,
-            proof,
         )
         .unwrap()
     }

@@ -13,10 +13,7 @@ use crate::inline_key_slot::InlineKeySlot;
 use pczt::v3::Pczt;
 use secp256k1::{Message, ecdsa};
 use transparent::{address::Script, bundle::EffectsOnly, keys::AccountPrivKey};
-use vault_protocol::{
-    ActionSignature, PoolId,
-    pq_transparent::{PqTransparentRequest, PqTransparentResponse},
-};
+use vault_protocol::{ActionSignature, PoolId, pq_transparent::PqTransparentRequest};
 use zakura_pq_keys::PqKeyIndex;
 use zcash_primitives::transaction::{
     Authorization, Authorized, TransactionData,
@@ -227,9 +224,8 @@ impl AccountKeySlot {
 pub(super) fn sign(
     seed: &[u8],
     selected: &PqAccount,
-    request: &PqTransparentRequest,
     inputs: &[Input],
-) -> Result<PqTransparentResponse, PqError> {
+) -> Result<Vec<ActionSignature>, PqError> {
     let mut slot = AccountKeySlot::new();
     let account = slot.derive(seed, selected)?;
     // Growing the vector would leave copies of its signatures behind.
@@ -251,7 +247,7 @@ pub(super) fn sign(
             signature: signature.serialize_compact(),
         });
     }
-    PqTransparentResponse::for_transparent_inputs(request, signatures).map_err(|_| PqError::Signing)
+    Ok(signatures)
 }
 
 #[cfg(test)]
@@ -362,13 +358,12 @@ mod tests {
 
     #[test]
     fn the_account_key_is_erased_when_signing_stops_midway() {
-        let (wallet, request, mut inputs) = move_in();
+        let (wallet, _, mut inputs) = move_in();
         // The second coin's path with the first coin's key: the first input signs,
         // then the second is not ours.
         let first = inputs[0].key.public_key;
         inputs[1].key.public_key = first;
-        let (signed, held, erased) =
-            slots(|| sign(wallet.seed(), &account(&wallet), &request, &inputs));
+        let (signed, held, erased) = slots(|| sign(wallet.seed(), &account(&wallet), &inputs));
         assert_eq!(signed.unwrap_err(), PqError::NotOwned);
         assert_eq!((held, erased), (1, 1));
     }

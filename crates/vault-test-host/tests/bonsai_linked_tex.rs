@@ -1,10 +1,11 @@
-//! Both approvals use the public entropy-zero BIP39 account.
+//! One approval signs a Bonsai payment A and the linked TEX payment B. Uses the
+//! public entropy-zero BIP39 account.
 use secrecy::zeroize::Zeroizing;
+use vault_core::bonsai::{PqAction, PqError, PqOutputRole, PqSpend};
 use vault_protocol::{
-    NetworkId,
+    Error, NetworkId,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
 };
-use vault_core::bonsai::{PqAction, PqError, PqOutputRole};
 use vault_store::native_vault::{VaultDraft, VaultMaterial};
 use vault_test_host::pq_wallet::{PqWallet, Receiver};
 
@@ -36,75 +37,77 @@ fn sign(request: &PqTransparentRequest) -> PqTransparentResponse {
 }
 
 #[test]
-fn complete_both_legs_and_retry_child_from_fresh_custody() {
+fn one_approval_signs_both_transactions() {
     for (network, own) in [(NetworkId::Mainnet, true), (NetworkId::Testnet, false)] {
         let wallet = PqWallet::public_on(network, "").unwrap();
         let pair = wallet.linked_tex(own).unwrap();
         let vault = material(network);
         let account = vault.account_export().unwrap().account_commitment;
         let identity = vault.process_viewing_identity().unwrap();
-        let first = pair.request(network, account, &pair.child.pczt, None);
-        let review = identity.review_pq_transparent(&first).unwrap();
-        assert_eq!(review.action(), PqAction::TexFunding);
+        let request = pair.request(network, account, &pair.child.pczt);
+        let review = identity.review_pq_transparent(&request).unwrap();
+        assert!(matches!(review.spend(), PqSpend::LinkedTex { inputs: 1.. }));
+        assert_eq!(review.action(), PqAction::TexPayment);
         assert_eq!(review.outputs()[0].role(), PqOutputRole::Intermediate);
+        assert_eq!(
+            review.outputs().last().unwrap().role(),
+            PqOutputRole::Recipient
+        );
         assert_eq!(
             review.headline_value(),
             pair.payment.coins[0].value - pair.child.fee
         );
         assert_eq!(review.fee(), pair.parent.fee + pair.child.fee);
         assert_eq!(review.total_leaving(), review.input_value());
+        assert_eq!(review.recipient_count(), 1 + usize::from(own));
         if own {
             assert_eq!(review.outputs()[1].role(), PqOutputRole::OwnAddressPayment);
         }
-        let a = sign(&first);
-        let signed = pair
-            .parent
-            .complete(&[(0, a.signatures()[0].signature())])
-            .unwrap();
-        assert_eq!(signed, wallet.sign_itself(&pair.parent).unwrap());
-        let second = pair.request(
-            network,
-            account,
-            &pair.child.pczt,
-            Some(a.tex_approval().unwrap()),
-        );
-        let child_review = identity.review_pq_transparent(&second).unwrap();
-        assert_eq!(child_review.action(), PqAction::TexPayment);
-        assert_eq!(child_review.headline_value(), review.headline_value());
-        assert_ne!(review.hash(), child_review.hash());
-        assert!(
-            identity
-                .prepare_pq_transparent(second.clone())
-                .unwrap()
-                .approve(review.hash())
-                .is_err()
-        );
-        let b = sign(&second);
-        assert_eq!(b, sign(&second));
-        assert!(b.signatures().is_empty() && b.tex_approval().is_none());
-        let sig = b.transparent_signatures()[0].signature;
+
+        let response = sign(&request);
+        // A retry of the same request yields the same response.
+        assert_eq!(response, sign(&request));
+        let parent: Vec<_> = response
+            .signatures()
+            .iter()
+            .map(|value| (value.input_index(), value.signature()))
+            .collect();
         assert_eq!(
-            pair.child.complete_coins(&[sig]).unwrap(),
+            pair.parent.complete(&parent).unwrap(),
+            wallet.sign_itself(&pair.parent).unwrap()
+        );
+        let [child] = response.transparent_signatures() else {
+            panic!("one signature for B")
+        };
+        assert_eq!(
+            pair.child.complete_coins(&[child.signature]).unwrap(),
             wallet.sign_coins_itself(&pair.child).unwrap().1
+        );
+
+        // The Wallet refuses a response that does not answer the linked request in full.
+        let standalone = PqTransparentResponse::new(&request, response.signatures().to_vec())
+            .unwrap()
+            .encode()
+            .unwrap();
+        assert_eq!(
+            PqTransparentResponse::decode(&standalone)
+                .unwrap()
+                .verify_binding(&request),
+            Err(Error::RequestBindingMismatch)
         );
     }
 }
 
 #[test]
-fn reject_changed_destination_amount_or_edge() {
+fn an_approval_signs_only_the_child_it_reviewed() {
     let network = NetworkId::Testnet;
     let wallet = PqWallet::public("").unwrap();
     let pair = wallet.linked_tex(false).unwrap();
     let vault = material(network);
     let account = vault.account_export().unwrap().account_commitment;
     let identity = vault.process_viewing_identity().unwrap();
-    let request =
-        |child: &[u8], proof: Option<&[u8; 64]>| pair.request(network, account, child, proof);
-    let a = sign(&request(&pair.child.pczt, None));
-    let proof = a.tex_approval().unwrap();
-    let check = |child: &[u8], proof: Option<&[u8; 64]>| {
-        identity.review_pq_transparent(&request(child, proof))
-    };
+    let request = pair.request(network, account, &pair.child.pczt);
+    let reviewed = identity.review_pq_transparent(&request).unwrap().hash();
     let mut changed = pair.payment.clone();
     changed.outputs[0].to = Receiver::PublicKeyHash([0x64; 20]);
     for other in [
@@ -113,16 +116,29 @@ fn reject_changed_destination_amount_or_edge() {
             .tex_child(&pair.payment, pair.recipient, 10_001)
             .unwrap(),
     ] {
-        check(&other.pczt, None).expect("individually valid different payment");
-        assert_eq!(
-            check(&other.pczt, Some(proof)).unwrap_err(),
-            PqError::ReviewChanged
+        // A different but valid B is its own payment, with its own review.
+        let other = pair.request(network, account, &other.pczt);
+        let review = identity.review_pq_transparent(&other).unwrap();
+        assert_eq!(review.action(), PqAction::TexPayment);
+        assert_ne!(review.hash(), reviewed);
+        assert!(
+            identity
+                .prepare_pq_transparent(other)
+                .unwrap()
+                .approve(reviewed)
+                .is_err()
         );
     }
-    assert_eq!(
-        check(&pair.child.pczt, Some(&[0; 64])).unwrap_err(),
-        PqError::ReviewChanged
-    );
+}
+
+#[test]
+fn reject_a_child_that_does_not_spend_the_intermediate() {
+    let network = NetworkId::Testnet;
+    let wallet = PqWallet::public("").unwrap();
+    let pair = wallet.linked_tex(false).unwrap();
+    let vault = material(network);
+    let account = vault.account_export().unwrap().account_commitment;
+    let identity = vault.process_viewing_identity().unwrap();
     for field in ["txid", "index", "value", "expiry", "script", "recipient"] {
         let mut plan = pair.payment.clone();
         let coin = &mut plan.coins[0];
@@ -140,13 +156,11 @@ fn reject_changed_destination_amount_or_edge() {
         }
         let other = wallet.tex_child(&plan, pair.recipient, 10_000).unwrap();
         assert_eq!(
-            check(&other.pczt, None).unwrap_err(),
+            identity
+                .review_pq_transparent(&pair.request(network, account, &other.pczt))
+                .unwrap_err(),
             PqError::ReviewChanged,
             "{field}"
-        );
-        assert_eq!(
-            check(&other.pczt, Some(proof)).unwrap_err(),
-            PqError::ReviewChanged
         );
     }
 }

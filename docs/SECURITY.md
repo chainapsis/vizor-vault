@@ -1291,35 +1291,35 @@ for custody and signing.
 
 #### Linked Bonsai payment to TEX
 
-The [two scans](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
-each require review, an independent lease and fresh protected access. Each
-review runs the same transparent dependency check as an ordinary linked
-round. The edge is mandatory here. Reconstruct the parent ID from its v7
+A [linked TEX payment](../crates/vault-protocol/PROTOCOL.md#linked-tex-payment)
+is one request carrying the Bonsai payment A and the transparent payment B
+that spends its intermediate. It requires one review, one independent lease
+and fresh protected access, and returns both transactions' signatures in one
+response, as the members of an ordinary linked-TEX round do. Vault keeps no
+continuation, receipt or authority between scans.
+
+Review runs the same transparent dependency check as an ordinary linked
+round, and the edge is mandatory here. Reconstruct A's ID from its v7
 effects. Require a single scope-2 output and the same owned child key,
-script, outpoint, value and expiry. Reject unrelated inputs, additional payees
-and shielded bundles. Derive the canonical network TEX address from the sole
-child P2PKH script and require exact agreement with its declaration.
-Verify the child signing digest before releasing any parent signature.
+script, outpoint, value and expiry. Reject unrelated inputs, additional
+payees and shielded bundles. Derive the canonical network TEX address from
+B's sole P2PKH script and require exact agreement with its declaration.
+B's signing digest is computed during review, and the review hash commits
+to A's Bonsai digests followed by it, so the approval covers exactly the
+pair that was shown. Signing repeats every check, proves every ownership
+claim, signs and verifies both transactions, and returns nothing unless
+both succeed. A changed link, expiry or recipient declaration is a binding
+mismatch (3); a different but valid B is a different review that the
+earlier approval cannot sign. Unsupported shapes use 22 and bounds use 13.
 
-The parent signature alone authorizes no particular destination for a later
-spend. After proving every ownership claim and signing A, Rust issues a
-domain-separated receipt with the same account key used to bind the public
-PQ keys. Only the validated first request can reach that signing path.
-Verify the receipt over the reconstructed first request before displaying B
-and repeat verification before signing. The second request and review also
-bind the receipt. A changed link, expiry, recipient declaration or receipt
-is a binding mismatch (3). Unsupported shapes use 22 and bounds use 13.
-The receipt is private, replayable payment data. It neither unlocks spending
-nor establishes broadcast, inclusion, freshness or device identity. Wallet
-retains it for retry. Vault stores no continuation or authority between scans.
-
-Both reviews identify the step and use the whole route's PQ input, final
-TEX amount and combined fee. The intermediate has its own role and never
-counts as kept or as a recipient. Preserve own-address PQ payments in the
-recipient count and total leaving. Warn if either fee exceeds its standard.
-Independent payments remain independent. A stripped link cannot obtain a
-linked child signature or show a matched approval, but an independently
-approved ordinary spend of an owned transparent coin remains possible.
+The review uses the whole route's PQ input, final TEX amount and combined
+fee. The intermediate has its own role and never counts as kept or as a
+recipient. Preserve own-address PQ payments in the recipient count and
+total leaving. Warn if either fee exceeds its standard. Wallet must refuse a
+response to a linked request that lacks B's signature, and must not present
+an unrelated ordinary spend of the intermediate as part of this payment. An
+independently approved ordinary spend of an owned transparent coin remains
+possible, as it is outside this flow.
 
 #### Quantum-Safe account and output ownership
 

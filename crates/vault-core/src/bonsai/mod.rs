@@ -125,14 +125,12 @@ impl PqAccount {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PqSpend {
     /// Post-quantum coins.
-    PqCoins {
-        inputs: usize,
-    },
+    PqCoins { inputs: usize },
     /// Ordinary coins of the account, paying its own external PQ keys.
-    MoveIn {
-        inputs: usize,
-    },
-    TexPayment,
+    MoveIn { inputs: usize },
+    /// Post-quantum coins of A, then the one ordinary input of the linked TEX
+    /// payment B that spends A's intermediate output.
+    LinkedTex { inputs: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +142,7 @@ pub enum PqOutputKind {
     TransparentChange = 3,
     /// Becomes a shielded note that review proves ours.
     Shielded = 4,
+    /// The intermediate output of A, owned by the account and spent by B.
     Ephemeral = 5,
 }
 
@@ -157,8 +156,8 @@ pub enum PqAction {
     MoveIn = 1,
     MoveOut = 2,
     Shielding = 3,
-    TexFunding = 4,
-    TexPayment = 5,
+    /// A Bonsai payment through an owned intermediate to a TEX address.
+    TexPayment = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +170,7 @@ pub enum PqOutputRole {
     OwnAddressPayment = 1,
     /// Review proved ownership using the viewing identity.
     VerifiedReturn = 2,
+    /// Review proved that B spends this output of A in full.
     Intermediate = 3,
 }
 
@@ -224,7 +224,7 @@ impl PqReviewOutput {
     /// Whether the headline counts this output and shows it first.
     pub fn in_headline(&self, action: PqAction) -> bool {
         match action {
-            PqAction::TexFunding | PqAction::TexPayment => self.role() == PqOutputRole::Recipient,
+            PqAction::TexPayment => self.role() == PqOutputRole::Recipient,
             PqAction::Send => matches!(
                 self.role(),
                 PqOutputRole::Recipient | PqOutputRole::OwnAddressPayment
@@ -291,10 +291,8 @@ impl PqReview {
     }
 
     pub fn action(&self) -> PqAction {
-        if self.spend == PqSpend::TexPayment {
+        if matches!(self.spend, PqSpend::LinkedTex { .. }) {
             PqAction::TexPayment
-        } else if self.intermediate.is_some() {
-            PqAction::TexFunding
         } else if matches!(self.spend, PqSpend::MoveIn { .. }) {
             PqAction::MoveIn
         } else if self.recipient_count() != 0 {
@@ -388,26 +386,29 @@ pub fn sign(
     prove_ownership(&seed, &account, &checked.claims)?;
     match checked.signing {
         Signing::PqCoins(coins) => {
-            let response = sign_pq_coins(&seed, account.params(), request, &coins)?;
-            if request.tex_child().is_some() {
-                linked_tex::approve(seed.expose_secret(), &account, request, response)
-            } else {
-                Ok(response)
-            }
+            let signatures = sign_pq_coins(&seed, account.params(), &coins)?;
+            PqTransparentResponse::new(request, signatures).map_err(|_| PqError::Signing)
         }
-        Signing::TexPayment(input) => {
-            move_in::sign(seed.expose_secret(), &account, request, &[*input])
+        // Both transactions are signed and every signature verified, or nothing is returned.
+        Signing::LinkedTex(coins, child) => {
+            let parent = sign_pq_coins(&seed, account.params(), &coins)?;
+            let child = move_in::sign(seed.expose_secret(), &account, &[*child])?;
+            PqTransparentResponse::for_linked_tex(request, parent, child)
+                .map_err(|_| PqError::Signing)
         }
-        Signing::MoveIn(inputs) => move_in::sign(seed.expose_secret(), &account, request, &inputs),
+        Signing::MoveIn(inputs) => {
+            let signatures = move_in::sign(seed.expose_secret(), &account, &inputs)?;
+            PqTransparentResponse::for_transparent_inputs(request, signatures)
+                .map_err(|_| PqError::Signing)
+        }
     }
 }
 
 fn sign_pq_coins(
     seed: &SecretVec<u8>,
     params: Network,
-    request: &PqTransparentRequest,
     coins: &[PqCoin],
-) -> Result<PqTransparentResponse, PqError> {
+) -> Result<Vec<PqInputSignature>, PqError> {
     let requests: Vec<_> = coins
         .iter()
         .map(|PqCoin { key, message }| PqSignRequest {
@@ -430,7 +431,7 @@ fn sign_pq_coins(
         verify_signature_result(message, signature)?;
         signatures.push(PqInputSignature::new(index, signature).map_err(|_| PqError::Signing)?);
     }
-    PqTransparentResponse::new(request, signatures).map_err(|_| PqError::Signing)
+    Ok(signatures)
 }
 
 fn verify_signature_result(message: &SigningMessage, signature: &[u8]) -> Result<(), PqError> {
@@ -495,9 +496,10 @@ struct Claim {
 
 /// What signing needs from the kind of spend that was checked.
 enum Signing {
-    TexPayment(Box<move_in::Input>),
     PqCoins(Vec<PqCoin>),
     MoveIn(Vec<move_in::Input>),
+    /// A's post-quantum coins and B's one ordinary input.
+    LinkedTex(Vec<PqCoin>, Box<move_in::Input>),
 }
 
 /// One kind of spend, checked except for its fee.
@@ -551,13 +553,13 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     }
     let mut review = PqReview {
         spend: match &signing {
-            Signing::TexPayment(_) => return Err(PqError::Unsupported),
             Signing::PqCoins(coins) => PqSpend::PqCoins {
                 inputs: coins.len(),
             },
             Signing::MoveIn(inputs) => PqSpend::MoveIn {
                 inputs: inputs.len(),
             },
+            Signing::LinkedTex(..) => return Err(PqError::Unsupported),
         },
         input_value,
         outputs,
@@ -574,7 +576,15 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         hash: ReviewHash::new([0; 32]),
     };
     if let Some(child) = request.tex_child() {
-        linked_tex::check(account, request, &pczt, child, &mut review, &mut signing)?;
+        // Only a Bonsai payment funds a linked TEX payment.
+        let Signing::PqCoins(coins) = signing else {
+            return Err(PqError::Unsupported);
+        };
+        let input = linked_tex::check(account, &pczt, child, &mut review)?;
+        review.spend = PqSpend::LinkedTex {
+            inputs: coins.len(),
+        };
+        signing = Signing::LinkedTex(coins, Box::new(input));
     }
     review.hash = review_hash(request, &review, &signing)?;
     Ok(Checked {
@@ -948,8 +958,16 @@ fn review_hash(
     hash.update(request.request_digest().as_bytes());
     let (spend_kind, digests): (u8, Vec<_>) = match signing {
         Signing::PqCoins(coins) => (1, coins.iter().map(|coin| coin.message.digest).collect()),
-        Signing::TexPayment(input) => (3, vec![input.digest()]),
         Signing::MoveIn(inputs) => (2, inputs.iter().map(move_in::Input::digest).collect()),
+        // One approval covers what both transactions sign: A's inputs, then B's.
+        Signing::LinkedTex(coins, child) => (
+            3,
+            coins
+                .iter()
+                .map(|coin| coin.message.digest)
+                .chain([child.digest()])
+                .collect(),
+        ),
     };
     hash.update([spend_kind]);
     hash.update(length(digests.len())?.to_be_bytes());

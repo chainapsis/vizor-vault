@@ -45,57 +45,6 @@
       }
     },
     {
-      "id": "tex_funding",
-      "review": {
-        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
-        "content": {
-          "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
-          "action": "tex_funding",
-          "change_index_unusual": false,
-          "expiry_height": 5000100,
-          "fee_above_standard": false,
-          "fee_zat": 60000,
-          "headline_zat": 1440000,
-          "input_kind": "pq_transparent",
-          "input_zat": 1500000,
-          "kept_zat": 0,
-          "network": "testnet",
-          "outputs": [
-            {
-              "address": "tmGAaNKMwAogzVwNiFQNZeTEqAScF87GprC",
-              "amount_zat": 1450000,
-              "headline": false,
-              "kind": "ephemeral",
-              "role": "intermediate"
-            },
-            {
-              "address": "textest1v9skzctpv9skzctpv9skzctpv9skzctp9ftwh9",
-              "amount_zat": 1440000,
-              "headline": true,
-              "kind": "transparent",
-              "role": "recipient"
-            }
-          ],
-          "recipient_count": 1,
-          "total_leaving_zat": 1500000
-        },
-        "member_count": 1,
-        "network": "testnet",
-        "operation_id": "8383838383838383838383838383838383838383838383838383838383838383",
-        "profile": "signing_request",
-        "projected_response_geometry": {
-          "canonical_bytes": 7957,
-          "fragment_count": 14,
-          "max_qr_side": null,
-          "qr_payload_bytes": null
-        },
-        "purpose": "pq_transparent",
-        "request_digest": "1939d7f77e9e495b8706dca0b0f45c37710631bb28bff05b82c56d62808ddfc6",
-        "review_binding": "7c5e5402c2de6c9c20d906541a778873ba265a350c6c3e30a42868adc0273569",
-        "schema_version": 1
-      }
-    },
-    {
       "id": "tex_payment",
       "review": {
         "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
@@ -135,14 +84,14 @@
         "operation_id": "8383838383838383838383838383838383838383838383838383838383838383",
         "profile": "signing_request",
         "projected_response_geometry": {
-          "canonical_bytes": 142,
-          "fragment_count": 1,
+          "canonical_bytes": 7961,
+          "fragment_count": 14,
           "max_qr_side": null,
           "qr_payload_bytes": null
         },
         "purpose": "pq_transparent",
-        "request_digest": "d37183f3cea68d295c37c51403d18ff1d01100059a93f27ebe516c9f4e08a635",
-        "review_binding": "0ca28a1f5af67cfebc97d2a1b080408f97d3bb1b1ab2eb3a2b720b40191d9240",
+        "request_digest": "1939d7f77e9e495b8706dca0b0f45c37710631bb28bff05b82c56d62808ddfc6",
+        "review_binding": "9264293f99098638e5836a57a4036ee5f39b2608c67504b4c4042d5c2ee9940a",
         "schema_version": 1
       }
     }

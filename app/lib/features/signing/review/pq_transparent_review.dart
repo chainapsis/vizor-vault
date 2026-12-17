@@ -79,7 +79,6 @@ class PqTransparentReview extends StatelessWidget {
       value: _QuantumSafeFundsHeadline(
         action: switch (review.action) {
           PqReviewAction.send ||
-          PqReviewAction.texFunding ||
           PqReviewAction.texPayment => ScreenCopy.youSend,
           PqReviewAction.shielding => ScreenCopy.youShield,
           PqReviewAction.moveIn || PqReviewAction.moveOut => ScreenCopy.youMove,

@@ -39,7 +39,7 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
-  for (final scenario in ['standalone', 'tex_funding', 'tex_payment']) {
+  for (final scenario in ['standalone', 'tex_payment']) {
     for (final viewport in [captureViewports[1], captureViewports[2]]) {
       testWidgets('Bonsai $scenario ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
@@ -99,20 +99,28 @@ void main() {
           find.text('Combined fee'),
           linked ? findsOneWidget : findsNothing,
         );
+        expect(
+          find.text('Send from Quantum-Safe funds'),
+          linked ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('of 2'), findsNothing);
+        expect(
+          find.textContaining('temporary address in this vault'),
+          linked ? findsOneWidget : findsNothing,
+        );
         if (linked) {
-          expect(
-            find.text(
-              scenario == 'tex_funding'
-                  ? 'TEX payment · 1 of 2'
-                  : 'TEX payment · 2 of 2',
-            ),
-            findsOneWidget,
-          );
           expect(find.text('0.0144'), findsOneWidget);
           expect(find.text('0.0006 TAZ'), findsOneWidget);
           expect(find.text('Temporary address'), findsNothing);
         }
         expect(find.byType(SlideToApprove), findsOneWidget);
+        if (linked) {
+          // One approval, worded as any payment from Quantum-Safe funds.
+          expect(
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+            'Slide to send 0.0144 TAZ',
+          );
+        }
         Future<void> shot(String state) async {
           if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isEmpty) {
             return;

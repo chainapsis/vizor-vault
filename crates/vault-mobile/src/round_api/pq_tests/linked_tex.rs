@@ -2,15 +2,13 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn linked_tex_adapter_contract_matches_fresh_approvals_and_retry() {
+fn linked_tex_adapter_contract_signs_both_transactions_in_one_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     let wallet = wallet();
     let pair = wallet.linked_tex(false).unwrap();
     let network = NetworkId::Testnet;
     let account = testnet_account(None);
-    let linked =
-        |child: &[u8], proof: Option<&[u8; 64]>| pair.request(network, account, child, proof);
     let mut cases = Vec::new();
     let standalone = request(0x83, &pair.parent);
     let prior = review(&standalone).unwrap();
@@ -19,9 +17,10 @@ fn linked_tex_adapter_contract_matches_fresh_approvals_and_retry() {
         crate::vault_round_terminal_cancel(prior.terminal_cancel),
         VaultNativeStatus::Ok
     );
-    let mut approval = None;
-    for step in ["tex_funding", "tex_payment", "retry"] {
-        let request = linked(&pair.child.pczt, approval.as_ref());
+    let request = pair.request(network, account, &pair.child.pczt);
+    let mut first = None;
+    // A retry is the same request, scanned, reviewed and approved afresh.
+    for attempt in 0..2 {
         let scanned = review(&request).unwrap();
         let snapshot =
             crate::round_api::review(&RoundReviewHandle::from_token(scanned.review.clone()))
@@ -34,11 +33,8 @@ fn linked_tex_adapter_contract_matches_fresh_approvals_and_retry() {
         drop(snapshot);
         let (shown, _) = scanned.shown().unwrap();
         let content = &shown["content"];
-        let first = approval.is_none();
-        assert_eq!(
-            content["action"],
-            if first { "tex_funding" } else { "tex_payment" }
-        );
+        assert_eq!(content["action"], "tex_payment");
+        assert_eq!(content["input_kind"], "pq_transparent");
         assert_eq!(content["outputs"][0]["role"], "intermediate");
         assert_eq!(content["outputs"][1]["headline"], true);
         assert_eq!(
@@ -47,12 +43,7 @@ fn linked_tex_adapter_contract_matches_fresh_approvals_and_retry() {
         );
         assert_eq!(content["fee_zat"], pair.parent.fee + pair.child.fee);
         let handle = finish_with(scanned.approve().unwrap(), &selection).unwrap();
-        let cycles: &[(usize, usize)] = if first {
-            &[(600, 14), (200, 40), (100, 80)]
-        } else {
-            &[(600, 1), (100, 2)]
-        };
-        let (metadata, response) = displayed_in(handle, cycles);
+        let (metadata, response) = displayed_in(handle, &[(600, 14), (200, 40), (100, 80)]);
         response.verify_binding(&request).unwrap();
         assert_eq!(
             metadata["canonicalBytes"],
@@ -63,29 +54,26 @@ fn linked_tex_adapter_contract_matches_fresh_approvals_and_retry() {
             VaultNativeStatus::Ok
         );
         assert_retired();
-        if first {
-            completes(&pair.parent, &response, &wallet);
-            approval = Some(*response.tex_approval().unwrap());
-            let changed = wallet
-                .tex_child(&pair.payment, pair.recipient, pair.child.fee + 1)
-                .unwrap();
-            assert_eq!(
-                review(&linked(&changed.pczt, approval.as_ref())).err(),
-                Some(VaultNativeStatus::BindingMismatch)
-            );
-        } else {
-            pair.child
-                .complete_coins(&[response.transparent_signatures()[0].signature])
-                .unwrap();
-        }
-        if step != "retry" {
-            cases.push(json!({"id":step,"review":shown}));
+        // One response completes both transactions exactly as their own signer would.
+        completes(&pair.parent, &response, &wallet);
+        let [child] = response.transparent_signatures() else {
+            panic!("one signature for B")
+        };
+        assert_eq!(
+            pair.child.complete_coins(&[child.signature]).unwrap(),
+            wallet.sign_coins_itself(&pair.child).unwrap().1
+        );
+        if attempt == 0 {
+            cases.push(json!({"id":"tex_payment","review":shown}));
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs");
             crate::adapter_contracts::check_file(
-                &root.join(format!("{step}.request.cbor")),
+                &root.join("tex_payment.request.cbor"),
                 &request.encode().unwrap(),
             );
+            first = Some(response);
+        } else {
+            assert_eq!(Some(response), first);
         }
     }
     crate::adapter_contracts::check(
