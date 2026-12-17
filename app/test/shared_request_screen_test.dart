@@ -4467,6 +4467,21 @@ void main() {
         await _pumpFrames(tester);
         await _finishScanCompletion(tester);
         expect(controller.phase, RequestPhase.reviewing);
+        // Capture first so the same test records the pre-fix surface.
+        if (unusual) {
+          final scroll = Scrollable.of(
+            tester.element(find.byKey(const ValueKey('verified-value-source'))),
+          );
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'linked-tex-change-review',
+            viewport: viewport,
+            primaryControls: const ['Slide to approve', 'Transaction details'],
+          );
+        }
         final review = (controller.review! as SharedRoundReviewReady).review;
         expect(review.intermediates, isNotEmpty);
         expect(review.changeIndexUnusual, unusual);
@@ -4496,20 +4511,6 @@ void main() {
               matching: find.text(ScreenCopy.signingWith),
             ),
             findsNothing,
-          );
-        }
-        if (unusual) {
-          final scroll = Scrollable.of(
-            tester.element(find.byKey(const ValueKey('verified-value-source'))),
-          );
-          scroll.position.jumpTo(scroll.position.maxScrollExtent);
-          await tester.pumpAndSettle();
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'linked-tex-change-review',
-            viewport: viewport,
-            primaryControls: const ['Slide to approve', 'Transaction details'],
           );
         }
         expect(service.approvals, isEmpty);
