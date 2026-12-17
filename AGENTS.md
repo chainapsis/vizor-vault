@@ -1,6 +1,6 @@
 # Vizor Vault agent instructions
 
-Vizor Vault is an offline Zcash signer for Android, iOS and iPadOS, using
+Vizor Vault is an offline Zcash signer for Android and iOS (iPhone), using
 Flutter, Kotlin/Swift and Rust. It exchanges product data with Vizor Wallet
 through QR only. Run `bash scripts/verify.sh host` as the everyday gate.
 
@@ -65,7 +65,9 @@ UI gates once on integrated source before develop. A missing, skipped or unbuilt
 target is not a pass. Preserve and classify the first runtime failure before
 retrying. When copy, steps or routes change, update affected expectations in
 app/test, native unit/UI tests and scripts in the same change.
-Documentation-only work uses link, scope and diff checks.
+Documentation-only work uses link, scope and diff checks. Link to a file and
+name its symbol or section. `python3 scripts/check-doc-links.py` rejects links
+to line numbers in tracked Markdown.
 
 ## Delivery
 

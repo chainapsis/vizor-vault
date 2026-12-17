@@ -5,6 +5,9 @@
 Vizor Vault is unreleased. Implement only the current format; do not add
 migration, legacy-state handling, fallback custody or weaker platform profiles
 without evidence that a deployed contract requires them.
+The [name projection](#wallet-custody-and-authorization) preserves access to
+names stored by TestFlight builds. [Old log cleanup](#local-security-activity)
+discards obsolete private data without importing it.
 
 ## Threat model and evidence
 
@@ -103,22 +106,11 @@ no OS call runs while a Rust guard is held.
 
 ### App appearance
 
-System, Light and Dark are one nonsecret installation preference, independent
-of vault selection and extra-word context. The dedicated public appearance
-channel conveys no vault/session authority or private data and records no
-Security log event. Native persistence is excluded from backup and transfer:
-Android's private SharedPreferences follow the existing extraction exclusions;
-iOS uses Auto-lock's protected, backup-excluded presentation directory and
-atomic file writer, never UserDefaults. Native appearance changes do not
-recreate Android's Activity or weaken the global cover, FLAG_SECURE,
-screenshot shield, input retirement, authentication or lock policy.
-
-Cosmetic preference failure must not hold launch indefinitely: initial read
-failure or timeout permits local System presentation without writing a new
-native preference, while an already confirmed choice survives later read
-failure. This fallback grants no protected admission. The
-[appearance architecture contract](ARCHITECTURE.md#app-appearance) owns the
-strict public protocol, storage format and bounded read/write behavior.
+The [appearance contract](ARCHITECTURE.md#app-appearance) defines the public
+channel, storage and failure handling.
+Theme changes convey no vault authority or private data. They must preserve
+the Android Activity, privacy cover, FLAG_SECURE, screenshot shield, input
+retirement, authentication and lock policy.
 
 ### Auto-lock and background privacy
 
@@ -387,7 +379,7 @@ capture, cover and revocation conditions of credential entry, plus these:
   only. Words are not selectable or copyable.
 - Dispose the word list and display state on hide, continue, cancel,
   background, capture and owner replacement.
-- Before cutover, verify on a physical iOS device with VoiceOver and screen
+- Verify on a physical iOS device with VoiceOver and screen
   recording that no word is exposed.
 
 The display can place all 24 words in Dart at once. This accepts weaker memory
@@ -459,7 +451,7 @@ authoritative receipt resumes the normal return. A failed or malformed cleanup
 receipt keeps custody blocked and opens recovery guidance without another read
 against the unconfirmed native storage owner.
 
-After implementation, cutover requires paired native/Flutter accessibility,
+Verify paired native/Flutter accessibility,
 capture and keyboard comparisons on the same public fixture, device/OS,
 viewport/scale/locale, IME/provider and tool/non-tool observer configuration:
 three cold and three warm alternating pairs. An independent reviewer pins
@@ -527,7 +519,7 @@ RPC or per-route rendering acknowledgment to make that distinction.
 This approach leaves Dart/framework/IME memory residue that cannot be
 reliably zeroized. Erase every owned mutable index, token, submission and packet
 buffer on success, rejection and cancellation; reference retirement is not heap
-erasure. The extra-word entry exception is owned by its separate migration.
+erasure. See [Flutter extra-word entry](#flutter-extra-word-entry) for its separate exception.
 
 ### Flutter extra-word entry
 
@@ -602,8 +594,9 @@ iOS has no public per-boot identifier, so its boot identity is the kernel boot
 time, which can move when the wall clock is set; such a change counts as a
 reboot. It never shortens a wait: the remaining wait restarts from the last
 checkpoint and failure decay restarts.
-Persist the advanced checkpoint before showing its countdown. Encrypt the
-128-byte checkpoint under the root key. Its authenticated reserved tail stores
+Persist the advanced checkpoint before showing its countdown. Seal the
+100-byte plaintext under the root key to produce a 128-byte checkpoint.
+The authenticated reserved tail of the plaintext stores
 a reset-present marker and monotonic reset time; an all-zero tail means no prior
 reset and remains readable. A missing or unusable checkpoint beside occupied
 slots starts at maximum delay and a new one-hour reset cooldown, never a fresh
@@ -643,9 +636,8 @@ returns only the account QR of the selected viewing export that carries them,
 which is neither stored nor logged. Ordinary account-disclosure authorization
 permits only the selected viewing export and grants no protected read or
 signing authority. Lock, cancellation, expiry or selection change revokes it.
-The Quantum-Safe receive address uses the prepared viewing data described
-[below](#one-custody-record-and-derived-networks), with no fresh credential or protected read. Read
-purpose 5 has no producer or accepted raw intent; the remaining read purposes
+For receive disclosure, see [Quantum-Safe receive address](#quantum-safe-receive-address).
+Read purpose 5 has no producer or accepted raw intent; the remaining read purposes
 retain their numeric values.
 One explicit signing
 approval asks once for all members it covers. Closing the prompt before
@@ -712,7 +704,7 @@ enrollment while that exact vault is open follows the exception below.
 Android accepts only Class 3 (`BIOMETRIC_STRONG`) with a per-use Keystore
 `CryptoObject` and enrollment invalidation enabled. The key is separate from
 the custody key. Removal of one of several enrolled biometrics may not
-invalidate it. iOS/iPadOS use a separate device-only item bound to
+invalidate it. iOS uses a separate device-only item bound to
 `.biometryCurrentSet`, exclude device-passcode fallback and create a fresh
 context for every check.
 
@@ -1041,6 +1033,12 @@ This guarantee covers those owned arrays only. Other live viewing contexts,
 compiler temporaries, dependency objects and previously scanned QR data have
 independent lifetimes.
 
+### Quantum-Safe receive address
+
+On Mainnet and Testnet, anyone with access to the active, unlocked vault
+can display its address. Repeated disclosures and public payments to that
+address are linkable. Display grants no signing or account QR authority.
+
 During viewing installation, hidden open or an uncached network
 switch, Rust derives the account-0, external key-0 Quantum-Safe receive address
 from that same existing seed, before erasing the seed and material. Only its
@@ -1051,8 +1049,9 @@ activation and generation checks; failed or cancelled derivation publishes neith
 No keygen runs under viewing/session mutexes. A cached network return or hidden
 close rebinds its own retained pair to the new active generation.
 
-Selecting Quantum-Safe on My address starts viewing export kind 3. It
-captures the selected base or hidden pair with a counted disclosure claim,
+Selecting Quantum-Safe on My address displays the address directly through
+viewing export kind 3. It captures the selected base or hidden pair with a
+counted disclosure claim,
 renders outside owner locks and rechecks publication authority. It requires no
 credential, protected read, seed derivation or keygen. The existing private
 presentation owner, hidden-frame ACK and cleanup apply to the display. Lock,
@@ -1063,6 +1062,8 @@ auto-lock grace retains its address, but cannot disclose it while inactive;
 expiry clears both. Hidden retirement erases the hidden pair and restores the
 retained base pair only after the close drains. No address is persisted or logged.
 
+### Account profile and disclosure
+
 The canonical profile is Orchard + Sapling + P2PKH. Signing re-derives and
 compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
@@ -1071,8 +1072,7 @@ recipients, new Sapling funding and net Orchard inflow for every canonical
 payment child. On NU8 also enforce the [Sapling source
 restriction](../crates/vault-protocol/PROTOCOL.md#pool-policy) during
 preparation and fresh validation of each child. Ordinary receive addresses
-use only Orchard. The separate Quantum-Safe address is available on Mainnet
-and Testnet.
+use only Orchard. See [Quantum-Safe receive address](#quantum-safe-receive-address) for the separate option.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to
@@ -1118,12 +1118,11 @@ defaults to **Shielded + Quantum-Safe keys** for base and hidden accounts.
 Changing the selection alone discloses nothing. **Show QR** starts fresh
 authorization for the selected export. Including keys requires a purpose-6
 read and adds keys 23 and 24. **Shielded only** uses verification-only kind 8 and
-omits both. Both [account displays](../crates/vault-mobile/src/display.rs#L243-L253)
-use local `protocolVersion` 1. This field is outside the account QR wire format.
+omits both. Both account displays use local `protocolVersion` 1
+([`ACCOUNT_DISPLAY_SCHEMA_VERSION`](../crates/vault-mobile/src/display.rs)).
+This field is outside the account QR wire format.
 
-Selecting Quantum-Safe on My address shows the prepared Quantum-Safe receive
-address, with no second tap or fresh authorization. Both account QR
-variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
+Both account QR variants expose only bounded QR matrices to Dart. Keep UFVKs and raw account
 payloads out of Dart and storage. Both variants use the same revocation,
 hidden-frame ACK and cleanup barriers for private wallet data.
 
@@ -1178,26 +1177,26 @@ reassembly, decoding, parsing, action execution and rendering. Request IDs and
 checksums are transport bindings, not peer authentication. Vizor must verify
 the signed response against its original PCZT and all scoped key relations.
 
-The local [signing review](../crates/vault-mobile/src/spend_api.rs#L1082-L1096)
+The local signing review in [`RoundReviewJson`](../crates/vault-mobile/src/spend_api.rs)
 uses schema 1 and profile `signing_request`. The envelope carries the
 operation ID, request digest, network, account commitment, member count,
 review binding, projected response geometry, purpose and content. Payment
 and voting members use ordinals local to the request. The
-[payment member review](../crates/vault-core/src/spend.rs#L53) and
-[voting member review](../crates/vault-mobile/src/spend_api/voting.rs#L38)
-both require integer schema version 1.
-[Standalone display-only payment reviews](../app/lib/core/review/spend_review.dart#L4-L5)
+payment member [`SPEND_REVIEW_SCHEMA_VERSION`](../crates/vault-core/src/spend.rs)
+and voting member [`VotingMemberJson::new`](../crates/vault-mobile/src/spend_api/voting.rs)
+both specify integer schema version 1.
+Standalone payment reviews ([`_standaloneSchemaVersion`](../app/lib/core/review/spend_review.dart))
 use schema 2.
 
-Regenerate the shared [review and response samples](../fixtures/hash-domains-v1/adapter-contracts)
-with `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib adapter_contract_matches`.
+Regenerate the shared review and response samples using the
+[adapter fixture instructions](../fixtures/README.md#adapter-contracts).
 The required Rust checks compare the same bytes used by Kotlin, Swift and Dart.
 Dart receives only the response schedule and opaque aliases from native.
 
 Ordinary and post-quantum signing use one [transport budget](QR_TRANSPORT.md#bounds).
-A round admits at most 64 members and 817 signatures, the largest counts
-measured on devices; an ordinary response is bounded by the widest encoding
-of those counts. The [signing limits](../crates/vault-protocol/src/lib.rs) cap a round review
+Apply the [round member](../crates/vault-protocol/PROTOCOL.md#vv-round-request)
+and [signature limits](../crates/vault-protocol/PROTOCOL.md#vv-round-response).
+The [signing limits](../crates/vault-protocol/src/lib.rs) cap a round review
 at 5,120 facts and 2,787,347 accounted bytes, the values the measured runs
 used. Reserve that fixed byte budget before writing private reviews. Never
 multiply it by the member or signature ceiling. The [serialized review limits](QR_TRANSPORT.md#bounds)
@@ -1212,10 +1211,12 @@ an attempt even when it adds no unique fragment.
 Image ownership and capture/hidden acknowledgements follow the
 [native scan presentation handoff](QR_TRANSPORT.md#native-scan-presentation-handoff).
 
-The signing response has one completion action, [**Done**](../app/lib/features/signing/screens/shared_request_screen.dart#L1281-L1290).
+The signing response has one completion action, **Done**
+([`VaultSemanticIds.responseDone`](../app/lib/features/signing/screens/shared_request_screen.dart)).
 It hides the response, ends redisplay and waits for terminal cleanup before
-returning Home. [Back keeps the current response open](../app/test/response_redisplay_test.dart#L507-L549).
-[Cleanup failure](../app/lib/app/app_controller.dart#L3723-L3739)
+returning Home. Back keeps the response open. See the test
+[Back preserves the current response and Done joins cleanup before Home and a fresh request](../app/test/response_redisplay_test.dart).
+On cleanup failure, [`hideRequestResponse`](../app/lib/app/scan_routes.dart)
 routes to the storage fault screen. A new scan starts a separate request
 with no inherited approval or continuation state.
 
@@ -1280,7 +1281,7 @@ shares Testnet's coin type, so a Regtest request is reviewed and signed as Testn
 its coins are not Testnet coins. The same signing owner enforces session,
 lease, expiry, cancellation, privacy cover, cleanup and response rules.
 
-The [PQ review](../crates/vault-mobile/src/spend_api/pq_transparent.rs#L116-L130)
+The PQ review in [`encode_single_round`](../crates/vault-mobile/src/spend_api/pq_transparent.rs)
 uses the signing request envelope with purpose `pq_transparent` and
 `member_count` 1. Its [closed content](../fixtures/hash-domains-v1/adapter-contracts/pq-review.json)
 carries the input kind, amounts, warnings and outputs directly, without a
@@ -1338,9 +1339,9 @@ keys; the extra word itself is not included in the QR
 ([account producer](../crates/vault-mobile/src/pq_transparent_api.rs)).
 
 Connect warns that Quantum-Safe payments are public on chain. The
-[account display](../app/lib/features/account/screens/account_screen.dart#L212)
-[warns](../app/lib/core/copy/screen_copy.dart#L78-L79) that anyone who scans
-the QR can see the vault's activity.
+[`AccountScreen`](../app/lib/features/account/screens/account_screen.dart) warning
+([`ScreenCopy.accountQrAccessCaution`](../app/lib/core/copy/screen_copy.dart))
+explains that anyone who scans the QR can see the vault's activity.
 
 An ordinary review shows only ownership it has verified. A post-quantum one cannot: no
 account data names a post-quantum key, so ownership needs the seed, and opening
@@ -1487,12 +1488,11 @@ on every load; never persist it plaintext.
 Creation, restoration and backup confirmation keep one opaque native draft with
 no input countdown. Final Protect/restore creates an authoritative platform
 ticket capped at 300 seconds; Rust's confirming clock is also at most 300
-seconds and cannot extend the platform ticket. Confirmation checks all 24
-word positions in order, with five choices per position and three shared mistakes across the whole quiz. Wrong-answer feedback
-shows only the current position and remaining mistakes, without retaining the
-wrong option or an earlier answer. The third mistake ends only this quiz
-attempt; it does not discard or retire the draft or invalidate its 24 recovery
-words. **Show my words** displays those same words, after which the user can
+seconds and cannot extend the platform ticket. Follow the
+[backup quiz rules](#flutter-recovery-word-display) for choice display,
+wrong picks and the shared mistake budget. The third mistake ends only this
+quiz attempt. The draft and its 24 recovery words remain valid.
+**Show my words** displays those same words, after which the user can
 restart the quiz from word 1 with a fresh three-mistake budget. A verified
 creation draft may transfer once; stale,
 changed or unchecked answers cannot publish custody. Background, lock/capture,
@@ -1505,7 +1505,7 @@ exhaustion. Top-level statuses 24 and 25 are reserved. For both outcomes
 Flutter receives an `answered` reply with `feedback:wrong`. A positive
 `triesLeft` means retry and zero means exhaustion. Neither means cancellation.
 
-Native phrase-entry and completed-entry surfaces may
+[Recovery-word entry](#flutter-recovery-word-entry) and its completed form may
 keep the device awake only while active and must release that request on every
 terminal path.
 Repeated matched answers are idempotent and never replenish attempts; different
@@ -1627,22 +1627,20 @@ conditions.
   no profile write, preference, cache file, retained-presentation store or log
   is added. The name retires with the context. Someone who remembers a
   customized base presentation can notice the difference
-  ([app_controller.dart:1605](../app/lib/app/app_controller.dart#L1605),
-  [app_controller.dart:1493](../app/lib/app/app_controller.dart#L1493)).
+  (see [`accountDisplayName`](../app/lib/features/wallet/state/wallet_display_owner.dart)
+  and [`homeAvatar`](../app/lib/features/wallet/state/wallet_display_owner.dart)).
 - App-wide settings changed in a hidden vault, such as Auto-lock, remain in
   effect for the base vault after return. Their security-log rows belong to
   the hidden vault and disappear when it closes, so the persistent setting can
   have no corresponding row in the base log. Auto-lock is available in that
-  context at [settings_screen.dart:855](../app/lib/features/settings/screens/settings_screen.dart#L855)
-  and persists through
-  [AutoLock.kt:115](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt#L115)
-  and [PresentationPreferences.kt:165](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/PresentationPreferences.kt#L165)
-  on Android, and [PresentationPreferences.swift:173](../app/ios/Runner/PresentationPreferences.swift#L173)
-  on iOS;
-  hidden log writes stay in memory at
-  [WalletSecurityLog.kt:58](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/WalletSecurityLog.kt#L58)
-  and close drops the active context with `active_hidden.take()` at
-  [passphrase_context.rs:396](../crates/vault-mobile/src/viewing_api/passphrase_context.rs#L396).
+  context through [`VaultSemanticIds.settingsAutoLock`](../app/lib/features/settings/screens/settings_screen.dart).
+  Android persists the setting via [`AndroidAutoLock.write`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt)
+  and [`writeAutoLockDelay`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/PresentationPreferences.kt).
+  iOS uses [`writeAutoLockDelay`](../app/ios/Runner/PresentationPreferences.swift).
+  Android keeps hidden log writes in memory via
+  [`record`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/WalletSecurityLog.kt).
+  [`close_begin_for_request`](../crates/vault-mobile/src/viewing_api/passphrase_context.rs)
+  takes the active hidden context out of the owner.
 
 ## Wallet-data privacy
 
@@ -1807,9 +1805,10 @@ the monitor and discards late results.
 ## Offline app and offline device
 
 The Android release APK omits `INTERNET`, network-state, Wi-Fi, Bluetooth, NFC
-and location permissions/integrations. Camera and optional biometric permission
-remain. Verify the final merged manifest, APK, dependencies and runtime—not
-source manifests alone. iOS has no equivalent general INTERNET switch; inspect
+and location permissions/integrations. The remaining permissions are `CAMERA`,
+`USE_BIOMETRIC` and `HIDE_OVERLAY_WINDOWS`. Verify the final merged manifest,
+APK, dependencies and runtime. Source manifests alone are insufficient.
+iOS has no equivalent general INTERNET switch; inspect
 effective signed entitlements, provisioning, linked frameworks, URL/file/share
 handlers, background modes, ATS changes, dependencies and runtime behavior.
 Expose no WebView, deep-link import, browser, share, file-import, Bluetooth, NFC

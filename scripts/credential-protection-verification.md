@@ -1,10 +1,8 @@
 # Credential protection runtime gate
 
-This runbook defines the capture and platform-observation gate for the Flutter
-credential cutover. It contains no execution result. Run it only on an exact
-integrated revision after the coordinator assigns the source, owned devices and
-heavy-work slot. A widget preview, native-only baseline or preflight result does
-not establish that the integrated credential path passes.
+Test Flutter credential entry and platform protection on the same integrated
+revision. Record the revision and owned devices with each run. Preflight
+alone cannot establish that the integrated path passes.
 
 ## Scope and prerequisites
 
@@ -17,25 +15,18 @@ and extra-word entry belong to a separate gate.
 
 Before runtime, record all of these against one integrated source SHA:
 
-- The current security policy, shared Flutter widgets, closed dedicated bridge,
-  both native cutovers and capture preflight are present. The old native
-  credential/waiting/guidance presentation paths have been deleted atomically.
-- Both platform owners identify the actual route entry points, native owner,
-  closed action/status schema, revocation hooks and the real Flutter client
-  tests. Use the credential presentation protocol in
-  [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) once it is included in that
-  revision; proposed or absent actors are not executable hooks.
+- Identify the native owner, Flutter route and client tests for each operation.
+  Check the [credential protocol](../docs/ARCHITECTURE.md#operation-scoped-credential-boundary)
+  and [global privacy host](../docs/ARCHITECTURE.md#one-global-privacy-host).
 - Every affected target compiled: Flutter analysis/tests, iOS application,
   `RunnerTests`, `RunnerAppUITests`, Android E2E application and AndroidTest APK.
   Retain commands, exit codes, artifact hashes and target evidence. Missing or
   skipped targets block runtime.
 - Native-owner and dedicated-client tests cover current-route binding, exact
   attempt accounting, interruption, original deadlines, duplicate/stale/wrong
-  messages, missing ACKs, transport failure and late completion. Real platform
-  client tests cover empty disabled presentation, native frame-ACK acceptance and
-  recheck, exact `activateCredential` admission, clearing on revoke and
-  disposal, stale successor rejection and owned response-buffer cleanup where
-  applicable. Wrapper tests alone are insufficient.
+  messages, transport failure and late completion. Exercise the real client
+  with single-use tokens, retries, revocation, disposal, stale results and
+  owned response-buffer cleanup.
 - A fresh owned Simulator/AVD is explicitly assigned. Physical-device-only cases
   need a separately authorized owned test device; an unsupported host capability
   remains unverified. Do not substitute another person's device.
@@ -49,11 +40,9 @@ exception details in artifacts or PRs.
 
 ## Capture-preflight integration
 
-The parent preflight change is PR #169. Its executable entry point is
-[`capture-preflight.py`](capture-preflight.py); the ownership/resource contract
-is also used by [`signing-ui-ios.py`](signing-ui-ios.py) and
-[`signing-ui-android.py`](signing-ui-android.py). Include this implementation in
-the integrated revision rather than running an unrelated checkout's helper.
+Use [capture-preflight.py](capture-preflight.py) from the integrated revision.
+The [iOS](signing-ui-ios.py) and [Android](signing-ui-android.py) signing
+adapters use the same resource ownership checks.
 
 For each run, create a manifest containing `owner` and the assigned
 `ios_simulator` (`id`, `name`) or `android_emulator` (`port`, `name`). Check the
@@ -86,13 +75,13 @@ Android preflight checks the exact owned emulator/AVD, completed boot, unlocked
 current user, inactive keyguard, awake/on display and applied OS appearance.
 Run it before building and again immediately before each instrumentation run
 after installation. Existing signing adapters already place these checks at
-their boundaries; any new credential actor must do the same. Preflight failure
+their boundaries. Preflight failure
 stops that case before input/capture. Preserve the first failure in its original
 directory; repair the environment and use a new attempt directory.
 
 ## Execution order and evidence
 
-Run one platform and one bounded case at a time within the assigned slot. Start
+Run one platform and one bounded case at a time. Start
 with the smallest entry/revoke case, then cover the remaining routes. Associate
 every observation with source SHA, installed artifact identity, device/runtime,
 screen size/density, appearance, text scale, keyboard/provider/service versions,
@@ -101,21 +90,18 @@ observer class, action sequence and exact coverage limits.
 | Order | Surface and action | Required observation and failure condition |
 | --- | --- | --- |
 | 1 | Cold launch, first credential frame and route replacement | Native protection precedes Flutter visibility/input. No old credential, transient private frame or stale successor appears. Start recording before launch; examine transitions, not only settled screenshots. |
-| 2 | PIN set/confirm/entry; password set/confirm/entry and reveal toggle | `presentCredential` paints empty disabled input. Its rendered ACK alone enables neither input nor focus: native must accept that exact ACK, recheck ownership/capture/lifecycle and issue exact `activateCredential`. Hold, omit, stale or reject activation and verify no input/focus; delayed feedback needs a new ready revision and activation. PIN is six ASCII digit bytes; password is 8–64 printable ASCII bytes without normalization. Verify set/confirm mismatch, keyboard Next/Done and reveal independently through the actual client. No per-key secret channel calls. Inputs remain fenced during checking; permitted unlock method switches clear old input/focus. Revoke removes secret text/semantics. |
+| 2 | PIN set/confirm/entry; password set/confirm/entry and reveal toggle | Start from the current operation's `needCredential` step. Check delay and feedback, then submit once via `verify` or `commit` under the [operation contract](../docs/ARCHITECTURE.md#exact-operation-wire). Reject stale tokens and require a fresh token for retry. Verify set/confirm mismatch, keyboard Next/Done and reveal independently through the actual client. No per-key secret channel calls. Inputs remain fenced during checking; permitted unlock method switches clear old input/focus. Revoke removes secret text/semantics. |
 | 3 | Background/foreground, app switcher, system/edge Back, window/engine replacement | Native cover/revocation occurs before visual/input reuse. Dart clears controllers, selection and undo state on retirement; no cached secret state revives. Accepted native work drains under its original owner/deadline. |
-| 4 | Screenshot, screen recording and mirroring started before and during entry | Android retains window protection. iOS capture-state revocation/cover works on supported surfaces; ordinary screenshot notification is reactive and cannot retract an image. Any secret transition frame in recording, mirroring, switcher or cold start blocks cutover. The iOS screenshot shield is undocumented: label ordinary iOS screenshots blocked only after the saved image is blank on that device/OS, and confirm entry then continues with the informational sheet. |
-| 5 | Successful credential-to-waiting-to-Home handoff | Checking stays on the initiating form. Prove native cover/revoke → exact `concealCredential` hidden-frame ACK → separate waiting/guidance frame ACK → inert-barrier `releaseCredential` released-frame ACK → native safe-cover arbiter decision. A native successor must install its own opaque presentation before credential release. Hold/omit/mismatch/stale the release ACK: waiting ACK cannot substitute or remove the barrier. No visual ACK authorizes Home, releases custody ownership or substitutes for final context/readiness. |
-| 6 | Public failure/guidance, including lifecycle failure before listener readiness | Exact current ticket/revision only. Exercise result/ACK in both orders, old/duplicate/wrong/missing ACK, timeout, disposal and engine replacement. Guidance has no secret/input/metadata; its ACK leaves the native fault and protected-admission block latched. An old ACK cannot uncover a successor. |
+| 4 | Screenshot, screen recording and mirroring started before and during entry | Android retains window protection. iOS capture-state revocation/cover works on supported surfaces; ordinary screenshot notification is reactive and cannot retract an image. Any secret transition frame in recording, mirroring, switcher or cold start fails the gate. The iOS screenshot shield is undocumented: label ordinary iOS screenshots blocked only after the saved image is blank on that device/OS, and confirm entry then continues with the informational sheet. |
+| 5 | Successful credential completion and Home handoff | Check that the initiating form clears input while checking. Wait for the operation's terminal result and verified selection before Home. With a privacy cover present, hold or mismatch `privacyReady` and verify that only the current safe frame can release the cover. |
+| 6 | Public failure or guidance, including failure before listener readiness | Exercise late, duplicate and wrong-operation replies, disposal and engine replacement. Verify that `revoke` settles the original operation, stale replies cannot expose a successor and public guidance discloses no secret or private metadata. |
 | 7 | Keyboard, autocomplete/learning, autofill and clipboard | Run the controlled matrix below on actual platform services. Settings/flags and synthetic text injection are not runtime observations of IME learning or provider participation. |
 | 8 | Accessibility and usable public controls | Run both observer classes and UiAutomation on Android, supported iOS accessibility paths and manual assistive interaction where authorized. Distinguish absence of raw values from ability to complete the task. No generated per-key event may disclose PIN order. |
 | 9 | Small phone, large text, light/dark, wide screens and iPad compatibility mode | Verify visible controls, keyboard avoidance, focus, scrolling and opaque cover bounds. For signing use verified `total_leaving_zat` public test amounts, including long amounts at 375pt/large text and the current internal-only/voting headings. No covered underlay receives input. |
 
-The public waiting surface uses the fixed brand mark and
-`Finishing on this phone…` only. Lock-failure guidance uses
-`Close and reopen this app before another protected action.` Its rendered state
-does not assert successful lock or permit protected actions. Inspect the current
-closed protocol for its actual version/ticket shape; do not accept older
-compatibility messages or release a shared cover from an unrelated handler.
+Verify that public guidance cannot clear a native fault or grant protected
+access. Exercise [privacy cover release](../docs/ARCHITECTURE.md#one-global-privacy-host)
+independently of operation completion.
 
 ## Controlled platform observation matrix
 

@@ -86,8 +86,9 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
         raise RuntimeError("The required app UI test was not the passing test")
 
 
-# Shared-budget reset/refund policy: docs/SECURITY.md:542-551. Initial setup's
-# unmatched duplicate probe uses the reset at the first successful network PIN.
+# See docs/SECURITY.md#authorization-and-shared-attempt-budget.
+# Initial setup's unmatched duplicate probe uses the reset at the first
+# successful network PIN.
 # Later correct PINs refund their own reservation within that same hour.
 BASIC_CHECKPOINTS = [
     ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),

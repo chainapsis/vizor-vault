@@ -1,9 +1,6 @@
 # Security Policy
 
-Vizor Vault is an offline Zcash signer for Android and iOS. It keeps the
-recovery phrase and spending keys on the phone and signs transactions that
-the Vizor wallet app prepares. The two apps exchange data only
-through QR codes. Vault never syncs, proves or broadcasts transactions.
+See the [product overview](README.md) and [offline requirements](docs/SECURITY.md#offline-app-and-offline-device).
 
 ## Supported versions
 
@@ -105,29 +102,8 @@ a crafted signing request or by getting around Vault's own authentication.
 
 ## Quantum-Safe signing and receive
 
-Quantum-Safe signing is available by default on Mainnet and Testnet. Enabling Testnet already requires fresh authorization,
-and Vault verifies each request independently, so there is no separate
-Quantum-Safe toggle. Every signature still requires transaction and ownership
-verification, review and approval, the selected vault's credential and any
-biometric check required by its signing policy. The shared attempt limit and
-the separate [one-time address safeguards](docs/SECURITY.md#experimental-one-time-address-verification)
-remain in force.
-
-Vault precomputes the receive address for key 0 when it prepares the
-selected account for viewing. Like ordinary receive, showing this
-address needs no additional authorization during an open, active
-[viewing session](docs/SECURITY.md#one-custody-record-and-derived-networks).
-Selecting Quantum-Safe on My address displays it. This requires
-no new protected read and grants no signing authority. Read purpose 5 is
-retired. Showing the account QR with Quantum-Safe keys still requires
-[fresh purpose-6 authorization](docs/SECURITY.md#authorization-and-shared-attempt-budget).
-
-Someone holding an unlocked phone while the vault is open can reveal and
-copy the address. It stays the same for that account, so an observer can
-link repeated disclosures and public payments to the same recipient. Only
-the selected base or hidden vault can show its own address. Inactivity hides
-the display immediately. Lock, expiry or a change of selection revokes
-the current display.
+See the policies for [Quantum-Safe signing](docs/SECURITY.md#experimental-post-quantum-transparent-signing)
+and [receive address disclosure](docs/SECURITY.md#quantum-safe-receive-address).
 
 ## More detail
 
