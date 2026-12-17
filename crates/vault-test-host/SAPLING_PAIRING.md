@@ -91,7 +91,7 @@ and optional synthetic label. On every export the producer reconstructs
 the viewing identity, projects the local account and checks network, ID
 and fingerprint before PQ reissue. In quantum mode it compares both
 receivers with the current material-backed export. The host uses the
-existing vault-pq issuer with the fixed fixture seed and the locally
+`vault_core::pq::account_keys` issuer with the fixed fixture seed and the locally
 computed scoped ID. It checks admission again before returning the body.
 This does not grant access to a real seed or model reveal authorization.
 

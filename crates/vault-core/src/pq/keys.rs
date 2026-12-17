@@ -1,7 +1,7 @@
 //! Derivation of the public keys and the address a wallet receives at.
 //!
 //! A wallet cannot derive these keys from viewing data. They come from the same
-//! signer and policy as [`crate::sign`], so a coin paid to one can be spent.
+//! signer and policy as [`crate::pq::sign`], so a coin paid to one can be spent.
 
 use std::ops::Range;
 
@@ -18,19 +18,19 @@ use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::{Network, NetworkType, Parameters};
 use zip32::fingerprint::SeedFingerprint;
 
-use crate::{PqAccount, PqError, commitment, signer};
+use super::{PqAccount, PqError, commitment, signer};
 
 /// The origin of the account's post-quantum key `index`: account 0, the first
-/// key policy and the external scope. Every key the crate exports, claims or proves is
+/// key policy and the external scope. Every key the module exports, claims or proves is
 /// one of these.
-pub(crate) fn origin(
+pub(super) fn origin(
     network: NetworkType,
     account_index: VaultAccountIndex,
     index: PqKeyIndex,
 ) -> PqKeyOrigin {
     PqKeyOrigin {
         network,
-        account: vault_core::zip32_account(account_index),
+        account: crate::zip32_account(account_index),
         policy: PqKeyPolicy::first_slice(),
         scope: PqKeyScope::External,
         index,
@@ -39,14 +39,14 @@ pub(crate) fn origin(
 
 /// A seed whose fingerprint is the one the account names. Every key of the account is
 /// derived through it.
-pub(crate) struct OwnSeed<'a> {
+pub(super) struct OwnSeed<'a> {
     seed: &'a SecretVec<u8>,
     params: Network,
     account_index: VaultAccountIndex,
 }
 
 impl<'a> OwnSeed<'a> {
-    pub(crate) fn new(seed: &'a SecretVec<u8>, account: &PqAccount) -> Result<Self, PqError> {
+    pub(super) fn new(seed: &'a SecretVec<u8>, account: &PqAccount) -> Result<Self, PqError> {
         let fingerprint =
             SeedFingerprint::from_seed(seed.expose_secret()).ok_or(PqError::Signing)?;
         if fingerprint.to_bytes() != account.seed_fingerprint {
@@ -60,7 +60,7 @@ impl<'a> OwnSeed<'a> {
     }
 
     /// The public keys of the account's keys in `range`.
-    pub(crate) fn public_keys(
+    pub(super) fn public_keys(
         &self,
         range: Range<PqKeyIndex>,
     ) -> Result<Vec<[u8; PQ_PUBLIC_KEY_BYTES]>, PqError> {
@@ -72,7 +72,7 @@ impl<'a> OwnSeed<'a> {
     }
 
     /// What a coin paid to the account's key `index` commits to.
-    pub(crate) fn commitment(&self, index: PqKeyIndex) -> Result<[u8; 32], PqError> {
+    pub(super) fn commitment(&self, index: PqKeyIndex) -> Result<[u8; 32], PqError> {
         let keys = self.public_keys(index..index.saturating_add(1))?;
         commitment(keys.first().ok_or(PqError::Signing)?)
     }
@@ -103,7 +103,7 @@ pub fn account_keys(seed: &[u8], account: &PqAccount) -> Result<AccountPqKeys, P
             .map_err(|_| PqError::Signing)?;
 
     // Only sign locally derived keys, never a caller-supplied list or digest.
-    let mut slot = crate::move_in::AccountKeySlot::new();
+    let mut slot = super::move_in::AccountKeySlot::new();
     let private = slot.derive(seed.expose_secret(), account)?;
     let public = private.to_account_pubkey();
     if public.serialize() != account.transparent_account {

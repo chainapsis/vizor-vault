@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use vault_store::native_vault::pq_transparent::{PqAction, PqOutputKind, PqOutputRole};
+use vault_core::pq::{PqAction, PqOutputKind, PqOutputRole};
 
 const FAMILIES: [&str; 4] = ["send", "move_in", "move_out", "shielding"];
 

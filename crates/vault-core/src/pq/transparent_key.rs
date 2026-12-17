@@ -9,22 +9,22 @@ use transparent::{
     pczt::Bip32Derivation,
 };
 
-use crate::{PqAccount, PqError};
+use super::{PqAccount, PqError};
 
-pub(crate) struct Key {
-    pub(crate) scope: TransparentKeyScope,
-    pub(crate) child: NonHardenedChildIndex,
-    pub(crate) public_key: PublicKey,
+pub(super) struct Key {
+    pub(super) scope: TransparentKeyScope,
+    pub(super) child: NonHardenedChildIndex,
+    pub(super) public_key: PublicKey,
 }
 
 impl Key {
-    pub(crate) fn unusual_index(&self) -> bool {
+    pub(super) fn unusual_index(&self) -> bool {
         self.child.index() > vault_protocol::TRANSPARENT_INDEX_WARNING_THRESHOLD
     }
 }
 
 /// Proves a coin or an output ours: the account's key at its path owns its script.
-pub(crate) fn prove(
+pub(super) fn prove(
     account: &PqAccount,
     derivations: &BTreeMap<[u8; 33], Bip32Derivation>,
     script: &Script,
@@ -51,7 +51,7 @@ pub(crate) fn prove(
     let public_key = account_key
         .derive_pubkey_at_bip32_path(
             &account.params(),
-            vault_core::zip32_account(account.account_index),
+            crate::zip32_account(account.account_index),
             path,
         )
         .map_err(|_| PqError::KeyOrigin)?;

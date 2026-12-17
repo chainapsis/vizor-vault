@@ -21,6 +21,7 @@ use std::{
     sync::Mutex,
     time::Instant,
 };
+use vault_core::pq::{PqError, PqReview, PqSpend};
 use vault_protocol::{
     ActionSignature, Message, PoolId, ReviewHash,
     pq_transparent::{
@@ -30,8 +31,7 @@ use vault_protocol::{
 use vault_store::{
     native_operation::{NativePqOperation, PreparedPqOperation, SigningRoundApprovalError},
     native_vault::{
-        PAYLOAD_BYTES, VaultMaterial, VaultProcessViewingIdentity,
-        pq_transparent::{PqError, PqReview, PqSpend, VaultPqError},
+        PAYLOAD_BYTES, VaultMaterial, VaultProcessViewingIdentity, pq_transparent::VaultPqError,
     },
     passphrase::NativePassphrase,
 };

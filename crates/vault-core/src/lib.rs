@@ -27,8 +27,10 @@ pub mod address_check;
 mod bounded;
 mod consensus_branch;
 pub mod consensus_parameters;
+mod inline_key_slot;
 mod one_time_spend;
-mod sapling_key_slot;
+#[forbid(unsafe_code)]
+pub mod pq;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod signing_account;

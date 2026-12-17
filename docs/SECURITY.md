@@ -1286,7 +1286,7 @@ content matches the envelope's network and account commitment. iOS also
 checks the fee and total leaving for the PIN prompt. Flutter maps the
 action and output roles to screen copy. Rust alone admits the transaction.
 `vault-protocol` defines the public post-quantum request, response and
-account-key formats. `vault-pq` keeps its upstream cryptographic types
+account-key formats. `vault_core::pq` keeps its upstream cryptographic types
 private. `vault-store` and `vault-mobile` use the vault crates' own types
 for custody and signing.
 
@@ -1337,7 +1337,7 @@ the seed before the review would mean authenticating twice. Instead:
 - The version 1 approved review hash commits to the whole request, spend kind,
   input value, fee, expiry, each output's kind, role, value and address, and the
   derived action, headline amount, recipient count, value kept and total
-  leaving. `vault-pq` derives these facts; the host cannot supply them
+  leaving. `vault_core::pq` derives these facts; the host cannot supply them
   independently. Total leaving is the input value less proven returns, so
   own-address post-quantum payments and the fee both count. A review approved
   under the previous own-key accounting policy cannot authorize signing.
@@ -1420,7 +1420,18 @@ zeroizing transient owner. Only approved QR matrices cross Dart; raw keys,
 response bytes and UR text never enter logs, exceptions, clipboard or durable
 storage. Vizor removes proof-generation keys before persisting working/proven
 PCZTs or checkpoints. These are owned-buffer guarantees only.
-App-held Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPrivKey` values live in inline key slots erased on drop. The post-quantum move-in's `AccountPrivKey` lives in `vault-pq`'s own erasing slot, because that crate forbids `unsafe` and keeps its NU8 key types inside; it relies on the same inline-layout audit, so re-audit both slots together. Copies inside upstream derivation and signing code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized `rsk`) remain under the dependency-copy exception; app-owned byte encodings still require zeroizing owners.
+The [core inline slot](../crates/vault-core/src/inline_key_slot.rs) erases
+both the Sapling proof-generation key and the transparent `AccountPrivKey`
+used for PQ move-ins and account QR binding. The PQ module forbids unsafe
+code and borrows the key directly from the in-place write. It never reads
+uninitialized storage. The [store slot](../crates/vault-store/src/inline_key_slot.rs)
+erases its Orchard, Sapling and transparent signing keys separately so core
+remains independent of custody. Both slots zeroize on drop and reject nested
+destructors at compile time. Re-audit both slots together when the shared
+`AccountPrivKey` layout changes. Copies inside upstream derivation and signing
+code (including ZIP-32/BIP-32 intermediates, FVK derivation and the randomized
+`rsk`) remain under the dependency-copy exception. App-owned byte encodings
+still require zeroizing owners.
 
 ## Recovery, phrase access and hidden passphrases
 

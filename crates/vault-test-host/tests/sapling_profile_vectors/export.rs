@@ -93,7 +93,7 @@ fn current_review_accepts_only_the_current_identity_for_the_same_payment() {
         assert!(identity.review_pq_transparent(&existing).is_ok());
         assert!(matches!(
             identity.prepare_pq_transparent(scoped),
-            Err(vault_pq::PqError::WrongAccount)
+            Err(vault_core::pq::PqError::WrongAccount)
         ));
         assert!(identity.prepare_pq_transparent(existing).is_ok());
     }

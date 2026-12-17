@@ -2,7 +2,7 @@
 //! transaction, and every refusal that one coin cannot show. Each refusal is asserted for
 //! review and, separately, for signing.
 
-use vault_pq::{PqAction, PqError, PqOutputRole, PqSpend, review, sign};
+use vault_core::pq::{PqAction, PqError, PqOutputRole, PqSpend, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, ReviewHash,
     pq_transparent::{MAX_PQ_PCZT_BYTES, PqTransparentRequest, PqTransparentResponse},
@@ -11,8 +11,7 @@ use vault_test_host::pq_wallet::{
     COIN_VALUE, Output, Payment, PqWallet, Receiver, SEND_VALUE, Unsigned, without_signatures,
 };
 
-mod common;
-use common::*;
+use super::common::*;
 
 fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
     let funding: Vec<&[u8]> = funding.iter().map(Vec::as_slice).collect();

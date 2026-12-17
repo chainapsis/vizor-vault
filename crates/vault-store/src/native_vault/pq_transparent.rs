@@ -21,14 +21,11 @@
 use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
 use crate::native_operation::{NativePqOperation, PreparedPqOperation};
 use crate::passphrase::NativePassphrase;
+use vault_core::pq::{self, PqAccount, PqError, PqReview};
 use vault_protocol::{
     ReviewHash,
     pq_keys::AccountPqKeys,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
-};
-
-pub use vault_pq::{
-    PqAction, PqError, PqOutputKind, PqOutputRole, PqReview, PqReviewOutput, PqSpend,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,7 +38,7 @@ pub enum VaultPqError {
 
 impl VaultProcessViewingIdentity {
     pub(super) fn pq_receive_address_from_seed(&self, seed: &[u8]) -> Result<String, PqError> {
-        vault_pq::receive_address(seed, &self.pq_account()?)
+        pq::receive_address(seed, &self.pq_account()?)
     }
 
     /// Prepares the immutable request without secret material or signing authority.
@@ -57,10 +54,10 @@ impl VaultProcessViewingIdentity {
         &self,
         request: &PqTransparentRequest,
     ) -> Result<PqReview, PqError> {
-        vault_pq::review(self.pq_account()?, request)
+        pq::review(self.pq_account()?, request)
     }
 
-    fn pq_account(&self) -> Result<vault_pq::PqAccount, PqError> {
+    fn pq_account(&self) -> Result<PqAccount, PqError> {
         // The PQ projection omits Sapling, so it cannot recompute the UFVK
         // commitment itself. Check the full selected context before projecting.
         let selected = self.signing_account();
@@ -69,7 +66,7 @@ impl VaultProcessViewingIdentity {
         {
             return Err(PqError::WrongAccount);
         }
-        Ok(vault_pq::PqAccount {
+        Ok(PqAccount {
             account_index: self.binding.account_index,
             network: self.binding.network,
             commitment: self.binding.account_commitment,
@@ -121,7 +118,7 @@ impl VaultMaterial {
             return Err(VaultPqError::Request(PqError::WrongAccount));
         }
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
-            vault_pq::sign(seed, account, request, approved)
+            pq::sign(seed, account, request, approved)
         })
     }
 
@@ -133,7 +130,7 @@ impl VaultMaterial {
         authorized_identity: &VaultProcessViewingIdentity,
     ) -> Result<AccountPqKeys, VaultPqError> {
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
-            vault_pq::account_keys(seed, &account)
+            pq::account_keys(seed, &account)
         })
     }
 
@@ -145,7 +142,7 @@ impl VaultMaterial {
         authorized_identity: &VaultProcessViewingIdentity,
     ) -> Result<String, VaultPqError> {
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
-            vault_pq::receive_address(seed, &account)
+            pq::receive_address(seed, &account)
         })
     }
 
@@ -155,7 +152,7 @@ impl VaultMaterial {
         self,
         passphrase: Option<&NativePassphrase>,
         authorized_identity: &VaultProcessViewingIdentity,
-        run: impl FnOnce(&[u8], vault_pq::PqAccount) -> Result<T, PqError>,
+        run: impl FnOnce(&[u8], PqAccount) -> Result<T, PqError>,
     ) -> Result<T, VaultPqError> {
         // Derive only for the network selected by native authorization.
         if self.network != authorized_identity.binding.network {

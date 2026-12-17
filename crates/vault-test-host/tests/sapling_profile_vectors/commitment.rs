@@ -92,7 +92,7 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
         // Derive the account locally from the public fixture. The PQ API
         // takes a commitment from its caller and derives the ordered key list.
         // A product caller must rederive the entire profile before this step.
-        let account = vault_pq::PqAccount {
+        let account = vault_core::pq::PqAccount {
             account_index: export.checked_index().unwrap(),
             network,
             commitment,
@@ -100,7 +100,7 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
             transparent_account: input[111..176].try_into().unwrap(),
             orchard_viewing_key: input[12..108].try_into().unwrap(),
         };
-        let issued = vault_pq::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap();
+        let issued = vault_core::pq::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap();
         assert!(issued.public_keys() == old.public_keys());
         assert!(verifies(&issued, &commitment, &key));
         assert!(!verifies(&issued, &export.account_commitment, &key));

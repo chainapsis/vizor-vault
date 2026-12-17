@@ -13,7 +13,7 @@ const NETWORKS: [NetworkId; 2] = [NetworkId::Mainnet, NetworkId::Testnet];
 pub(super) fn issue(export: &AccountExport) -> AccountPqKeys {
     let local = Projection::from_local(export).unwrap();
     let profile = local.profile();
-    let account = vault_pq::PqAccount {
+    let account = vault_core::pq::PqAccount {
         account_index: export.checked_index().unwrap(),
         network: profile.network(),
         commitment: profile.commitment().unwrap(),
@@ -21,7 +21,7 @@ pub(super) fn issue(export: &AccountExport) -> AccountPqKeys {
         transparent_account: *profile.transparent(),
         orchard_viewing_key: *profile.orchard(),
     };
-    vault_pq::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap()
+    vault_core::pq::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap()
 }
 
 #[test]

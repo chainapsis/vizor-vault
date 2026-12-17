@@ -1,9 +1,7 @@
 //! A single post-quantum review in the signing round carrier.
 use super::*;
+use vault_core::pq::{PqAction, PqOutputKind, PqOutputRole, PqReview, PqSpend};
 use vault_protocol::{RequestDigest, RequestId, ReviewHash, pq_transparent::PqTransparentRequest};
-use vault_store::native_vault::pq_transparent::{
-    PqAction, PqOutputKind, PqOutputRole, PqReview, PqSpend,
-};
 use zeroize::Zeroize;
 
 #[derive(Serialize)]

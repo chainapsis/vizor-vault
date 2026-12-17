@@ -1,7 +1,7 @@
 //! Public keys and the address for a wallet to receive at: what they are, what they
 //! can do, and every refusal.
 
-use vault_pq::{PqAccount, PqError, account_keys, receive_address, review, sign};
+use vault_core::pq::{PqAccount, PqError, account_keys, receive_address, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS, pq_transparent::PqTransparentRequest,
 };
@@ -9,8 +9,7 @@ use vault_test_host::pq_wallet::{Receiver, Unsigned};
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
 
-mod common;
-use common::*;
+use super::common::*;
 
 const ID: RequestId = RequestId::new([9; 32]);
 
@@ -58,7 +57,7 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
 /// fixture that the other crates and the iOS tests read.
 fn public_receive_address() -> String {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../fixtures/mobile/pq-public-vault-testnet.json"
+        "../../../../fixtures/mobile/pq-public-vault-testnet.json"
     ))
     .unwrap();
     assert_eq!(fixture["schema"], "vizor.pq-public-vault.v1");
