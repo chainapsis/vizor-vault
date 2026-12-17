@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -32,6 +33,13 @@ class E2ERoundRuntimeDiagnosticTest {
         MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
             .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
 
+        var replies = 0
+        activity.signingRoundFrameSnapshot { result ->
+            assertNull(result.getOrThrow())
+            replies++
+        }
+        assertEquals(1, replies)
+        assertNull(activity.signingRoundFrameIdle())
         val round = activity.signingRoundRuntimeDiagnostic()
         val shared = activity.sharedSpendRuntimeDiagnostic()
         assertFalse(round.getBoolean("ownerPresent"))

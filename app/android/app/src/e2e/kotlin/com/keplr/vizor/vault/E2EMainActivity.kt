@@ -1260,34 +1260,21 @@ class E2EMainActivity : MainActivity() {
 
     internal fun signingRoundFrameSnapshot(completion: (Result<org.json.JSONObject?>) -> Unit) {
         try {
-            val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-                isAccessible = true
-            }.get(this) as Lazy<*>
-            val coordinator = delegate.value ?: return completion(Result.success(null))
-            val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
-                .get(coordinator) as AndroidSigningRoundAdapter
-            fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
-                .apply { isAccessible = true }.get(owner)
-            val operation = field(rounds, "operation") ?: return completion(Result.success(null))
-            val response = field(operation, "response") ?: return completion(Result.success(null))
-            val id = field(operation, "id") as String
-            val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
-            val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
-            check(metadata.frameCount in 1..ResponseLimits.maximumFrames)
-            val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
-            val scope = checkNotNull(scopeField.get(this))
-            check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)
-            val owner = field(scope, "owner") as AndroidVaultStorageGate.Owner
+            val round = sharedSpends.roundObservationForTest() ?: return completion(Result.success(null))
+            val display = round.displayId ?: return completion(Result.success(null))
+            val count = round.frameCount ?: return completion(Result.success(null))
+            check(count in 1..ResponseLimits.maximumFrames)
+            val scope = checkNotNull(sharedSpendScope(round.id))
             val frames = org.json.JSONArray()
             fun request(index: Int) {
-                val use = try { owner.acquireUse() } catch (failure: Throwable) {
+                val use = try { scope.owner.acquireUse() } catch (failure: Throwable) {
                     completion(Result.failure(failure)); return
                 }
-                rounds.frame(id, display, index, use, {
-                    scopeField.get(this) === scope && field(scope, "id") == id && owner.isCurrent
+                sharedSpends.roundResponseFrame(round.id, display, index, use, {
+                    sharedSpendScope(round.id) === scope
                 }) { outcome ->
                     val copied = outcome.mapCatching { frame ->
-                        check(frame.index == index && frame.count == metadata.frameCount)
+                        check(frame.index == index && frame.count == count)
                         frames.put(org.json.JSONObject().put("index", frame.index).put("count", frame.count)
                             .put("size", frame.size).put("modules", frame.modules.toString(Charsets.US_ASCII)))
                     }
@@ -1295,7 +1282,7 @@ class E2EMainActivity : MainActivity() {
                         // The production frame's Main callback must return and
                         // erase its borrowed matrix before requesting another.
                         Handler(Looper.getMainLooper()).post {
-                            if (index + 1 == metadata.frameCount) {
+                            if (index + 1 == count) {
                                 completion(Result.success(org.json.JSONObject().put("version", 1).put("frames", frames)))
                             } else request(index + 1)
                         }
@@ -1307,67 +1294,26 @@ class E2EMainActivity : MainActivity() {
     }
 
     /** Read only the already admitted review's public facts in this excluded lane. */
-    internal fun signingRoundReviewSnapshot(): Map<String, Any?> {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value as AndroidSharedSpendCoordinator
-        fun field(owner: Any, name: String): Any = owner.javaClass.getDeclaredField(name).apply {
-            isAccessible = true
-        }.get(owner) ?: error("Missing admitted signing-round $name")
-        val rounds = field(coordinator, "rounds")
-        val review = field(field(rounds, "operation"), "review")
-        val handle = (field(review, "handle") as ByteArray).copyOf()
-        val binding = (field(review, "binding") as ByteArray).copyOf()
-        try {
-            val packet = NativeBridge.vaultRoundReview(handle)
-            try {
-                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
-                val header = ByteBuffer.wrap(packet)
-                check(header.int == 0)
-                check(ByteArray(32).also(header::get).contentEquals(handle))
-                check(ByteArray(32).also(header::get).contentEquals(binding))
-                fun decoded(value: Any?): Any? = when (value) {
-                    org.json.JSONObject.NULL -> null
-                    is org.json.JSONObject -> value.keys().asSequence().associateWith { decoded(value.get(it)) }
-                    is org.json.JSONArray -> List(value.length()) { decoded(value.get(it)) }
-                    else -> value
-                }
-                val objectValue = org.json.JSONObject(packet.copyOfRange(68, packet.size).toString(Charsets.UTF_8))
-                @Suppress("UNCHECKED_CAST")
-                return decoded(objectValue) as Map<String, Any?>
-            } finally { packet.fill(0) }
-        } finally { handle.fill(0); binding.fill(0) }
-    }
+    internal fun signingRoundReviewSnapshot(): Map<String, Any?> =
+        sharedSpends.roundReviewForTest(DirectSigningRoundNative)
+
+    internal fun signingRoundFrameIdle(): Boolean? = sharedSpends.roundObservationForTest()?.frameRunning?.not()
 
     internal fun signingRoundRuntimeDiagnostic(): org.json.JSONObject {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value as AndroidSharedSpendCoordinator
-        val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
-            .get(coordinator)
-        val operation = SigningRoundLifecycle::class.java.getDeclaredField("operation").apply { isAccessible = true }
-            .get(rounds)
-        fun field(owner: Any?, name: String): Any? = owner?.javaClass
-            ?.getDeclaredField(name)?.apply { isAccessible = true }?.get(owner)
-        val stage = field(operation, "stage")
+        val round = sharedSpends.roundObservationForTest()
         return org.json.JSONObject()
             .put("schema", "vault.android-signing-round-failure-runtime.v1")
-            .put("ownerPresent", operation != null)
-            .put("ownerPhase", field(operation, "phase")?.toString() ?: "none")
-            .put("stagePresent", stage != null)
-            .put("stagePhase", field(stage, "phase")?.toString() ?: "none")
-            .put("frameRunning", field(operation, "frameRunning") == true)
-            .put("reviewPresent", field(operation, "review") != null)
-            .put("responsePresent", field(operation, "response") != null)
+            .put("ownerPresent", round != null)
+            .put("ownerPhase", round?.phase ?: "none")
+            .put("stagePresent", round?.stagePhase != null)
+            .put("stagePhase", round?.stagePhase ?: "none")
+            .put("frameRunning", round?.frameRunning == true)
+            .put("reviewPresent", round?.reviewPresent == true)
+            .put("responsePresent", round?.responsePresent == true)
     }
 
     internal fun sharedSpendRuntimeDiagnostic(): org.json.JSONObject {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value as AndroidSharedSpendCoordinator
+        val coordinator = sharedSpends
         val phase = signingRoundRuntimeDiagnostic().getString("ownerPhase")
         val authentication = testAuth.snapshot()
         var presented = 0

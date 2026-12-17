@@ -57,6 +57,34 @@ internal sealed class SigningRoundLifecycle(
         private set
     @Volatile private var fault = false
     protected final override fun latchCleanupFault() { fault = true }
+    // Observe one coherent state without lending the mutable operation or any native tokens.
+    class Observation(
+        val id: String, val phase: String, val stagePhase: String?, val frameRunning: Boolean,
+        val reviewPresent: Boolean, val responsePresent: Boolean, val displayId: String?, val frameCount: Int?,
+    )
+
+    @Synchronized fun observationForTest(): Observation? = operation?.let { current ->
+        val response = current.response
+        Observation(current.id, current.phase.name, current.stage?.phase?.name, current.frameRunning,
+            current.review != null, response != null, response?.displayId, response?.metadata?.frameCount)
+    }
+
+    // Read through the observer's native entry point, outside the app's fault counters.
+    @Synchronized fun reviewForTest(reader: SigningRoundNative): Map<String, Any?> {
+        val review = checkNotNull(operation?.review)
+        val handle = review.handle.copyOf()
+        try {
+            val packet = reader.review(handle)
+            try {
+                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
+                check(ByteBuffer.wrap(packet).int == 0)
+                check(handle.indices.all { packet[it + 4] == handle[it] })
+                check(review.binding.indices.all { packet[it + 36] == review.binding[it] })
+                return decodeObject(packet.copyOfRange(68, packet.size))
+            } finally { packet.fill(0) }
+        } finally { handle.fill(0) }
+    }
+
     // Only a settled review or published display can request grace. Rust
     // checks the selection, deadline and actual response proof-key set.
     @Synchronized fun hasSigningDisplay(id: String): Boolean = operation?.let {

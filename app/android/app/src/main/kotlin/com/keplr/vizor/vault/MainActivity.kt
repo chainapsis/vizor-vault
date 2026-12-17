@@ -134,6 +134,9 @@ open class MainActivity : FlutterActivity() {
     }
     internal var sessionPresentationDriver: SessionPresentationDriver = RustSessionPresentationDriver
     @Volatile private var nativeScope: NativeScope? = null
+    internal fun sharedSpendScope(id: String): NativeScope? =
+        nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && it.owner.isCurrent }
+
     private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope =
         walletSession.reserveScope(kind, id, preserveSetupInterruption)
 

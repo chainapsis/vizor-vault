@@ -2139,10 +2139,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(started, "Actual manual Prepare checks did not enable Check this phone within the action budget")
     guard started else { return }
     let id = expectedAction == "Import Wallet" ? "vault.setup.restore" : "vault.setup.create"
-    wait(identifier: id)
-    let action = element(identifier: id)
-    XCTAssertTrue(["Continue", "Continue anyway"].contains(action.label))
+    // The disabled Continue already has this identifier while the checks run.
+    // Wait for the final action (which may become Continue anyway) before sampling its frame.
+    wait(identifier: id, requireEnabled: true)
     XCTAssertTrue(waitForStableAction(identifier: id))
+    XCTAssertTrue(["Continue", "Continue anyway"].contains(element(identifier: id).label))
   }
 
   private func launchRecoveryFromWelcome(
@@ -7047,7 +7048,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
   }
-  private func wait(identifier: String) {
+  private func wait(identifier: String, requireEnabled: Bool = false) {
     let deadline = Date().addingTimeInterval(15)
     while Date() < deadline {
       let field = element(identifier: identifier)
@@ -7055,7 +7056,8 @@ final class AppFlowUITests: XCTestCase {
         let frame = field.frame
         let inViewport = identifier.hasPrefix("vault.screen.")
           ? app.frame.contains(frame) : app.frame.intersects(frame)
-        if !frame.isEmpty && !frame.isNull && !frame.isInfinite && inViewport {
+        if !frame.isEmpty && !frame.isNull && !frame.isInfinite && inViewport &&
+            (!requireEnabled || field.isEnabled) {
           return
         }
       }
@@ -7074,7 +7076,7 @@ final class AppFlowUITests: XCTestCase {
       hierarchy.lifetime = .keepAlways
       add(hierarchy)
     }
-    XCTFail("Missing UI identifier: \(identifier)")
+    XCTFail(requireEnabled ? "Action never became enabled: \(identifier)" : "Missing UI identifier: \(identifier)")
   }
   private func showSettingsTopForCapture() {
     let identifier = "vault.screen.settings"
