@@ -3,50 +3,112 @@
 This page tracks which Vizor Wallet features work when the account is a Vizor
 Vault account, compared with software, Keystone and Ledger accounts. The
 transaction shapes that Vault itself reviews or refuses are owned by the
-[support matrix](../fixtures/support-matrix/v1.json); this page tracks Wallet
-features and the work that connects them to Vault. Update a row in the PR that
-changes it.
+[support matrix](../fixtures/support-matrix/v1.json); this page maps Wallet
+features onto them.
 
-Baseline: Wallet PR #92 branch (`rowan/wallet-base-1427-20261215`) and the
-parity integration branches `rowan/wallet-vault-parity-1217` (Wallet) and
-`rowan/vault-wallet-parity-1217` (Vault), as of 2026-12-17.
+The tables below are generated. Edit
+[wallet-parity.json](wallet-parity.json) and run
+`python3 scripts/check-wallet-parity.py --write`; the host lane runs the same
+script without `--write` and fails when the page, the support matrix and the
+recorded Wallet state disagree. It checks that:
 
-Status: **works**, **in progress** (open PR), **planned**, **on hold** (product
-decision), **unknown** (not verified). Keystone and Ledger columns come from a
-code survey, not from runs on devices.
+- every support-matrix row belongs to a feature or carries a reason it has none;
+- a feature's listed rows are processed by Vault and its refused rows are not;
+- a feature is **works** only when Wallet builds every listed row, and a
+  product decision is never stated for a capability that Wallet enables;
+- every Wallet signer capability has a feature row.
 
-| # | Feature | Software | Keystone | Ledger | Vault now | Vault plan | Notes |
-|---|---|---|---|---|---|---|---|
-| 1 | Shielded send (Orchard/Ironwood to UA, transparent, TEX) | works | works | works | works | — | Wallet #92 |
-| 2 | Quantum-Safe balance to transparent or Quantum-Safe address | works | works | Testnet | works | — | Wallet #92 |
-| 3 | Donation | works | works | works | in progress | PR1 | Wallet #122 |
-| 4 | Sapling-funded send | works | works | unknown | in progress | PR2 | Wallet pads Sapling bundles with owned zero-value change; Vault keeps the owned-padding rule |
-| 5 | Swap/Pay (ZEC spend) | works | works | works | planned | PR2 | Port routing from `rowan/companion-swap-pay-vault` |
-| 6 | Gift Card, single | works | works | works | planned | PR2 | |
-| 7 | Gift Card batch | works | works | works | planned | PR2 | Needs a Vault batch limit in Wallet Rust |
-| 8 | Transparent shielding | works | works | works | planned | PR3 | Support-matrix rows ready |
-| 9 | Quantum-Safe deposit (transparent to own Quantum-Safe) | works | works | Testnet | planned | PR3 | Vault already reviews it; Wallet funding source must change |
-| 10 | Quantum-Safe withdraw (to own shielded or transparent) | works | works | Testnet | planned | PR3 | Wallet must send key origin and derivation path metadata |
-| 11 | Shielded balance to Quantum-Safe address | works | works | Testnet | in progress | Feature 7 | Vault side merged (#709); Wallet side planned |
-| 12 | Transparent balance to another wallet's Quantum-Safe address | works | works | unknown | in progress | PR3 | Vault reviews it as a payment and signs it (#712); Wallet refuses transparent funding for a Vault account |
-| 13 | Ironwood migration, immediate | works | works | immediate only | planned | PR4 | Vault admits the migration shapes on the current round path |
-| 14 | Ironwood migration, private | works | works | not supported | on hold | — | Product decision: not supported for Vault |
-| 15 | Voting | works | works | works | planned | PR5 | Support-matrix rows ready |
-| 16 | Quantum-Safe balance to TEX (Bonsai to TEX) | not supported | not supported | not supported | planned | PR6 | Vault reviews it since #677; no signer has a Wallet flow yet |
-| 17 | Shielded memo | works | works | unknown | works | — | Vault display not checked on a device |
-| 18 | Receive (UA, transparent, Quantum-Safe) | works | works | works | works | — | Rescan the account QR if Quantum-Safe keys run out |
-| 19 | Viewing key export | works | works | works | partial | keep | Sapling excluded: its full DFVK carries proving authority |
-| 20 | Wallet link export | works | works | works | not supported | on hold | Product decision |
-| 21 | Multiple accounts | works | unknown | unknown | account index 0 only | on hold | Product decision |
-| 22 | Quantum-Safe balance to another wallet's Ironwood UA | works | works | works | in progress | Wallet integration | Vault reviews and signs the payment. Wallet still blocks this destination for Vault accounts. |
+Wallet's capability table (`SignerCapability` in
+`lib/src/providers/signer_capabilities.dart` and `rust/src/wallet/signer_capability.rs`)
+is in another repository, so `wallet-parity.json` records the Wallet commit it
+was read from and the capabilities enabled for Vault at that commit. When a
+Wallet change turns a capability on or off, update that list and the commit in
+the same change. A support-matrix gap that Wallet closes is removed from the
+matrix, not overridden here.
 
-## Support-matrix coverage
+Vault statuses: **works**; **partial** (Wallet does not build every listed row,
+or the feature is limited by design); **not built** (the Wallet capability is
+off for Vault); **not supported**, **out of scope**, **on hold** and
+**deferred** are product decisions. Wallet capability "on" means enabled in
+Wallet's table, not run end to end. Software, Keystone and Ledger columns come
+from reading Wallet code at the recorded commit, not from runs on devices; in
+them **partial** means some routes only, and **Testnet** means Testnet only.
 
-Every ordinary funding and recipient pair has a support-matrix row. Batch members
-follow their ordinary rows and are not sampled separately.
+<!-- wallet-parity:begin; generated by scripts/check-wallet-parity.py from docs/wallet-parity.json -->
+Wallet columns checked against `chainapsis/vizor-wallet-private` commit `5a57cc76f29b82187670c0618302296e151e63ad` on 2026-12-17.
+
+| # | Feature | Software | Keystone | Ledger | Vault | Wallet capability for Vault | Matrix rows | Notes |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Shielded send to a unified, transparent or TEX address, or to the account itself | works | works | works | **works** | `ordinarySend` on | M1, M3, M4, M5, M6 | Orchard-protocol notes in the Orchard or Ironwood pool |
+| 2 | Send funded by Sapling notes | works | not supported | not supported | **works** | `ordinarySend` on | M8, M9, M10, M11, M12, M13, M14, M15, M16 | Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route passes Sapling spends to Keystone, and whether the device signs them was not checked. Ledger refuses any Sapling spend or output |
+| 3 | Sapling balance to another wallet's Sapling address | works | not supported | not supported | **out of scope** | — | — | Product decision. Vault refuses a valued external Sapling output |
+| 4 | Quantum-Safe balance to a transparent or Quantum-Safe address | works | works | Testnet | **works** | `quantumSafeSend` on | M24, M28, M29 |  |
+| 5 | Quantum-Safe balance to another wallet's Ironwood unified address | works | works | Testnet | **works** | `quantumSafeSend` on | M32 |  |
+| 6 | Quantum-Safe balance to a TEX address | not supported | not supported | not supported | **works** | `quantumSafeToTex` on | M27 | Vault signs both linked transactions in one approval |
+| 7 | Shielded balance to a Quantum-Safe address, own or another wallet's | works | works | Testnet | **works** | `shieldedToQuantumSafe` on | M25, M26 |  |
+| 8 | Transparent balance to another wallet's Quantum-Safe address | works | works | unknown | **works** | `quantumSafeDeposit` on | M19 |  |
+| 9 | Quantum-Safe deposit (transparent to own Quantum-Safe) | works | works | Testnet | **works** | `quantumSafeDeposit` on | M23 |  |
+| 10 | Quantum-Safe withdraw to own shielded | works | works | Testnet | **works** | `quantumSafeToOwnShielded` on | M31 |  |
+| 11 | Quantum-Safe withdraw to own transparent | works | works | Testnet | **works** | `quantumSafeToOwnTransparent` on | M30 | Wallet entry points do not yet tell it apart from a Quantum-Safe send |
+| 12 | Transparent shielding | works | works | works | **works** | `transparentShielding` on | M22 |  |
+| 13 | Donation | works | works | works | **works** | `donation` on | M1 |  |
+| 14 | Swap and Pay (ZEC deposit) | works | works | works | **works** | `swapDeposit` on | — | The deposit is an ordinary send |
+| 15 | Private swap (one-time deposit and refund addresses) | works | not supported | not supported | **out of scope** | `privateSwap` off | — | Product decision. It signs with a local seed |
+| 16 | Gift Card, single | works | works | works | **works** | `giftCard` on | — | Funding is an ordinary send |
+| 17 | Gift Card batch | works | works | works | **works** | `giftCardBatch` on | M2 | One transaction with several card outputs |
+| 18 | Several independent payments in one signing round | not supported | not supported | not supported | **not supported** | — | M33 | Product decision: one external recipient per payment. Wallet parses multi-recipient ZIP 321 requests but pays none of them. A Gift Card batch is one transaction |
+| 19 | Ironwood migration, immediate | works | works | works | **works** | `ironwoodMigrationImmediate` on | M7 |  |
+| 20 | Ironwood migration, private | works | works | not supported | **not supported** | `ironwoodMigrationPrivate` off | — | Product decision |
+| 21 | Voting | works | works | works | **works** | `voting` on | M34 |  |
+| 22 | Shielded memo | works | works | works | **works** | — | — | Ledger shows up to 1,024 bytes of memo text per transaction, then hashes. Vault display not checked on a device |
+| 23 | Receive (unified, transparent, Quantum-Safe) | works | works | works | **works** | — | — | Rescan the account QR if Quantum-Safe keys run out |
+| 24 | Viewing key export | works | works | works | **partial** | — | — | Sapling excluded: its full DFVK carries proving authority |
+| 25 | Wallet link export | works | works | works | **on hold** | `walletLinkExport` off | — | Product decision |
+| 26 | Multiple accounts | works | unknown | unknown | **deferred** | `multipleAccounts` off | — | Product decision. Vault accounts stay at ZIP 32 account zero |
+
+### Support-matrix rows
+
+| # | Row | Vault | Wallet builds it | Feature | Known gap |
+|---|---|---|---|---|---|
+| M1 | `ordinary-orchard-shielded-ua` | reviews `payment` | yes | #1, #13 |  |
+| M2 | `ordinary-orchard-multiple-shielded-ua` | reviews `payment` | yes | #17 |  |
+| M3 | `ordinary-orchard-transparent` | reviews `payment` | yes | #1 |  |
+| M4 | `ordinary-orchard-tex` | reviews `payment` | yes | #1 |  |
+| M5 | `ordinary-orchard-own-shielded` | reviews `payment` | yes | #1 |  |
+| M6 | `ordinary-orchard-own-transparent` | reviews `payment` | yes | #1 |  |
+| M7 | `migration-orchard-own-ironwood-immediate` | reviews `payment` | yes | #19 |  |
+| M8 | `ordinary-sapling-shielded-ua` | reviews `payment` | yes | #2 |  |
+| M9 | `ordinary-sapling-transparent` | reviews `payment` | yes | #2 |  |
+| M10 | `ordinary-sapling-tex` | reviews `payment` | yes | #2 |  |
+| M11 | `ordinary-sapling-quantum-safe` | refuses `InvalidInput` (1) | no | #2 |  |
+| M12 | `ordinary-sapling-own-quantum-safe` | refuses `InvalidInput` (1) | no | #2 |  |
+| M13 | `ordinary-sapling-own-transparent` | reviews `payment` | yes | #2 |  |
+| M14 | `ordinary-sapling-own-ironwood` | reviews `payment` | yes | #2 |  |
+| M15 | `ordinary-sapling-own-sapling` | reviews `payment` | yes | #2 |  |
+| M16 | `ordinary-sapling-own-orchard` | refuses `OrchardInflow` (28) | no | #2 |  |
+| M17 | `ordinary-transparent-transparent` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
+| M18 | `ordinary-transparent-shielded-ua` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
+| M19 | `ordinary-transparent-quantum-safe` | reviews `pq_transparent:send` | yes | #8 |  |
+| M20 | `ordinary-transparent-tex` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
+| M21 | `ordinary-transparent-own-transparent` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
+| M22 | `ordinary-transparent-own-shielded` | reviews `payment` | yes | #12 |  |
+| M23 | `ordinary-transparent-own-quantum-safe` | reviews `pq_transparent:move_in` | yes | #9 |  |
+| M24 | `ordinary-quantum-safe-transparent` | reviews `pq_transparent:send` | yes | #4 |  |
+| M25 | `ordinary-orchard-quantum-safe` | reviews `payment` | yes | #7 |  |
+| M26 | `ordinary-orchard-own-quantum-safe` | reviews `payment` | yes | #7 |  |
+| M27 | `ordinary-quantum-safe-tex` | reviews `pq_transparent:tex_payment` | yes | #6 |  |
+| M28 | `ordinary-quantum-safe-quantum-safe` | reviews `pq_transparent:send` | yes | #4 |  |
+| M29 | `ordinary-quantum-safe-own-quantum-safe` | reviews `pq_transparent:send` | yes | #4 |  |
+| M30 | `ordinary-quantum-safe-own-transparent` | reviews `pq_transparent:move_out` | yes | #11 |  |
+| M31 | `ordinary-quantum-safe-own-shielded` | reviews `pq_transparent:shielding` | yes | #10 |  |
+| M32 | `ordinary-quantum-safe-shielded-ua` | reviews `pq_transparent:send` | yes | #5 |  |
+| M33 | `batch-orchard-shielded-ua` | reviews `payment` | no | #18 | Wallet's Vault send builds one payment or one linked TEX pair, never independent members |
+| M34 | `voting-orchard-hotkey` | reviews `voting_delegation` | yes | #21 |  |
+<!-- wallet-parity:end -->
 
 ## Not covered
 
-No row has been verified end to end with both apps on devices. Ledger's Sapling,
-TEX and memo support and multi-account support on Keystone and Ledger were not
-checked.
+No row has been verified end to end with both apps on devices. Multiple
+accounts on Keystone and Ledger, Ledger transparent payments to another
+wallet's Quantum-Safe address, and whether Keystone signs the Sapling spends
+that the TEX route passes to it were not checked.

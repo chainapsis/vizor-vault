@@ -82,7 +82,7 @@
       "shape": "Ironwood note to the account's own P2PKH address with its path, Ironwood change",
       "networks": ["mainnet", "testnet"], "sample": "payment:note_own_transparent",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet builds a payment to its own transparent address without a derivation path, which Vault reviews as a payment to another wallet"}
+      "known_gap": null
     },
     {
       "id": "migration-orchard-own-ironwood-immediate",
@@ -138,7 +138,7 @@
       "shape": "Sapling notes to the account's own P2PKH address on NU7",
       "networks": ["mainnet", "testnet"], "sample": "sapling_payment:owned-transparent",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet sets no BIP 32 derivation on the payment output, so Vault reviews it as an external P2PKH payment"}
+      "known_gap": null
     },
     {
       "id": "ordinary-sapling-own-ironwood",
@@ -186,7 +186,7 @@
       "shape": "P2PKH coins to another wallet's Quantum-Safe address, without a key origin of this seed",
       "networks": ["mainnet", "testnet"], "sample": "pq:move_in_external",
       "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet refuses transparent funding for a Vault account"}
+      "known_gap": null
     },
     {
       "id": "ordinary-transparent-tex",
@@ -234,7 +234,7 @@
       "shape": "Version 7: Ironwood note to another wallet's Quantum-Safe address, Ironwood change",
       "networks": ["mainnet", "testnet"], "sample": "round_v7:external_quantum_safe",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet does not build a Vault request for a shielded payment to a Quantum-Safe address yet"}
+      "known_gap": null
     },
     {
       "id": "ordinary-orchard-own-quantum-safe",
@@ -242,7 +242,7 @@
       "shape": "Version 7: Ironwood note to the account's own first Quantum-Safe key with its key origin, Ironwood change",
       "networks": ["mainnet", "testnet"], "sample": "round_v7:own_quantum_safe",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet does not build a Vault request for a shielded deposit to its own Quantum-Safe address yet"}
+      "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-tex",
@@ -290,7 +290,7 @@
       "shape": "Quantum-Safe coin to another wallet's Ironwood receiver",
       "networks": ["mainnet", "testnet"], "sample": "pq:external_ironwood",
       "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": {"wallet_creates": false, "reason": "Wallet still blocks Quantum-Safe payments to external Ironwood receivers for Vault accounts"}
+      "known_gap": null
     },
     {
       "id": "batch-orchard-shielded-ua",
