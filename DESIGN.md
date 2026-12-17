@@ -1297,8 +1297,9 @@ input capability after both drafts have been erased.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its Flutter entry has two obscured fields and a leading Back
-action. Fold the typo warning into the introduction instead of a separate
-dashed notice. Open becomes available after both fields contain input. Keep
+action. Use only the **Open with extra word** introduction to explain that
+a typo opens an empty vault and that leaving the app closes the vault.
+Open becomes available after both fields contain input. Keep
 the exact-match, composition, required-input, invalid-input, resource-limit
 and extra-space feedback. After accepted input, retain the entry page with
 **Opening…** inside the disabled Open button and disabled fields.
