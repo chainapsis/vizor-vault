@@ -360,7 +360,7 @@ class _NetworkStrip extends StatelessWidget {
           fontWeight: FontWeight.w600,
         ),
       ),
-      if (!held) const TextSpan(text: ' · ${ScreenCopy.ignoredUntilYouLock}'),
+      if (!held) const TextSpan(text: ' · ${ScreenCopy.ignored}'),
     ],
   );
 
@@ -373,7 +373,7 @@ class _NetworkStrip extends StatelessWidget {
           : VaultSemanticIds.homeConnectionNotice,
       semanticLabel: held
           ? ScreenCopy.connectedToNetwork
-          : ScreenCopy.connectedUntilVaultLocks,
+          : ScreenCopy.onlineIgnored,
       scale: 0.97,
       onPressed: onPressed,
       child: Container(

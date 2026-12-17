@@ -1431,14 +1431,14 @@ design and keep their recovery presentation.
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
   occupies Scan's place and reads **Connected to a network**.
-  **Ignore until Vizor Vault locks** restores Scan and keeps the status below
-  it as **Connected to a network · Until Vizor Vault locks**. Clear the choice
-  on offline observation or Lock. Give the persistent status room from the
-  decorative lock so default-size Home at 375×812 does not scroll. Large text
-  keeps deliberate, stable scrolling. An online scanner shows **Connected to
-  a network**; admitted reviews put that one-line note directly below their
-  amount. Corrective instructions stay in the connection sheet. Preserve
-  blocking connection facts and security-log history.
+  **Ignore until Vizor Vault closes** restores Scan. Show **Online · Ignored**
+  below Scan and on scanners while an ignored cause is present, including after
+  unlocking. When a new cause blocks entry again, restore the blocking strip
+  and show **Connected to a network** on an active scanner. Give the status
+  room from the decorative lock so default-size Home at 375×812 does not
+  scroll. Large text keeps deliberate, stable scrolling. Admitted reviews keep
+  **Connected to a network** directly below the amount. Corrective instructions
+  stay in the connection sheet. Preserve blocking facts and security-log history.
 - The app starts on Zcash Mainnet. Settings > Experimental exposes a Testnet
   switch for an open, idle base vault; disable it while a hidden vault or a
   request/address/scan is open. Enabling it uses the existing selected-vault

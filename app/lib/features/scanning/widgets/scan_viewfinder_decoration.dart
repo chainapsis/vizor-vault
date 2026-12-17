@@ -1,7 +1,8 @@
 part of 'shared_scan_layout.dart';
 
 class _ViewfinderConnectionNote extends StatelessWidget {
-  const _ViewfinderConnectionNote({required this.style});
+  const _ViewfinderConnectionNote({required this.label, required this.style});
+  final String label;
   final TextStyle style;
 
   @override
@@ -28,7 +29,7 @@ class _ViewfinderConnectionNote extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          Expanded(child: Text(ScreenCopy.connectedToNetwork, style: style)),
+          Expanded(child: Text(label, style: style)),
         ],
       ),
     ),

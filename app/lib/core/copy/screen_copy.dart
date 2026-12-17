@@ -67,11 +67,11 @@ abstract final class ScreenCopy {
   static const networkConnection = 'Network connection';
   static const connectedToNetwork = 'Connected to a network';
   static const online = 'Online';
-  static const ignoredUntilYouLock = 'Ignored until you lock';
-  static const connectedUntilVaultLocks = '$online · $ignoredUntilYouLock';
+  static const ignored = 'Ignored';
+  static const onlineIgnored = '$online · $ignored';
   static const locationSettingsAdvice =
       'Location Services is in Settings › Privacy & Security.';
-  static const ignoreAndProceed = 'Ignore until Vizor Vault locks';
+  static const ignoreAndProceed = 'Ignore until Vizor Vault closes';
   static const locationServices = 'Location Services';
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';

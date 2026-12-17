@@ -355,7 +355,7 @@ void main() {
               viewport: viewport,
               primaryControls: const [
                 'Checking…',
-                'Ignore until Vizor Vault locks',
+                'Ignore until Vizor Vault closes',
               ],
               evidence: const {
                 'publicFixturesOnly': true,
@@ -434,7 +434,7 @@ void main() {
         final orb = find.byType(ConnectionSignalPanel);
         expect(orb, findsOneWidget);
         final check = find.text('Check again');
-        final ignore = find.text('Ignore until Vizor Vault locks');
+        final ignore = find.text('Ignore until Vizor Vault closes');
         final checkBounds = tester.getRect(check);
         final ignoreBounds = tester.getRect(ignore);
         final scroll = tester.state<ScrollableState>(
@@ -520,7 +520,7 @@ void main() {
             viewport: viewport,
             primaryControls: const [
               'Check again',
-              'Ignore until Vizor Vault locks',
+              'Ignore until Vizor Vault closes',
             ],
             evidence: {
               'bodyAvailable': scroll.position.viewportDimension,
@@ -778,7 +778,7 @@ void main() {
               expect(notice.hitTestable(), findsOneWidget);
               expect(find.text('Check again').hitTestable(), findsOneWidget);
               expect(
-                find.text('Ignore until Vizor Vault locks').hitTestable(),
+                find.text('Ignore until Vizor Vault closes').hitTestable(),
                 findsOneWidget,
               );
               expect(tester.takeException(), isNull);
