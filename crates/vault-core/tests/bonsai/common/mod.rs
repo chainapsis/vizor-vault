@@ -1,7 +1,7 @@
-//! Helpers shared by the PQ integration tests: the public test wallet, the account
+//! Helpers shared by the Bonsai integration tests: the public test wallet, the account
 //! that viewing data describes for it, and byte edits on an exported PCZT.
 
-use vault_core::pq::{PqAccount, PqReview, review};
+use vault_core::bonsai::{PqAccount, PqReview, review};
 use vault_protocol::{AccountCommitment, NetworkId, pq_transparent::PqTransparentRequest};
 use vault_test_host::pq_wallet::PqWallet;
 

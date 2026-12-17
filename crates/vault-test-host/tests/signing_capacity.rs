@@ -8,7 +8,7 @@ use transparent::{
     bundle::{OutPoint, TxIn, TxOut},
     keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
 };
-use vault_core::pq::{PqAccount, PqError, PqSpend};
+use vault_core::bonsai::{PqAccount, PqError, PqSpend};
 use vault_core::{
     round_validation::{self, ValidatedRound, recompute_candidate_review},
     signing_account::SigningAccountContext,
@@ -497,7 +497,7 @@ fn measure_pq(
         assert_eq!(body.len(), size);
         let decoded = PqTransparentRequest::decode(&body).unwrap();
         assert!(decoded.encode().unwrap().as_slice() == body.as_slice());
-        let review = vault_core::pq::review(account, &decoded);
+        let review = vault_core::bonsai::review(account, &decoded);
         if n > MAX_PQ_INPUTS {
             assert!(matches!(review, Err(PqError::InputCount)));
             "InputCount"
@@ -511,7 +511,7 @@ fn measure_pq(
                 let mut wrong = refs.clone();
                 wrong.swap(0, 1);
                 assert!(matches!(
-                    vault_core::pq::review(account, &request(&wrong).unwrap()),
+                    vault_core::bonsai::review(account, &request(&wrong).unwrap()),
                     Err(PqError::Funding)
                 ));
             }
@@ -560,7 +560,7 @@ fn pq_shared_and_distinct() {
         "../../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/send.request.cbor"
     ))
     .unwrap();
-    vault_core::pq::review(account, &request).unwrap();
+    vault_core::bonsai::review(account, &request).unwrap();
     let target = fixture::standard_nu8_activation_height(NETWORK)
         .unwrap()
         .into();

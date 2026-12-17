@@ -3,7 +3,7 @@
 //! ownership claim passes review, which has no seed, and is refused at signing.
 
 use sha2::{Digest as _, Sha256};
-use vault_core::pq::{PqAccount, PqError, PqOutputKind, review, sign};
+use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
@@ -142,8 +142,8 @@ fn mainnet_public_account_spends_its_own_coin() {
     let request = envelope(&account, &unsigned);
     // Independently observe all three admissions on this same public seed.
     let reviewed = review(account, &request);
-    let keys = vault_core::pq::account_keys(wallet.seed(), &account);
-    let address = vault_core::pq::receive_address(wallet.seed(), &account);
+    let keys = vault_core::bonsai::account_keys(wallet.seed(), &account);
+    let address = vault_core::bonsai::receive_address(wallet.seed(), &account);
     assert_eq!(
         [
             reviewed.as_ref().err(),

@@ -21,7 +21,7 @@ use std::{
     sync::Mutex,
     time::Instant,
 };
-use vault_core::pq::{PqError, PqReview, PqSpend};
+use vault_core::bonsai::{PqError, PqReview, PqSpend};
 use vault_protocol::{
     ActionSignature, Message, PoolId, ReviewHash,
     pq_transparent::{

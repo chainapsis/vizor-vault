@@ -2,7 +2,7 @@
 //! completed transaction, and every refusal. Each refusal is asserted for review and,
 //! separately, for signing.
 
-use vault_core::pq::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
+use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},

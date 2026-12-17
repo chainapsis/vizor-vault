@@ -3,7 +3,7 @@
 
 use super::{NativeLease, SigningRoundApprovalError};
 use crate::native_vault::VaultProcessViewingIdentity;
-use vault_core::pq::{PqError, PqReview};
+use vault_core::bonsai::{PqError, PqReview};
 use vault_protocol::{RequestDigest, ReviewHash, pq_transparent::PqTransparentRequest};
 
 /// One viewing-only prepared request. Neither this value nor its approved

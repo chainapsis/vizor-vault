@@ -59,7 +59,7 @@ impl SyntheticExport {
                 let current = material
                     .pq_account_keys(None, &identity)
                     .map_err(|_| Error::Source)?;
-                let account = vault_core::pq::PqAccount {
+                let account = vault_core::bonsai::PqAccount {
                     account_index: source.checked_index().map_err(|_| Error::Source)?,
                     network,
                     commitment: pin.id,
@@ -67,7 +67,7 @@ impl SyntheticExport {
                     transparent_account: *local.profile().transparent(),
                     orchard_viewing_key: *local.profile().orchard(),
                 };
-                let reissued = vault_core::pq::account_keys(&SYNTHETIC_VAULT_SEED, &account)
+                let reissued = vault_core::bonsai::account_keys(&SYNTHETIC_VAULT_SEED, &account)
                     .map_err(|_| Error::Binding)?;
                 if current.public_keys() != reissued.public_keys() {
                     return Err(Error::Binding);

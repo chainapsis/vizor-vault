@@ -7,7 +7,7 @@ use super::pq_tests::{self, HIDDEN, assert_retired, completes, open_hidden_vault
 use super::*;
 use crate::pq_transparent_api::AFTER_PQ_DERIVATION;
 use serde_json::Value;
-use vault_core::pq::PqError;
+use vault_core::bonsai::PqError;
 use vault_protocol::{
     AccountExport, UrMessageType,
     pq_keys::{ACCOUNT_QR_PQ_KEYS, AccountPqKeys},

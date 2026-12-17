@@ -3,7 +3,7 @@
 //! separately, for signing. Only a false claim to a post-quantum key passes review,
 //! which has no seed, and is refused at signing.
 
-use vault_core::pq::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
+use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
 use vault_protocol::{
     AccountCommitment, NetworkId, PoolId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},

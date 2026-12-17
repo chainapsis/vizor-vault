@@ -1,7 +1,7 @@
 //! Explicitly public synthetic wallet vectors; no real funds or credentials.
 
 use super::common::{NETWORKS, account, envelope, selected, wallet};
-use vault_core::pq::{PqAction, PqError, review, sign};
+use vault_core::bonsai::{PqAction, PqError, review, sign};
 use vault_protocol::ReviewHash;
 use vault_test_host::pq_wallet::{COIN_VALUE, Output, SEND_VALUE};
 

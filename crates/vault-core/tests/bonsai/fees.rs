@@ -1,6 +1,6 @@
 //! Revision-three fees use transaction byte sizes, including the v7 input record.
 
-use vault_core::pq::{PqAccount, review};
+use vault_core::bonsai::{PqAccount, review};
 use vault_test_host::pq_wallet::{Output, Payment, PqWallet, Receiver};
 
 use super::common::*;

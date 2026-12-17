@@ -1,4 +1,4 @@
-//! Erasing storage shared by the Sapling proof key and the PQ account key.
+//! Erasing storage shared by the Sapling proof key and the Bonsai account key.
 //! Both are inline values without references, allocations or nested destructors.
 //! Re-audit their layouts whenever a pinned dependency changes.
 

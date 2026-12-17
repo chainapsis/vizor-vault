@@ -249,7 +249,7 @@ mod tests {
     use vault_test_host::pq_wallet::PqWallet;
 
     use super::*;
-    use crate::pq::{Signing, check};
+    use crate::bonsai::{Signing, check};
 
     thread_local! {
         pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
@@ -301,7 +301,7 @@ mod tests {
         let wallet = PqWallet::public("").unwrap();
         let mut selected = account(&wallet);
         let export =
-            |selected: &PqAccount| slots(|| crate::pq::account_keys(wallet.seed(), selected));
+            |selected: &PqAccount| slots(|| crate::bonsai::account_keys(wallet.seed(), selected));
         let (keys, held, erased) = export(&selected);
         assert!(keys.unwrap().binding_signature().is_some());
         assert_eq!((held, erased), (1, 1));
@@ -314,11 +314,11 @@ mod tests {
     #[test]
     fn the_account_key_is_held_and_erased_when_signing_succeeds() {
         let (wallet, request, _) = move_in();
-        let approved = crate::pq::review(account(&wallet), &request)
+        let approved = crate::bonsai::review(account(&wallet), &request)
             .unwrap()
             .hash();
         let (signed, held, erased) =
-            slots(|| crate::pq::sign(wallet.seed(), account(&wallet), &request, approved));
+            slots(|| crate::bonsai::sign(wallet.seed(), account(&wallet), &request, approved));
         assert_eq!(signed.unwrap().transparent_signatures().len(), 2);
         assert_eq!((held, erased), (1, 1));
     }
@@ -327,10 +327,10 @@ mod tests {
     fn a_move_in_does_not_depend_on_how_own_key_outputs_are_shown() {
         let (wallet, request, _) = move_in();
         let params = account(&wallet).params();
-        let target = crate::pq::nu8_target(params).unwrap();
+        let target = crate::bonsai::nu8_target(params).unwrap();
         let pczt = Pczt::parse(request.pczt(), &params, target).unwrap();
         let (mut outputs, claims) =
-            crate::pq::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
+            crate::bonsai::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
         // Clearing a display claim cannot replace the independently checked origins.
         for output in &mut outputs {
             output.claimed_own_key = false;

@@ -2,7 +2,7 @@
 //! transaction, and every refusal that one coin cannot show. Each refusal is asserted for
 //! review and, separately, for signing.
 
-use vault_core::pq::{PqAction, PqError, PqOutputRole, PqSpend, review, sign};
+use vault_core::bonsai::{PqAction, PqError, PqOutputRole, PqSpend, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, ReviewHash,
     pq_transparent::{MAX_PQ_PCZT_BYTES, PqTransparentRequest, PqTransparentResponse},

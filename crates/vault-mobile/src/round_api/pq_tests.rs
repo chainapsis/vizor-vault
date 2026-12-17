@@ -15,7 +15,7 @@ use super::tests::install_one_time_testnet_selection as install_testnet;
 use super::*;
 use crate::{VaultMobileBuffer, VaultNativeToken, VaultRoundResponseHandle};
 use serde_json::Value;
-use vault_core::pq::PqError;
+use vault_core::bonsai::PqError;
 use vault_protocol::{
     RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},

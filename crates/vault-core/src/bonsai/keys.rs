@@ -1,7 +1,7 @@
 //! Derivation of the public keys and the address a wallet receives at.
 //!
 //! A wallet cannot derive these keys from viewing data. They come from the same
-//! signer and policy as [`crate::pq::sign`], so a coin paid to one can be spent.
+//! signer and policy as [`crate::bonsai::sign`], so a coin paid to one can be spent.
 
 use std::ops::Range;
 

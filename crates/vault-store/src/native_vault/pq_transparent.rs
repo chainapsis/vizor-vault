@@ -21,7 +21,7 @@
 use super::{VaultError, VaultMaterial, VaultProcessViewingIdentity};
 use crate::native_operation::{NativePqOperation, PreparedPqOperation};
 use crate::passphrase::NativePassphrase;
-use vault_core::pq::{self, PqAccount, PqError, PqReview};
+use vault_core::bonsai::{self, PqAccount, PqError, PqReview};
 use vault_protocol::{
     ReviewHash,
     pq_keys::AccountPqKeys,
@@ -38,7 +38,7 @@ pub enum VaultPqError {
 
 impl VaultProcessViewingIdentity {
     pub(super) fn pq_receive_address_from_seed(&self, seed: &[u8]) -> Result<String, PqError> {
-        pq::receive_address(seed, &self.pq_account()?)
+        bonsai::receive_address(seed, &self.pq_account()?)
     }
 
     /// Prepares the immutable request without secret material or signing authority.
@@ -54,7 +54,7 @@ impl VaultProcessViewingIdentity {
         &self,
         request: &PqTransparentRequest,
     ) -> Result<PqReview, PqError> {
-        pq::review(self.pq_account()?, request)
+        bonsai::review(self.pq_account()?, request)
     }
 
     fn pq_account(&self) -> Result<PqAccount, PqError> {
@@ -118,7 +118,7 @@ impl VaultMaterial {
             return Err(VaultPqError::Request(PqError::WrongAccount));
         }
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
-            pq::sign(seed, account, request, approved)
+            bonsai::sign(seed, account, request, approved)
         })
     }
 
@@ -130,7 +130,7 @@ impl VaultMaterial {
         authorized_identity: &VaultProcessViewingIdentity,
     ) -> Result<AccountPqKeys, VaultPqError> {
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
-            pq::account_keys(seed, &account)
+            bonsai::account_keys(seed, &account)
         })
     }
 
@@ -142,7 +142,7 @@ impl VaultMaterial {
         authorized_identity: &VaultProcessViewingIdentity,
     ) -> Result<String, VaultPqError> {
         self.with_pq_seed(passphrase, authorized_identity, |seed, account| {
-            pq::receive_address(seed, &account)
+            bonsai::receive_address(seed, &account)
         })
     }
 

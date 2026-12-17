@@ -1,7 +1,7 @@
 //! Public keys and the address for a wallet to receive at: what they are, what they
 //! can do, and every refusal.
 
-use vault_core::pq::{PqAccount, PqError, account_keys, receive_address, review, sign};
+use vault_core::bonsai::{PqAccount, PqError, account_keys, receive_address, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS, pq_transparent::PqTransparentRequest,
 };
