@@ -367,7 +367,7 @@ extension NativeBridge {
 
   private func handleSigningRoundEvent(_ event: [String: Any]) {
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-    if IOSAppE2E.isSourcePartBoundaryEnabled {
+    if IOSAppE2E.recordsSharedSpendEvents {
       IOSAppE2E.recordSharedSpendEvent(event)
     }
     #endif

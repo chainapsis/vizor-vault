@@ -38,7 +38,7 @@ Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
 information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
 Check the complete original message for canonical encoding and resource limits
 before skipping unknown information. On an account body, validate the display
-name (key `21`) and [Quantum storage keys](#quantum-storage-keys) (keys `23` and `24`)
+name (key `21`) and [Quantum-Safe keys](#quantum-safe-keys) (keys `23` and `24`)
 when present. A malformed value rejects the message. After decoding,
 information fields confer no transaction or account identity authority.
 Account fields 23 and 24 authenticate only the PQ receiving keys as described below.
@@ -125,7 +125,7 @@ sorted by `(pool, action)` with no duplicates. Transparent signatures use the
 | 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
 | 6 | account ID `b32` | required and recomputed by the receiver |
 | 21 | text | account name, at most 64 bytes; the Vault always sends it, an importer accepts its absence |
-| 23 | Quantum storage keys | optional, see [below](#quantum-storage-keys) |
+| 23 | Quantum-Safe keys | optional, see [below](#quantum-safe-keys) |
 | 24 | PQ key binding signature `b64` | required exactly when key 23 is present |
 
 Key 4 is required for derivation checks but excluded from the account ID and
@@ -145,7 +145,7 @@ Sapling spends follow the [pool policy](#pool-policy) and the
 [current-contract policy](../../docs/SECURITY.md#current-contract).
 
 Key 21 is the account name the Vault sends in every account QR, plain or with
-Quantum storage keys. It is the stored name, generated or user-set, cut to at
+Quantum-Safe keys. It is the stored name, generated or user-set, cut to at
 most 64 UTF-8 bytes at a grapheme boundary. A hidden context, an empty stored
 name, or a first grapheme over 64 bytes gets a derived persona name instead
 (see [SECURITY.md](../../docs/SECURITY.md)). The name is a display label: it
@@ -163,7 +163,7 @@ The account QR has no capability word, TEX extension, P2PKH public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is
 derived from the UFVK.
 
-#### Quantum storage keys
+#### Quantum-Safe keys
 
 Key 23 carries the account's experimental post-quantum public keys, so that a
 wallet can receive at them; it cannot derive them from viewing data. Its value
@@ -191,7 +191,7 @@ in an entirely new account. A plain export supplies no PQ keys.
 The keys are information, outside the account ID and account equality: an
 account QR with them and the same one without import as the same account. An
 account QR without key 23 keeps its exact bytes. The Vault sends keys 23 and 24 on either
-network when the user chooses Quantum storage, and then sends keys 0 and 1
+network when the user chooses Quantum-Safe keys, and then sends keys 0 and 1
 under fresh purpose-6 authorization. The plain choice remains available on
 Testnet and Mainnet with verification-only account authorization (kind 8).
 The separate key-0 receive address is prepared during viewing

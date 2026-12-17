@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ def review_owner(case, handle, identifier, review):
         "firstProgress": event_progress(1, 105), "lastProgress": event_progress(104, 105),
         "scanReady": {"handle": handle},
         "review": {"review": copy.deepcopy(review), "binding": binding},
-        "error": None, "revoked": {}, "nativeCompletions": 105, "cameraEmissions": 105,
+        "error": None, "revoked": {"cause": "capture"}, "nativeCompletions": 105, "cameraEmissions": 105,
         "firstResponse": response_progress(handle, 1, 105),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
         "terminalResponse": None, "terminal": True,
@@ -153,6 +154,33 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
             value["totals"]["runtimeEvents"] += delta
             with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "Unexpected intake-budget custody or terminal counts"):
                 LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_revoked_causes_are_the_ones_the_app_emits_and_flutter_parses(self):
+        causes = LANE["ios_revocation_causes"]()
+        self.assertEqual(causes, {"capture", "other"})
+        dart = (ROOT / "app/lib/features/signing/native/signing_round_client.dart").read_text()
+        enum = re.search(r"enum SharedSpendRevocationCause \{([^}]*)\}", dart).group(1)
+        self.assertEqual(causes, set(re.findall(r"[a-z]\w*", enum)))
+        for cause in causes:
+            self.assertIn(f"'{cause}' => SharedSpendRevocationCause.", dart)
+
+    def test_every_emitted_revocation_cause_is_accepted(self):
+        for cause in sorted(LANE["ios_revocation_causes"]()):
+            value = evidence(self.manifest, self.review)
+            for owner in value["owners"][1::2]:
+                owner["revoked"] = {"cause": cause}
+            with self.subTest(cause=cause):
+                LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_revoked_shape_drift_is_rejected(self):
+        # iOS always sends exactly one known cause; Android's empty map is not an iOS shape.
+        for bad in ({}, None, "capture", {"cause": "unknown"}, {"cause": None},
+                    {"cause": 1}, {"cause": "capture", "extra": True}, {"reason": "capture"}):
+            for index in range(4):
+                value = evidence(self.manifest, self.review)
+                value["owners"][1::2][index]["revoked"] = bad
+                with self.subTest(revoked=bad, owner=index), self.assertRaises(RuntimeError):
+                    LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_native_resource_terminal_must_not_emit_after_owner_invalidation(self):
         value = evidence(self.manifest, self.review)

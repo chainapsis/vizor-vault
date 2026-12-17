@@ -4462,6 +4462,13 @@ enum IOSAppE2E {
 
   static var isSourcePartBoundaryEnabled: Bool { sourcePartBoundary != nil }
 
+  /// Every E2E lane that owns shared-spend events. Each lane is named here and in
+  /// `recordSharedSpendEvent`; the default lanes keep their empty event evidence.
+  static var recordsSharedSpendEvents: Bool {
+    sourcePartBoundary != nil || intakeBudget != nil || byteBoundary != nil
+      || IOSSigningFaultE2E.isEnabled
+  }
+
   static func recordSourcePartSigningRoundReview(_ response: [String: Any]) {
     guard let sourcePartBoundary else { return }
     sourcePartBoundary.recordReview(response)

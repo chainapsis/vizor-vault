@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -37,7 +38,7 @@ def review_owner(case, phase, handle, identifier, spec, review):
         "firstProgress": event_progress(1, count), "lastProgress": event_progress(count - 1, count),
         "scanReady": {"handle": handle},
         "review": {"review": copy.deepcopy(review), "binding": binding},
-        "error": None, "revoked": {}, "nativeCompletions": count, "cameraEmissions": count,
+        "error": None, "revoked": {"cause": "capture"}, "nativeCompletions": count, "cameraEmissions": count,
         "firstResponse": response_progress(handle, 1, count),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
         "terminalResponse": None, "terminal": True,
@@ -163,6 +164,33 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
             value["totals"]["runtimeEvents"] += delta
             with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "Unexpected byte-boundary custody or event counts"):
                 LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
+
+    def test_revoked_causes_are_the_ones_the_app_emits_and_flutter_parses(self):
+        causes = LANE["COMMON"]["ios_revocation_causes"]()
+        self.assertEqual(causes, {"capture", "other"})
+        dart = (ROOT / "app/lib/features/signing/native/signing_round_client.dart").read_text()
+        enum = re.search(r"enum SharedSpendRevocationCause \{([^}]*)\}", dart).group(1)
+        self.assertEqual(causes, set(re.findall(r"[a-z]\w*", enum)))
+        for cause in causes:
+            self.assertIn(f"'{cause}' => SharedSpendRevocationCause.", dart)
+
+    def test_every_emitted_revocation_cause_is_accepted(self):
+        for cause in sorted(LANE["COMMON"]["ios_revocation_causes"]()):
+            value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+            for owner in [o for o in value["owners"] if o["category"] == "review"]:
+                owner["revoked"] = {"cause": cause}
+            with self.subTest(cause=cause):
+                LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
+
+    def test_revoked_shape_drift_is_rejected(self):
+        # iOS always sends exactly one known cause; Android's empty map is not an iOS shape.
+        for bad in ({}, None, "capture", {"cause": "unknown"}, {"cause": None},
+                    {"cause": 1}, {"cause": "capture", "extra": True}, {"reason": "capture"}):
+            for index in range(4):
+                value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+                [o for o in value["owners"] if o["category"] == "review"][index]["revoked"] = bad
+                with self.subTest(revoked=bad, owner=index), self.assertRaises(RuntimeError):
+                    LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
 
     def test_exact_pczt_limit_must_reach_the_boundary_review(self):
         value = evidence(self.manifest, self.boundary_review, self.recovery_review)
