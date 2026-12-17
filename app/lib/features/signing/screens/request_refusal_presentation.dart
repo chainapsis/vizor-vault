@@ -120,9 +120,9 @@ RequestRefusalPresentation? requestRefusalPresentation(
     detail: ScreenCopy.saplingNewFundsRefusalDetail,
   ),
   ControllerMessageCode.saplingUnsupported => _refusal(
-    ScreenCopy.saplingRefusal,
+    ScreenCopy.saplingNewFundsRefusal,
     ResultTone.warn,
-    detail: ScreenCopy.saplingRefusalDetail,
+    detail: ScreenCopy.saplingNewFundsRefusalDetail,
   ),
   ControllerMessageCode.consensusBranchExpiry => _refusal(
     ScreenCopy.upgradeExpiryRefusal,

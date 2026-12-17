@@ -66,7 +66,7 @@ String controllerMessageText(
   ControllerMessageCode.saplingNewFunds =>
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.saplingUnsupported =>
-    '${ScreenCopy.saplingRefusal}. ${ScreenCopy.saplingRefusalDetail}',
+    ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,
