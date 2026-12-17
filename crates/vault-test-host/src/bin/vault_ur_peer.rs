@@ -32,6 +32,8 @@ const PQ: &[u8] = include_bytes!(
 );
 const N: NetworkId = NetworkId::Testnet;
 const SIZE: usize = RESPONSE_FRAGMENT_BYTES;
+/// Fragments in the app's primary account display.
+const ACCOUNT_FRAMES: usize = 2;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Command {
@@ -127,7 +129,18 @@ impl Peer {
                     .map_err(|_| INTERNAL)?,
             ));
         }
-        Encoder::for_account(&Message::AccountExport(a)).map_err(|_| LIMIT)
+        // The app's primary account density: the canonical account in two
+        // fragments (vault-mobile `ACCOUNT_DENSITY_FRAME_COUNTS`). One frame
+        // no longer fits the QR side bound once the account carries its
+        // Quantum-Safe keys.
+        let message = Message::AccountExport(a);
+        let bytes = message.encode().map_err(|_| LIMIT)?.len();
+        let encoder = Encoder::for_account_multipart(&message, bytes.div_ceil(ACCOUNT_FRAMES))
+            .map_err(|_| LIMIT)?;
+        if encoder.fragment_count() != ACCOUNT_FRAMES {
+            return Err(LIMIT);
+        }
+        Ok(encoder)
     }
     fn feed(&mut self, seq: u32, ur: &str) -> R<&'static str> {
         if ur.len() > 4096 || !ur.is_ascii() {
