@@ -1953,11 +1953,11 @@ void main() {
     Size size,
   ) async {
     final plate = find.byKey(const ValueKey('qr-plate-square'));
-    final instruction = find.text(ScreenCopy.responseInstruction);
+    final instruction = find.text(ScreenCopy.saplingResponseWarning);
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
     expect(tester.getSize(plate).width, inInclusiveRange(272, 327));
     expect(find.byType(BadgeNote), findsNothing);
-    expect(find.textContaining('Sapling activity'), findsNothing);
+    expect(find.text(ScreenCopy.responseInstruction), findsNothing);
     expect(instruction, findsOneWidget);
     if (size.height < 812) {
       expect(scroll.position.maxScrollExtent, greaterThan(0));
@@ -3094,7 +3094,9 @@ void main() {
             findsNothing,
           );
           expect(vaultControl(VaultSemanticIds.responseDone), findsOneWidget);
-          expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
+          final warning = find.text(ScreenCopy.saplingResponseWarning);
+          expect(warning, findsOneWidget);
+          expect(find.text(ScreenCopy.responseInstruction), findsNothing);
           if (scenario == 'independent-payment-response') {
             expect(controller.review, same(frozen));
             expect(
@@ -3105,7 +3107,7 @@ void main() {
               find.byWidgetPredicate(
                 (widget) =>
                     widget is BalancedText &&
-                    widget.data == ScreenCopy.responseInstruction,
+                    widget.data == ScreenCopy.saplingResponseWarning,
               ),
               findsOneWidget,
             );
@@ -3142,7 +3144,9 @@ void main() {
               primaryControls: const [ScreenCopy.done],
             );
           }
-          expectNoViewingWarning();
+          await tester.ensureVisible(warning);
+          await _pumpFrames(tester);
+          expect(warning.hitTestable(), findsOneWidget);
           expect(find.byType(BadgeNote), findsNothing);
           expect(find.textContaining(' public'), findsNothing);
           if (scenario != 'consolidation') {
@@ -3161,6 +3165,19 @@ void main() {
           await controller.hideResponse();
           await _pumpFrames(tester);
           expect(qr, findsNothing);
+          expectNoViewingWarning();
+          if (scenario == 'independent-payment-response') {
+            await controller.redisplayResponse();
+            await _pumpFrames(tester, count: 12);
+            expect(controller.review, same(frozen));
+            expect(service.approvals, hasLength(1));
+            expect(qr, findsOneWidget);
+            expect(warning, findsOneWidget);
+            expect(find.text(ScreenCopy.responseInstruction), findsNothing);
+            await tester.ensureVisible(warning);
+            await _pumpFrames(tester);
+            expect(warning.hitTestable(), findsOneWidget);
+          }
           await _closeController(tester, controller);
         },
       );

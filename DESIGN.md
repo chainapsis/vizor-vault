@@ -1475,8 +1475,9 @@ design and keep their recovery presentation.
   pools, including a transfer from Sapling to Ironwood.
   Keep the verified pool direction. Keep fee, connection and change-index
   warnings with their own facts. Leave public transaction facts and Quantum
-  storage guidance off the response. The viewing warning belongs on the
-  account QR only, outside the signing flow.
+  storage guidance off the response. Show the viewing warning on the account
+  QR and in the caption of signed responses that carry Sapling proof keys.
+  Keep it off review and details.
 - Pair each typed refusal with its own heading, detail and action. An account
   mismatch says **This vault can't sign this request.**, **Nothing was signed.**,
   and **Check the account in Vizor Wallet.** It offers only normal dismissal
@@ -1495,8 +1496,9 @@ design and keep their recovery presentation.
   help/player row follows it. **Scan not working?** selects only the first
   existing coarser density and reveals playback for multipart responses.
   Keep response pacing and the complete native frame-count metadata. Below
-  the row, retain **Screen stays awake. Scan this with Vizor Wallet to finish
-  this request.** Signed labels use the existing positive ink in both themes.
+  the row, use the viewing warning when applicable. Otherwise retain **Screen
+  stays awake. Scan this with Vizor Wallet to finish this request.** Signed
+  labels use the existing positive ink in both themes.
   Size the plate from the body height left after the rendered heading,
   capped at 327pt. Preserve the 272pt compact minimum (or the available
   width when narrower). Reserve the help/playback row below the plate and
