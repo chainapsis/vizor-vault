@@ -65,7 +65,7 @@ class ReviewTechnicalDetails extends StatelessWidget {
 }
 
 /// Display categories only; native address purposes and policy stay unchanged.
-enum ReviewInputAddressKind { shielded, transparent, oneTime, tex }
+enum ReviewInputAddressKind { shielded, transparent, oneTime, tex, quantumSafe }
 
 class ReviewInputAddressBadge extends StatelessWidget {
   const ReviewInputAddressBadge({super.key, required this.kind});
@@ -95,6 +95,12 @@ class ReviewInputAddressBadge extends StatelessWidget {
         ScreenCopy.oneTimeAddress,
         VaultGlyph.clock,
         scheme.secondary,
+      ),
+      // Public on chain like transparent, but in primary ink with its pool sign.
+      ReviewInputAddressKind.quantumSafe => (
+        ScreenCopy.quantumSafeAddress,
+        VaultGlyph.poolQuantumSafe,
+        dark ? VaultColors.dark.ink : VaultColors.light.ink,
       ),
     };
     return DecoratedBox(

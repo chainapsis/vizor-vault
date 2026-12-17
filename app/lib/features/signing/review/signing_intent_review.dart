@@ -185,7 +185,10 @@ class SigningIntentReview extends StatelessWidget {
           amountZat: output.amountZat,
           public: output.pool == SpendPool.transparent,
           memo: output.memo,
-          owned: output.role != SpendOutputRole.externalPayment,
+          owned:
+              output.role == SpendOutputRole.ownedExternalPayment ||
+              output.role == SpendOutputRole.ownedInternal,
+          claimedOwn: output.role == SpendOutputRole.claimedOwnPayment,
         ),
       if (voting != null)
         _Recipient(
@@ -345,6 +348,12 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
+          // Signing proves only the Quantum-Safe outputs claimed as this
+          // vault's; an external Quantum-Safe recipient is not checked.
+          if (recipients.any((recipient) => recipient.claimedOwn)) ...[
+            sectionGap,
+            const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+          ],
         ],
         details: ReviewDetailsEntry.transaction(
           onPressed: () => onOpenDetails!(detailsContent),
@@ -391,6 +400,8 @@ class SigningIntentReview extends StatelessWidget {
             child: PayeeCard(
               kind: recipient.owned
                   ? ScreenCopy.verifiedThisAccount
+                  : recipient.addressKind == SpendAddressKind.quantumSafe
+                  ? ScreenCopy.quantumSafeAddress
                   : recipient.addressKind == SpendAddressKind.tex
                   ? ScreenCopy.texAddress
                   : recipient.public
@@ -398,6 +409,8 @@ class SigningIntentReview extends StatelessWidget {
                   : ScreenCopy.shieldedAddress,
               address: recipient.address,
               transparent: recipient.public,
+              quantumSafe:
+                  recipient.addressKind == SpendAddressKind.quantumSafe,
               addressKey: const ValueKey('verified-value-output-address-0'),
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(0),
             ),
@@ -435,6 +448,12 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
+          // Signing proves only the Quantum-Safe outputs claimed as this
+          // vault's; an external Quantum-Safe recipient is not checked.
+          if (recipients.any((recipient) => recipient.claimedOwn)) ...[
+            sectionGap,
+            const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+          ],
         ],
         details: ReviewDetailsEntry.transaction(
           onPressed: () => onOpenDetails!(detailsContent),
@@ -480,6 +499,8 @@ class SigningIntentReview extends StatelessWidget {
               child: PayeeCard(
                 kind: recipient.owned
                     ? ScreenCopy.verifiedThisAccount
+                    : recipient.addressKind == SpendAddressKind.quantumSafe
+                    ? ScreenCopy.quantumSafeAddress
                     : recipient.addressKind == SpendAddressKind.tex
                     ? ScreenCopy.texAddress
                     : recipient.public
@@ -487,6 +508,8 @@ class SigningIntentReview extends StatelessWidget {
                     : ScreenCopy.shieldedAddress,
                 address: recipient.address,
                 transparent: recipient.public,
+                quantumSafe:
+                    recipient.addressKind == SpendAddressKind.quantumSafe,
                 addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
               ),
             ),
@@ -547,6 +570,12 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
+          // Signing proves only the Quantum-Safe outputs claimed as this
+          // vault's; an external Quantum-Safe recipient is not checked.
+          if (recipients.any((recipient) => recipient.claimedOwn)) ...[
+            sectionGap,
+            const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+          ],
         ],
         details: ReviewDetailsEntry.transaction(
           onPressed: () => onOpenDetails!(detailsContent),
@@ -1166,6 +1195,7 @@ String _addressType(SpendAddressKind kind) => switch (kind) {
   SpendAddressKind.transparent => ScreenCopy.transparentAddress,
   SpendAddressKind.tex => ScreenCopy.texAddress,
   SpendAddressKind.sapling => ScreenCopy.saplingAddress,
+  SpendAddressKind.quantumSafe => ScreenCopy.quantumSafeAddress,
 };
 
 class _Recipient {
@@ -1177,10 +1207,14 @@ class _Recipient {
     this.addressKind,
     this.public = false,
     this.owned = false,
+    this.claimedOwn = false,
     this.memo,
   });
   final String address, type;
   final int? amountZat;
+
+  /// A Quantum-Safe output named as this vault's; signing proves the key.
+  final bool claimedOwn;
   final bool public, owned;
   final ReviewMemo? memo;
   final String? poolLabel;

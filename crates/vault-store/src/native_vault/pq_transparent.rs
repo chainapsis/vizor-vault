@@ -57,7 +57,7 @@ impl VaultProcessViewingIdentity {
         bonsai::review(self.pq_account()?, request)
     }
 
-    fn pq_account(&self) -> Result<PqAccount, PqError> {
+    pub(in crate::native_vault) fn pq_account(&self) -> Result<PqAccount, PqError> {
         // The PQ projection omits Sapling, so it cannot recompute the UFVK
         // commitment itself. Check the full selected context before projecting.
         let selected = self.signing_account();

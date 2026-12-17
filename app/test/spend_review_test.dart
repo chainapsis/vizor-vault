@@ -7,6 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+
+import 'support/spend_review_fixtures.dart';
+
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
@@ -260,6 +263,61 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
+  test(
+    'a version 7 payment carries Quantum-Safe outputs, and only it does',
+    () {
+      final review = spendReviewFixture('quantum-safe');
+      expect(review.transactionVersion, 7);
+      final quantumSafe = review.outputs
+          .where(
+            (output) => output.receiverKind == SpendReceiverKind.quantumSafe,
+          )
+          .toList();
+      expect(quantumSafe.map((output) => output.role), [
+        SpendOutputRole.externalPayment,
+        SpendOutputRole.claimedOwnPayment,
+      ]);
+      expect(
+        quantumSafe.every(
+          (output) =>
+              output.pool == SpendPool.transparent &&
+              output.addressKind == SpendAddressKind.quantumSafe &&
+              output.receiver.length == 32,
+        ),
+        isTrue,
+      );
+      // A claimed own key is unproven at review, so it counts as leaving.
+      expect(review.externalDebitZat, 300000 + 200000 + 10000);
+
+      final version6 = spendReviewFields('quantum-safe')
+        ..['transaction_version'] = 6;
+      expect(
+        () => SpendReview.fromVerifiedFacts(version6),
+        throwsFormatException,
+      );
+      final undercounted = spendReviewFields('quantum-safe')
+        ..['external_debit_zat'] = 300000 + 10000;
+      expect(
+        () => SpendReview.fromVerifiedFacts(undercounted),
+        throwsFormatException,
+      );
+      final shieldedClaim = spendReviewFields('quantum-safe');
+      ((shieldedClaim['outputs'] as List)[2] as Map)['role'] =
+          'claimed_own_payment';
+      expect(
+        () => SpendReview.fromVerifiedFacts(shieldedClaim),
+        throwsFormatException,
+      );
+      final wrongReceiver = spendReviewFields('quantum-safe');
+      ((wrongReceiver['outputs'] as List)[0] as Map)['receiver'] =
+          List<int>.filled(25, 1);
+      expect(
+        () => SpendReview.fromVerifiedFacts(wrongReceiver),
+        throwsFormatException,
+      );
+    },
+  );
+
   test('Orchard cannot gain value from Ironwood even without Sapling', () {
     final value = _review();
     (value['outputs'] as List)[1]['amount_zat'] = 700;

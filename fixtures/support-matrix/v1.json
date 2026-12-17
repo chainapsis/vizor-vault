@@ -149,6 +149,22 @@
       "known_gap": null
     },
     {
+      "id": "ordinary-orchard-quantum-safe",
+      "mode": "ordinary", "funding": "orchard", "recipient": "quantum_safe", "output_pool": "quantum_safe",
+      "shape": "Version 7: Ironwood note to another wallet's Quantum-Safe address, Ironwood change",
+      "networks": ["mainnet", "testnet"], "sample": "round_v7:external_quantum_safe",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
+      "known_gap": {"wallet_creates": false, "reason": "Wallet does not build a Vault request for a shielded payment to a Quantum-Safe address yet"}
+    },
+    {
+      "id": "ordinary-orchard-own-quantum-safe",
+      "mode": "ordinary", "funding": "orchard", "recipient": "own_quantum_safe", "output_pool": "quantum_safe",
+      "shape": "Version 7: Ironwood note to the account's own first Quantum-Safe key with its key origin, Ironwood change",
+      "networks": ["mainnet", "testnet"], "sample": "round_v7:own_quantum_safe",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
+      "known_gap": {"wallet_creates": false, "reason": "Wallet does not build a Vault request for a shielded deposit to its own Quantum-Safe address yet"}
+    },
+    {
       "id": "ordinary-quantum-safe-tex",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "tex", "output_pool": "transparent",
       "shape": "Linked Bonsai payment: Quantum-Safe coin to an ephemeral coin, then to the TEX script, in one request",
@@ -215,7 +231,7 @@
   ],
   "unlisted": [
     {
-      "network": ["mainnet", "testnet"], "mode": ["ordinary"], "funding": ["orchard"], "recipient": ["transparent", "quantum_safe", "own_transparent", "own_quantum_safe"],
+      "network": ["mainnet", "testnet"], "mode": ["ordinary"], "funding": ["orchard"], "recipient": ["transparent", "own_transparent"],
       "reason": "no public sample for the current account profile"
     },
     {

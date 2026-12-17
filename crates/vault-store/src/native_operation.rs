@@ -67,6 +67,8 @@ pub enum SigningRoundApprovalError {
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundFinishError {
     LeaseMismatch,
+    /// The seed does not own a Quantum-Safe key that an output claims.
+    PqKeyNotOwned,
     IdentityMismatch,
     Revalidation,
     BindingMismatch,
@@ -295,6 +297,15 @@ impl NativeSigningRoundOperation {
                     map_member_finish_error(error, SigningRoundFinishError::Revalidation)
                 })?;
         }
+        // Every claimed own Quantum-Safe key is derived from the seed before any
+        // member signs. A false claim signs nothing.
+        let mut pq_claims = Vec::new();
+        for member in &fresh {
+            member.collect_pq_own_key_claims(&mut pq_claims);
+        }
+        context
+            .prove_pq_own_keys(&pq_claims)
+            .map_err(|_| SigningRoundFinishError::PqKeyNotOwned)?;
         let signing_keys = context
             .prepare_signing_keys(transparent_children, sapling_scopes)
             .map_err(|_| SigningRoundFinishError::Revalidation)?;

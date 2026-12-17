@@ -282,6 +282,24 @@ impl FreshVaultSigningContext {
             && *base.seed_fingerprint.as_bytes() == self.identity.binding.seed_fingerprint
     }
 
+    /// Derives each claimed own Quantum-Safe key from the seed and refuses any claim
+    /// it does not own. Runs before signing keys are prepared, while the seed exists.
+    pub(crate) fn prove_pq_own_keys(
+        &self,
+        claims: &[vault_core::bonsai::PqOwnKeyClaim],
+    ) -> Result<(), VaultError> {
+        if claims.is_empty() {
+            return Ok(());
+        }
+        let seed = self.seed.as_ref().ok_or(VaultError::SigningFailed)?;
+        let account = self
+            .identity
+            .pq_account()
+            .map_err(|_| VaultError::DerivationFailed)?;
+        vault_core::bonsai::prove_own_keys(seed.as_slice(), &account, claims)
+            .map_err(|_| VaultError::DerivationFailed)
+    }
+
     pub(crate) fn prepare_signing_keys(
         &mut self,
         children: BTreeSet<TransparentChildId>,

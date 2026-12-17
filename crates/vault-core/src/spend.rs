@@ -49,6 +49,8 @@ use zeroize::Zeroizing;
 #[path = "spend/sapling.rs"]
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
+#[path = "spend/v7.rs"]
+pub(crate) mod v7;
 
 pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 1;
 pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = vault_protocol::MAX_PCZT_BYTES;
@@ -170,6 +172,16 @@ pub enum OutputRole {
     ExternalPayment,
     OwnedExternalPayment,
     OwnedInternal,
+    /// A Quantum-Safe output that names this account's receiving key. Review cannot
+    /// prove the key, so the value counts as leaving; signing refuses a false claim.
+    ClaimedOwnPayment,
+}
+
+impl OutputRole {
+    /// Whether the value counts toward the debit that leaves the account.
+    pub const fn leaves_account(self) -> bool {
+        matches!(self, Self::ExternalPayment | Self::ClaimedOwnPayment)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +190,8 @@ pub enum AddressKind {
     Sapling,
     Transparent,
     Tex,
+    /// The single-receiver address of a Quantum-Safe (post-quantum transparent) key.
+    QuantumSafe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +199,8 @@ pub enum ReceiverKind {
     Transparent,
     Sapling,
     Orchard,
+    /// The 32-byte key commitment of a Quantum-Safe output.
+    QuantumSafe,
 }
 
 /// Verified address derivation domain; refund does not assert economic provenance.
@@ -345,6 +361,8 @@ pub struct ValidatedSpend {
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReview,
     verified_facts: VerifiedSpendFacts,
+    /// Own Quantum-Safe keys that a version 7 member claims; signing proves them.
+    pq_claims: Vec<crate::bonsai::PqOwnKeyClaim>,
 }
 
 #[cfg(test)]
@@ -438,6 +456,15 @@ impl ValidatedSpend {
     pub fn verified_facts(&self) -> &VerifiedSpendFacts {
         &self.verified_facts
     }
+    /// Whether the exact request is a version 7 transaction (ZIP 374 PCZT version 3).
+    pub fn is_v7(&self) -> bool {
+        v7::is_v3(&self.exact_pczt)
+    }
+    /// Own Quantum-Safe keys the outputs claim. Signing must prove every one from the
+    /// seed before it signs.
+    pub fn pq_own_key_claims(&self) -> &[crate::bonsai::PqOwnKeyClaim] {
+        v7::claims(self)
+    }
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
@@ -483,6 +510,9 @@ pub(crate) fn verify_spend_response(
         }
     }
 
+    if validated.is_v7() {
+        return v7::verify_response(validated, response);
+    }
     let pczt = Pczt::parse(&validated.exact_pczt)
         .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
     let pczt = if response
@@ -678,6 +708,32 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::AccountMismatch);
     }
     request.validate_digest()?;
+    if v7::is_v3(request.pczt()) {
+        let transparent = transparent_context.ok_or(SpendError::WrongRequestProfile)?;
+        if transparent.account_commitment() != account.account_commitment {
+            return Err(SpendError::AccountMismatch);
+        }
+        let v7::V7Analysis {
+            mut review,
+            facts,
+            pq_claims,
+        } = v7::analyze(policy, request, account, transparent, scope)?;
+        stabilize_review_size(&mut review, policy.max_review_cbor_bytes)?;
+        let review_hash = ReviewHash::new(hash_review(&review)?);
+        return Ok(ValidatedSpend {
+            exact_pczt: Zeroizing::new(request.pczt().to_vec()),
+            policy,
+            request_id: request.request_id(),
+            account_commitment: request.account_commitment(),
+            request_digest: request.request_digest(),
+            review_hash,
+            account: account.clone(),
+            transparent_context: Some(transparent.clone()),
+            review,
+            verified_facts: facts,
+            pq_claims,
+        });
+    }
     bounded::preflight_spend(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(spend_preflight_error)?;
 
@@ -990,6 +1046,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         transparent_context: transparent_context.cloned(),
         review,
         verified_facts,
+        pq_claims: Vec::new(),
     })
 }
 
@@ -1906,6 +1963,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             OutputRole::ExternalPayment => 0,
             OutputRole::OwnedExternalPayment => 1,
             OutputRole::OwnedInternal => 2,
+            OutputRole::ClaimedOwnPayment => 3,
         }
     }
     fn address_kind(value: AddressKind) -> u8 {
@@ -1914,6 +1972,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             AddressKind::Sapling => 1,
             AddressKind::Transparent => 2,
             AddressKind::Tex => 3,
+            AddressKind::QuantumSafe => 4,
         }
     }
     fn receiver_kind(value: ReceiverKind) -> u8 {
@@ -1921,6 +1980,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             ReceiverKind::Transparent => 0,
             ReceiverKind::Sapling => 1,
             ReceiverKind::Orchard => 2,
+            ReceiverKind::QuantumSafe => 3,
         }
     }
     fn memo_kind(value: SpendMemoKind) -> u8 {

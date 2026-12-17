@@ -864,7 +864,7 @@ fn aggregate_review(
         for output in facts.shielded_outputs() {
             let index = pool_index(pool_from_review(output.pool())?)?;
             match output.role() {
-                Some(OutputRole::ExternalPayment) => {
+                Some(OutputRole::ExternalPayment | OutputRole::ClaimedOwnPayment) => {
                     external[index] = add_money(external[index], output.value_zat())?
                 }
                 Some(OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal) => {
@@ -901,6 +901,18 @@ fn aggregate_review(
                 member_change_index_unusual = true;
                 change_index_unusual = true;
             }
+        }
+        // Quantum-Safe outputs are transparent-pool value that no member of a round
+        // can spend, so they carry no dependency fact. Each counts as leaving.
+        for output in member
+            .validated
+            .review()
+            .outputs
+            .iter()
+            .filter(|output| output.receiver_kind == crate::spend::ReceiverKind::QuantumSafe)
+        {
+            let index = pool_index(PoolId::Transparent)?;
+            external[index] = add_money(external[index], output.amount_zat)?;
         }
         member_change_index_reviews.push(SigningRoundMemberChangeIndexReview {
             ordinal: member.ordinal,
