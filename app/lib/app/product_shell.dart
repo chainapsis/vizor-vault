@@ -987,8 +987,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   ),
                 ),
               ),
-              card: (context, _) =>
-                  ResponseExitSurface(plateBounds: _responseExitPlateBounds),
+              card: (context, _) => ResponseExitSurface(
+                plateBounds: _responseExitPlateBounds,
+                cleanupDelayed: controller.requests.cleanupDelayed,
+              ),
             ),
             AppStage.requestReview
                 when _closingScan ||

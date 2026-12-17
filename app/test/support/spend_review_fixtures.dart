@@ -3,12 +3,11 @@ import 'dart:io';
 
 import 'package:vizor_vault/core/review/spend_review.dart';
 
-/// A distinct public Testnet recipient from the typed one-time review fixture.
+import 'independent_native_review_fixtures.dart';
+
+/// A distinct public Testnet recipient from the generated one-time review.
 ({String address, String receiverHex}) publicAlternateShieldedRecipient() {
-  final fixture = jsonDecode(
-    File('../fixtures/app/signing_round_one_time_mixed_review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final fixture = independentNativeReview('mixed.json').review;
   final member = (fixture['content']['members'] as List).single;
   final output = (member['review']['outputs'] as List).firstWhere(
     (output) => output['role'] == 'external_payment',

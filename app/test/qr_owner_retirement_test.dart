@@ -53,7 +53,7 @@ Future<void> _withOwner(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'review and response survive former deadlines but close on background',
+    'review and response survive former deadlines and background until terminal close',
     (tester) async {
       await _withOwner(tester, (time, service, controller) async {
         await _complete(time, controller.start());
@@ -74,6 +74,7 @@ void main() {
         expect(controller.phase, RequestPhase.responded);
         controller.onLifecycle(AppLifecycleState.paused);
         await time.pump();
+        expect(controller.phase, RequestPhase.responded);
         await _complete(time, controller.close(terminal: true));
         expect(controller.hasOwner, isFalse);
         expect(controller.response, isNull);

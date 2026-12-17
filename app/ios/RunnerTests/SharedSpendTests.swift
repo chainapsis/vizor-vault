@@ -27,7 +27,7 @@ enum NativePaymentFixtures {
     let transparentScopes: [String]
     let outputs: [String] // pool, role, address kind, amount, receiver length
     let receiverKinds: [String]
-    let display: String?
+    let display: String
   }
 
   private static let expected: [Fact] = [
@@ -37,7 +37,7 @@ enum NativePaymentFixtures {
          inputs: ["ironwood:refund:required:120000", "ironwood:one_time:required:100000", "ironwood:standard:required:110000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:65000:43", "ironwood:external_payment:unified:250000:43"],
-         receiverKinds: ["orchard", "orchard"], display: nil),
+         receiverKinds: ["orchard", "orchard"], display: "0.00265 TAZ"),
     Fact(path: "owned-external.json", network: "mainnet", geometry: [284, 1],
          amounts: [20000, 10000, 20000],
          pools: ["transparent", "orchard", "ironwood"],
@@ -58,28 +58,28 @@ enum NativePaymentFixtures {
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:external_payment:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: nil),
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.02 TAZ"),
     Fact(path: "payments/owned-transparent.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 15000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:owned_external_payment:transparent:1985000:25"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.00015 TAZ"),
     Fact(path: "payments/transparent.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:25"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.02 TAZ"),
     Fact(path: "payments/transparent-script-hash.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:23"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.02 TAZ"),
     Fact(path: "plain-t-mainnet.json", network: "mainnet", geometry: [215, 1],
          amounts: [15000, 100000, 115000],
          pools: ["transparent", "orchard", "ironwood"],
@@ -93,15 +93,29 @@ enum NativePaymentFixtures {
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:1990000:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["sapling", "sapling"], display: nil),
+         receiverKinds: ["sapling", "sapling"], display: "0.0001 TAZ"),
     Fact(path: "sapling-self.json", network: "testnet", geometry: [422, 1],
          amounts: [20000, 0, 20000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:owned_internal:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: nil),
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.0002 TAZ"),
   ]
+
+  // The Rust tests that write each review; their stale checks gate these bytes.
+  private static let producers: [String: String] = [
+    "mixed.json": "one_time_mixed_round_projects_sources_and_verifies_the_native_response",
+    "owned-external.json": "mainnet_owned_external_payment_projects_native_review",
+    "owned-transparent.json": "independent_native_reviews::tex_payment_review_matches_live_owner",
+    "payments/external-ironwood.json": "sapling_payments_project_native_destination_and_debit",
+    "payments/owned-transparent.json": "sapling_payments_project_native_destination_and_debit",
+    "payments/transparent-script-hash.json": "sapling_payments_project_native_destination_and_debit",
+    "payments/transparent.json": "sapling_payments_project_native_destination_and_debit",
+    "plain-t-mainnet.json": "mainnet_plain_transparent_external_payment_projects_native_review",
+    "sapling-consolidation.json": "sapling_consolidation_projects_owned_nonzero_outputs",
+    "sapling-self.json": "self_only_sapling_round_projects_strict_native_review_before_approval",
+  ].mapValues { "vault_mobile::round_api::tests::" + $0 }
 
   private struct Sample {
     let fact: Fact
@@ -158,7 +172,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "025c5e6d30ef5d0f41ad85a6dcccd9479d709a4bd218632b2d92df2c6e77f8d9"
+          hash(data) == "faf0cf3e22c7f9dbc872d2dc43da4ae856f62d2841586bc27616dfd61795dd5e"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
@@ -167,10 +181,8 @@ enum NativePaymentFixtures {
   private static func verifyRows(_ manifest: Object, paths: Set<String>, files: [String: Data],
                                  reportOn: IOSVaultNetwork? = nil) throws -> [Sample] {
     guard manifest["synthetic_only"] as? Bool == true,
-          let pins = manifest["pins"] as? Object,
-          let producers = pins["producers"] as? [String: Object],
-          producers["nine"]?["commit"] as? String == "39754aae4e96870d71bda8a01030d327f2dbb48c",
-          producers["plain"]?["commit"] as? String == "6c37a8fb6b590a992730d558866078931c4782e5",
+          manifest["regeneration"] as? String
+            == "VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib round_api::tests",
           let rows = manifest["reviews"] as? [Object], rows.count == 10,
           Set(rows.compactMap { $0["path"] as? String }) == paths
     else { throw Failure.inventory }
@@ -194,7 +206,7 @@ enum NativePaymentFixtures {
   private static func sample(_ fact: Fact, _ data: Data, _ row: Object) throws -> Sample {
     let raw = try object(data)
     guard row["network"] as? String == fact.network,
-          row["producer"] as? String == (fact.path == "plain-t-mainnet.json" ? "plain" : "nine"),
+          row["producer"] as? String == producers[fact.path],
           row["purpose"] as? String == "payment", row["profile"] as? String == "signing_request",
           row["schema_version"] as? Int == 1, raw["schema_version"] as? Int == 1,
           raw["member_count"] as? Int == 1,
@@ -344,11 +356,9 @@ enum NativePaymentFixtures {
             "\(pool):\(role):\(address):\(amount):\(hex.utf8.count / 2)" == fact.outputs[i],
             output["receiver_kind"] as? String == fact.receiverKinds[i] else { throw Failure.projection }
     }
-    if let display = fact.display {
-      guard let detail = review.pinSigningDetail, detail.count == 2,
-            detail["kind"] as? String == "amount", detail["display"] as? String == display
-      else { throw Failure.projection }
-    } else if review.pinSigningDetail != nil { throw Failure.projection }
+    guard let detail = review.pinSigningDetail, detail.count == 2,
+          detail["kind"] as? String == "amount", detail["display"] as? String == fact.display
+    else { throw Failure.projection }
   }
 
   // Mutations exercise the Swift projection only. The pinned raw bytes stay intact.
@@ -1183,18 +1193,16 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
   }
 
-  func testPinDetailUsesOnlyTheFrozenNetwork() {
-    var review = currentPaymentFixture().review
-    review["network"] = "mainnet"
-    XCTAssertEqual(IOSSigningRoundReview.pinSigningDetail(for: review)?["display"] as? String, "0.0003 ZEC")
-    review["network"] = "testnet"
-    #if DEBUG && VAULT_APP_E2E
-    XCTAssertEqual(IOSSigningRoundReview.pinSigningDetail(for: review)?["display"] as? String, "0.0003 TAZ")
-    #else
-    XCTAssertNil(IOSSigningRoundReview.pinSigningDetail(for: review))
-    #endif
-    review.removeValue(forKey: "network")
-    XCTAssertNil(IOSSigningRoundReview.pinSigningDetail(for: review))
+  func testPinDetailUsesOnlyTheFrozenNetwork() throws {
+    let fixture = currentPaymentFixture()
+    let content = try XCTUnwrap(fixture.review["content"] as? [String: Any])
+    for (network, unit) in [(IOSVaultNetwork.mainnet, "ZEC"), (.testnet, "TAZ")] {
+      let detail = IOSSigningRoundReview.pinSigningDetail(purpose: "payment", content: content, network: network)
+      XCTAssertEqual(detail?["display"] as? String, "0.0003 \(unit)")
+    }
+    var missingNetwork = fixture.review
+    missingNetwork.removeValue(forKey: "network")
+    XCTAssertNil(parseRequestReview(missingNetwork, binding: fixture.binding))
   }
 
   func testCredentialSummaryUsesTheVerifiedBoundTotalAndNotRecipientArithmetic() throws {
@@ -2591,8 +2599,9 @@ final class SharedSpendTests: XCTestCase {
       var deliver: ((Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void)?
       let gate = IOSVaultStorageGate()
       let owner = try! gate.reserveOwner()
+      let work = IOSTestPrivateWork()
       let coordinator = IOSSigningRoundCoordinator(
-        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        workEffects: IOSPrivateWorkEffects { _ in work }, retireRoot: { _ in },
         now: { 100 }, foreground: { foreground },
         acknowledge: { _, done in done(self.roundReviewed(12)) },
         review: { _, _, _, done in
@@ -2610,11 +2619,17 @@ final class SharedSpendTests: XCTestCase {
         clearCamera: { _ in }, event: { events.append($0) })
       let stage = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
       foreground = false
+      coordinator.reportBackgroundDisplay()
+      XCTAssertTrue(work.phases.isEmpty)
       XCTAssertNotNil(coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: stage.handle))
       XCTAssertTrue(coordinator.cameraStopped(handle: stage.handle, result: roundHidden(11), completeCamera: { true }))
       var review: [String: Any]?
       coordinator.acknowledgeHidden(id: id, handle: stage.handle) { review = try? $0.get() }
       guard let review else { return XCTFail("Lost the retained review") }
+      coordinator.reportBackgroundDisplay()
+      XCTAssertEqual(work.phases.values.first, .signingDisplay)
+      let ticket = owner.privateWork!.ticket
+      XCTAssertTrue(owner.privateWork!.phase(.retained))
       var response: [String: Any]?
       var failure: IOSVaultFailure?
       func finish() {
@@ -2632,6 +2647,8 @@ final class SharedSpendTests: XCTestCase {
       foreground = true
       finish()
       guard let display = response?["displayId"] as? String else { return XCTFail("Lost the response") }
+      coordinator.reportBackgroundDisplay()
+      XCTAssertEqual(work.phases[ticket], .signingDisplay)
       var frame: [String: Any]?
       func load() {
         coordinator.frame(id: id, displayId: display, index: 0) {
@@ -3244,7 +3261,7 @@ final class SharedSpendTests: XCTestCase {
     checkSigningCredentialRevoke("explicit")
   }
 
-  func testNativeExpiredSigningCredentialRevokeRetiresWithoutReviewRetry() {
+  func testNativeExpiredSigningCredentialRequiresNewApprovalForSameReview() {
     checkSigningCredentialRevoke("expired")
   }
 
@@ -3296,7 +3313,9 @@ final class SharedSpendTests: XCTestCase {
       let request: [String: Any] = ["version": 1, "id": id,
         "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]
       var cancelled: Any?
+      XCTAssertTrue(rounds.hasSigningDisplay)
       peer.call("finishSharedSpend", arguments: request) { cancelled = $0 }
+      XCTAssertFalse(rounds.hasSigningDisplay)
       XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")
       if exit == "capture" { bridge.revokePrivatePresentation() }
       else { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
@@ -3306,10 +3325,13 @@ final class SharedSpendTests: XCTestCase {
       drain?(); drain = nil
       XCTAssertNotNil(cancelled, "The purpose callback must settle the credential operation")
       XCTAssertNil(bridge.testCredentialPrompt)
-      let retryable = exit == "explicit"
+      let retryable = exit != "capture"
       XCTAssertEqual(nativeTerminations, retryable ? 0 : 1)
       if retryable {
-        XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+        XCTAssertTrue(rounds.hasSigningDisplay)
+        if exit == "explicit" {
+          XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+        }
         peer.call("finishSharedSpend", arguments: request) { _ in }
         XCTAssertEqual(finishAttempts, 2)
         XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")

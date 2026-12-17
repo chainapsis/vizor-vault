@@ -32,18 +32,25 @@ final class SharedResponseFrameSource implements QrFrameSource {
   final List<QrFrame> _issued = [];
   bool _closed = false;
   Completer<void>? _loading;
+  bool _covered = false;
   int _coverGeneration = 0;
   int _loadGeneration = 0;
 
   // The covered screen removes the player. Its replacement can mount before
   // the original native read drains, but must never overlap that read.
   void cover() {
+    _covered = true;
     _coverGeneration++;
     _eraseFrames();
   }
 
+  void resume() => _covered = false;
+
   bool get canAdvanceDensity =>
-      !_closed && _density < 1 && _density < response.coarserFrameCounts.length;
+      !_covered &&
+      !_closed &&
+      _density < 1 &&
+      _density < response.coarserFrameCounts.length;
 
   /// Keeps the display owner, but retires this player's matrices.
   SharedResponseFrameSource? advanceDensity() {
@@ -73,6 +80,7 @@ final class SharedResponseFrameSource implements QrFrameSource {
   @override
   Future<QrFrame> load(int position) async {
     if (_closed) throw const NativeFailure('response_closed');
+    if (_covered) throw const NativeFailure('inactive');
     if (position < 0 || position >= frameCount + repairFrameCount) {
       throw const NativeFailure('invalid_qr_frame_index');
     }

@@ -190,6 +190,7 @@ class SigningCredentialCancellationTest {
         assertEquals(0, f.round.rollbacks)
         assertEquals(0, f.round.terminals)
         assertTrue(f.adapter.hasOwner)
+        assertTrue(f.adapter.hasSigningDisplay(f.id))
     }
 
     @Test fun captureStillTerminatesWhileExplicitRevokeWaitsOnFinish() = Fixture().use { f ->
@@ -204,8 +205,36 @@ class SigningCredentialCancellationTest {
         assertFalse(f.adapter.hasOwner)
     }
 
+    @Test fun approvalTimerRestoresReviewWithAnOpenKeypad() = Fixture().use { f ->
+        f.finish()
+        f.scheduler.advance(f.deadlines.single() - f.scheduler.clock)
+        f.drain()
+        assertEquals(VaultFailureCode.EXPIRED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.round.rollbacks)
+        assertTrue(f.adapter.hasSigningDisplay(f.id))
+        assertTrue(f.native.roundConceals.isEmpty())
+        assertEquals(0, f.comparisons)
+    }
+
+    @Test fun expiredCredentialRollsBackBeforeFreshApproval() = Fixture().use { f ->
+        assertTrue(f.adapter.hasSigningDisplay(f.id))
+        f.finish()
+        assertFalse(f.adapter.hasSigningDisplay(f.id))
+        f.child.retire("expired")
+        f.drain()
+        assertEquals(VaultFailureCode.EXPIRED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(1, f.round.rollbacks)
+        assertTrue(f.adapter.hasSigningDisplay(f.id))
+        assertTrue(f.native.roundConceals.isEmpty())
+        assertEquals(0, f.comparisons)
+        f.scheduler.advance(1_000)
+        f.retry()
+        assertEquals(2, f.round.approvals)
+        assertTrue(f.deadlines.last() > f.deadlines.first())
+    }
+
     @Test fun nativeRevocationCannotBorrowTheExplicitCancelRollbackException() {
-        for (reason in listOf("background", "capture", "lock", "expired", "selectionReplaced", "detached")) {
+        for (reason in listOf("background", "capture", "lock", "selectionReplaced", "detached")) {
             LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + ByteArray(16) { 3 }
             Fixture().use { f ->
                 f.finish()

@@ -84,7 +84,7 @@ internal sealed class VaultOperationExecution(
         (current.intent as? Intent.Wallet)?.let { intent ->
             if (runCatching(intent.concealExpired).isFailure) cleanupFault = true
         }
-        if (protectedAction) retireForInactivity()
+        if (protectedAction && current.intent !is Intent.RoundSign) retireForInactivity()
     }
 
     private fun runAccountDisclosure(current: Operation) {
@@ -219,8 +219,10 @@ internal sealed class VaultOperationExecution(
                                 current.phase == Phase.AUTHENTICATING &&
                                 current.reservation.credential?.isExplicitRevoke == true &&
                                 current.reservation.owner.isCurrent && activeFailure(current.ticket) == null
-                            retire(current, VaultFailure(VaultFailureCode.CANCELLED), done,
-                                preserveNative = preserveFrozenReview)
+                            val expired = current.intent is Intent.RoundSign &&
+                                current.reservation.credential?.approvalExpired == true
+                            retire(current, VaultFailure(if (expired) VaultFailureCode.EXPIRED
+                                else VaultFailureCode.CANCELLED), done, preserveNative = preserveFrozenReview)
                         }
                         else if (cleanupsPending != 0) cleanupWaiters += done
                         else done(cleanupResult())
@@ -241,11 +243,12 @@ internal sealed class VaultOperationExecution(
                 }
                 val owned = passcode.copyOf()
                 passcode.fill(0)
-                scheduler.worker {
-                    val result = runCatching {
-                        prepared.prepareWithCredential(owned, lifetime, current.ticket)
+                val prepareAttempt = {
+                    val result = try {
+                        runCatching { prepared.prepareWithCredential(owned, lifetime, current.ticket) }
+                    } finally {
+                        owned.fill(0)
                     }
-                    owned.fill(0)
                     scheduler.main {
                         if (operation !== current || current.phase != Phase.AUTHENTICATING) {
                             result.getOrNull()?.let { closeLater(it, current.reservation.owner) }
@@ -293,6 +296,10 @@ internal sealed class VaultOperationExecution(
                             }
                         }
                     }
+                }
+                owned.eraseUnlessQueued {
+                    scheduler.worker(prepareAttempt)
+                    true
                 }
             }, { completed ->
                 scheduler.requireMain()
@@ -818,7 +825,10 @@ internal sealed class VaultOperationExecution(
             cleanupsPending--
             val authorization = current.walletAuthorization.getAndSet(null)
             try {
-                callback?.invoke(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result)
+                if (callback == null || hasCleanupFault) {
+                    result.getOrNull()?.fill(0)
+                    callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                } else callback(result)
             } finally {
                 authorization?.fill(0)
                 notifyCleanupWaiters()

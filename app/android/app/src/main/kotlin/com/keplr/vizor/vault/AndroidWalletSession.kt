@@ -413,13 +413,15 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 if (status != 0) throw VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
                 token?.fill(0); token = null
             } catch (error: Exception) { terminal = error }
-            var released = true
-            token?.let { owned ->
-                released = activity.rustAdmission.transition { NativeBridge.networkSwitchCancel(owned) } in setOf(0, 2, 6)
-                owned.fill(0); token = null
+            var released = try {
+                token?.let { owned ->
+                    activity.rustAdmission.transition { NativeBridge.networkSwitchCancel(owned) } in setOf(0, 2, 6)
+                } ?: true
+            } finally {
+                token?.fill(0); token = null
+                generation?.fill(0)
+                expectedSession.fill(0)
             }
-            generation?.fill(0)
-            expectedSession.fill(0)
             if (!released) terminal = VaultFailure(VaultFailureCode.STORAGE)
             val error = terminal
             if (error != null) {

@@ -46,6 +46,7 @@ internal class CredentialOperationOwner(
         (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN &&
         ownedValue?.get("code") != "vault_storage" &&
         (ownedValue?.get("result") as? Map<*, *>)?.get("code") != "storage"
+    val approvalExpired: Boolean get() = nativeRevocationReason == "expired"
     val isExplicitRevoke: Boolean get() = retiring && nativeRevocationReason == null
 
     /** Call only with a request captured from this exact admitted parent, never a current route. */

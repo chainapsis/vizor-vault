@@ -346,9 +346,10 @@ internal object AndroidVaultBiometrics {
                 walletId.fill(0)
                 completed(providerFailure(failure)); return@promptWithPolicy
             }
-            record.close()
-            val valid = plaintext.size == CHALLENGE_BYTES && plaintext.any { it != 0.toByte() }
-            plaintext.fill(0)
+            val valid = try {
+                record.close()
+                plaintext.size == CHALLENGE_BYTES && plaintext.any { it != 0.toByte() }
+            } finally { plaintext.fill(0) }
             if (valid) { walletId.fill(0); completed(Outcome.SUCCESS) }
             else { walletId.fill(0); completed(Outcome.STORAGE) }
         }

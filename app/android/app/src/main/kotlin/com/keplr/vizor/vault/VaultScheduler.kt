@@ -5,6 +5,16 @@ import android.os.Looper
 import android.os.SystemClock
 import java.util.concurrent.Executors
 
+/** A queued borrower takes over cleanup only when dispatch succeeds. */
+internal inline fun ByteArray?.eraseUnlessQueued(dispatch: () -> Boolean) {
+    var queued = false
+    try {
+        queued = dispatch()
+    } finally {
+        if (!queued) this?.fill(0)
+    }
+}
+
 internal interface VaultScheduler {
     fun now(): Long
     fun requireMain()

@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +41,7 @@ import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 
 import 'support/address_fakes.dart';
 import 'support/design_capture.dart';
+import 'support/independent_native_review_fixtures.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -575,10 +574,8 @@ void main() {
       tester,
     ) async {
       configureCaptureViewport(tester, viewport, safeArea: true);
-      final fixture = jsonDecode(
-        File('../fixtures/app/sapling-consolidation-native-review.json')
-            .readAsStringSync(),
-      );
+      final fixture = independentNativeReview('sapling-consolidation.json')
+          .review;
       final address =
           (fixture['content']['members'][0]['review']['outputs'] as List)
                   .singleWhere(
@@ -610,7 +607,9 @@ void main() {
         scenario: 'sapling-address-confirmed',
         viewport: viewport,
         primaryControls: const [ScreenCopy.done],
-        evidence: const {'fixture': 'sapling-consolidation-native-review.json'},
+        evidence: const {
+          'fixture': 'independent-native-reviews/sapling-consolidation.json',
+        },
       );
       await tester.tap(vaultControl(VaultSemanticIds.responseHideHome));
       await tester.pumpAndSettle();

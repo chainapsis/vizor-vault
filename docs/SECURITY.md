@@ -131,8 +131,9 @@ monotonic clock to one process-level Rust owner, which starts the deadline only
 on actual background, not transient inactivity during Control Center or a known
 OS prompt. A timer callback is not deadline authority: recheck expiry before
 foreground/protected admission.
-Returning before expiry preserves only the already-open selected base-vault
-session, as confirmed by native readback. Flutter cannot infer that authority
+Returning before expiry can preserve the already-open selected base-vault
+session and its eligible signing display, as confirmed by native ownership.
+Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
 Stale callbacks cannot affect a successor. Deny admission before entering the
 existing idempotent lock/drain path at expiry. On iOS, actual background holds
@@ -149,7 +150,10 @@ phone and retain protection if it cannot be confirmed. Never use private OS
 notifications. Unlocking the phone does not open a vault.
 
 Inactivity and background follow [transient inactivity](#transient-inactivity).
-Grace delays only selection locking, never private-operation retirement.
+Grace covers the selected base session, its immutable pre-approval review
+or its already published response without Sapling proof keys. Anyone with
+the unlocked phone during grace could read transaction details or scan that
+response. Immediately (0s) permits no such return.
 Explicit Lock, removal, selection replacement, capture-policy failure and
 storage faults still lock immediately. Keep protected-action deadlines
 independent of QR presentation time.
@@ -190,11 +194,15 @@ native reports after return.
 Nothing continues automatically. Approval needs a fresh gesture after the
 cover is released. Every original monotonic deadline, including the 120-second
 protected-action cap and request lifetimes, is rechecked on return and never
-renewed; expired work closes. Actual background (Android `onStop`, iOS
-`didEnterBackground`), phone lock or screen off, capture-policy termination,
-explicit Lock and expiry retire all of the above under their existing
-cleanup/drain rules, including during Auto-lock grace. The selected hidden
-identity survives until actual stop or Lock.
+renewed. Actual background (Android `onStop`, iOS `didEnterBackground`)
+erases response matrices and keeps the cover in place. Only the
+[eligible signing display](#auto-lock-and-background-privacy) may resume
+after native foreground checks and cover release. Restore the same review
+without approval or replay the same response without signing. Retire scans,
+pending approval, credential input, hidden sessions and responses carrying
+any Sapling proof key immediately. Grace expiry, phone lock or screen off,
+capture or recording, explicit Lock, selection replacement and detach retire
+the display through the existing cleanup and hidden-frame barriers.
 
 ### iOS screenshot shield
 
@@ -508,7 +516,14 @@ indices; Start over creates an empty Dart owner and a fresh capability.
 
 Word 24 closes the keyboard on the same input page. Continue erases the Dart
 draft before awaiting native and keeps constant, inert page paint until the
-existing setup termination exchange settles. The existing app-wide privacy
+existing setup termination exchange settles. The submitted indices and
+capability stay in the input owner until native replies or input retires,
+whichever comes first, and are then erased.
+Native refuses a request that arrives under transient cover with
+`vault_inactive` before its token check; that refusal moves the indices back
+into a complete draft with the same capability, and Continue needs a fresh tap
+after the cover lifts. A refused first admission issued no capability and
+retries with a new operation after return. The existing app-wide privacy
 cover gates admission. Transient OS cover conceals the exact restore-input
 owner without replacing its draft/capability or changing its deadline. Actual
 background, screen-off, Lock, capture, cancellation, expiry or owner replacement
@@ -644,8 +659,11 @@ Read purpose 5 has no producer or accepted raw intent; the remaining read purpos
 retain their numeric values.
 One explicit signing
 approval asks once for all members it covers. Closing the prompt before
-submission returns to the same review and original deadline without a
-signature. Network-switch and hidden-passphrase tokens permit only their narrow
+submission returns to the same immutable review without a signature.
+If the 120-second approval window expires before signing, drain credential
+work and grants and roll back only the exact authorization lease. Require a
+new slide, fresh credentials and a new 120-second window. A consumed lease
+or unconfirmed rollback cannot authorize a retry. Network-switch and hidden-passphrase tokens permit only their narrow
 reads and cannot authorize signing or phrase display.
 
 ### Signing and account-disclosure policy
@@ -866,9 +884,10 @@ failure has a zero token. A rejected known handle cannot reset another review.
 Unknown or malformed begin output has no confirmed lease, faults custody and
 never triggers a broad-reset fallback.
 
-Actual background, phone lock, capture-policy termination, explicit discard,
-expiry or owner replacement conceals content and retires the exact operation.
-[Transient inactivity](#transient-inactivity) is not actual background.
+Conceal content on every interruption. Actual background retires private work
+except as specified under [Auto-lock](#auto-lock-and-background-privacy).
+Phone lock, capture-policy termination, explicit discard and owner replacement
+retire the exact operation. Expiry retires the authority whose deadline elapsed.
 Terminal cleanup waits behind running native work, erases owned answers and
 buffers, detaches the exact owner and reaches its acknowledgement before
 replacement custody. An unknown begin, delivery or cancellation result, or
@@ -897,8 +916,7 @@ cancellation. Do not promise erasure of compiler registers, framework/OS/FFI
 copies, dependency allocations or data after OS compromise. Lock, actual
 background, timeout and cancellation revoke pending approval immediately
 and retire the affected private work. Clear its owned secret buffers as
-that work drains. On actual background, only the selected base session and
-its data qualify for Auto-lock grace. The configured delay of 0, 30 or 60
+that work drains. The configured Auto-lock delay of 0, 30 or 60
 seconds limits how long the session can resume without unlocking. It does
 not set a deadline for erasing in-flight references.
 
@@ -925,6 +943,21 @@ call can remain in process memory until process termination. Vault does not
 forcibly end that call or terminate the process to enforce an erasure deadline.
 This is a residual memory-lifetime risk, not successful cleanup; the admission
 fence/fault continues to block replacement custody work.
+
+On Android a waiting signing close has a visible end. Cleanup, and hiding a
+response behind a running frame worker, arm one notice deadline at the
+120-second protected-action cap, the budget of the native work they wait
+behind. Work still draining at that deadline sends the
+[`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice), repeated to
+each caller that joins later. The notice is not a cleanup result and does not
+latch the cleanup fault, which is process-sticky and would prevent recovery
+from a late settlement. The installed owner keeps refusing new requests, and
+the response stays hidden. Flutter shows that closing is taking longer than
+expected and advises closing and reopening the app. Only the real settlement
+completes the close: late success recovers without a fault, and failure
+latches the existing cleanup fault. iOS bounds its drain, abort and retire polls by the
+same deadline and treats expiry as a cleanup fault; a close queued behind a
+native call that never returns has no notice there.
 
 ## Bootstrap inventory and custody faults
 
@@ -960,7 +993,7 @@ no inventory-authentication cache.
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
 preserve the current surface and last verified public snapshot. Actual
-background immediately revokes private operations; selection retention follows
+background immediately revokes protected operations. Selection and display retention follow
 [Auto-lock](#auto-lock-and-background-privacy). Native retirement or an
 unconfirmed retained session returns to confirmed Lock/credential entry.
 Returning from account, phrase, address or signing
@@ -1224,8 +1257,9 @@ routes to the storage fault screen. A new scan starts a separate request
 with no inherited approval or continuation state.
 
 QR presentation does not expire with elapsed time and has no auto-close
-preference. Explicit exit, background, replacement and privacy revocation still
-retire the exact owner through cleanup and hidden-frame acknowledgement.
+preference. Background follows [Auto-lock](#auto-lock-and-background-privacy).
+Explicit exit, replacement and privacy revocation retire the exact owner
+through cleanup and hidden-frame acknowledgement.
 Review/display retains no seed or spending key and carries no QR deadline or
 remaining-time metadata. Protected reads,
 authentication and signing keep a 120-second action cap.
@@ -1451,7 +1485,7 @@ proving and viewing authority for the included scopes, even without pairing.
 Use the bound review's required Sapling signatures to show the viewing
 warning once in the response caption, including on redisplay. Signing review
 and details omit it. The account QR keeps its own viewing warning.
-Preserve ordinary response ownership and concealment. Cleanup protects
+Retire these responses on actual background even during grace. Cleanup protects
 local copies only. It cannot revoke a recipient's retained capability.
 
 Keep expanded keys and response fields in fixed-size zeroizing owners. Response

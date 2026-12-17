@@ -17,6 +17,7 @@ enum ControllerMessageCode {
   protectedVaultAccessFailed,
   requestClosed,
   requestCaptureActive,
+  approvalTimedOut,
   requestExpired,
   requestCleanupUnconfirmed,
   requestOpenFailed,

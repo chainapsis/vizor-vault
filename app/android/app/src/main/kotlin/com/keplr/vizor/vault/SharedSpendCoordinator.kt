@@ -66,6 +66,7 @@ internal class AndroidSharedSpendCoordinator(
     fun roundReviewForTest(reader: SigningRoundNative) = rounds.reviewForTest(reader)
 
     val hasOwner get() = rounds.hasOwner
+    fun hasSigningDisplay(id: String) = rounds.hasSigningDisplay(id)
     val hasCleanupFault get() = rounds.hasCleanupFault
 
     fun ownsRound(id: String) = rounds.owns(id)

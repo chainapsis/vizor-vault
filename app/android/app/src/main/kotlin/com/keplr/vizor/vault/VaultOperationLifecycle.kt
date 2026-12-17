@@ -531,6 +531,8 @@ internal sealed class VaultOperationLifecycle(
         operation = null
         current.phase = Phase.FINISHED
         current.timer?.close()
+        val approvalExpired = current.intent is Intent.RoundSign && failure?.code == VaultFailureCode.EXPIRED
+        if (approvalExpired) current.reservation.credential?.retire("expired", interruptCredential = false)
         runCatching { current.prompt?.close() }
         current.prompt = null
         runCatching { current.biometricPrompt?.close() }
@@ -571,7 +573,8 @@ internal sealed class VaultOperationLifecycle(
                         cleaned = false
                 } finally { authorization.fill(0) }
             }
-            if (!preserveNative && current.intent is Intent.RoundSign && !releaseNative(current.intent, reason))
+            // The signing adapter rolls back its exact lease after this worker drains.
+            if (!preserveNative && !approvalExpired && current.intent is Intent.RoundSign && !releaseNative(current.intent, reason))
                 cleaned = false
             val passphrase = current.intent as? Intent.PassphraseOpen
             if (passphrase != null && runCatching {

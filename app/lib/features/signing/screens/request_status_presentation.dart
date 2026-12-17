@@ -32,8 +32,10 @@ String? _requestStatusMessage(SharedRequestController controller) {
   if (message.code == ControllerMessageCode.signingStopped) {
     return ScreenCopy.signingStoppedNextStep;
   }
-  if (message == SharedRequestController.expiredMessage ||
-      message.code == ControllerMessageCode.requestNotApproved ||
+  if (message == SharedRequestController.expiredMessage) {
+    return ScreenCopy.reviewExpiredDetail;
+  }
+  if (message.code == ControllerMessageCode.requestNotApproved ||
       message.code == ControllerMessageCode.signingNotApproved) {
     return null;
   }

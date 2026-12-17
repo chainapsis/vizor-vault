@@ -98,6 +98,20 @@ void main() {
   });
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
+  test('cover erases issued matrices and blocks reads until resume', () async {
+    final display = await source();
+    final frame = await display.load(0);
+    display.cover();
+    expect(frame.isClosed, isTrue);
+    await expectLater(display.load(0), throwsA(isA<NativeFailure>()));
+    expect(frameCalls, 1);
+    display.resume();
+    final replay = await display.load(0);
+    expect(replay.isClosed, isFalse);
+    expect(requestedSlots, [0, 0]);
+    display.close();
+  });
+
   test(
     'inactive leaves the exact response open for foreground playback',
     () async {

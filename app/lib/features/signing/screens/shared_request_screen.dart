@@ -107,12 +107,39 @@ class SharedRequestScreen extends StatefulWidget {
 /// Noninteractive response chrome for the exit. The QR and its playback state
 /// cannot be rebuilt here, even while the native owner is still draining.
 class ResponseExitSurface extends StatelessWidget {
-  const ResponseExitSurface({super.key, required this.plateBounds});
+  const ResponseExitSurface({
+    super.key,
+    required this.plateBounds,
+    this.cleanupDelayed = false,
+  });
 
   final Rect? plateBounds;
+  final bool cleanupDelayed;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
+  Widget build(BuildContext context) {
+    if (!cleanupDelayed) return _exitChrome(context);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(VaultSpacing.lg),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                ScreenCopy.closingTakingLonger,
+                style: context.type.body,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _exitChrome(BuildContext context) => ExcludeSemantics(
     child: IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
@@ -303,7 +330,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final nativeVerifying = controller.phase == RequestPhase.verifying;
     final completing = visual?.received ?? false;
     final verifying = visual?.verifyingOverlay ?? nativeVerifying;
-    final pending = controller.busy || receiving || completing;
+    final pending =
+        controller.busy || controller.cleanupDelayed || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
     final experimentalFeatureOff =
@@ -355,7 +383,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             0.0,
             0.95,
           );
-    final scanMessage = verifying
+    final scanMessage = controller.cleanupDelayed
+        ? ScreenCopy.closingTakingLonger
+        : verifying
         ? ScreenCopy.checkingRequest
         : completing || nativeVerifying
         ? ScreenCopy.receivingRequest(100)
@@ -371,6 +401,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         child: SharedScanPresentation(
           connectionStatus: widget.connectionStatus,
           requestViewfinder: true,
+          viewfinderNotice: controller.cleanupDelayed,
           permissionPending: controller.phase == RequestPhase.permission,
           key: ValueKey(visual?.owner ?? id),
           camera: receiving && !nativeVerifying && !completing
@@ -1291,6 +1322,20 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   : showingReview && id != null
                   ? ReviewApprovalDock(
                       showCancel: false,
+                      summary:
+                          controller.message ==
+                              SharedRequestController.approvalTimedOutMessage
+                          ? Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                controllerMessageText(
+                                  SharedRequestController
+                                      .approvalTimedOutMessage,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            )
+                          : null,
                       binding:
                           '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                       enabled: presentationReady && controller.canApprove,

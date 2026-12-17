@@ -149,12 +149,11 @@ internal class AndroidWalletFlow(
 
                     val token = ByteArray(32).also(bytes::get)
                     if (submittedStep == 3 && (terminal || closing)) {
-                        worker.execute {
-                            try {
-                                WalletNative.cancel(token)
-                            } finally {
-                                token.fill(0)
+                        token.eraseUnlessQueued {
+                            worker.execute {
+                                try { WalletNative.cancel(token) } finally { token.fill(0) }
                             }
+                            true
                         }
                         reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
                         return@walletAction

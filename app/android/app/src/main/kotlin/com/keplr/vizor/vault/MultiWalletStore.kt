@@ -262,16 +262,17 @@ internal class AndroidMultiWalletStore(
             ticket: AndroidVaultLifetime.Ticket,
         ): ByteArray {
             if (!consumed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
-            lifetime.requireActive(ticket)
-            val root = openRoot(null, lifetime, ticket)
+            var root: ByteArray? = null
             try {
+                lifetime.requireActive(ticket)
+                root = openRoot(null, lifetime, ticket)
                 ensureDocument(root, lifetime, ticket)
                 perform(root, 6, pin, ByteArray(0), lifetime, ticket, interactiveSetup = true).use {
                     if (it.outcome != 0) throw walletRefusal(it)
                     return it.token.copyOf()
                 }
             } finally {
-                root.fill(0)
+                root?.fill(0)
                 pin.fill(0)
             }
         }

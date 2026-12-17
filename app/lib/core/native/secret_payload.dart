@@ -29,6 +29,16 @@ final class RecoveryWordsPayload {
     }
   }
 
+  /// Lends the owned indices for one synchronous use without consuming them.
+  /// The owner still erases them with [dispose].
+  T borrow<T>(T Function(Uint8List indices) use) {
+    final bytes = _bytes;
+    if (_consumed || bytes == null) {
+      throw const CredentialFailure(CredentialFailureCode.payloadConsumed);
+    }
+    return use(bytes);
+  }
+
   void dispose() {
     final bytes = _bytes;
     _bytes = null;

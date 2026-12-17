@@ -23,6 +23,7 @@ pub const VAULT_WORK_SETUP: u32 = 6;
 
 pub const VAULT_WORK_PHASE_PRIVATE: u32 = 1;
 pub const VAULT_WORK_PHASE_RETAINED: u32 = 2;
+pub const VAULT_WORK_PHASE_SIGNING_DISPLAY: u32 = 3;
 pub const VAULT_WORK_RETIRE_INACTIVE: u32 = 1;
 pub const VAULT_WORK_RETIRE_BACKGROUND: u32 = 2;
 pub const VAULT_WORK_RETIRE_LOCK: u32 = 3;
@@ -50,6 +51,12 @@ pub(super) struct Registry {
 impl Registry {
     pub(super) fn active(&mut self) {
         self.inactive = false;
+        // A native display snapshot is valid for one background epoch only.
+        for work in &mut self.pending {
+            if work.phase == VAULT_WORK_PHASE_SIGNING_DISPLAY {
+                work.phase = VAULT_WORK_PHASE_RETAINED;
+            }
+        }
     }
 
     pub(super) fn inactive(&mut self) {
@@ -61,9 +68,15 @@ impl Registry {
         }
     }
 
-    pub(super) fn background(&mut self) {
+    pub(super) fn background(&mut self, keep_display: bool) {
         self.inactive = true;
-        self.retire_all(VAULT_WORK_RETIRE_BACKGROUND);
+        for work in &mut self.pending {
+            if work.retirement == 0
+                && !(keep_display && work.phase == VAULT_WORK_PHASE_SIGNING_DISPLAY)
+            {
+                work.retirement = VAULT_WORK_RETIRE_BACKGROUND;
+            }
+        }
     }
 
     pub(super) fn retire_all(&mut self, reason: u32) {
@@ -127,7 +140,10 @@ pub extern "C" fn vault_work_begin(kind: u32) -> u64 {
 /// Reveal/address work can never opt into transient retention.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_phase(ticket: u64, phase: u32) -> VaultNativeStatus {
-    if !matches!(phase, VAULT_WORK_PHASE_PRIVATE | VAULT_WORK_PHASE_RETAINED) {
+    if !matches!(
+        phase,
+        VAULT_WORK_PHASE_PRIVATE | VAULT_WORK_PHASE_RETAINED | VAULT_WORK_PHASE_SIGNING_DISPLAY
+    ) {
         return VaultNativeStatus::InvalidInput;
     }
     let Ok(mut viewing) = owner().lock() else {
@@ -149,6 +165,14 @@ pub extern "C" fn vault_work_phase(ticket: u64, phase: u32) -> VaultNativeStatus
         && matches!(
             work.kind,
             VAULT_WORK_ADDRESS_SCAN | VAULT_WORK_SECRET_REVEAL
+        )
+    {
+        return VaultNativeStatus::InvalidInput;
+    }
+    if phase == VAULT_WORK_PHASE_SIGNING_DISPLAY
+        && !matches!(
+            work.kind,
+            VAULT_WORK_SIGNING_ROUND | VAULT_WORK_UNIFIED_SCAN
         )
     {
         return VaultNativeStatus::InvalidInput;

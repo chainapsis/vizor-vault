@@ -919,6 +919,12 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         appPrivacyCover.protectForOsTransition()
+        nativeScope?.let { scope ->
+            if (scope.kind == ScopeKind.SHARED_SPEND && scope.owner.isCurrent &&
+                sharedSpends.hasSigningDisplay(scope.id)) {
+                scope.owner.privateWork?.phase(PrivateWorkPhase.SIGNING_DISPLAY)
+            }
+        }
         autoLockOwner?.stop(this)
         retirePrivateForInactivity(preserveNativeVault = false, stopped = true)
         cameraPermission.background()
