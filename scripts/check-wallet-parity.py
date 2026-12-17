@@ -269,7 +269,8 @@ def row_differences(vault_rows, wallet_rows, closed, pending):
                 continue
             builds = True
             # Vault may still list the gap Wallet closed, or have dropped it.
-            if vault["known_gap"] == gap:
+            listed = vault["known_gap"]
+            if listed is not None and not listed["wallet_creates"]:
                 continue
         if row_id not in pending and builds != wallet_builds(vault):
             yield row_id, (f"Wallet {'builds' if builds else 'does not build'} it, "
@@ -379,6 +380,11 @@ class CrossCommit(unittest.TestCase):
     def test_equal_sides_pass_with_a_closed_gap_dropped_or_still_listed(self):
         self.assertEqual(self.found(), [])
         self.matrix["rows"][1] = self.imported["rows"][1]
+        self.parity["features"][0]["vault"] = "partial"
+        self.assertEqual(self.found(), [])
+
+    def test_closed_gap_ignores_a_reworded_reason(self):
+        self.matrix["rows"][1] = self.row("closed", {"wallet_creates": False, "reason": "reworded"})
         self.parity["features"][0]["vault"] = "partial"
         self.assertEqual(self.found(), [])
 
