@@ -906,6 +906,32 @@ void main() {
     },
   );
 
+  testWidgets('native inactivity before Flutter cover retries on resume', (
+    tester,
+  ) async {
+    final source = _FakeSource(3);
+    await _showFirst(tester, source);
+    final first = _paintedFrame(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    source.calls.last.completer.completeError(const NativeFailure('inactive'));
+    await tester.pump();
+    await tester.pump();
+    expect(first.isClosed, isTrue);
+    expect(_plate, findsNothing);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 1));
+    expect(source.calls, hasLength(2));
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(source.calls, hasLength(3));
+    final resumed = _frame(2);
+    source.calls.last.completer.complete(resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(_paintedFrame(tester), same(resumed));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('pause cancels a pending automatic frame and closes it late', (
     tester,
   ) async {

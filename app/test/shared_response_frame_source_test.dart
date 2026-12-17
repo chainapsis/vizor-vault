@@ -99,6 +99,24 @@ void main() {
   tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test(
+    'inactive leaves the exact response open for foreground playback',
+    () async {
+      final frames = await source();
+      frameFailure = PlatformException(code: 'vault_inactive');
+      await expectLater(
+        frames.load(0),
+        throwsA(isA<NativeFailure>().having((e) => e.code, 'code', 'inactive')),
+      );
+      expect(frames.isClosed, isFalse);
+      frameFailure = null;
+      final resumed = await frames.load(0);
+      expect(resumed.isClosed, isFalse);
+      expect(requestedSlots, [0, 0]);
+      frames.close();
+    },
+  );
+
+  test(
     'density replacement erases old matrices and waits for the old native load',
     () async {
       coarse = true;

@@ -32,6 +32,15 @@ final class SharedResponseFrameSource implements QrFrameSource {
   final List<QrFrame> _issued = [];
   bool _closed = false;
   Completer<void>? _loading;
+  int _coverGeneration = 0;
+  int _loadGeneration = 0;
+
+  // The covered screen removes the player. Its replacement can mount before
+  // the original native read drains, but must never overlap that read.
+  void cover() {
+    _coverGeneration++;
+    _eraseFrames();
+  }
 
   bool get canAdvanceDensity =>
       !_closed && _density < 1 && _density < response.coarserFrameCounts.length;
@@ -67,11 +76,18 @@ final class SharedResponseFrameSource implements QrFrameSource {
     if (position < 0 || position >= frameCount + repairFrameCount) {
       throw const NativeFailure('invalid_qr_frame_index');
     }
+    final generation = _coverGeneration;
+    if (_loading case final pending? when _loadGeneration != generation) {
+      await pending.future;
+      if (_closed) throw const NativeFailure('response_closed');
+      if (generation != _coverGeneration) throw const NativeFailure('inactive');
+    }
     _issued.removeWhere((frame) => frame.isClosed);
     if (_issued.length >= 2) {
       throw const NativeFailure('response_frame_busy');
     }
     if (_loading != null) throw const NativeFailure('response_frame_busy');
+    _loadGeneration = generation;
     final load = _loading = Completer<void>();
     final slot = position < frameCount
         ? _frameOffset + position
@@ -79,6 +95,7 @@ final class SharedResponseFrameSource implements QrFrameSource {
     try {
       if (_previousLoad case final previous?) await previous;
       if (_closed) throw const NativeFailure('response_closed');
+      if (generation != _coverGeneration) throw const NativeFailure('inactive');
       final result = await service.responseFrame(response.id, response, slot);
       if (_closed) {
         result.close();
@@ -91,11 +108,15 @@ final class SharedResponseFrameSource implements QrFrameSource {
         result.close();
         throw const NativeFailure('invalid_shared_spend_frame');
       }
+      if (generation != _coverGeneration) {
+        result.close();
+        throw const NativeFailure('inactive');
+      }
       _issued.removeWhere((frame) => frame.isClosed);
       _issued.add(result.frame);
       return result.frame;
-    } on NativeFailure {
-      close();
+    } on NativeFailure catch (failure) {
+      if (failure.code != 'inactive') close();
       rethrow;
     } catch (_) {
       close();
@@ -110,6 +131,10 @@ final class SharedResponseFrameSource implements QrFrameSource {
   /// controller. A frame returned after this point is erased without exposure.
   void close() {
     _closed = true;
+    _eraseFrames();
+  }
+
+  void _eraseFrames() {
     for (final frame in _issued) {
       frame.close();
     }

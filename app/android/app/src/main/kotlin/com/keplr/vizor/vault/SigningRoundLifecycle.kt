@@ -273,7 +273,7 @@ internal sealed class SigningRoundLifecycle(
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED }
             ?: return completion(failure(VaultFailureCode.CANCELLED))
         if (stage.capture?.closedAndDrained == false) return completion(failure(VaultFailureCode.STORAGE))
-        if (!live(current)) return completion(failure(VaultFailureCode.EXPIRED))
+        if (!retained(current)) return completion(failure(VaultFailureCode.CANCELLED))
         endKeepAwake(id)
         stage.ownerCurrent = ownerCurrent
         stage.phase = Phase.PREPARING
@@ -733,7 +733,8 @@ internal sealed class SigningRoundLifecycle(
 
     protected fun responseReply(current: Operation): Map<String, Any?> {
         val response = current.response ?: fail(VaultFailureCode.CANCELLED)
-        if (!live(current)) fail(VaultFailureCode.EXPIRED)
+        // Metadata alone can settle behind the cover. Frame reads still require foreground.
+        if (!retained(current)) fail(VaultFailureCode.CANCELLED)
         val displayToken = response.pair.copyOfRange(0, 32)
         val acknowledgement = response.pair.copyOfRange(32, 64)
         val packet = try { native.redisplay(displayToken, acknowledgement) }
@@ -810,7 +811,7 @@ internal sealed class SigningRoundLifecycle(
         else done(status in setOf(0, 2, 5))
     }
     protected fun live(current: Operation) = retained(current) && foreground()
-    private fun retained(current: Operation) = operation === current && current.phase != Phase.CLOSING
+    protected fun retained(current: Operation) = operation === current && current.phase != Phase.CLOSING
     private fun erase(current: Operation) {
         current.abortedScan = null
         current.handoff?.erase(); current.handoff = null

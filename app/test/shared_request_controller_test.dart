@@ -653,6 +653,33 @@ void main() {
     });
   }
 
+  test(
+    'selected multipart scan keeps its exact adoption through cover',
+    () async {
+      final (service, controller) = fixtureController();
+      final selection = selectedRequest('9' * 64, signingRound: true);
+      final adoption = adoptSelectedRound(controller, selection);
+      controller.onLifecycle(AppLifecycleState.inactive);
+      await flush();
+      expect(controller.presentationPending, isTrue);
+      expect(service.cancellations, isEmpty);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(
+          selection,
+          revision: 1,
+          phase: 'scanReady',
+          uniqueFragments: 9,
+        ),
+      );
+      await flush();
+      await controller.acknowledgeRenderedReview(controller.review!);
+      expect(controller.canApprove, isTrue);
+      expect(service.roundScanAcknowledgements, [selection.session.id]);
+    },
+  );
+
   test('selected signing round duplicate stays inert while inactive', () async {
     final (service, controller) = fixtureController();
     final selection = selectedRequest('9' * 64, signingRound: true);
@@ -1493,11 +1520,10 @@ void main() {
         controller.onLifecycle(AppLifecycleState.resumed);
         await controller.acknowledgeRenderedReview(frozen);
         await flush();
-        expect(
-          !controller.hasOwner || controller.canApprove,
-          isTrue,
-          reason: 'An incomplete presentation must close or confirm exact absence; it must not remain disabled forever.',
-        );
+        expect(controller.hasOwner, isTrue);
+        expect(controller.review, same(frozen));
+        expect(controller.canApprove, isTrue);
+        expect(service.cancellations, isEmpty);
         expect(service.approvals, isEmpty);
       },
     );
@@ -1776,6 +1802,22 @@ void main() {
       );
     },
   );
+
+  test('capture while covered still discards the signed response', () async {
+    final value = rig();
+    await value.controller.start();
+    await value.scanReady();
+    await value.reviewReady();
+    await value.controller.approve();
+    final source = value.controller.responseSource!;
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    await value.emit(_event(value.id!, 'revoked', {'cause': 'capture'}));
+    await value.waitForClosed();
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    expect(source.isClosed, isTrue);
+    expect(value.controller.hasOwner, isFalse);
+    expect(value.controller.response, isNull);
+  });
 
   test('a late signing cancellation preserves the capture cause', () async {
     final finish = Completer<Map<String, dynamic>>();
@@ -2761,6 +2803,63 @@ void main() {
       expect(controller.hasOwner, isFalse);
     });
   }
+  for (final platform in ['Android', 'iOS']) {
+    test(
+      '$platform inactive finish keeps the same review for a fresh gesture',
+      () async {
+        final credentials = CredentialRouteController(
+          CredentialOperationActor(),
+        );
+        addTearDown(credentials.dispose);
+        final client = PlatformSigningRoundClient(
+          selectedContext: fixtureWalletContext,
+          credentialOperations: credentials,
+        );
+        final (service, controller) = fixtureController();
+        await controller.start();
+        final id = controller.operationId!;
+        service.emitScanReady(id);
+        await flush();
+        await service.emitReview(id);
+        final frozen = controller.review!;
+        service.onFinish = (id, binding) async {
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(_channel, (call) async {
+            expect(call.method, 'finishSharedSpend');
+            controller.onLifecycle(AppLifecycleState.inactive);
+            if (platform == 'Android') {
+              throw PlatformException(code: 'vault_inactive');
+            }
+            return {
+              'version': 1,
+              'context': fixtureWalletContext().fields,
+              'kind': 'sharedSpend',
+              'id': id,
+              'phase': 'error',
+              'result': {'code': 'inactive'},
+            };
+          });
+          try {
+            return await client.finish(id, binding);
+          } finally {
+            service.installChannel();
+          }
+        };
+        await controller.approve();
+        expect(controller.canApprove, isFalse);
+        controller.onLifecycle(AppLifecycleState.resumed);
+        await flush();
+        expect(controller.review, same(frozen));
+        expect(controller.canApprove, isTrue);
+        expect(service.terminated, isEmpty);
+        service.onFinish = null;
+        await controller.approve();
+        expect(controller.response?.id, id);
+      },
+    );
+  }
+
   test('native approval expiry reports expiry and retires the owner', () async {
     final (service, controller) = fixtureController();
     service.onFinish = (_, _) async {

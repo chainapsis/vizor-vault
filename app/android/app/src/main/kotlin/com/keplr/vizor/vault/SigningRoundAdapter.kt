@@ -56,10 +56,7 @@ internal class AndroidSigningRoundAdapter(
         val current = operation?.takeIf { it.id == id && it.phase == Phase.REVIEW }
         val review = current?.review?.takeIf { it.id == reviewId && it.binding.hex() == binding }
         if (current == null || review == null) return completion(failure(VaultFailureCode.CANCELLED))
-        if (!live(current)) {
-            terminate(id) { completion(failure(VaultFailureCode.CANCELLED)) }
-            return
-        }
+        if (!live(current)) return completion(failure(VaultFailureCode.INACTIVE))
         // Exact review authority in the next caller action confirms delivery.
         current.handoff?.erase(); current.handoff = null
         val approved = runCatching { approveReview(review, current.terminal!!) }
@@ -78,7 +75,7 @@ internal class AndroidSigningRoundAdapter(
                     result.getOrNull()?.fill(0); completion(failure(VaultFailureCode.CANCELLED)); return@synchronized
                 }
                 val failure = (result.exceptionOrNull() as? VaultFailure)?.code
-                if (failure == VaultFailureCode.CANCELLED && live(current)) {
+                if (failure == VaultFailureCode.CANCELLED && retained(current)) {
                     val rolledBack = runCatching { rollbackApproval(lease) }
                     if (rolledBack.isSuccess) {
                         current.lease?.fill(0)
@@ -135,6 +132,7 @@ internal class AndroidSigningRoundAdapter(
     @Synchronized fun redisplay(id: String): Result<Map<String, Any?>> = runCatching {
         val current = operation?.takeIf { it.id == id && it.phase != Phase.CLOSING } ?: fail(VaultFailureCode.CANCELLED)
         if (current.stage != null || current.review != null || current.frameRunning) fail(VaultFailureCode.BUSY)
+        if (!live(current)) fail(VaultFailureCode.INACTIVE)
         responseReply(current)
     }
 
@@ -150,9 +148,10 @@ internal class AndroidSigningRoundAdapter(
             try { completion(failure(code)) } finally { originalUse.close() }
         }
         if (current == null || response == null || metadata == null || response.displayId != displayId ||
-            !originalCurrent() || !live(current) || metadata.countForSlot(index) == null) {
+            !originalCurrent() || !retained(current) || metadata.countForSlot(index) == null) {
             reject(VaultFailureCode.CANCELLED); return
         }
+        if (!live(current)) { reject(VaultFailureCode.INACTIVE); return }
         if (current.frameRunning) { reject(VaultFailureCode.BUSY); return }
         current.frameRunning = true
         val display = response.pair.copyOfRange(0, 32)
@@ -178,9 +177,9 @@ internal class AndroidSigningRoundAdapter(
                     val reply = result.mapCatching { packet ->
                         try {
                             if (operation !== current || current.response !== response || response.displayId != displayId ||
-                                !originalCurrent() || !live(current)) fail(VaultFailureCode.CANCELLED)
+                                !originalCurrent() || !retained(current)) fail(VaultFailureCode.CANCELLED)
                             produced = parseRoundResponseFrame(packet, index, metadata)
-
+                            if (!live(current)) fail(VaultFailureCode.INACTIVE)
                             checkNotNull(produced)
                         } finally { packet.fill(0) }
                     }

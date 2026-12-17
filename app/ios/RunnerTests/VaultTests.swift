@@ -3885,11 +3885,11 @@ final class VaultTests: XCTestCase {
     try assertActualPreparedDecodeRollback(replacement: true, rejectAliasOffset: 2)
   }
 
-  func testPreparedCommitRefusesTransientCoverBeforeWorkerEntryWithoutConsumingPredecessor() throws {
+  func testPreparedCommitResumesAfterCoverBeforeWorkerEntry() throws {
     try assertActualPreparedDecodeRollback(replacement: true, coverBeforeCommit: true)
   }
 
-  func testPreparedCommitReceiptUnderTransientCoverClosesTheCommittedOwner() throws {
+  func testPreparedCommitReceiptUnderCoverPublishesOnceOnResume() throws {
     try assertActualPreparedDecodeRollback(replacement: true, coverAfterCommit: true)
   }
 
@@ -3946,15 +3946,21 @@ final class VaultTests: XCTestCase {
           bridge.testEnqueueRustWork { XCTAssertEqual(release.wait(timeout: .now() + 8), .success) }
         }
         nativeHandoff.commit(token, binding, deadline, owner) { receipt in
-          if commits == 1 { terminal = receipt.terminal_cancel }
+          if commits == 1 { terminal = receipt?.terminal_cancel }
           if commits == 2 && coverAfterCommit {
             covered = true; bridge.willResignActive()
           }
           if commits == 2 && coverBeforeCommit {
-            XCTAssertEqual(receipt.status, 6, "The inactive worker must refuse before entering Rust commit")
+            XCTAssertNil(receipt, "The inactive worker must not enter Rust commit")
             XCTAssertEqual(vault_round_prepared_state(token).state, 1)
           }
           done(receipt)
+          if covered {
+            XCTAssertTrue(rounds.hasOwner)
+            XCTAssertEqual(aborts, 0)
+            covered = false
+            bridge.didBecomeActive()
+          }
         }
         if commits == 2 && coverBeforeCommit {
           covered = true; bridge.willResignActive(); release.signal()
@@ -4056,16 +4062,31 @@ final class VaultTests: XCTestCase {
     corruptCopy = true
     let second = try scan(replacement ? "successor0" : "successor1")
     rejectAliasAt = rejectAliasOffset.map { aliases + $0 }
+    if coverBeforeCommit || coverAfterCommit {
+      let resumed = expectation(description: "publish the exact replacement after resume")
+      onMain { rounds.acknowledgeHidden(id: id, handle: second) {
+        XCTAssertFalse(covered)
+        XCTAssertEqual((try? $0.get())?["outcome"] as? String, "replaced")
+        resumed.fulfill()
+      } }
+      wait(for: [resumed], timeout: 15)
+      XCTAssertEqual(commits, coverBeforeCommit ? 3 : 2)
+      XCTAssertEqual(aborts, 0)
+      XCTAssertEqual(finishes, 1)
+      XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
+      onMain { XCTAssertTrue(rounds.hasOwner); XCTAssertTrue(root.isCurrent); XCTAssertFalse(rounds.hasCleanupFault) }
+      return
+    }
     let rejected = expectation(description: "actual candidate abort drained")
     onMain { rounds.acknowledgeHidden(id: id, handle: second) {
       XCTAssertEqual($0.failure, rejectAliasOffset == nil ? .cancelled : .native); rejected.fulfill()
     } }
     wait(for: [rejected], timeout: 15)
-    XCTAssertEqual(commits, coverBeforeCommit || coverAfterCommit ? 2 : 1)
+    XCTAssertEqual(commits, 1)
     XCTAssertEqual(aborts, 1); XCTAssertEqual(finishes, 1)
     XCTAssertEqual(sessions.preparedRoundReviews, 2); XCTAssertEqual(sessions.roundReviews, 0)
     XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
-    if retireBeforeRead || coverAfterCommit {
+    if retireBeforeRead {
       onMain {
         XCTAssertFalse(rounds.hasOwner)
         XCTAssertFalse(root.isCurrent)
@@ -4089,7 +4110,6 @@ final class VaultTests: XCTestCase {
     } else { XCTFail("Original response metadata was lost") }
     vault_mobile_free(actual.metadata_json)
     let redisplayed = expectation(description: "same response redisplayed through iOS")
-    if coverBeforeCommit { onMain { covered = false; bridge.didBecomeActive() } }
     onMain { rounds.redisplayResponse(id: id) {
       XCTAssertEqual((try? $0.get())?["id"] as? String, id)
       redisplayed.fulfill()

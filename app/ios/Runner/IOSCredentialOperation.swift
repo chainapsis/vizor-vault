@@ -35,6 +35,7 @@ final class IOSCredentialOperationOwner {
   private let now: () -> TimeInterval
   private let workEffects: IOSPrivateWorkEffects
   private var active: Operation?
+  private var covered = false
   // Only settled public receipts survive replacement; no input or capability does.
   private var terminals: [(String, [String: Any])] = []
 
@@ -138,7 +139,10 @@ final class IOSCredentialOperationOwner {
     if safe() { publishChallenge(operation) }
   }
 
+  func suspend() { covered = true }
+
   func resume() {
+    covered = false
     guard let operation = active, operation.challengePending, !operation.revoked,
           operation.current(), operation.prompt?.isCurrent == true, safe() else { return }
     publishChallenge(operation)
@@ -208,7 +212,14 @@ final class IOSCredentialOperationOwner {
     guard matches else { reply(Self.failure(id, "staleOperation")); return }
     operation.eraseToken()
     operation.reply = reply
-    guard operation.current(), prompt.isCurrent, safe() else { revoke(reason: "expired"); return }
+    guard operation.current(), prompt.isCurrent else { revoke(reason: "expired"); return }
+    // The packet remains a synchronous borrow. Discard it and issue a new
+    // token only on safe resume, preserving the original delay deadline.
+    guard safe() else {
+      guard covered, operation.work?.live == true else { revoke(reason: "expired"); return }
+      operation.challengePending = true
+      return
+    }
     let commits = prompt.purpose == .set || prompt.purpose == .confirm
     guard commits == (method == "commit"),
           let name = packet.string(fields["method"], maximum: 8),

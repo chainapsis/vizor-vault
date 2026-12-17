@@ -49,9 +49,9 @@ extension NativeBridge {
         let handle = IOSNativeHandle(candidate)
         self.rustQueue.async {
           defer { handle.close() }
-          let result = self.rustAdmission.dispatch(ticket) { () -> IOSNativeHandle<VaultRoundCommitResult> in
-            guard let lifecycle, self.lifecycleGate.isCurrent(lifecycle),
-                  owner.isCurrent, IOSMonotonicClock.now() < deadline else {
+          let result = self.rustAdmission.dispatch(ticket) { () -> IOSNativeHandle<VaultRoundCommitResult>? in
+            guard let lifecycle, self.lifecycleGate.isCurrent(lifecycle) else { return nil }
+            guard owner.isCurrent, IOSMonotonicClock.now() < deadline else {
               var failure = VaultRoundCommitResult(); failure.status = 6
               return IOSNativeHandle(failure)
             }
@@ -60,12 +60,12 @@ extension NativeBridge {
             }
           }
           DispatchQueue.main.async {
-            defer { result?.close() }
-            if let result { completion(result.value) }
-            else {
+            guard let dispatched = result else {
               var failure = VaultRoundCommitResult(); failure.status = 6
-              completion(failure)
+              completion(failure); return
             }
+            defer { dispatched?.close() }
+            completion(dispatched?.value)
           }
         }
       },
@@ -562,13 +562,15 @@ extension NativeBridge {
         result(Self.flutterError(failure: failure, message: "Unified selection was not current."))
       }
     case "acknowledgeScanPresentation":
-      guard let command = IOSScanPresentationCommand.parse(call.arguments),
-            lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
+      // An exact hidden receipt only releases capture resources. It does
+      // not admit camera input, display a review or authorize approval.
+      guard let command = IOSScanPresentationCommand.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid scan presentation.")); return
       }
       let ready = command.selection == "request"
         ? signingRounds.isPresentationReady(id: command.id, handle: command.handle)
-        : addressScans.isPresentationReady(id: command.id, handle: command.handle)
+        : lifecycleGate.ticketIfActive() != nil && accountDisplayIsSafe &&
+          addressScans.isPresentationReady(id: command.id, handle: command.handle)
       guard (ready || unifiedScans.hasRetainedPresentationCleanup(command)),
             unifiedScans.acknowledgePresentation(command) else {
         result(Self.flutterError(code: "vault_cancelled", message: "Scan presentation is no longer current.")); return
@@ -823,7 +825,13 @@ extension NativeBridge {
       let alias = signingRounds.reviewScanAlias(id: request.id, reviewId: request.reviewId)
       switch signingRounds.cancelReview(id: request.id, reviewId: request.reviewId) {
       case .success(let value):
-        if let alias {
+        if let alias, unifiedScans.ownsSelectedCapture(handle: alias),
+           unifiedScans.hasSelectedCleanup(.request, id: request.id) {
+          completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
+            if closed { result(value) }
+            else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
+          }
+        } else if let alias {
           scanPreviewPresentation.clearAndDrain(id: request.id, handle: alias) { result(value) }
         } else { result(value) }
       case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))

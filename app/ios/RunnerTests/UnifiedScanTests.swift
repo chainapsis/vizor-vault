@@ -1428,6 +1428,18 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.neutralCancels, 1)
   }
 
+  func testFencedCameraCanTransferWhilePausedButCannotReceiveUntilResume() {
+    let capture = IOSQrCaptureLifecycle()
+    XCTAssertFalse(capture.canTransfer(sessionRunning: false))
+    XCTAssertTrue(capture.pause())
+    XCTAssertTrue(capture.canTransfer(sessionRunning: false))
+    XCTAssertFalse(capture.canReceive())
+    XCTAssertTrue(capture.resume())
+    XCTAssertTrue(capture.canReceive())
+    capture.close()
+    XCTAssertFalse(capture.canTransfer(sessionRunning: true))
+  }
+
   func testCaptureLifecyclePauseAndResumeDoNotCloseTheSession() {
     let lifecycle = IOSQrCaptureLifecycle()
     XCTAssertTrue(lifecycle.canReceive())

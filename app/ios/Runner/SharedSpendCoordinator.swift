@@ -35,8 +35,10 @@ final class IOSSigningRoundCoordinator {
     let prepare: (VaultNativeToken, @escaping (VaultRoundPreparedResult) -> Void) -> Void
     let review: (VaultRoundPreparedResult, TimeInterval, IOSVaultStorageGate.Owner,
                  @escaping (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void) -> Void
+    // nil means the lifecycle fence prevented dispatch. A native receipt,
+    // including an ambiguous one, is never grounds for resubmitting a commit.
     let commit: (VaultNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
-                 @escaping (VaultRoundCommitResult) -> Void) -> Void
+                 @escaping (VaultRoundCommitResult?) -> Void) -> Void
     let state: (VaultNativeToken, TimeInterval, @escaping (VaultRoundCommitResult) -> Void) -> Void
     let abort: (VaultNativeToken, TimeInterval, @escaping (VaultRoundAbortResult) -> Void) -> Void
     let retire: (VaultNativeToken, VaultNativeToken?, TimeInterval, @escaping (UInt32) -> Void) -> Void
@@ -57,6 +59,7 @@ final class IOSSigningRoundCoordinator {
     var requestRetire: IOSNativeHandle<VaultNativeToken>?
     var diagnostics: IOSPhraseDiagnosticTrace?
     var preparationCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
+    var resumePreparation: (() -> Void)?
     var prepared: IOSNativeHandle<VaultRoundPreparedResult>?
     var committed = false
     var originalId: String?
@@ -107,6 +110,10 @@ final class IOSSigningRoundCoordinator {
     var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
     var privacyRevocationSent = false
+    var retained: Bool {
+      !lifecycleTerminating && !privacyRevocationSent && pendingTermination == nil &&
+        storageOwner.isCurrent && storageOwner.privateWork?.live == true
+    }
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
     var abortedScan: (id: String, alias: String, response: Response)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
@@ -208,15 +215,19 @@ final class IOSSigningRoundCoordinator {
   func activateKeepAwake(id: String, begin: (String) -> Bool) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id else { return false }
-    guard current.stage?.phase == .scanning else { return true }
+    guard current.stage?.phase == .scanning, foreground() else { return true }
     return begin(id)
   }
 
   func restoreKeepAwake(begin: (String) -> Bool) {
     precondition(Thread.isMainThread)
-    guard !hasCleanupFault, let current = operation, let stage = current.stage,
-          allowsCamera(stage.alias) else { return }
-    _ = begin(current.id)
+    guard !hasCleanupFault, foreground(), let current = operation, let stage = current.stage else { return }
+    if let resume = stage.resumePreparation {
+      stage.resumePreparation = nil
+      resume()
+    } else if allowsCamera(stage.alias) {
+      _ = begin(current.id)
+    }
   }
   var hasPrivatePresentation: Bool {
     guard let current = operation else { return false }
@@ -256,7 +267,8 @@ final class IOSSigningRoundCoordinator {
   }
 
   private func rollbackPreparedOnExitIfReady(_ current: Operation, stage: Stage) {
-    guard operation === current, current.stage === stage, stage.phase == .committing,
+    guard operation === current, current.stage === stage,
+          stage.phase == .committing || stage.resumePreparation != nil,
           stage.prepared != nil, stage.nativeCallbacks == 0,
           current.lifecycleTerminating || current.pendingTermination != nil else { return }
     rollbackStage(current, stage: stage, failure: .cancelled)
@@ -472,6 +484,7 @@ final class IOSSigningRoundCoordinator {
       event(envelope(current, phase: "error", result: errorResult(failure)))
     }
     clearCamera(stage.alias)
+    stage.resumePreparation = nil
     stage.phase = .cancelling
     var retainedOutcome: Bool?
     var terminalExitSettled = false

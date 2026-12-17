@@ -1196,9 +1196,10 @@ final class SharedRequestController extends ChangeNotifier {
         return;
       }
       if (identical(_operation, current)) {
-        final approvalCancelled =
-            failure is NativeFailure && failure.code == 'cancelled';
-        if (approvalCancelled &&
+        final retryable =
+            failure is NativeFailure &&
+            (failure.code == 'cancelled' || failure.code == 'inactive');
+        if (retryable &&
             identical(_review, frozen) &&
             current.cleanup == null) {
           _approvalAttempt++;
@@ -1304,6 +1305,12 @@ final class SharedRequestController extends ChangeNotifier {
         throw const NativeFailure('invalid_shared_spend_response');
       }
       final pending = await _service.redisplayResponse(current.id);
+      while (!_disposed &&
+          identical(_operation, current) &&
+          current.cleanup == null &&
+          !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
       if (_disposed ||
           !identical(_operation, current) ||
           current.cleanup != null ||
@@ -1329,6 +1336,11 @@ final class SharedRequestController extends ChangeNotifier {
       );
     } catch (failure) {
       if (identical(_operation, current) && current.cleanup == null) {
+        if (failure is NativeFailure && failure.code == 'inactive') {
+          phase = RequestPhase.idle;
+          _notify();
+          return;
+        }
         await _closeFailedAttempt(current, failure);
       }
     }
@@ -1834,7 +1846,6 @@ final class SharedRequestController extends ChangeNotifier {
     AppLifecycleState state, {
     bool preservePermissionPrompt = false,
   }) {
-    final current = _operation;
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
@@ -1845,18 +1856,8 @@ final class SharedRequestController extends ChangeNotifier {
         scheduleMicrotask(() => _acceptEvent(deferred));
       }
       _notify();
-    } else if (state == AppLifecycleState.inactive &&
-        current?.presentationPending == true &&
-        current!.cleanup == null) {
-      // Native concealment discards the incomplete handoff association.
-      // Retire this incomplete presentation before another review can begin.
-      _recordVisibleFailure(const NativeFailure('inactive'));
-      unawaited(
-        close(
-          message: const ControllerMessage(ControllerMessageCode.requestClosed),
-        ),
-      );
     } else if (state == AppLifecycleState.inactive) {
+      _responseSource?.cover();
       // A transient system interruption keeps the exact native owner. The
       // app-level privacy cover hides its contents until resume.
       _notify();

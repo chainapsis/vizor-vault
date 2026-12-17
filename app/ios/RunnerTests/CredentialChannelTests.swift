@@ -321,6 +321,44 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(h.comparisons, 1)
   }
 
+  func testCoveredSubmitDiscardsInputAndReturnsFreshChallengeWithoutRenewingDelay() throws {
+    let h = OperationHarness()
+    try h.start(feedback: .delayed(milliseconds: 1000))
+    let old = try h.packet()
+    h.clock = 100.4
+    h.owner.suspend()
+    h.safe = false
+    try h.call("verify", old)
+    XCTAssertEqual(h.replies.count, 1)
+    XCTAssertEqual(h.comparisons, 0)
+    XCTAssertEqual(h.cancellations, 0)
+    h.clock = 100.5
+    h.safe = true
+    h.owner.resume()
+    XCTAssertEqual(h.replies.last?["remainingDelayMs"] as? Int, 500)
+    let fresh = try h.packet()
+    h.clock = 101
+    try h.call("verify", old)
+    XCTAssertEqual(h.comparisons, 0)
+    try h.call("verify", fresh)
+    XCTAssertEqual(h.comparisons, 1)
+  }
+
+  func testCaptureDuringCoveredSubmitCannotResumeCredential() throws {
+    let h = OperationHarness()
+    try h.start()
+    h.owner.suspend()
+    h.safe = false
+    try h.call("verify", h.packet())
+    h.owner.revoke(reason: "capture")
+    let count = h.replies.count
+    h.safe = true
+    h.owner.resume()
+    XCTAssertEqual(h.replies.count, count)
+    XCTAssertEqual(h.comparisons, 0)
+    XCTAssertEqual(h.revocations, ["capture"])
+  }
+
   func testTemporaryInactiveDoesNotRevokeAnUnusedToken() throws {
     let h = OperationHarness()
     try h.start()

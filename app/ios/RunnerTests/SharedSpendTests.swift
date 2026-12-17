@@ -2581,6 +2581,94 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testCoveredReviewAndResponseResumeUntilCaptureRevokesTheExactOwner() {
+    onMain {
+      let id = String(repeating: "a", count: 64)
+      var foreground = true
+      var finishes = 0
+      var terminals = 0
+      var events: [[String: Any]] = []
+      var deliver: ((Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void)?
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
+        now: { 100 }, foreground: { foreground },
+        acknowledge: { _, done in done(self.roundReviewed(12)) },
+        review: { _, _, _, done in
+          done(.success(self.roundReview(operationId: String(repeating: "ab", count: 32))))
+        },
+        finish: { _, _, _, _, _, admit, done in
+          finishes += 1; admit()
+          foreground = false
+          done(finishes == 1 ? .failure(.cancelled) : .success(self.roundReplay(30).response))
+        },
+        redisplay: { _, _, _, _, done in done(.success(self.roundFrames())) },
+        frame: { _, _, _, _, _, _, done in deliver = done },
+        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 },
+        terminalCancel: { _ in terminals += 1; return 0 },
+        clearCamera: { _ in }, event: { events.append($0) })
+      let stage = try! coordinator.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
+      foreground = false
+      XCTAssertNotNil(coordinator.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: stage.handle))
+      XCTAssertTrue(coordinator.cameraStopped(handle: stage.handle, result: roundHidden(11), completeCamera: { true }))
+      var review: [String: Any]?
+      coordinator.acknowledgeHidden(id: id, handle: stage.handle) { review = try? $0.get() }
+      guard let review else { return XCTFail("Lost the retained review") }
+      var response: [String: Any]?
+      var failure: IOSVaultFailure?
+      func finish() {
+        coordinator.finish(id: id, reviewId: review["reviewId"] as! String, binding: review["binding"] as! String) {
+          failure = $0.failure; response = try? $0.get()
+        }
+      }
+      finish()
+      XCTAssertEqual(failure, .inactive)
+      XCTAssertEqual(finishes, 0)
+      foreground = true
+      finish()
+      XCTAssertEqual(failure, .cancelled)
+      XCTAssertTrue(coordinator.hasOwner)
+      foreground = true
+      finish()
+      guard let display = response?["displayId"] as? String else { return XCTFail("Lost the response") }
+      var frame: [String: Any]?
+      func load() {
+        coordinator.frame(id: id, displayId: display, index: 0) {
+          failure = $0.failure; frame = try? $0.get()
+        }
+      }
+      load()
+      XCTAssertEqual(failure, .inactive)
+      XCTAssertNil(deliver)
+      foreground = true
+      load()
+      foreground = false
+      let late = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))
+      deliver?(.success(late))
+      XCTAssertEqual(failure, .inactive)
+      XCTAssertNil(late.typedData())
+      XCTAssertNil(frame)
+      foreground = true
+      load()
+      deliver?(.success(IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))))
+      XCTAssertEqual(frame?["displayId"] as? String, display)
+      XCTAssertEqual(finishes, 2)
+      XCTAssertEqual(terminals, 0)
+      load()
+      foreground = false
+      coordinator.notifyPrivacyRevocation(cause: .capture)
+      coordinator.interrupt()
+      deliver?(.success(IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))))
+      XCTAssertEqual(failure, .cancelled)
+      XCTAssertNil(frame)
+      foreground = true
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertEqual(terminals, 1)
+      XCTAssertEqual((events.last?["result"] as? [String: String])?["cause"], "capture")
+    }
+  }
+
   func testSigningRoundFramesAreSerializedTypedAndFencedAfterConceal() {
     onMain {
       let id = String(repeating: "a", count: 64)
@@ -3313,7 +3401,14 @@ final class SharedSpendTests: XCTestCase {
     assertPrecommitFailureRetainsPredecessor(replacement: true, failure: .definitiveCommitError)
   }
 
+  func testPreparedReviewAndCommitWaitForResumeWithoutResubmission() {
+    for step in [PrecommitFailure.coverBeforeRead, .coverBeforeCommit, .coverAfterCommit, .coverBeforeDispatch] {
+      assertPrecommitFailureRetainsPredecessor(replacement: true, failure: step)
+    }
+  }
+
   private enum PrecommitFailure {
+    case coverBeforeRead, coverBeforeCommit, coverAfterCommit, coverBeforeDispatch
     case decode, reviewAlias, ownerAlias, receiptCleanup, readCancellation, commitCancellation,
       background, expiredCommit, abortBeforeRead, preparedReceipt, wrongReceipt, pendingTerminate,
       malformedPrepare, deliveredThenApproved, replayMetadataFirst, replayDrainFirst,
@@ -3341,6 +3436,7 @@ final class SharedSpendTests: XCTestCase {
       let owner = try! gate.reserveOwner()
       var alias = 0
       var clock: TimeInterval = 100
+      var foreground = true
       var failAliasAt: Int?
       var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
       var readCompletion: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
@@ -3364,7 +3460,7 @@ final class SharedSpendTests: XCTestCase {
       let response = self.roundReplay(70).response
       let coordinator = IOSSigningRoundCoordinator(
         workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
-        now: { clock }, foreground: { true },
+        now: { clock }, foreground: { foreground },
         acknowledge: { _, done in acknowledgement = done },
         review: { _, _, storage, done in
           XCTAssertTrue(storage === owner)
@@ -3417,6 +3513,9 @@ final class SharedSpendTests: XCTestCase {
           },
           commit: { candidate, _, _, storage, done in
             XCTAssertTrue(storage === owner); commitCalls += 1
+            if commitCalls == 2 && failure == .coverBeforeDispatch {
+              foreground = false; done(nil); return
+            }
             if commitCalls == 2 && failure == .preparedReceipt { done(VaultRoundCommitResult()); return }
             commits += 1
             var receipt = VaultRoundCommitResult()
@@ -3425,6 +3524,7 @@ final class SharedSpendTests: XCTestCase {
             receipt.request_retire = self.token(seed &+ 1)
             receipt.terminal_cancel = self.token(seed &+ 2)
             committedReceipt = receipt
+            if commits == 2 && failure == .coverAfterCommit { foreground = false }
             if commits == 2 && failure == .definitiveCommitError {
               var refused = VaultRoundCommitResult(); refused.status = 6
               done(refused); return
@@ -3497,7 +3597,13 @@ final class SharedSpendTests: XCTestCase {
         hiddenReplies += 1
         rejected = $0.failure; candidateReply = try? $0.get()
       }
+      if failure == .coverBeforeRead { foreground = false }
       acknowledgement?(replay ? self.roundReplay(70) : self.roundReviewed(22, outcome: replacement ? 3 : 1))
+      if failure == .coverBeforeRead {
+        XCTAssertEqual(reads, 1)
+        foreground = true
+        coordinator.restoreKeepAwake(begin: { _ in XCTFail("Not scanning"); return false })
+      }
       if replay {
         XCTAssertNotNil(metadataCompletion)
         var cancels = 0
@@ -3564,6 +3670,7 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertNil(terminalReply)
       }
       if failure == .expiredCommit { clock = 220 }
+      if failure == .coverBeforeCommit { foreground = false }
       if failure == .decode || failure == .failedAbort {
         let bytes = Array("{".utf8)
         let invalid = bytes.withUnsafeBufferPointer {
@@ -3581,6 +3688,19 @@ final class SharedSpendTests: XCTestCase {
         if let failAliasAt { XCTAssertEqual(alias, failAliasAt) }
       }
 
+      if [.coverBeforeRead, .coverBeforeCommit, .coverAfterCommit, .coverBeforeDispatch].contains(failure) {
+        if failure != .coverBeforeRead {
+          XCTAssertEqual(hiddenReplies, 0)
+          foreground = true
+          coordinator.restoreKeepAwake(begin: { _ in XCTFail("Not scanning"); return false })
+        }
+        XCTAssertEqual(hiddenReplies, 1)
+        XCTAssertEqual(candidateReply?["outcome"] as? String, "replaced")
+        XCTAssertEqual(commits, 2)
+        XCTAssertEqual(approvals, 1)
+        XCTAssertTrue(abortedCandidates.isEmpty)
+        return
+      }
       if failure == .failedAbort {
         XCTAssertEqual(rejected, .storage); XCTAssertTrue(coordinator.hasCleanupFault)
         var repeated: IOSVaultFailure?
