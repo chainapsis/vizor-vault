@@ -192,6 +192,7 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
   }
 
   func pinShuffle(writing enabled: Bool? = nil, setupMarker: Bool = false) throws -> Bool {
+    let defaultValue = !setupMarker
     let pinShuffleURL = directory.appendingPathComponent(
       setupMarker ? "pin-shuffle-setup.v1" : "pin-shuffle.v1"
     )
@@ -200,12 +201,12 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
     }
     var info = stat()
     if lstat(directory.path, &info) != 0 {
-      if errno == ENOENT && enabled == nil { return false }
+      if errno == ENOENT && enabled == nil { return defaultValue }
       throw IOSPresentationFailure.storage
     }
     try validateDirectory()
     guard let bytes = try read(pinShuffleURL, maximum: 2) else {
-      if enabled == nil { return false }
+      if enabled == nil { return defaultValue }
       throw IOSPresentationFailure.storage
     }
     guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
@@ -241,12 +242,12 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
     }
     var info = stat()
     if lstat(directory.path, &info) != 0 {
-      if errno == ENOENT && enabled == nil { return false }
+      if errno == ENOENT && enabled == nil { return true }
       throw IOSPresentationFailure.storage
     }
     try validateDirectory()
     guard let bytes = try read(passwordKeyboardURL, maximum: 2) else {
-      if enabled == nil { return false }
+      if enabled == nil { return true }
       throw IOSPresentationFailure.storage
     }
     guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {

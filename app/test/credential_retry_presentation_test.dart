@@ -347,7 +347,8 @@ void main() {
         expect(shuffled, findsOneWidget);
         expect(reads, 1);
         expect(pin.confirmed, isNull);
-        expect(pin.enabled, isFalse);
+        // Unknown reads as the fresh-installation default without saving it.
+        expect(pin.enabled, isTrue);
         expect(find.text('Use a password'), findsOneWidget);
         boundary.currentContext!.findRenderObject()!.markNeedsPaint();
         await tester.pump();

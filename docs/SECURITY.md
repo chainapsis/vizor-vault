@@ -289,6 +289,9 @@ input presentation and a bounded submission, not Dart authorization or custody.
   broadcast; retain the existing static accessibility labels and value-free
   feedback. This does not hide deliberate accessibility exploration or
   observation of the keypad.
+- Fresh installations shuffle the PIN keypad and use the Vault keyboard for
+  passwords by default. Users can disable either option in Settings or turn
+  off PIN shuffling during initial vault creation.
 - A failed [password keyboard read](ARCHITECTURE.md#password-keyboard-preference)
   must neither block password entry nor attach a system text client. In Vault
   keyboard mode, focused hardware input uses the same bounded visible-ASCII

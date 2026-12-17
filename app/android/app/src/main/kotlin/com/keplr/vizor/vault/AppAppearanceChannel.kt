@@ -26,6 +26,7 @@ internal class AppAppearanceChannel(
         // Serialize across engine replacement, including failed-commit rollback.
         val storage = Executors.newSingleThreadExecutor()
         const val REQUEST_MS = 1500L
+        const val PASSWORD_KEYBOARD_DEFAULT = true
     }
 
     init { channel.setMethodCallHandler(this) }
@@ -44,11 +45,11 @@ internal class AppAppearanceChannel(
         storage.execute {
             val observed = try {
                 val prefs = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
-                val previous = prefs.getBoolean(key, false)
+                val previous = prefs.getBoolean(key, PASSWORD_KEYBOARD_DEFAULT)
                 if (enabled != null && !prefs.edit().putBoolean(key, enabled).commit()) {
                     prefs.edit().putBoolean(key, previous).commit()
                     null
-                } else prefs.getBoolean(key, false)
+                } else prefs.getBoolean(key, PASSWORD_KEYBOARD_DEFAULT)
             } catch (_: Exception) { null }
             main.post {
                 if (currentActivity() == null || observed == null) unavailable(result)
@@ -112,6 +113,7 @@ internal class AppAppearanceChannel(
         val args = call.arguments as? Map<*, *>
         val marker = call.method == "pinShuffleSetupRead" || call.method == "pinShuffleSetupComplete"
         val key = if (marker) "pin_shuffle_setup_complete" else "pin_shuffle"
+        val defaultValue = !marker
         val enabled = if (call.method == "pinShuffleSetupComplete") true else args?.get("enabled") as? Boolean
         if (args == null || args.keys != (if (write) setOf("version", "enabled") else setOf("version")) ||
             args["version"] != 1 || (write && enabled == null)) {
@@ -122,11 +124,11 @@ internal class AppAppearanceChannel(
         storage.execute {
             val observed = try {
                 val prefs = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
-                val previous = prefs.getBoolean(key, false)
+                val previous = prefs.getBoolean(key, defaultValue)
                 if (enabled != null && !prefs.edit().putBoolean(key, enabled).commit()) {
                     prefs.edit().putBoolean(key, previous).commit()
                     null
-                } else prefs.getBoolean(key, false)
+                } else prefs.getBoolean(key, defaultValue)
             } catch (_: Exception) { null }
             main.post {
                 if (currentActivity() == null || observed == null) unavailable(result)
