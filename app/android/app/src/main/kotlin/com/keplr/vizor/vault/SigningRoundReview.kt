@@ -27,9 +27,7 @@ internal fun validSigningRoundReview(
         if (list.size > max || list.any { it !is Map<*, *> }) return null
         return list.map { it as Map<*, *> }
     }
-    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "request_digest", "network", "account_commitment",
-        "member_count", "review_binding", "projected_response_geometry", "content")
-    if (root.keys != fields || uint(root["schema_version"]) != 1L || root["profile"] != "signing_request" || root["review_binding"] != expectedBinding ||
+    if (root.keys != signingReviewEnvelopeKeys || uint(root["schema_version"]) != 1L || root["profile"] != "signing_request" || root["review_binding"] != expectedBinding ||
         listOf("operation_id", "request_digest", "account_commitment", "review_binding").any { !digest(root[it]) }) return false
     val network = root["network"]
     if (network !in setOf("mainnet", "testnet") || network != selectedNetwork()) return false
@@ -89,11 +87,10 @@ internal fun validSigningRoundReview(
                 uint(value["raw_amount_zat"]) != null && uint(value["delegated_amount_zat"]) != null &&
                     uint(value["ballot_count"], ResponseLimits.maximumBallots.toLong())?.let { it > 0 } == true
             if (!boundedAmounts(content)) return false
-            val memberFields = setOf("schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures")
             var branch: Long? = null
             for (envelope in members) {
                 val member = obj(envelope["review"]) ?: return false
-                if (member.keys != memberFields || uint(member["schema_version"]) != 1L || member["network"] != network ||
+                if (member.keys != votingMemberReviewKeys || uint(member["schema_version"]) != 1L || member["network"] != network ||
                     listOf("request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest").any { !digest(member[it]) } ||
                     member["round_id"] != content["round_id"] || member["round_name"] != title || uint(member["snapshot_height"], 0xffff_ffffL) != snapshot || member["hotkey_address"] != address || member["hotkey_receiver"] != content["hotkey_receiver"]) return false
                 val nextBranch = uint(member["consensus_branch_id"], 0xffff_ffffL) ?: return false
