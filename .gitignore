@@ -37,6 +37,7 @@ pr-captures/
 !/docs/SECURITY.md
 !/docs/QR_TRANSPORT.md
 !/docs/DESIGN_TEST_BACKLOG.md
+!/docs/WALLET_PARITY.md
 
 # Dependency lockfiles are versioned once their build systems exist.
 
