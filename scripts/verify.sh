@@ -7,7 +7,7 @@ task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
 lane="${1:-host}"
 case "$lane" in host|android|android-e2e|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|android-e2e|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
-# Preserve the original lane exit; report completeness independently.
+# A successful lane still requires a complete report for the selected scope.
 task_check_run="${VAULT_REQUIRED_CHECK_RUN:-$task_root/artifacts/required-checks/$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 [[ "$task_check_run" == /* ]] || task_check_run="$task_root/$task_check_run"
 if [[ -f "$task_check_run/run.json" ]]; then
@@ -30,7 +30,10 @@ finish_checks() {
     --run "$task_check_run" --parent-exit "$task_lane_exit"
   local task_report_exit=$?
   printf 'Required-check completeness exit: %s; original lane exit: %s\n' "$task_report_exit" "$task_lane_exit" >&2
-  exit "$task_lane_exit"
+  if (( task_lane_exit != 0 )); then
+    exit "$task_lane_exit"
+  fi
+  exit "$task_report_exit"
 }
 trap finish_checks EXIT
 

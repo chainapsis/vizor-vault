@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # operation authority rather than the deleted UIKit renderer's geometry.
 MINIMUM_SUITE_PASSES = {
     "AppPrivacyCoverTests": 9,
+    "AppThemePreferencesTests": 14,
     "AutoLockTests": 15,
     "BiometricSettingsTests": 20,
     "CaptureAuthorityTests": 13,
@@ -32,9 +33,13 @@ MINIMUM_SUITE_PASSES = {
     "PassphraseTests": 5,
     "PresentationPreferencesTests": 11,
     "PrivacyCoverAppearanceTests": 10,
+    "PrivateCredentialWorkTests": 5,
+    "PrivateWorkEffectsTests": 6,
+    "PrivateWorkRootDrainTests": 7,
+    "QrBoundaryVectorTests": 3,
     "QrCameraTeardownTests": 6,
     "QuizDisplayTests": 3,
-    "RecoveryTests": 37,
+    "RecoveryTests": 38,
     "RunnerTests": 29,
     "ScanPreviewPresentationTests": 14,
     "ScreenshotShieldTests": 13,
@@ -47,6 +52,8 @@ MINIMUM_SUITE_PASSES = {
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
     "VaultTests": 279,
+    "WalletPresentationChannelTests": 6,
+    "WalletSettingsChannelTests": 6,
     "WordDisplayTests": 8,
 }
 
@@ -468,6 +475,7 @@ SETUP_FLOW_TESTS = [
 ]
 
 RECOVERY_TESTS = [
+    "RecoveryTests/testDraftLeaseResultErasedOnSuccessAndFailure()",
     "RecoveryTests/testFlutterRestoreErasesIndicesOnEveryNonChecksumFailure()",
     "RecoveryTests/testBundledFlutterYoungSerifFontKeepsItsExpectedBytes()",
     "RecoveryTests/testFlutterRestoreScreenshotKeepsInputWithConfirmedShield()",
@@ -507,7 +515,69 @@ RECOVERY_TESTS = [
     "RecoveryTests/testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput()",
 ]
 
-REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
+# Debug Simulator selectors. SetupBusyCaptureGateTests requires VAULT_APP_E2E.
+PREFERENCE_CHANNEL_TESTS = [
+    "AppThemePreferencesTests/testColdReadPastTheBudgetCannotRepaintTheSystemFallback()",
+    "AppThemePreferencesTests/testCorruptStorageIsReportedWhileANewWindowUsesSystem()",
+    "AppThemePreferencesTests/testDedicatedChannelValidatesOnlyThePublicEnum()",
+    "AppThemePreferencesTests/testDelayedCommitLeavesMainResponsiveAndRetiredOwnerCannotRepaint()",
+    "AppThemePreferencesTests/testFailedStorageWriteDoesNotChangeRegisteredWindows()",
+    "AppThemePreferencesTests/testFailedWriteAfterRenameReconcilesTheCommittedValueBeforeReplying()",
+    "AppThemePreferencesTests/testNewSelectionSupersedesPendingReadAndSkipsDisconnectedWindows()",
+    "AppThemePreferencesTests/testPasswordKeyboardDefaultsOffAndPersistsIndependentlyOfTheme()",
+    "AppThemePreferencesTests/testPinShuffleDefaultsOffAndPersistsIndependentlyOfTheme()",
+    "AppThemePreferencesTests/testPreferencePersistsOutsideVaultSelectionAndReachesEveryRegisteredWindow()",
+    "AppThemePreferencesTests/testRegistrationUsesOnlyTheSnapshotUntilTheChannelRead()",
+    "AppThemePreferencesTests/testSuccessfulChannelReadReconcilesWindowsAfterAnEarlierReadFailed()",
+    "AppThemePreferencesTests/testSystemRemovesTheWindowOverrideAndTheExistingCoverInheritsIt()",
+    "AppThemePreferencesTests/testThemeFileUsesTheAutoLockProtectionAndBackupExclusion()",
+    "WalletPresentationChannelTests/testAvatarOnlyAndNameOnlyKeepSeparateReplies()",
+    "WalletPresentationChannelTests/testBaseDefaultsKeepTheirSessionAndUnavailableContextFails()",
+    "WalletPresentationChannelTests/testDisplayAndSummaryRequireActiveContextAndExactSession()",
+    "WalletPresentationChannelTests/testHiddenReadsAndAvatarWriteDoNotAccessBase()",
+    "WalletPresentationChannelTests/testProfileWaitsForStoredValuesAndPreservesCombinedAvatarEncoding()",
+    "WalletPresentationChannelTests/testSelectionVersionAndUnclaimedMethods()",
+    "WalletSettingsChannelTests/testBusyAndUnexpectedArgumentsStopBeforeSelection()",
+    "WalletSettingsChannelTests/testFailedBindingAndSelectionBothDrainTheToggleOwner()",
+    "WalletSettingsChannelTests/testMalformedChangeCannotBecomeAToggle()",
+    "WalletSettingsChannelTests/testOnlyToggleAcquiresStorageAndStartsTheDeadlineBeforeSelection()",
+    "WalletSettingsChannelTests/testSelectionChangesRefusePublicationWithOperationSpecificErrors()",
+    "WalletSettingsChannelTests/testUnlockAndSigningKeepDifferentSelectionChecksAndReplyFields()",
+]
+
+PRIVATE_WORK_TESTS = [
+    "PrivateCredentialWorkTests/testFailedRegistryEndCannotPublishAHealthyCompletion()",
+    "PrivateCredentialWorkTests/testPromptSettlementReentryEndsOnlyTheOriginalCredentialTicket()",
+    "PrivateCredentialWorkTests/testRustRefusalDoesNotAdmitACredentialParent()",
+    "PrivateCredentialWorkTests/testRustRetirementWaitsForTheExactPurposeAndCannotRetireItsSuccessor()",
+    "PrivateCredentialWorkTests/testUncertainPurposeCleanupPoisonsTheSharedRegistry()",
+    "PrivateWorkEffectsTests/testExpiredJoinFaultsUndrainedWorkWithoutClaimingAnEndReceipt()",
+    "PrivateWorkEffectsTests/testReentrantCleanupCannotDeliverToAnEndedOwner()",
+    "PrivateWorkEffectsTests/testRetirementRetainsExactDebtUntilResourceCleanup()",
+    "PrivateWorkEffectsTests/testTransferRebindsOnlyTheExactLiveTicket()",
+    "PrivateWorkEffectsTests/testUnconfirmedCleanupAndUnknownReceiptsKeepFaultSticky()",
+    "PrivateWorkEffectsTests/testUnconfirmedPhaseFaultsAndConcealsBeforeAnyPublication()",
+    "PrivateWorkRootDrainTests/testAbandonmentKeepsChildDebtAndReportsAnUncertainDrain()",
+    "PrivateWorkRootDrainTests/testAcceptedChildCloseAfterDrainDeliversTheSameTerminalReceipt()",
+    "PrivateWorkRootDrainTests/testDrainCallbackCanReenterTheGateAndNeverReleasesItsSuccessor()",
+    "PrivateWorkRootDrainTests/testRetirementJoinRequiresEveryNativeReceiptAndActualRootChildDrain()",
+    "PrivateWorkRootDrainTests/testRustRetirementCannotEndWorkBeforeTheResourceRootDrains()",
+    "PrivateWorkRootDrainTests/testTerminalReceiptWaitsForEveryChildAndRemainsExactAfterReplacement()",
+    "PrivateWorkRootDrainTests/testTerminalReplyKeepsExclusionAfterExactPrivateChildDrainWithoutGrantingStorageUse()",
+]
+
+QR_BOUNDARY_TESTS = [
+    "QrBoundaryVectorTests/testBothSinglePartDataBoundariesReachSubmitForEveryPurpose()",
+    "QrBoundaryVectorTests/testMixedCaseBodyIsForwardedUnchangedForEveryPurpose()",
+    "QrBoundaryVectorTests/testOversizeNonASCIIIsInvalidBeforePurposePolicyForEveryPurpose()",
+]
+
+REQUIRED_TESTS = sorted(set(
+    SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS
+    + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS
+    + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS + PREFERENCE_CHANNEL_TESTS
+    + PRIVATE_WORK_TESTS + QR_BOUNDARY_TESTS
+))
 
 
 def attachment(bundle, test, pattern, maximum):

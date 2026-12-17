@@ -5,12 +5,26 @@ use vault_protocol::{
 };
 
 fn case_fixture(case: &str, name: &str) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
-    let projected =
-        vault_test_host::signing_round_verification_fixture::load_captured_case(&root, case)
-            .unwrap();
+    use vault_test_host::signing_round_verification_fixture::{
+        CapturedCase, InjectedFailure, generate_to_absent_destination, load_captured_case,
+    };
+
+    // Use one verified capture for both sides of randomized round trips.
+    // The archived manifest-bearing tree predates independent requests.
+    static CASES: std::sync::OnceLock<[CapturedCase; 2]> = std::sync::OnceLock::new();
+    const NAMES: [&str; 2] = [
+        "base-ordinary-ironwood",
+        "nfkd-hidden-owned-transparent-two-round",
+    ];
+    let cases = CASES.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("capture");
+        generate_to_absent_destination(&root, InjectedFailure::None).unwrap();
+        NAMES.map(|name| load_captured_case(&root, name).unwrap())
+    });
+    let projected = &cases[NAMES.iter().position(|&name| name == case).unwrap()];
     match name {
-        "account-export.cbor" => projected.account_export,
+        "account-export.cbor" => projected.account_export.clone(),
         "rounds/000-request.cbor" => projected.rounds[0].request.clone(),
         "rounds/000-response.cbor" => projected.rounds[0].response.clone(),
         _ => panic!("unsupported public decoder fixture"),

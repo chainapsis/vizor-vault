@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Required-check results must describe execution, not only a parent exit."""
 import importlib.util
+import os
 from pathlib import Path
 import unittest
 import tempfile
@@ -334,6 +335,74 @@ class ReviewRegressions(unittest.TestCase):
                         "commit", "-qm", "fixture"], cwd=root, check=True)
         return root
 
+    def test_verify_propagates_incomplete_reports_without_masking_lane_failures(self):
+        scripts = Path(__file__).parent
+        registry = checks.load_registry(scripts.parent)
+        step = next(row for row in registry["checks"] if row["id"] == "signing-ui.eight-case")
+        for case, lane_exit, expected_exit in (("clean", 0, 0), ("omitted", 0, 1),
+                                               ("bad-baseline", 0, 1), ("failed", 42, 42)):
+            with self.subTest(case=case):
+                rows = [step]
+                if case == "omitted":
+                    rows.append({**step, "id": "signing-ui.omitted"})
+                root = self.repo(case, {**registry, "checks": rows}, {
+                    "scripts/verify.sh": (scripts / "verify.sh").read_text(),
+                    "scripts/required-checks.py": (scripts / "required-checks.py").read_text(),
+                    "scripts/verify-signing-ui-gate.py": f"raise SystemExit({lane_exit})\n",
+                })
+                run = self.directory / ("run-" + case)
+                env = {key: value for key, value in os.environ.items() if key not in checks.RUN_ENVIRONMENT}
+                env.update(VAULT_REQUIRED_CHECK_RUN=str(run),
+                           VAULT_SIGNING_UI_CONFIG=str(root / "scripts/required-checks.json"),
+                           VAULT_SIGNING_UI_RECEIPTS=str(self.directory / "output"))
+                if case == "bad-baseline":
+                    env["VAULT_REQUIRED_CHECK_BASELINE"] = str(self.directory / "absent.json")
+                result = subprocess.run(["bash", "scripts/verify.sh", "signing-ui"], cwd=root,
+                                        env=env, capture_output=True, text=True)
+                report = json.loads((run / "report.json").read_text())
+                self.assertEqual(result.returncode, expected_exit, result.stderr)
+                self.assertEqual(report["parentExitCode"], lane_exit)
+                self.assertEqual(report["complete"], case == "clean")
+                if case == "omitted":
+                    self.assertIn("signing-ui.omitted", report["notRunChecks"])
+                if case == "bad-baseline":
+                    self.assertIn("comparison.failure-names", report["notRunChecks"])
+                    self.assertIn("comparison.failure-names", result.stderr)
+
+    def test_imported_baseline_is_required_and_removed_tests_fail_finish(self):
+        check_id = "host.example"
+        log = ("Running unittests src/lib.rs (target/debug/deps/example)\nrunning 1 test\n"
+               "test example ... ok\n"
+               "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0s\n")
+        command = [sys.executable, "-c", f"print({log!r})"]
+        registry = {"schema": 1, "contracts": {}, "checks": [
+            {"id": check_id, "lane": "host", "argv": command, "format": "rust"}]}
+        root = self.repo("comparison", registry, {
+            "scripts/required-checks.py": Path(__file__).with_name("required-checks.py").read_text(),
+        })
+        run = self.directory / "run"
+        checks.initialize(root, run, "HEAD", "host")
+        checks.run_registered(root, run, check_id, command, root)
+        for name in ("example", "removed"):
+            with self.subTest(name=name):
+                artifact = self.directory / (name + ".log")
+                artifact.write_text(log.replace("test example", "test " + name))
+                bundle = self.directory / (name + ".json")
+                checks.collect_external(root, check_id, artifact, run / "run.json", "HEAD", "HEAD",
+                                        "rust", "full", 0, bundle)
+                result = subprocess.run(
+                    [sys.executable, "-IB", "scripts/required-checks.py", "finish", "--run", str(run),
+                     "--parent-exit", "0", "--baseline", str(bundle)],
+                    cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0 if name == "example" else 1, result.stderr)
+                if name == "removed":
+                    self.assertIn("comparison.failure-names", result.stderr)
+                report = json.loads((run / "report.json").read_text())
+                comparison = report["checks"]["comparison.failure-names"]
+                self.assertTrue(comparison["required"])
+                self.assertEqual(comparison["status"], "PASSED" if name == "example" else "FAILED")
+                self.assertEqual(report["complete"], name == "example")
+
     def test_rename_selects_original_and_new_contracts(self):
         registry = {"schema": 1, "contracts": {"wire": ["fixtures/*"], "tooling": ["scripts/*"]}, "checks": [
             {"id": "host.one", "lane": "host", "argv": ["true"], "contracts": ["tooling"]},
@@ -392,6 +461,11 @@ class ReviewRegressions(unittest.TestCase):
         report = checks.finish_run(self.directory, manifest, 0, {})
         self.assertEqual(report["checks"][check_id + ".collector"]["status"], "PASSED")
         self.assertEqual(report["checks"][check_id + ".coverage"]["status"], "PASSED")
+        self.assertTrue(report["complete"])
+        comparison = report["checks"]["comparison.failure-names"]
+        self.assertFalse(comparison["required"])
+        self.assertEqual(comparison["status"], "NOT_RUN")
+        self.assertEqual(comparison["reason"], "baseline_not_imported")
 
     def test_second_rust_binary_without_any_outcome_is_incomplete(self):
         first = ('Running unittests src/lib.rs (target/debug/deps/first)\nrunning 1 test\n'

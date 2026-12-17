@@ -1029,6 +1029,14 @@ fingerprint and TEX context. Comparing only account commitment is insufficient.
 No Sapling spending or proof-generation key remains in the process viewing
 context.
 
+A prepared round owns a snapshot of the viewing identity binding. Finish
+compares it against the freshly authorized identity by reference. Debug output
+omits all binding fields. On drop each binding clears its own account commitment,
+fingerprint, Orchard FVK, Sapling DFVK and transparent account public key.
+This guarantee covers those owned arrays only. Other live viewing contexts,
+compiler temporaries, dependency objects and previously scanned QR data have
+independent lifetimes.
+
 During viewing installation, hidden open or an uncached network
 switch, Rust derives the account-0, external key-0 Quantum-Safe receive address
 from that same existing seed, before erasing the seed and material. Only its
@@ -1056,8 +1064,11 @@ compares the complete identity. Current policy permits verified owned Sapling
 spends, zero-value padding, and owned or external Ironwood/ordinary transparent
 destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
-payment child. Ordinary receive addresses use only Orchard. The separate
-Quantum-Safe address is available on Mainnet and Testnet.
+payment child. On NU8 also enforce the [Sapling source
+restriction](../crates/vault-protocol/PROTOCOL.md#pool-policy) during
+preparation and fresh validation of each child. Ordinary receive addresses
+use only Orchard. The separate Quantum-Safe address is available on Mainnet
+and Testnet.
 
 The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
 only its individually verified, unrecoverable zero Orchard counterparts to

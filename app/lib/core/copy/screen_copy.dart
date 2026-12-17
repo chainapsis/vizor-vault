@@ -662,9 +662,6 @@ abstract final class ScreenCopy {
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
       "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
-  static const saplingRefusal = 'Vault can’t sign Sapling funds';
-  static const saplingRefusalDetail =
-      'Some of these funds are in the older Sapling pool.';
   static const upgradeExpiryRefusal =
       'This request would expire during a network upgrade';
   static const upgradeExpiryRefusalDetail =

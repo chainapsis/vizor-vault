@@ -20,7 +20,8 @@ use vault_protocol::{
     UrMessageType,
     logical_manifest::LogicalOperationId,
     pq_transparent::{
-        PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
+        MAX_PQ_FUNDING_TRANSACTIONS, MAX_PQ_INPUTS, PQ_SIGNATURE_BYTES, PqInputSignature,
+        PqTransparentRequest, PqTransparentResponse,
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -218,6 +219,7 @@ fn transparent(account: &SigningAccountContext, tag: u8, count: usize) -> Vec<u8
     let address = TransparentAddress::from_pubkey(&public);
     let height = fixture::synthetic_nu6_3_target_height(NETWORK).unwrap();
     let mut builder = Builder::new(TestNetwork, height.into(), config());
+    let recipient = TransparentAddress::PublicKeyHash([0x31; 20]);
     for index in 0..count {
         builder
             .add_transparent_p2pkh_input(
@@ -230,10 +232,7 @@ fn transparent(account: &SigningAccountContext, tag: u8, count: usize) -> Vec<u8
     let rule = FeeRule::standard();
     let amount = 100_000 * count as u64 - builder.get_fee(&rule).unwrap().into_u64();
     builder
-        .add_transparent_output(
-            &TransparentAddress::PublicKeyHash([0x31; 20]),
-            Zatoshis::from_u64(amount).unwrap(),
-        )
+        .add_transparent_output(&recipient, Zatoshis::from_u64(amount).unwrap())
         .unwrap();
     let parts = builder
         .build_for_pczt(StdRng::from_seed([tag; 32]), &rule)
@@ -242,6 +241,12 @@ fn transparent(account: &SigningAccountContext, tag: u8, count: usize) -> Vec<u8
     let created = Creator::build_from_parts(parts).unwrap();
     let updated = Updater::new(created)
         .update_transparent_with(|mut bundle| {
+            bundle.update_output_with(0, |mut output| {
+                output.set_user_address(
+                    zcash_keys::address::Address::Transparent(recipient).encode(&TestNetwork),
+                );
+                Ok(())
+            })?;
             for i in 0..count {
                 let path = vec![0x8000_002c, 0x8000_0001, 0x8000_0000, 0, 0];
                 let derivation = transparent::pczt::Bip32Derivation::parse(
@@ -484,7 +489,7 @@ fn measure_pq(
         PqTransparentRequest::new(id, NETWORK, account.commitment, &bytes, parents)
     };
     let result = request(&refs);
-    let status = if f > 3 {
+    let status = if f > MAX_PQ_FUNDING_TRANSACTIONS {
         assert!(matches!(result, Err(vault_protocol::Error::ResourceLimit)));
         "ResourceLimit"
     } else {
@@ -493,7 +498,7 @@ fn measure_pq(
         let decoded = PqTransparentRequest::decode(&body).unwrap();
         assert!(decoded.encode().unwrap().as_slice() == body.as_slice());
         let review = vault_pq::review(account, &decoded);
-        if n > 3 {
+        if n > MAX_PQ_INPUTS {
             assert!(matches!(review, Err(PqError::InputCount)));
             "InputCount"
         } else {
@@ -562,6 +567,8 @@ fn pq_shared_and_distinct() {
     let source = pczt::v3::Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
     let coin = *source.pq_transparent().inputs()[0].coin();
     let template = Transaction::read(request.funding().next().unwrap(), BranchId::Nu8).unwrap();
+    assert_eq!(MAX_PQ_INPUTS, 16);
+    assert_eq!(MAX_PQ_FUNDING_TRANSACTIONS, 16);
     for n in 1..=17 {
         let shared = [parent(&template, 0, vec![coin; n])];
         let shared_size = measure_pq(account, &pq_spend(&source, &shared), &shared, n);
