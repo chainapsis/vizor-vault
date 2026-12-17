@@ -470,8 +470,7 @@ impl PreparedRoundState {
                 .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
             for location in member.required_signatures() {
                 signatures.push(ActionSignature {
-                    pool: pool_from_review(location.pool)
-                        .map_err(|_| SigningRoundProjectionError::Protocol)?,
+                    pool: location.pool.into(),
                     action_index: location.action_index,
                     signature: [0; 64],
                 });
@@ -584,19 +583,6 @@ pub(crate) fn member_resource_bytes(
             total.checked_add(member.resource_bytes()?)
         })
         .ok_or(SigningRoundPrepareError::Arithmetic)
-}
-
-pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
-    matches!(
-        error,
-        SpendError::ResourceBytes(_)
-            | SpendError::ResourceCollections
-            | SpendError::ResourceActions
-            | SpendError::ResourceSignatures
-            | SpendError::ResourceReviewItems
-            | SpendError::ResourceReviewBytes
-            | SpendError::ResourceAddress
-    )
 }
 
 pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepareError {
@@ -854,7 +840,7 @@ fn aggregate_review(
         fee_above_standard |= member.validated.review().fee_above_standard();
         let facts = member.validated.verified_facts();
         for input in facts.shielded_inputs() {
-            let index = pool_index(pool_from_review(input.pool())?)?;
+            let index = pool_index(input.pool().into())?;
             inputs[index] = add_money(inputs[index], input.value_zat())?;
         }
         for input in facts.transparent_inputs() {
@@ -862,7 +848,7 @@ fn aggregate_review(
             inputs[index] = add_money(inputs[index], input.value_zat)?;
         }
         for output in facts.shielded_outputs() {
-            let index = pool_index(pool_from_review(output.pool())?)?;
+            let index = pool_index(output.pool().into())?;
             match output.role() {
                 Some(OutputRole::ExternalPayment | OutputRole::ClaimedOwnPayment) => {
                     external[index] = add_money(external[index], output.value_zat())?
@@ -1008,17 +994,6 @@ fn terminal_transparent_change_index_unusual(
     consumed_anywhere: bool,
 ) -> bool {
     !consumed_anywhere && transparent_change_index_unusual(output)
-}
-
-pub(crate) fn pool_from_review(
-    pool: crate::spend::ReviewPool,
-) -> Result<PoolId, SigningRoundPrepareError> {
-    match pool {
-        crate::spend::ReviewPool::Transparent => Ok(PoolId::Transparent),
-        crate::spend::ReviewPool::Orchard => Ok(PoolId::Orchard),
-        crate::spend::ReviewPool::Ironwood => Ok(PoolId::Ironwood),
-        crate::spend::ReviewPool::Sapling => Ok(PoolId::Sapling),
-    }
 }
 
 fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {

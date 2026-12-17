@@ -1,4 +1,4 @@
-//! Generate the Kotlin, Swift and Dart native status tables from `VaultNativeStatus`.
+//! Generate the C status enum and Kotlin, Swift and Dart native status tables from `VaultNativeStatus`.
 //! Regenerate with VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib native_status_table
 //!
 //! Each Rust status is an explicit row of every generated table, including the statuses a
@@ -131,275 +131,32 @@ fn channel_code(status: VaultNativeStatus) -> Option<String> {
 enum Action {
     /// The status's own canonical failure.
     Own,
+    /// Keep the named local failure even on bridges that transport raw refusals.
+    Local(&'static str),
     /// The site's generic native failure.
     Native,
     /// The site rejects the status as impossible (Kotlin `null`).
     Reject,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Both,
+    Kotlin,
+    Swift,
+}
+
 struct Site {
-    kotlin: &'static str,
+    target: Target,
+    name: &'static str,
     doc: &'static str,
     action: fn(VaultNativeStatus) -> Action,
     /// Numbers that are not Rust statuses.
     unknown: Action,
 }
 
-fn unified_scan(status: VaultNativeStatus) -> Action {
-    match status {
-        InvalidInput
-        | InvalidHandle
-        | BindingMismatch
-        | Pending
-        | Expired
-        | InvalidLease
-        | Unavailable
-        | SigningFailed
-        | Internal
-        | NetworkMismatch
-        | ResourceLimit
-        | ViewingUnavailable
-        | ViewingStale
-        | UnsupportedSapling
-        | ConsensusBranchExpiry
-        | OneTimeAddressVerificationDisabled
-        | UnsupportedRequest
-        | UnsupportedVersion
-        | RoundContinuationUnavailable
-        | ExternalSaplingRecipient
-        | OrchardInflow
-        | SaplingNewFunds
-        | MixedPurpose
-        | MultipleExternalRecipients
-        | ExpiryOutOfRange => Action::Own,
-        // Status 33 is a signing refusal outside the unified scan failure vocabulary.
-        Ok
-        | ResponseLimit
-        | PassphraseMismatch
-        | BackupMismatch
-        | BackupExhausted
-        | PqTransparentNotOwned => Action::Native,
-    }
-}
-
-fn begin_rejection(status: VaultNativeStatus) -> Action {
-    match status {
-        InvalidInput
-        | BindingMismatch
-        | Pending
-        | Expired
-        | Unavailable
-        | SigningFailed
-        | NetworkMismatch
-        | ResourceLimit
-        | ViewingUnavailable
-        | ViewingStale
-        | UnsupportedSapling
-        | ConsensusBranchExpiry
-        | OneTimeAddressVerificationDisabled
-        | UnsupportedRequest
-        | UnsupportedVersion
-        | RoundContinuationUnavailable
-        | ExternalSaplingRecipient
-        | OrchardInflow
-        | SaplingNewFunds
-        | MixedPurpose
-        | MultipleExternalRecipients
-        | ExpiryOutOfRange => Action::Own,
-        InvalidHandle => Action::Native,
-        Ok
-        | InvalidLease
-        | Internal
-        | ResponseLimit
-        | PassphraseMismatch
-        | BackupMismatch
-        | BackupExhausted
-        | PqTransparentNotOwned => Action::Reject,
-    }
-}
-
-fn product_packet(status: VaultNativeStatus) -> Action {
-    match status {
-        InvalidInput
-        | BindingMismatch
-        | Pending
-        | Expired
-        | Unavailable
-        | SigningFailed
-        | Internal
-        | NetworkMismatch
-        | ResourceLimit
-        | ViewingUnavailable
-        | ViewingStale
-        | UnsupportedSapling
-        | ConsensusBranchExpiry
-        | OneTimeAddressVerificationDisabled
-        | UnsupportedRequest
-        | UnsupportedVersion
-        | RoundContinuationUnavailable
-        | ExternalSaplingRecipient
-        | OrchardInflow
-        | SaplingNewFunds
-        | MultipleExternalRecipients
-        | ExpiryOutOfRange => Action::Own,
-        Ok
-        | InvalidHandle
-        | InvalidLease
-        | ResponseLimit
-        | PassphraseMismatch
-        | BackupMismatch
-        | BackupExhausted
-        | MixedPurpose
-        | PqTransparentNotOwned => Action::Native,
-    }
-}
-
-fn account_display(status: VaultNativeStatus) -> Action {
-    match status {
-        InvalidInput
-        | BindingMismatch
-        | Expired
-        | SigningFailed
-        | Internal
-        | NetworkMismatch
-        | ResourceLimit
-        | UnsupportedSapling
-        | ConsensusBranchExpiry
-        | OneTimeAddressVerificationDisabled
-        | UnsupportedRequest
-        | UnsupportedVersion
-        | ExternalSaplingRecipient
-        | OrchardInflow
-        | SaplingNewFunds
-        | MultipleExternalRecipients
-        | ExpiryOutOfRange => Action::Own,
-        Ok
-        | InvalidHandle
-        | Pending
-        | InvalidLease
-        | Unavailable
-        | ResponseLimit
-        | ViewingUnavailable
-        | ViewingStale
-        | PassphraseMismatch
-        | BackupMismatch
-        | BackupExhausted
-        | RoundContinuationUnavailable
-        | MixedPurpose
-        | PqTransparentNotOwned => Action::Native,
-    }
-}
-
-fn passphrase_submit(status: VaultNativeStatus) -> Action {
-    match status {
-        InvalidInput
-        | BindingMismatch
-        | Expired
-        | Unavailable
-        | SigningFailed
-        | Internal
-        | NetworkMismatch
-        | ResourceLimit
-        | ViewingUnavailable
-        | ViewingStale
-        | UnsupportedSapling
-        | ConsensusBranchExpiry
-        | OneTimeAddressVerificationDisabled
-        | UnsupportedRequest
-        | UnsupportedVersion
-        | ExternalSaplingRecipient
-        | OrchardInflow
-        | SaplingNewFunds
-        | MultipleExternalRecipients
-        | ExpiryOutOfRange => Action::Own,
-        Ok
-        | InvalidHandle
-        | Pending
-        | InvalidLease
-        | ResponseLimit
-        | PassphraseMismatch
-        | BackupMismatch
-        | BackupExhausted
-        | RoundContinuationUnavailable
-        | MixedPurpose
-        | PqTransparentNotOwned => Action::Native,
-    }
-}
-
-fn passphrase_commit(status: VaultNativeStatus) -> Action {
-    match status {
-        InvalidInput
-        | BindingMismatch
-        | Pending
-        | Expired
-        | Unavailable
-        | SigningFailed
-        | Internal
-        | NetworkMismatch
-        | ResourceLimit
-        | ViewingUnavailable
-        | ViewingStale
-        | UnsupportedSapling
-        | ConsensusBranchExpiry
-        | OneTimeAddressVerificationDisabled
-        | UnsupportedRequest
-        | UnsupportedVersion
-        | ExternalSaplingRecipient
-        | OrchardInflow
-        | SaplingNewFunds
-        | MultipleExternalRecipients
-        | ExpiryOutOfRange => Action::Own,
-        Ok
-        | InvalidHandle
-        | InvalidLease
-        | ResponseLimit
-        | PassphraseMismatch
-        | BackupMismatch
-        | BackupExhausted
-        | RoundContinuationUnavailable
-        | MixedPurpose
-        | PqTransparentNotOwned => Action::Native,
-    }
-}
-
-const KOTLIN_SITES: [Site; 6] = [
-    Site {
-        kotlin: "unifiedFailure",
-        doc: "Unified scan and its signing handoff.",
-        action: unified_scan,
-        unknown: Action::Native,
-    },
-    Site {
-        kotlin: "vaultBeginRejectionFailure",
-        doc: "Rejected native begin packets; null is not a begin rejection.",
-        action: begin_rejection,
-        unknown: Action::Reject,
-    },
-    Site {
-        kotlin: "vaultProductPacketFailure",
-        doc: "Native product packets with a nonzero status.",
-        action: product_packet,
-        unknown: Action::Native,
-    },
-    Site {
-        kotlin: "vaultAccountDisplayFailure",
-        doc: "Account display packets with a nonzero status.",
-        action: account_display,
-        unknown: Action::Native,
-    },
-    Site {
-        kotlin: "vaultPassphraseSubmitFailure",
-        doc: "Passphrase submission statuses that are not a submit result.",
-        action: passphrase_submit,
-        unknown: Action::Native,
-    },
-    Site {
-        kotlin: "vaultPassphraseCommitFailure",
-        doc: "Passphrase commit.",
-        action: passphrase_commit,
-        unknown: Action::Native,
-    },
-];
+mod sites;
+use sites::{SITES, UNIFIED_SCAN, status_sets};
 
 /// Which spellings the credential admission boundary decodes for a refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,7 +205,7 @@ fn upper_snake(snake: &str) -> String {
     snake.to_ascii_uppercase()
 }
 
-fn camel(snake: &str) -> String {
+pub(crate) fn camel(snake: &str) -> String {
     let mut out = String::new();
     for (index, part) in snake.split('_').enumerate() {
         let mut chars = part.chars();
@@ -490,13 +247,44 @@ fn kotlin_failure(status: VaultNativeStatus, action: Action) -> String {
             "VaultFailureCode.{}",
             upper_snake(canonical(status).1.expect("an owned failure"))
         ),
+        Action::Local(code) => format!("VaultFailureCode.{}", upper_snake(code)),
         Action::Native => "VaultFailureCode.NATIVE".into(),
         Action::Reject => "null".into(),
     }
 }
 
+fn swift_failure(status: VaultNativeStatus, action: Action) -> String {
+    match action {
+        Action::Own if status.refusal_name().is_some() => ".rustStatus(status)".into(),
+        Action::Own => format!(".{}", camel(canonical(status).1.expect("an owned failure"))),
+        Action::Local(code) => format!(".{}", camel(code)),
+        Action::Native => ".native".into(),
+        Action::Reject => "nil".into(),
+    }
+}
+
+fn status_numbers(values: &[VaultNativeStatus]) -> String {
+    values
+        .iter()
+        .map(|s| (*s as u32).to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+mod labels;
+
 fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
     let mut out = format!("{HEADER}\npackage com.keplr.vizor.vault\n\n");
+    out.push_str("internal object VaultStatusCode {\n");
+    for status in statuses {
+        out.push_str(&format!(
+            "    const val {} = {}\n",
+            constant_name(*status),
+            *status as u32
+        ));
+    }
+    out.push_str("}\n\n");
+    labels::kotlin(&mut out);
     out.push_str("internal enum class VaultNativeStatusCategory {\n");
     for category in Category::ALL {
         out.push_str(&format!("    {},\n", upper_snake(category.key())));
@@ -546,7 +334,13 @@ fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
         ));
     }
     out.push_str("    else -> null\n}\n");
-    for site in KOTLIN_SITES {
+    for (key, values) in status_sets(statuses) {
+        out.push_str(&format!(
+            "\ninternal val {key} = setOf({})\n",
+            status_numbers(&values)
+        ));
+    }
+    for site in SITES.iter().filter(|s| s.target != Target::Swift) {
         let returns = if site.unknown == Action::Reject
             || statuses
                 .iter()
@@ -558,7 +352,7 @@ fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
         };
         out.push_str(&format!(
             "\n/** {} */\ninternal fun {}(status: Int): {returns} = when (status) {{\n",
-            site.doc, site.kotlin
+            site.doc, site.name
         ));
         for status in statuses {
             out.push_str(&format!(
@@ -577,7 +371,19 @@ fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
 }
 
 fn swift_source(statuses: &[VaultNativeStatus]) -> String {
-    let mut out = format!("{HEADER}\nenum VaultNativeStatusCategory {{\n");
+    let mut out = format!("{HEADER}\nenum VaultStatusCode {{\n");
+    for status in statuses {
+        let key = if *status == Internal {
+            "internalError".into()
+        } else {
+            lower_first(&name(*status))
+        };
+        out.push_str(&format!(
+            "  static let {key}: UInt32 = {}\n",
+            *status as u32
+        ));
+    }
+    out.push_str("}\n\nenum VaultNativeStatusCategory {\n");
     for category in Category::ALL {
         out.push_str(&format!("  case {}\n", category.key()));
     }
@@ -598,6 +404,42 @@ fn swift_source(statuses: &[VaultNativeStatus]) -> String {
             swift_optional(status.refusal_name()),
             name(*status),
         ));
+    }
+    out.push_str("  ]\n");
+    labels::swift(&mut out);
+    for (key, values) in status_sets(statuses) {
+        out.push_str(&format!(
+            "\n  static let {key}: Set<UInt32> = [{}]\n",
+            status_numbers(&values)
+        ));
+    }
+    for site in SITES.iter().filter(|s| s.target != Target::Kotlin) {
+        let optional = if site.unknown == Action::Reject
+            || statuses.iter().any(|s| (site.action)(*s) == Action::Reject)
+        {
+            "?"
+        } else {
+            ""
+        };
+        out.push_str(&format!("\n  /// {}\n  static func {}(_ status: UInt32) -> IOSVaultFailure{optional} {{\n    switch status {{\n", site.doc, site.name));
+        for status in statuses {
+            out.push_str(&format!(
+                "    case {}: return {} // {}\n",
+                *status as u32,
+                swift_failure(*status, (site.action)(*status)),
+                name(*status)
+            ));
+        }
+        out.push_str(&format!(
+            "    default: return {}\n    }}\n  }}\n",
+            swift_failure(Ok, site.unknown)
+        ));
+    }
+    out.push_str("\n  static let unifiedRefusalCauses: Set<String> = [\n");
+    for (status, cause) in refusals(statuses) {
+        if UNIFIED_SCAN(status) == Action::Own {
+            out.push_str(&format!("    \"{cause}\",\n"));
+        }
     }
     out.push_str("  ]\n}\n\nextension IOSVaultFailure {\n");
     out.push_str(
@@ -695,7 +537,7 @@ const vaultUnifiedScanRefusalNames = <String>{
 ",
     );
     for (status, cause) in refusals(statuses) {
-        if unified_scan(status) == Action::Own {
+        if UNIFIED_SCAN(status) == Action::Own {
             out.push_str(&format!("  '{cause}',\n"));
         }
     }
@@ -719,11 +561,44 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
     out
 }
 
-fn sources(statuses: &[VaultNativeStatus]) -> [(&'static str, String); 3] {
+const C_HEADER: &str = "crates/vault-mobile/include/vault_mobile.h";
+const BEGIN: &str = "/* BEGIN generated VaultNativeStatus */";
+const END: &str = "/* END generated VaultNativeStatus */";
+
+fn constant_name(status: VaultNativeStatus) -> String {
+    let mut constant = String::new();
+    for c in name(status).chars() {
+        if c.is_ascii_uppercase() && !constant.is_empty() {
+            constant.push('_');
+        }
+        constant.push(c.to_ascii_uppercase());
+    }
+    constant
+}
+
+fn c_header(statuses: &[VaultNativeStatus]) -> String {
+    // Only the status enum is generated. Never rewrite the surrounding ABI declarations.
+    let live = std::fs::read_to_string(root().join(C_HEADER)).expect("mobile header");
+    let (prefix, rest) = live.split_once(BEGIN).expect("status enum start");
+    let (_, suffix) = rest.split_once(END).expect("status enum end");
+    let mut out = format!("{prefix}{BEGIN}\nenum {{\n");
+    for status in statuses {
+        let constant = constant_name(*status);
+        out.push_str(&format!(
+            "  VAULT_STATUS_{constant} = {},\n",
+            *status as u32
+        ));
+    }
+    out.push_str(&format!("}};\n{END}{suffix}"));
+    out
+}
+
+fn sources(statuses: &[VaultNativeStatus]) -> [(&'static str, String); 4] {
     [
         (KOTLIN, kotlin_source(statuses)),
         (SWIFT, swift_source(statuses)),
         (DART, dart_source(statuses)),
+        (C_HEADER, c_header(statuses)),
     ]
 }
 
@@ -739,7 +614,14 @@ fn table_rows(
         .find(start)
         .ok_or_else(|| format!("missing table {start}"))?;
     let mut numbers = Vec::new();
-    for line in source[at..].lines().skip(1) {
+    for line in source[at + start.len()..]
+        .lines()
+        .skip(if start.starts_with("static func") {
+            2
+        } else {
+            1
+        })
+    {
         let line = line.trim_start();
         if line.starts_with(end) {
             return std::result::Result::Ok(numbers);
@@ -817,9 +699,9 @@ fn missing_rows(path: &str, source: &str) -> Vec<String> {
             kotlin_list_row,
             ")",
         );
-        for site in KOTLIN_SITES {
+        for site in SITES.iter().filter(|s| s.target != Target::Swift) {
             table(
-                format!("internal fun {}(status: Int)", site.kotlin),
+                format!("internal fun {}(status: Int)", site.name),
                 kotlin_row,
                 "else ->",
             );
@@ -830,7 +712,23 @@ fn missing_rows(path: &str, source: &str) -> Vec<String> {
             swift_list_row,
             "]",
         );
-        table("    switch status {".into(), swift_row, "default:");
+        for site in SITES.iter().filter(|s| s.target != Target::Kotlin) {
+            table(
+                format!(
+                    "static func {}(_ status: UInt32) -> IOSVaultFailure",
+                    site.name
+                ),
+                swift_row,
+                "default:",
+            );
+        }
+        table("static func requestRefusal(".into(), swift_row, "default:");
+    } else if path == C_HEADER {
+        table(
+            format!("{BEGIN}\nenum {{"),
+            |line| line.split_once(" = ")?.1.strip_suffix(','),
+            "};",
+        );
     } else {
         tables.push(("enum VaultNativeStatus".into(), dart_rows(source)));
     }
@@ -899,9 +797,9 @@ fn refusal_failures_are_their_cause_keys() {
             assert_eq!(failure, status.refusal_name());
         }
         // A site that owns a status reports a failure the status actually has.
-        for site in KOTLIN_SITES {
+        for site in SITES {
             if (site.action)(status) == Action::Own {
-                assert!(failure.is_some(), "{} owns {status:?}", site.kotlin);
+                assert!(failure.is_some(), "{} owns {status:?}", site.name);
             }
         }
     }
@@ -909,6 +807,11 @@ fn refusal_failures_are_their_cause_keys() {
 
 #[test]
 fn native_status_tables_match_rust() {
+    crate::spend_api::review_codes::check(&root());
+    crate::adapter_contracts::check_file(
+        &root().join("app/lib/features/address_check/native/address_labels.dart"),
+        labels::dart().as_bytes(),
+    );
     for (path, source) in sources(&ALL) {
         assert_eq!(missing_rows(path, &source), Vec::<String>::new());
         crate::adapter_contracts::check_file(&root().join(path), source.as_bytes());
@@ -943,7 +846,9 @@ fn native_status_tables_reject_a_missing_or_folded_row() {
             .lines()
             .enumerate()
             .filter(|(_, line)| {
-                line.contains("// OrchardInflow") || line.trim_start().starts_with("orchardInflow(")
+                line.contains("VAULT_STATUS_ORCHARD_INFLOW =")
+                    || line.contains("// OrchardInflow")
+                    || line.trim_start().starts_with("orchardInflow(")
             })
             .map(|(index, _)| index)
             .collect();

@@ -228,13 +228,13 @@ internal sealed class VaultOperationLifecycle(
             val receipt = if (terminal.status == 0) sessionCommand(SessionCommand.CLOSE_STEP, work.ticket) else terminal
             val result = when (receipt.status) {
                 0 -> Result.success(receipt.changed)
-                15 -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
+                VaultStatusCode.VIEWING_STALE -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
                 else -> {
                     // A standalone close has no later Lock to retire the hidden owner.
                     cleanupFault = true
                     sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
                     runCatching { admission.transition { nativeAccess.viewingInvalidate() } }
-                    val code = if (terminal.status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE
+                    val code = if (terminal.status == VaultStatusCode.EXPIRED) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE
                     Result.failure(VaultFailure(code))
                 }
             }
@@ -252,8 +252,8 @@ internal sealed class VaultOperationLifecycle(
                     var step: SessionTransitionResult
                     do {
                         step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
-                        if (step.status == 4) Thread.sleep(10)
-                    } while (step.status == 4)
+                        if (step.status == VaultStatusCode.PENDING) Thread.sleep(10)
+                    } while (step.status == VaultStatusCode.PENDING)
                     step
                 }.getOrElse { SessionTransitionResult.unavailable() }
                 scheduler.main { finish(terminal) }
@@ -320,7 +320,7 @@ internal sealed class VaultOperationLifecycle(
                 if (runCatching {
                     prepared?.close()
                     val status = admission.transition { sessions.cancelPassphrase(parent.intent.token) }
-                    check(status in setOf(0, 5, 6, 15))
+                    check(status in passphraseCancelStatuses)
                 }.isFailure) cleanupFault = true
                 parent.intent.erase()
                 closeUntimedCustody(custody)
@@ -348,7 +348,7 @@ internal sealed class VaultOperationLifecycle(
         try {
             scheduler.worker {
                 if (runCatching {
-                    admission.transition { check(sessions.cancelHandle(display.intent.handle) in setOf(0, 2, 5)) }
+                    admission.transition { check(sessions.cancelHandle(display.intent.handle) in releasedStatuses) }
                 }.isFailure) cleanupFault = true
                 display.intent.erase()
                 closeUntimedCustody(display.custody)
@@ -498,7 +498,7 @@ internal sealed class VaultOperationLifecycle(
     private fun cancelKeyless() {
         keylessGeneration++
         pendingReviewScan?.let { handle ->
-            if (runCatching { nativeAccess.cancelHandle(handle) }.getOrNull() !in setOf(0, 2, 5)) {
+            if (runCatching { nativeAccess.cancelHandle(handle) }.getOrNull() !in releasedStatuses) {
                 cleanupFault = true
             }
             handle.fill(0)
@@ -579,7 +579,7 @@ internal sealed class VaultOperationLifecycle(
             val passphrase = current.intent as? Intent.PassphraseOpen
             if (passphrase != null && runCatching {
                     admission.transition { sessions.cancelPassphrase(passphrase.token) }
-                }.getOrNull() !in setOf(0, 5, 6, 15)) cleaned = false
+                }.getOrNull() !in passphraseCancelStatuses) cleaned = false
             if (!eraseIntent(current.intent, current.reservation.owner)) cleaned = false
             if (!cleaned) cleanupFault = true
             closeReservation(current.reservation)
@@ -612,7 +612,7 @@ internal sealed class VaultOperationLifecycle(
         // retains the handle and cancels it after derivation drains in retire.
         if (intent is Intent.AccountExport) {
             return@transition runCatching {
-                sessions.cancelAccountExport(intent.token) in setOf(0, 5, 6)
+                sessions.cancelAccountExport(intent.token) in exportCancelStatuses
             }.getOrDefault(false)
         }
         if (intent is Intent.NetworkEntry || intent is Intent.NetworkAuthorization) return@transition true
@@ -620,15 +620,15 @@ internal sealed class VaultOperationLifecycle(
         // done, which withdraws a reveal grant that was never used.
         if (intent is Intent.PqReveal) return@transition true
         if (intent is Intent.PhraseReveal) {
-            return@transition runCatching { sessions.cancelHandle(intent.handle) in setOf(0, 2, 5) }.getOrDefault(false)
+            return@transition runCatching { sessions.cancelHandle(intent.handle) in releasedStatuses }.getOrDefault(false)
         }
         if (intent is Intent.PassphraseOpen) {
             return@transition false
         }
         if (intent is Intent.RoundSign) {
             return@transition runCatching {
-                if (intent.published.get()) nativeAccess.roundTerminate(intent.terminal) in setOf(0, 2, 5)
-                else nativeAccess.roundConceal(intent.requestRetire) in setOf(0, 2, 5)
+                if (intent.published.get()) nativeAccess.roundTerminate(intent.terminal) in releasedStatuses
+                else nativeAccess.roundConceal(intent.requestRetire) in releasedStatuses
             }.getOrDefault(false)
         }
         // Expired means the native owner has already removed its state. Other
@@ -649,7 +649,7 @@ internal sealed class VaultOperationLifecycle(
                 is Intent.PqReveal -> error("A Quantum-Safe reveal has no native session")
                 is Intent.PassphraseOpen -> error("Passphrase opening uses exact cleanup")
             }
-            status == 0 || status == 5
+            status in draftReleasedStatuses
         }.getOrDefault(false)
         released || runCatching { sessions.reset() }.getOrDefault(false)
     }

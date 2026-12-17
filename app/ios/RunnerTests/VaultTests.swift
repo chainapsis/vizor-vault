@@ -4145,18 +4145,20 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultReadStatus.viewingInstall(15), .unavailable)
     XCTAssertEqual(IOSVaultReadStatus.passphrase(15), .unavailable)
     XCTAssertEqual(IOSVaultReadStatus.viewingInstall(9), .storage)
-    XCTAssertEqual(IOSVaultReadStatus.passphrase(9), .native)
+    XCTAssertEqual(IOSVaultReadStatus.passphrase(9), .storage)
     XCTAssertEqual(IOSVaultReadStatus.networkEntry(.max), .native)
   }
 
-  func testStorageSigningAndAccountDisplayKeepDistinctRefusals() {
-    XCTAssertEqual(IOSVaultReadStatus.signingFailure(3), .custodyCorrupt)
+  func testSigningAndAccountDisplayPreserveRequestRefusals() {
+    XCTAssertEqual(IOSVaultReadStatus.signingFailure(3), .rustStatus(3))
     XCTAssertEqual(IOSVaultReadStatus.accountDisplayFailure(3), .rustStatus(3))
-    XCTAssertEqual(IOSVaultReadStatus.signingFailure(21), .oneTimeAddressVerificationDisabled)
+    XCTAssertEqual(IOSVaultReadStatus.signingFailure(21), .rustStatus(21))
     XCTAssertEqual(IOSVaultReadStatus.accountDisplayFailure(21), .rustStatus(21))
     for failure in [IOSVaultReadStatus.signingFailure, IOSVaultReadStatus.accountDisplayFailure] {
       XCTAssertEqual(failure(9), .storage)
       XCTAssertEqual(failure(33), .rustStatus(33))
+      XCTAssertEqual(failure(34), .rustStatus(34))
+      for status: UInt32 in [12, 17, 18, 32] { XCTAssertEqual(failure(status), .native) }
       XCTAssertEqual(failure(.max), .native)
     }
   }

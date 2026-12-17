@@ -7,6 +7,8 @@ import 'signing_review_keys.dart';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
+part 'round_codes.dart';
+
 const _maximumMoney = ResponseLimits.maximumMoney;
 const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
 const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
@@ -233,7 +235,7 @@ final class NativeSigningRoundReview {
       if (binding != expectedBinding) throw const FormatException();
       final operationId = _hex(map['operation_id'], 32);
       final requestDigest = _hex(map['request_digest'], 32);
-      final network = _network(map['network']);
+      final network = decodeSpendNetwork(map['network']);
       final accountCommitment = _hex(map['account_commitment'], 32);
       final memberCount = _uint(
         map['member_count'],
@@ -256,14 +258,18 @@ final class NativeSigningRoundReview {
           geometry['qr_payload_bytes'] != null) {
         throw const FormatException();
       }
-      final parsed = switch (map['purpose']) {
-        'payment' => _payment(
+      final parsed = switch (_roundPurpose(map['purpose'])) {
+        NativeSigningRoundPurpose.payment => _payment(
           content,
           memberCount: memberCount,
           envelopeBytes: byteCount,
         ),
-        'voting_delegation' => _voting(content, memberCount: memberCount),
-        'pq_transparent' when memberCount == 1 => _pqTransparent(content),
+        NativeSigningRoundPurpose.votingDelegation => _voting(
+          content,
+          memberCount: memberCount,
+        ),
+        NativeSigningRoundPurpose.pqTransparent when memberCount == 1 =>
+          _pqTransparent(content),
         _ => throw const FormatException(),
       };
       if (parsed.network != network ||
@@ -486,7 +492,7 @@ _PaymentContent _payment(
           'net_zat',
         });
         return NativeSigningRoundPool._(
-          pool: _pool(item['pool']),
+          pool: decodeSpendPool(item['pool']),
           inputZat: _uint(item['input_zat'], _maximumMoney),
           ownedOutputZat: _uint(item['owned_output_zat'], _maximumMoney),
           externalOutputZat: _uint(item['external_output_zat'], _maximumMoney),
@@ -559,7 +565,7 @@ _PaymentContent _payment(
     final item = _object(value);
     _keys(item, const {'parent_ordinal', 'pool', 'action_index', 'value_zat'});
     final parent = _uint(item['parent_ordinal'], 0xffffffff);
-    final pool = _pool(item['pool']);
+    final pool = decodeSpendPool(item['pool']);
     final action = _uint(item['action_index'], 0xffffffff);
     final valueZat = _uint(item['value_zat'], _maximumMoney);
     if (valueZat == 0) {
@@ -616,7 +622,7 @@ NativeVotingRoundContent _voting(
     final member = _object(envelope['review']);
     _keys(member, votingMemberReviewKeys);
     if (_uint(member['schema_version'], 1) != 1) throw const FormatException();
-    final memberNetwork = _network(member['network']);
+    final memberNetwork = decodeSpendNetwork(member['network']);
     final memberAccount = _hex(member['account_commitment'], 32);
     final memberConsensusBranchId = _uint(
       member['consensus_branch_id'],
@@ -635,7 +641,7 @@ NativeVotingRoundContent _voting(
     if (signatures.length != 1) throw const FormatException();
     final signature = _object(signatures.single);
     _keys(signature, const {'pool', 'action_index'});
-    _pool(signature['pool']);
+    decodeSpendPool(signature['pool']);
     _uint(signature['action_index'], 0xffffffff);
     final memberRound = _hex(member['round_id'], 32);
     final memberName = _roundName(member['round_name']);
@@ -697,7 +703,7 @@ NativeVotingRoundContent _voting(
 /// Decode the closed presentation here without reclassifying the transaction.
 NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
   _keys(content, pqReviewContentKeys);
-  final network = _network(content['network']);
+  final network = decodeSpendNetwork(content['network']);
   final outputs = _list(content['outputs'], _maximumPqOutputs);
   if (outputs.isEmpty) {
     throw const FormatException();
@@ -706,20 +712,9 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
     network: network,
     accountCommitmentHex: _hex(content['account_commitment'], 32),
     expiryHeight: _positiveUint(content['expiry_height'], 0xffffffff),
-    inputKind: switch (content['input_kind']) {
-      'transparent' => PqInputKind.transparent,
-      'pq_transparent' => PqInputKind.quantumSafe,
-      _ => throw const FormatException(),
-    },
+    inputKind: _pqInputKind(content['input_kind']),
     inputZat: _positiveMoney(content['input_zat']),
-    action: switch (content['action']) {
-      'tex_payment' => PqReviewAction.texPayment,
-      'send' => PqReviewAction.send,
-      'move_in' => PqReviewAction.moveIn,
-      'move_out' => PqReviewAction.moveOut,
-      'shielding' => PqReviewAction.shielding,
-      _ => throw const FormatException(),
-    },
+    action: _pqAction(content['action']),
     headlineZat: _positiveMoney(content['headline_zat']),
     recipientCount: _uint(content['recipient_count'], _maximumPqOutputs),
     feeZat: _uint(content['fee_zat'], _maximumMoney),
@@ -772,24 +767,10 @@ NativePqTransparentOutput _pqOutput(Object? value) {
     throw const FormatException();
   }
   return NativePqTransparentOutput._(
-    kind: switch (output['kind']) {
-      'pq_transparent' => NativePqTransparentOutputKind.quantumSafe,
-      'transparent' => NativePqTransparentOutputKind.transparent,
-      'ephemeral' => NativePqTransparentOutputKind.ephemeral,
-      'transparent_change' => NativePqTransparentOutputKind.transparentChange,
-      'shielded' => NativePqTransparentOutputKind.shielded,
-      'shielded_payment' => NativePqTransparentOutputKind.shieldedPayment,
-      _ => throw const FormatException(),
-    },
+    kind: _pqOutputKind(output['kind']),
     address: address,
     amountZat: _positiveMoney(output['amount_zat']),
-    role: switch (output['role']) {
-      'intermediate' => PqOutputRole.intermediate,
-      'recipient' => PqOutputRole.recipient,
-      'own_address_payment' => PqOutputRole.ownAddressPayment,
-      'verified_return' => PqOutputRole.verifiedReturn,
-      _ => throw const FormatException(),
-    },
+    role: _pqOutputRole(output['role']),
     headline: output['headline'] as bool,
   );
 }
@@ -857,11 +838,6 @@ String _roundName(Object? value) {
   return name;
 }
 
-SpendNetwork _network(Object? value) => switch (value) {
-  'mainnet' => SpendNetwork.mainnet,
-  'testnet' => SpendNetwork.testnet,
-  _ => throw const FormatException(),
-};
 int _signedDecimal(Object? value) {
   if (value is! String || !RegExp(r'^-?(0|[1-9][0-9]*)$').hasMatch(value)) {
     throw const FormatException();
@@ -870,11 +846,3 @@ int _signedDecimal(Object? value) {
   if (parsed.abs() > _maximumMoney) throw const FormatException();
   return parsed;
 }
-
-SpendPool _pool(Object? value) => switch (value) {
-  'transparent' => SpendPool.transparent,
-  'sapling' => SpendPool.sapling,
-  'orchard' => SpendPool.orchard,
-  'ironwood' => SpendPool.ironwood,
-  _ => throw const FormatException(),
-};

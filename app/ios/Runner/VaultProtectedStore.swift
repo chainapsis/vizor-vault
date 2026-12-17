@@ -70,15 +70,7 @@ final class IOSNativeVaultBuffer {
   fileprivate func publicResult(maximumBytes: Int) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     guard status == 0 else {
       guard allocation.data == nil, allocation.len == 0 else { return .failure(.native) }
-      switch status {
-      // These results come from account export and render, which read no protected
-      // record, so 3 cannot mean custody that fails to derive its identity.
-      case 3: return .failure(.bindingMismatch)
-      case 5: return .failure(.expired)
-      case 11: return .failure(.networkMismatch)
-
-      default: return .failure(.native)
-      }
+      return .failure(VaultNativeStatusTable.accountRenderFailure(status))
     }
     guard withBytes({ $0.count <= maximumBytes }) == true else { return .failure(.native) }
     return .success(.display(IOSVaultDisplayBuffer(self)))
@@ -212,7 +204,7 @@ final class IOSAccountExportOwner {
       withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
       lock.unlock()
       defer { withUnsafeMutableBytes(of: &owned) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-      let released = [UInt32(0), 5, 6].contains(cancelNative(owned))
+      let released = VaultNativeStatusTable.exportCancelStatuses.contains(cancelNative(owned))
       lock.lock(); releaseVerified = released; phase = .closed; lock.unlock()
       return released
     case .finishing:
@@ -357,14 +349,7 @@ final class IOSVaultStore {
     } catch let failure as IOSVaultFailure { return .failure(failure) }
     catch { return .failure(.unavailable) }
     guard buffer.status == 0 else {
-      switch buffer.status {
-      case 1: return .failure(.invalidInput)
-      case 3, 6: return .failure(.bindingMismatch)
-      case 5: return .failure(.expired)
-      case 24: return .failure(.backupMismatch)
-      case 25: return .failure(.backupExhausted)
-      default: return .failure(.native)
-      }
+      return .failure(VaultNativeStatusTable.creationFailure(buffer.status))
     }
     return autoreleasepool {
       buffer.withBytes { bytes -> Result<IOSVaultReadResult, IOSVaultFailure> in
@@ -461,14 +446,10 @@ final class IOSVaultStore {
           // validator. The protected multi-wallet root never reaches it.
           if case .signingRoundFinish = intent { diagnostics?.mark("signing-custody-validate") }
           let custodyStatus = vault_custody_validate(pointer, IOSVaultQueries.payloadBytes)
-          switch custodyStatus {
-          case 0: break
-          case 1:
-            diagnostics?.fail("corrupt", nativeStatus: custodyStatus)
-            return failed(.custodyCorrupt)
-          default:
-            diagnostics?.fail("native", nativeStatus: custodyStatus)
-            return failed(.native)
+          if custodyStatus != 0 {
+            let failure = VaultNativeStatusTable.custodyValidationFailure(custodyStatus)
+            diagnostics?.fail(failure.diagnosticReason, nativeStatus: custodyStatus)
+            return failed(failure)
           }
       // The complete canonical Mainnet custody record passed. Phrase viewing
       // needs no derived account; other purposes use native-selected derivation.
@@ -478,18 +459,10 @@ final class IOSVaultStore {
         if case .signingRoundFinish = intent { diagnostics?.mark("signing-network-status") }
         let networkStatus = sessions.networkStatus(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
-        switch networkStatus {
-        case 0: break
-        case 11:
-          diagnostics?.fail("network-mismatch", nativeStatus: networkStatus)
-          return failed(.networkMismatch)
-
-        case 1:
-          diagnostics?.fail("corrupt", nativeStatus: networkStatus)
-          return failed(.custodyCorrupt)
-        default:
-          diagnostics?.fail("native", nativeStatus: networkStatus)
-          return failed(.native)
+        if networkStatus != 0 {
+          let failure = VaultNativeStatusTable.custodyNetworkFailure(networkStatus)
+          diagnostics?.fail(failure.diagnosticReason, nativeStatus: networkStatus)
+          return failed(failure)
         }
       }
       guard isCurrent() else { return failed(.cancelled) }

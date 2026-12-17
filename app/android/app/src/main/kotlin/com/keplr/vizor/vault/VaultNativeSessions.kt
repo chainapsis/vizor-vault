@@ -30,7 +30,7 @@ internal interface VaultNativeSessions {
 
 internal class VaultBeginRejection(status: Int) : Exception("native_begin_rejected") {
     val code = vaultBeginRejectionFailure(status)
-        ?: throw IllegalArgumentException("Unknown native begin status")
+        ?: throw VaultFailure(VaultFailureCode.STORAGE)
 }
 
 internal class ActivityVaultNativeSessions(private val activity: Activity) : VaultNativeSessions {
@@ -65,7 +65,6 @@ internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
         val status = ByteBuffer.wrap(packet).int
         if (status != 0) {
             if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-            if (status == 9) throw VaultFailure(VaultFailureCode.STORAGE)
             throw VaultBeginRejection(status)
         }
         if ((4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)

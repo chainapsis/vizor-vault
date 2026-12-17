@@ -70,7 +70,7 @@ internal data class UnifiedScanCommand(
 
 internal fun consumeUnifiedLease(packet: ByteArray?): NativeLease {
     if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + (26..31) + 34) {
+    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in unifiedPacketStatuses) {
         packet.fill(0)
         throw VaultFailure(VaultFailureCode.STORAGE)
     }
@@ -89,9 +89,9 @@ internal class UnifiedRoundAdoption private constructor(
                 if (packet.size != 48) throw VaultFailure(VaultFailureCode.STORAGE)
                 val value = ByteBuffer.wrap(packet)
                 val status = value.int
-                if (status !in (0..23).filter { it != 12 } + (26..31) + 34) throw VaultFailure(VaultFailureCode.STORAGE)
-                if (status == 4 && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
-                if (status !in setOf(0, 4)) {
+                if (status !in unifiedPacketStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (status == VaultStatusCode.PENDING && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
+                if (status !in roundProgressStatuses) {
                     if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.STORAGE)
                     throw VaultFailure(unifiedFailure(status))
                 }
@@ -124,14 +124,15 @@ internal class UnifiedSpendAdoption private constructor(
                 if (packet.size != 44) throw VaultFailure(VaultFailureCode.STORAGE)
                 val source = ByteBuffer.wrap(packet)
                 val status = source.int
+                if (status !in unifiedPacketStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
                 val token = ByteArray(32).also(source::get)
                 scan = token
                 val unique = source.int
                 val expected = source.int
-                if (status == 4 && token.all { it == 0.toByte() } && unique == 0 && expected == 0) {
+                if (status == VaultStatusCode.PENDING && token.all { it == 0.toByte() } && unique == 0 && expected == 0) {
                     throw VaultFailure(VaultFailureCode.BUSY)
                 }
-                if (status !in setOf(0, 4)) {
+                if (status !in roundProgressStatuses) {
                     if (token.any { it != 0.toByte() } || unique != 0 || expected != 0) {
                         throw VaultFailure(VaultFailureCode.STORAGE)
                     }

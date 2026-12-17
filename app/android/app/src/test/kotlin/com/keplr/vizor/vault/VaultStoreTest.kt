@@ -553,7 +553,8 @@ class VaultStoreTest {
     }
 
     @Test fun signingDerivationFailureDoesNotChangeCanonicalRecoveryWords() {
-        for (status in listOf(11, 12)) {
+        for (status in listOf(11, 12, 17, 18, 32)) {
+            val expected = if (status == 11) VaultFailureCode.NETWORK_MISMATCH else VaultFailureCode.NATIVE
             val f = fixture()
             f.create()
             f.native.networkStatus = status
@@ -563,7 +564,7 @@ class VaultStoreTest {
             )
             for (prepare in reads) {
                 prepare().use { read ->
-                    fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
+                    fails(expected) { read.finish(read.cipher, f.lifetime, f.ticket) }
                 }
             }
             assertEquals(0, f.native.signatures)
@@ -635,12 +636,13 @@ class VaultStoreTest {
     }
 
     @Test fun nativeMismatchStatusFromAConsumerIsTypedAndNeverCustodyCorrupt() {
-        for (status in listOf(11, 12)) {
+        for (status in listOf(11, 12, 17, 18, 32)) {
+            val expected = if (status == 11) VaultFailureCode.NETWORK_MISMATCH else VaultFailureCode.NATIVE
             val f = fixture()
             f.create()
             f.native.signingStatus = status
             f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
-                fails(VaultFailureCode.NETWORK_MISMATCH) { read.finish(read.cipher, f.lifetime, f.ticket) }
+                fails(expected) { read.finish(read.cipher, f.lifetime, f.ticket) }
             }
             assertEquals(0, f.keys.deleted)
         }

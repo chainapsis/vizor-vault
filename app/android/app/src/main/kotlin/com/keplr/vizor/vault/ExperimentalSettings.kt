@@ -51,7 +51,7 @@ internal class ExperimentalSettings(
         if (!bootstrap()) throw VaultFailure(VaultFailureCode.BUSY)
         when (nativeSet(0)) {
             0 -> Unit
-            4 -> throw VaultFailure(VaultFailureCode.BUSY)
+            VaultStatusCode.PENDING -> throw VaultFailure(VaultFailureCode.BUSY)
             else -> fail()
         }
         state.acknowledged = false

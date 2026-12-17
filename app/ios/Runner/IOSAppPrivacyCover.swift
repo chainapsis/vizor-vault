@@ -47,7 +47,7 @@ final class IOSAppPrivacyCover {
   }
 
   private func valid(_ result: VaultPrivacyCoverResult, owner: UInt64? = nil) -> Bool {
-    guard [UInt32(0), 1, 9, 15].contains(result.status), result.reply <= 4,
+    guard VaultNativeStatusTable.privacyTransitionStatuses.contains(result.status), result.reply <= 4,
           result.flags & ~UInt32(63) == 0 else { return false }
     if result.status != 0 {
       return result.owner == 0 && result.cover_epoch == 0 && result.selection_epoch == 0 &&
@@ -116,7 +116,7 @@ final class IOSAppPrivacyCover {
     let result = report(event, owner, input, 0, 0, 0)
     guard valid(result, owner: owner), result.status == 0 else {
       context = 0
-      if result.status != 15, !alreadyInstalled { install() }
+      if result.status != VaultStatusCode.viewingStale, !alreadyInstalled { install() }
       return
     }
     effects(result, alreadyInstalled: alreadyInstalled)
@@ -187,7 +187,7 @@ final class IOSAppPrivacyCover {
     let begun = report(7, owner, input, UInt64(cover), UInt64(selection), state.code)
     guard valid(begun, owner: owner), begun.status == 0 else {
       context = 0
-      if begun.status != 15 { install() }
+      if begun.status != VaultStatusCode.viewingStale { install() }
       reply(["version": 1, "status": "unsafe"]); return
     }
     effects(begun)
@@ -217,7 +217,7 @@ final class IOSAppPrivacyCover {
       let input = self.freshFacts(safety: true) | (removed ? 256 : 0)
       guard self.context == owner else { reply(["version": 1, "status": "unsafe"]); return }
       let finished = self.report(8, owner, input, UInt64(cover), UInt64(selection), state.code)
-      guard self.context == owner, finished.status != 15 else {
+      guard self.context == owner, finished.status != VaultStatusCode.viewingStale else {
         if self.context == owner { self.context = 0 }
         reply(["version": 1, "status": "unsafe"]); return
       }

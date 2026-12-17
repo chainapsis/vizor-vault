@@ -21,21 +21,22 @@ extension IOSSigningRoundCoordinator {
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = Self.nonzero(begin.scan)
-    if begin.status == 9 {
-      round.markCleanupFault(); storageOwner.block()
-      if nonzero { _ = round.cancelIntake(begin.scan) }
-      if round.operation == nil { storageOwner.close() } else { round.terminateCurrent(.storage) }
-      return .failure(.storage)
-    }
     guard begin.status == 0, nonzero, begin.unique_fragments == 0,
           begin.expected_fragments == 0, [UInt32(0), 4].contains(begin.frame_state) else {
+      let canonical = !nonzero && begin.unique_fragments == 0 &&
+        begin.expected_fragments == 0 && begin.frame_state == 0
+      let failure: IOSVaultFailure = canonical ? VaultNativeStatusTable.roundBeginFailure(begin.status) : .storage
       if nonzero { _ = round.cancelIntake(begin.scan) }
+      if failure == .storage {
+        round.markCleanupFault(); storageOwner.block()
+        if round.operation != nil { round.terminateCurrent(.storage); return .failure(.storage) }
+      }
       if round.operation == nil { storageOwner.close() }
-      return .failure(begin.status == 4 ? .busy : begin.status == 7 ? .unavailable : .native)
+      return .failure(failure)
     }
     let replacementCandidate = begin.frame_state == 4
     if replacementCandidate && round.operation?.response == nil {
-      let released = [UInt32(0), 2, 5].contains(round.cancelIntake(begin.scan))
+      let released = VaultNativeStatusTable.releasedStatuses.contains(round.cancelIntake(begin.scan))
       if !released {
         round.markCleanupFault()
         round.operation?.storageOwner.block()
@@ -45,7 +46,7 @@ extension IOSSigningRoundCoordinator {
     }
     guard round.foreground(), !hasCleanupFault, canStart(id: id),
           let alias = round.makeAlias(), IOSSharedSpendBytes.isDigest(alias) else {
-      let released = [UInt32(0), 2, 5].contains(round.cancelIntake(begin.scan))
+      let released = VaultNativeStatusTable.releasedStatuses.contains(round.cancelIntake(begin.scan))
       if !released { round.markCleanupFault(); storageOwner.block() }
       if round.operation == nil { storageOwner.close() }
       return .failure(round.operation == nil ? .inactive : .busy)
@@ -97,23 +98,22 @@ extension IOSSigningRoundCoordinator {
   ) -> Result<UnifiedAdoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = Self.nonzero(result.scan)
-    let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
+    let isProgress = result.status == VaultStatusCode.pending && [UInt32(1), 2].contains(result.frame_state)
     let isReady = result.status == 0 && result.frame_state == 3
     guard nonzero, isProgress || isReady,
           (1...UInt32(IOSSigningRoundLimits.requestUniqueFragments)).contains(result.unique_fragments),
           (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else {
-      if result.status == 9 { round.markCleanupFault(); storageOwner.block() }
-      if nonzero, ![UInt32(0), 2, 5].contains(round.cancelIntake(result.scan)) {
-        round.markCleanupFault(); storageOwner.block()
-      }
-      return .failure(hasCleanupFault ? .storage : (result.status == 5 ? .expired : .native))
+      // A failed adoption with an unexpected scan token cannot carry a refusal.
+      if nonzero { _ = round.cancelIntake(result.scan) }
+      round.markCleanupFault(); storageOwner.block()
+      return .failure(.storage)
     }
 
     guard round.operation == nil, !hasCleanupFault, storageOwner.isCurrent,
           storageOwner.privateWork?.kind == VAULT_WORK_UNIFIED_SCAN, storageOwner.privateWork?.live == true,
           IOSSharedSpendBytes.isDigest(alias),
           alias != stopped?.handle else {
-      if ![UInt32(0), 2, 5].contains(round.cancelIntake(result.scan)) {
+      if !VaultNativeStatusTable.releasedStatuses.contains(round.cancelIntake(result.scan)) {
         round.markCleanupFault(); storageOwner.block()
       }
       return .failure(hasCleanupFault ? .storage : .busy)
@@ -223,7 +223,7 @@ extension IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     guard let current = round.operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning else { return nil }
-    if result.status == 9 {
+    if result.status == VaultStatusCode.internalError {
       round.markCleanupFault()
       current.storageOwner.block()
       round.terminateCurrent(.storage)
@@ -239,8 +239,8 @@ extension IOSSigningRoundCoordinator {
     guard current.retained else {
       round.terminateCurrent(.cancelled); return nil
     }
-    if result.status == 5 { round.terminateCurrent(.expired); return nil }
-    guard result.status == 0 || result.status == 4 else {
+    if result.status == VaultStatusCode.expired { round.terminateCurrent(.expired); return nil }
+    guard VaultNativeStatusTable.roundProgressStatuses.contains(result.status) else {
       round.rollbackStage(current, stage: stage, failure: .native); return nil
     }
     guard IOSSharedSpendBytes.sameToken(result.scan, stage.scan.value) else {
@@ -250,7 +250,7 @@ extension IOSSigningRoundCoordinator {
           (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else {
       round.rollbackStage(current, stage: stage, failure: .native); return nil
     }
-    let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
+    let isProgress = result.status == VaultStatusCode.pending && [UInt32(1), 2].contains(result.frame_state)
     let isReady = result.status == 0 && result.frame_state == 3
     guard isProgress || isReady else {
       round.rollbackStage(current, stage: stage, failure: .native); return nil
@@ -288,9 +288,9 @@ extension IOSSigningRoundCoordinator {
     guard let current = round.operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .awaitingCameraStop else { return false }
     guard result.status == 0, Self.nonzero(result.hidden) else {
-      if result.status == 9 {
+      if result.status == VaultStatusCode.internalError {
         round.markCleanupFault(); current.storageOwner.block(); round.terminateCurrent(.storage)
-      } else if result.status == 5 {
+      } else if result.status == VaultStatusCode.expired {
         round.terminateCurrent(.expired)
       }
       else { round.rollbackStage(current, stage: stage, failure: .native) }
@@ -342,23 +342,11 @@ extension IOSSigningRoundCoordinator {
         return
       }
       guard native.status == 0 else {
-        let failure: IOSVaultFailure
-        switch native.status {
-        case 5: failure = .expired
-        case 9: failure = .storage
-        case 11: failure = .rustStatus(native.status)
-        case 1, 3, 8, 13, 19, 20, 22, 23, 26, 27, 28, 29, 30, 31, 32, 33, 34:
-          let canonical = native.outcome == 0 && Self.zero(native.review) &&
-            Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
-            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
-          failure = canonical ? (IOSVaultFailure.requestRefusal(native.status) ?? .native) : .native
-        case 21:
-          let canonical = native.outcome == 0 && Self.zero(native.review) &&
-            Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
-            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
-          failure = canonical ? .rustStatus(native.status) : .native
-        default: failure = .native
-        }
+        let mapped = VaultNativeStatusTable.roundHiddenFailure(native.status)
+        let canonical = native.outcome == 0 && Self.zero(native.review) &&
+          Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
+          Self.zero(native.response.display) && Self.zero(native.response.acknowledgement)
+        let failure: IOSVaultFailure = mapped.nativeStatus != nil && !canonical ? .native : mapped
         if failure == .storage {
           self.round.markCleanupFault(); current.storageOwner.block()
           completion(.failure(failure)); self.round.terminateCurrent(failure)
@@ -561,7 +549,7 @@ extension IOSSigningRoundCoordinator {
                  result.retained == 0 || (!stage.committed && current.response != nil) {
                 stage.lateAbortRetained = result.retained == 1
               } else if (current.lifecycleTerminating || current.pendingTermination != nil),
-                        [UInt32(2), 5, 15].contains(result.status), result.retained == 0 {
+                        VaultNativeStatusTable.staleRoundStatuses.contains(result.status), result.retained == 0 {
                 stage.lateAbortRetained = false
               } else {
                 stage.cleanupFailed = true
@@ -655,12 +643,7 @@ extension IOSSigningRoundCoordinator {
          Self.zero(receipt.review), Self.zero(receipt.request_retire), Self.zero(receipt.terminal_cancel) {
         // The ABI's canonical error establishes refusal. A later state query
         // cannot turn that refusal into authority to publish or replace.
-        let failure: IOSVaultFailure
-        switch receipt.status {
-        case 2, 6: failure = .cancelled
-        case 5: failure = .expired
-        default: failure = IOSVaultFailure.ownerFailure(receipt.status) ?? .native
-        }
+        let failure = VaultNativeStatusTable.roundCommitFailure(receipt.status)
         if failure == .storage { self.round.markCleanupFault(); current.storageOwner.block() }
         self.round.rollbackStage(current, stage: stage, failure: failure)
         return

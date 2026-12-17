@@ -4,6 +4,36 @@ use vault_core::bonsai::{PqAction, PqOutputKind, PqOutputRole, PqReview, PqSpend
 use vault_protocol::{RequestDigest, RequestId, ReviewHash, pq_transparent::PqTransparentRequest};
 use zeroize::Zeroize;
 
+pub(super) fn action_label(value: PqAction) -> &'static str {
+    match value {
+        PqAction::TexPayment => "tex_payment",
+        PqAction::Send => "send",
+        PqAction::MoveIn => "move_in",
+        PqAction::MoveOut => "move_out",
+        PqAction::Shielding => "shielding",
+    }
+}
+
+pub(super) fn kind_label(value: PqOutputKind) -> &'static str {
+    match value {
+        PqOutputKind::Ephemeral => "ephemeral",
+        PqOutputKind::Transparent => "transparent",
+        PqOutputKind::PqTransparent => "pq_transparent",
+        PqOutputKind::TransparentChange => "transparent_change",
+        PqOutputKind::Shielded => "shielded",
+        PqOutputKind::ShieldedPayment => "shielded_payment",
+    }
+}
+
+pub(super) fn role_label(value: PqOutputRole) -> &'static str {
+    match value {
+        PqOutputRole::Intermediate => "intermediate",
+        PqOutputRole::Recipient => "recipient",
+        PqOutputRole::OwnAddressPayment => "own_address_payment",
+        PqOutputRole::VerifiedReturn => "verified_return",
+    }
+}
+
 #[derive(Serialize)]
 struct PqContent<'a> {
     network: &'static str,
@@ -58,17 +88,11 @@ pub(crate) fn encode_pq_transparent_review_json(
             account_commitment: HexBytes(account.as_bytes()),
             expiry_height: review.expiry_height(),
             input_kind: match review.spend() {
-                PqSpend::PqCoins { .. } | PqSpend::LinkedTex { .. } => "pq_transparent",
-                PqSpend::MoveIn { .. } => "transparent",
+                PqSpend::PqCoins { .. } | PqSpend::LinkedTex { .. } => PQ_PURPOSE,
+                PqSpend::MoveIn { .. } => super::pool(ReviewPool::Transparent),
             },
             input_zat: review.input_value(),
-            action: match action {
-                PqAction::TexPayment => "tex_payment",
-                PqAction::Send => "send",
-                PqAction::MoveIn => "move_in",
-                PqAction::MoveOut => "move_out",
-                PqAction::Shielding => "shielding",
-            },
+            action: action_label(action),
             headline_zat: review.headline_value(),
             recipient_count: review.recipient_count(),
             fee_zat: review.fee(),
@@ -80,22 +104,10 @@ pub(crate) fn encode_pq_transparent_review_json(
                 .outputs()
                 .iter()
                 .map(|output| PqOutputJson {
-                    kind: match output.kind() {
-                        PqOutputKind::Ephemeral => "ephemeral",
-                        PqOutputKind::Transparent => "transparent",
-                        PqOutputKind::PqTransparent => "pq_transparent",
-                        PqOutputKind::TransparentChange => "transparent_change",
-                        PqOutputKind::Shielded => "shielded",
-                        PqOutputKind::ShieldedPayment => "shielded_payment",
-                    },
+                    kind: kind_label(output.kind()),
                     address: output.address(),
                     amount_zat: output.value(),
-                    role: match output.role() {
-                        PqOutputRole::Intermediate => "intermediate",
-                        PqOutputRole::Recipient => "recipient",
-                        PqOutputRole::OwnAddressPayment => "own_address_payment",
-                        PqOutputRole::VerifiedReturn => "verified_return",
-                    },
+                    role: role_label(output.role()),
                     headline: output.in_headline(action),
                 })
                 .collect(),

@@ -107,7 +107,8 @@ pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewA
 
 use consensus_parameters::network_parameters as network_params;
 
-fn coin_type(network: NetworkId) -> u32 {
+/// ZIP 32 coin type shared by viewing and custody derivation.
+pub fn coin_type(network: NetworkId) -> u32 {
     match network {
         NetworkId::Mainnet => 133,
         NetworkId::Testnet => 1,

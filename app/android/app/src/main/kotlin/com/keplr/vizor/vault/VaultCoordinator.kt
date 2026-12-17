@@ -35,7 +35,7 @@ internal class AndroidViewingInstallOwner(
     @Synchronized fun cancel(): Boolean {
         val token = owned ?: return true
         owned = null
-        return try { native.viewingInstallCancel(token) in setOf(0, 2, 5, 15) }
+        return try { native.viewingInstallCancel(token) in installCancelStatuses }
         finally { token.fill(0) }
     }
 }

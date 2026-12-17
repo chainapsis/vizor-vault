@@ -176,6 +176,15 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertFalse(state.contractFault)
   }
 
+  func testOnlyUnifiedRefusalsCanStartANumericFailure() {
+    for status: UInt32 in [12, 17, 18, 32, 33, 35] {
+      let state = mailbox()
+      XCTAssertFalse(state.publishFailure(code: "native", nativeStatus: status))
+      XCTAssertTrue(state.contractFault)
+      XCTAssertNil(state.read(command("readSelectedScanState"))?["nativeStatus"])
+    }
+  }
+
   func testNumericFailureRetainsTheFirstTerminalCauseAndRevision() {
     let state = mailbox()
     XCTAssertTrue(state.publishFailure(code: "native", nativeStatus: 21))

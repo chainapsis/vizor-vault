@@ -90,7 +90,7 @@ internal sealed class SigningRoundPackets(
             val outcome: Int
             val bytes: Int
             try {
-                requireCanonicalPacket(packet, 204)
+                requireCanonicalPacket(packet, 204, ::roundHiddenFailure)
                 val input = ByteBuffer.wrap(packet)
                 input.int
                 outcome = input.int
@@ -120,9 +120,12 @@ internal sealed class SigningRoundPackets(
             val root = try {
                 if (snapshot.size !in 68..(68 + ResponseLimits.maximumReviewBytes)) fail(VaultFailureCode.NATIVE)
                 val snapshotStatus = ByteBuffer.wrap(snapshot).int
-                if (snapshotStatus != 0 && (snapshotStatus != 33 || snapshot.size != 68 ||
-                    (4 until snapshot.size).any { snapshot[it] != 0.toByte() })) fail(VaultFailureCode.NATIVE)
-                requireStatus(snapshot)
+                if (snapshotStatus != 0) {
+                    if (snapshot.size != 68 || (4 until snapshot.size).any { snapshot[it] != 0.toByte() }) {
+                        fail(VaultFailureCode.NATIVE)
+                    }
+                    throw statusFailure(snapshotStatus, roundReviewFailure(snapshotStatus))
+                }
                 if (snapshot.size != 68 + bytes) fail(VaultFailureCode.NATIVE)
                 if (!(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
                     !(0 until 32).all { snapshot[it + 36] == binding[it] }) fail(VaultFailureCode.NATIVE)
@@ -187,7 +190,7 @@ internal sealed class SigningRoundPackets(
     }
 
     private fun readCommitted(packet: ByteArray, prepared: PreparedReview) {
-        requireCanonicalPacket(packet, 104)
+        requireCanonicalPacket(packet, 104, ::roundCommitFailure)
         if (ByteBuffer.wrap(packet, 4, 4).int != 2) fail(VaultFailureCode.NATIVE)
         requireTokenAt(packet, 8)
         val review = checkNotNull(prepared.review)
@@ -196,11 +199,11 @@ internal sealed class SigningRoundPackets(
         packet.copyInto(review.handle, 0, 8, 40)
     }
 
-    private fun requireCanonicalPacket(packet: ByteArray, size: Int) {
+    private fun requireCanonicalPacket(packet: ByteArray, size: Int, failure: (Int) -> VaultFailureCode) {
         if (packet.size != size) fail(VaultFailureCode.NATIVE)
         val status = ByteBuffer.wrap(packet).int
         if (status != 0 && (4 until packet.size).any { packet[it] != 0.toByte() }) fail(VaultFailureCode.NATIVE)
-        requireStatus(packet)
+        if (status != 0) throw statusFailure(status, failure(status))
     }
 
     protected fun approveReview(review: Review, terminal: ByteArray): Pair<ByteArray, Long>? {
@@ -246,12 +249,9 @@ internal sealed class SigningRoundPackets(
     }
     protected fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     protected fun <T> failure(code: VaultFailureCode): Result<T> = Result.failure(VaultFailure(code))
-    protected fun statusFailure(status: Int): VaultFailure = when (status) {
-        9 -> { latchCleanupFault(); VaultFailure(VaultFailureCode.STORAGE) }
-        4 -> VaultFailure(VaultFailureCode.BUSY)
-        5 -> VaultFailure(VaultFailureCode.EXPIRED)
-        else -> if (status in vaultRequestRefusalStatuses) nativeStatusFailure(status)
-            else VaultFailure(VaultFailureCode.NATIVE)
+    protected fun statusFailure(status: Int, failure: VaultFailureCode = roundPacketFailure(status)): VaultFailure {
+        if (failure == VaultFailureCode.STORAGE) latchCleanupFault()
+        return if (failure in vaultRequestRefusalFailures) nativeStatusFailure(status) else VaultFailure(failure)
     }
     protected fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {
         jsonDecoder?.invoke(bytes) ?: run {

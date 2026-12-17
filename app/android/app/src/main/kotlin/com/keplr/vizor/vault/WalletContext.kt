@@ -10,7 +10,7 @@ internal data class WalletContext(val kind: AndroidPassphraseContextKind, val ge
             require(packet.size == 16)
             val source = ByteBuffer.wrap(packet)
             val status = source.int; val kind = source.int; val generation = source.long.toULong()
-            if (status != 0) { require(generation == 0uL && (status == 4 && kind in 0..1 || kind == 0)); null }
+            if (status != 0) { require(generation == 0uL && (status == VaultStatusCode.PENDING && kind in 0..1 || kind == 0)); null }
             else {
                 require(kind in 1..2 && generation != 0uL)
                 WalletContext(if (kind == 1) AndroidPassphraseContextKind.BASE else AndroidPassphraseContextKind.PASSPHRASE, generation)

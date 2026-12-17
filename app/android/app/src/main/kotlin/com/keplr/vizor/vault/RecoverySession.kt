@@ -437,7 +437,7 @@ internal class AndroidRecoverySession(
         }
         current.fill(0)
         token = null
-        if (status != 0 && status != 5) {
+        if (status !in draftReleasedStatuses) {
             cleanupFailed = true
             phase = Phase.CLOSED
             eraseBuffers()
@@ -504,13 +504,8 @@ internal class AndroidRecoverySession(
         private fun payload(packet: ByteArray, exact: Int?, maximum: Int = 48): ByteArray {
             try {
                 if (packet.size < 4 || packet.size > 4 + maximum) throw VaultFailure(VaultFailureCode.NATIVE)
-                when (ByteBuffer.wrap(packet).int) {
-                    0 -> Unit
-                    1 -> throw VaultFailure(VaultFailureCode.CORRUPT)
-                    4 -> throw VaultFailure(VaultFailureCode.BUSY)
-                    5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                    else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                }
+                val status = ByteBuffer.wrap(packet).int
+                if (status != 0) throw VaultFailure(recoveryFailure(status))
                 if (exact != null && packet.size != 4 + exact) throw VaultFailure(VaultFailureCode.NATIVE)
                 return packet.copyOfRange(4, packet.size)
             } finally { packet.fill(0) }

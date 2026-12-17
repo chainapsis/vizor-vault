@@ -99,9 +99,9 @@ struct IOSSessionSnapshot {
     let result = metadata.withUnsafeBytes { raw in check(stage, raw.bindMemory(to: UInt8.self)) }
     guard result.reserved == 0, result.required <= 1 else { return .failure(.storage) }
     guard result.status == 0 else {
-      guard [UInt32(1), 9, 15].contains(result.status), result.required == 1,
+      guard VaultNativeStatusTable.sessionContextErrors.contains(result.status), result.required == 1,
             result.kind == 0, result.generation == 0 else { return .failure(.storage) }
-      return .failure(result.status == 9 ? .storage : .changed)
+      return .failure(result.status == VaultStatusCode.internalError ? .storage : .changed)
     }
     if result.required == 0 {
       guard result.kind == 0, result.generation == 0 else { return .failure(.storage) }

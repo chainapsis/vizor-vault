@@ -25,7 +25,7 @@ internal class AndroidPhraseWords(
             val status = ByteBuffer.wrap(packet).int
             if (status != 0) {
                 if ((4..51).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-                throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
+                throw VaultFailure(phraseReadFailure(status))
             }
             if ((0..23).any { position ->
                 val offset = 4 + position * 2

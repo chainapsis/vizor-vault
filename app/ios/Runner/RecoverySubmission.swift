@@ -507,7 +507,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       var cleanupOK = true
       if !consumed, let draft {
         let status = abortDraft(draft.value)
-        cleanupOK = [UInt32(0), 2, 15].contains(status)
+        cleanupOK = VaultNativeStatusTable.recoveryCancelStatuses.contains(status)
       }
       if case .failure = result {
         do { try cleanupLock(authorization) } catch { cleanupOK = false }

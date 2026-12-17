@@ -10,6 +10,8 @@ import '../../../core/native/custody_fault.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
 
+part 'address_labels.dart';
+
 class AddressScanSession {
   const AddressScanSession._(this.id, this.handle);
   final String id;
@@ -28,32 +30,6 @@ class AddressScanSession {
     }
     return AddressScanSession._(id, value['handle'] as String);
   }
-}
-
-enum AddressVerdict {
-  ownedReceive,
-  ownedChange,
-  ownedMixed,
-  foreign,
-  inconclusive,
-  partial,
-  mixedMismatch,
-  unsupported,
-  wrongNetwork,
-  unavailableNetwork,
-}
-
-enum AddressKind { ua, p2pkh, p2sh, tex, sapling, sprout }
-
-enum AddressNetwork { mainnet, testnet, regtest }
-
-enum AddressComponentState {
-  absent,
-  ownedReceive,
-  ownedChange,
-  foreign,
-  notFoundInWindow,
-  notChecked,
 }
 
 class AddressVerification {
@@ -136,15 +112,7 @@ class AddressVerification {
       throw const NativeFailure('invalid_address_result');
     }
     final verdict = _enumValue(AddressVerdict.values, result['verdict']);
-    final kind = switch (result['addressKind']) {
-      'UA' => AddressKind.ua,
-      'P2PKH' => AddressKind.p2pkh,
-      'P2SH' => AddressKind.p2sh,
-      'TEX' => AddressKind.tex,
-      'Sapling' => AddressKind.sapling,
-      'Sprout' => AddressKind.sprout,
-      _ => null,
-    };
+    final kind = _addressKinds[result['addressKind']];
     final active = _enumValue(AddressNetwork.values, result['activeNetwork']);
     final detected = _enumValue(
       AddressNetwork.values,

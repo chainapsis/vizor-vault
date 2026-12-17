@@ -31,7 +31,7 @@ internal class NativeVaultRemovalFiles private constructor(private val token: By
     @Synchronized override fun close() {
         if (!closed.compareAndSet(false, true)) return
         try {
-            if (NativeBridge.closeVaultRemovalFiles(token) !in setOf(0, 2)) throw VaultFailure(VaultFailureCode.STORAGE)
+            if (NativeBridge.closeVaultRemovalFiles(token) !in detachedStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
         } finally { token.fill(0) }
     }
     companion object {

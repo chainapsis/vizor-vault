@@ -145,6 +145,12 @@ class RoundResponseFrameTest {
     }
 
     @Test fun failurePacketsHaveNoGeometryOrModulePayload() {
+        for ((status, code) in mapOf(4 to VaultFailureCode.BUSY, 9 to VaultFailureCode.STORAGE,
+            32 to VaultFailureCode.NATIVE, 34 to VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS)) {
+            val packet = ByteBuffer.allocate(16).putInt(status).array()
+            val failure = runCatching { parseRoundResponseFrame(packet, 0, metadata) }.exceptionOrNull()
+            assertEquals(code, (failure as VaultFailure).code)
+        }
         val failure = ByteBuffer.allocate(16).putInt(5).array()
         try { parseRoundResponseFrame(failure, 0, metadata); fail() }
         catch (error: VaultFailure) { assertEquals(VaultFailureCode.EXPIRED, error.code) }

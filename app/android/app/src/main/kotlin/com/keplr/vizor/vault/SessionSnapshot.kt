@@ -37,7 +37,7 @@ internal data class SessionContextCheck(val required: Boolean, val kind: Int, va
             if (packet?.size != 24) return null
             val b = ByteBuffer.wrap(packet)
             val status = b.int; val required = b.int; val kind = b.int; val reserved = b.int; val generation = b.long.toULong()
-            if (status != 0) return if (status in setOf(1, 9, 15) && required == 1 && kind == 0 && reserved == 0 && generation == 0uL)
+            if (status != 0) return if (status in sessionContextErrors && required == 1 && kind == 0 && reserved == 0 && generation == 0uL)
                 SessionContextCheck(true, 0, 0uL, status) else null
             if (required !in 0..1 || reserved != 0 ||
                 required == 0 && (kind != 0 || generation != 0uL) ||

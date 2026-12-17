@@ -332,12 +332,7 @@ pub(crate) fn shielded_action_signature(
             action_index: location.action_index,
         })?;
     Ok(ActionSignature {
-        pool: match location.pool {
-            ReviewPool::Orchard => PoolId::Orchard,
-            ReviewPool::Ironwood => PoolId::Ironwood,
-            ReviewPool::Transparent => PoolId::Transparent,
-            ReviewPool::Sapling => PoolId::Sapling,
-        },
+        pool: location.pool.into(),
         action_index: location.action_index,
         signature,
     })

@@ -191,16 +191,8 @@ extension IOSVaultCoordinator {
           diagnostics.fail("storage", nativeStatus: begun.status)
           requests.latchCleanupFault(custody); return .storage
         }
-        let mapped: IOSVaultFailure
-        switch begun.status {
-        case 4: mapped = .busy
-        case 5: mapped = .expired
-        case 7, 14, 15: mapped = .unavailable
-        case 9: requests.latchCleanupFault(custody); mapped = .storage
-        case 13: mapped = .resourceLimit
-        case 21: mapped = .oneTimeAddressVerificationDisabled
-        default: mapped = IOSVaultFailure.ownerFailure(begun.status) ?? .native
-        }
+        let mapped = VaultNativeStatusTable.signingBeginFailure(begun.status)
+        if mapped == .storage { requests.latchCleanupFault(custody) }
         diagnostics.fail(mapped.diagnosticReason, nativeStatus: begun.status)
         return mapped
       }
@@ -327,12 +319,8 @@ extension IOSVaultCoordinator {
         diagnostics.fail("native", nativeStatus: native.status)
         parsed = .failure(.native)
       } else {
-        let failure: IOSVaultFailure
-        switch native.status {
-        case 5: failure = .expired
-        case 9: self.requests.latchCleanupFault(); failure = .storage
-        default: failure = IOSVaultFailure.ownerFailure(native.status) ?? .native
-        }
+        let failure = VaultNativeStatusTable.roundHiddenFailure(native.status)
+        if failure == .storage { self.requests.latchCleanupFault() }
         diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)
         parsed = .failure(failure)
       }
@@ -371,15 +359,9 @@ extension IOSVaultCoordinator {
           requests.latchCleanupFault(custody)
           return .storage
         }
-        guard [UInt32(4), 7, 14, 15].contains(begin.status) else {
-          requests.latchCleanupFault(custody)
-          return .storage
-        }
-        switch begin.status {
-        case 4: return .busy
-        case 7, 14, 15: return .unavailable
-        default: return .storage
-        }
+        let failure = VaultNativeStatusTable.accountBeginFailure(begin.status)
+        if failure == .storage { requests.latchCleanupFault(custody) }
+        return failure
       }
       guard let actionDeadline = IOSProtectedAction.deadline(now: requests.now()),
         let ticket = requests.lifetime.reserve(deadline: actionDeadline)
@@ -593,12 +575,9 @@ extension IOSVaultCoordinator {
           requests.latchCleanupFault(custody)
           return .storage
         }
-        switch begun.status {
-        case 4: return .busy
-        case 5: return .expired
-        case 7, 14, 15: return .unavailable
-        default: return .native
-        }
+        let failure = VaultNativeStatusTable.passphraseBeginFailure(begun.status)
+        if failure == .storage { requests.latchCleanupFault(custody) }
+        return failure
       }
       let owner = IOSPassphraseContextOwner(
         id: id, token: &begun.context,
@@ -647,13 +626,17 @@ extension IOSVaultCoordinator {
     case 0?:
       submitted?()
       startPassphraseAuthentication(operation, attempt: attempt)
-    case 5?: requests.retire(operation, failure: .expired)
-    case 13?: requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.resourceLimit))
-    case 16?: requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.passphraseMismatch))
-    case 1?: requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.invalidInput))
-    case nil: requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.cancelled))
-    default:
-      requests.retire(operation, failure: .native)
+    case VaultStatusCode.passphraseMismatch?:
+      requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.passphraseMismatch))
+    case nil:
+      requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.cancelled))
+    case let status?:
+      let failure = VaultNativeStatusTable.vaultPassphraseSubmitFailure(status)
+      switch failure {
+      case .resourceLimit, .invalidInput, .busy:
+        requests.finishPassphraseAttempt(operation, attempt: attempt, result: .failure(failure))
+      default: requests.retire(operation, failure: failure)
+      }
     }
   }
 
@@ -754,11 +737,11 @@ extension IOSVaultCoordinator {
         requests.lifetime.cancel(ticket)
         // Only documented keyless rejection is safe to classify as not admitted.
         // An ambiguous result never permits a global reset of another owner.
-        guard !nonzero, [UInt32(4), 7].contains(begin.status) else {
+        let failure = VaultNativeStatusTable.scanBeginFailure(begin.status)
+        guard !nonzero, failure != .storage else {
           diagnostics?.fail(IOSVaultFailure.storage.diagnosticReason)
           requests.latchCleanupFault(custody); return .storage
         }
-        let failure: IOSVaultFailure = begin.status == 4 ? .busy : .unavailable
         diagnostics?.fail(failure.diagnosticReason)
         return failure
       }

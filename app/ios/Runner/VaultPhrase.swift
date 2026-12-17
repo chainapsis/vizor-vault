@@ -93,8 +93,8 @@ extension IOSVaultFailure {
 
   var diagnosticReason: String {
     switch self {
-    case .rustStatus(1): return "invalid-input"
-    case .rustStatus(11): return "network-mismatch"
+    case .rustStatus(VaultStatusCode.invalidInput): return "invalid-input"
+    case .rustStatus(VaultStatusCode.networkMismatch): return "network-mismatch"
     case .cancelled: return "cancelled"
     case .expired: return "expired"
     case .denied: return "denied"
@@ -139,9 +139,8 @@ final class IOSPhraseWords {
       if !(0..<24).allSatisfy({ words.index($0) < 2048 }) { result = .failure(.storage) }
       else if now() >= deadline { result = .failure(.expired) }
       else { result = .success(words) }
-    } else if ![UInt32(1), 2, 4, 5, 7, 9].contains(status) ||
-                !(0..<48).allSatisfy({ words.pointer[$0] == 0 }) { result = .failure(.storage) }
-    else { result = .failure(status == 5 ? .expired : (status == 4 ? .busy : .native)) }
+    } else if !(0..<48).allSatisfy({ words.pointer[$0] == 0 }) { result = .failure(.storage) }
+    else { result = .failure(VaultNativeStatusTable.phraseReadFailure(status)) }
     if case .failure = result { words.eraseLocked() }
     words.lock.unlock()
     return result

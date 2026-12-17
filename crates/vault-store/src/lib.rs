@@ -50,14 +50,7 @@ pub(crate) use derivation::derive_matching_spending_key;
 pub(crate) use derivation::{derive_sapling_dfvk, derive_spending_key};
 use orchard::keys::FullViewingKey;
 use vault_core::consensus_parameters::network_parameters as network_params;
-use vault_core::{AccountContext, NetworkId};
-
-fn coin_type(network: NetworkId) -> u32 {
-    match network {
-        NetworkId::Mainnet => 133,
-        NetworkId::Testnet => 1,
-    }
-}
+use vault_core::{AccountContext, coin_type};
 
 #[cfg(test)]
 #[path = "../../test-support/public_test_contexts.rs"]

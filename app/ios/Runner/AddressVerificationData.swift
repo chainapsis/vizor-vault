@@ -55,11 +55,7 @@ struct IOSAddressClassification: Equatable {
   let receiverMask: UInt32
 
   var terminalFailure: IOSVaultFailure? {
-    switch status {
-    case 0, 1: return nil
-    case 9: return .storage
-    default: return .native
-    }
+    VaultNativeStatusTable.addressCandidateFailure(status)
   }
 
   static func classify(_ bytes: UnsafeBufferPointer<UInt8>) -> IOSAddressClassification? {
@@ -75,7 +71,7 @@ struct IOSAddressClassification: Equatable {
   static func accept(status: UInt32, category: UInt32, detectedNetwork: UInt32,
                      addressKind: UInt32, receiverMask: UInt32) -> IOSAddressClassification? {
     if status != 0 {
-      guard [UInt32(1), 7, 9, 13].contains(status), category == 0,
+      guard VaultNativeStatusTable.addressClassificationErrors.contains(status), category == 0,
             detectedNetwork == 0, addressKind == 0, receiverMask == 0 else { return nil }
       return IOSAddressClassification(status: status, category: 0, detectedNetwork: 0,
                                       addressKind: 0, receiverMask: 0)
@@ -126,12 +122,9 @@ final class IOSAddressVerificationResult {
     let status = result.status, count = result.address_len
     return withUnsafeBytes(of: &result.original_address) { bytes in
       guard status == 0 else {
-        guard [UInt32(1), 2, 4, 5, 7, 9, 14, 15].contains(status),
-              values.allSatisfy({ $0 == 0 }), count == 0,
+        guard values.allSatisfy({ $0 == 0 }), count == 0,
               bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
-        if status == 9 { return .failure(.storage) }
-        if [UInt32(7), 14, 15].contains(status) { return .failure(.unavailable) }
-        return .failure(status == 5 ? .expired : (status == 4 ? .busy : .native))
+        return .failure(VaultNativeStatusTable.addressVerificationFailure(status))
       }
       guard validateVerification(values, expectedNetwork: expectedNetwork), (1...512).contains(count),
             Int(count) == expected.count,
@@ -147,17 +140,13 @@ final class IOSAddressVerificationResult {
     return address.withBytes { IOSAddressVerificationResult(values, $0) }
   }
   func presentation(handle: String) -> [String: Any]? {
-    let verdicts = [1: "ownedReceive", 2: "ownedChange", 3: "ownedMixed", 4: "foreign",
-                    5: "inconclusive", 6: "partial", 7: "mixedMismatch", 8: "unsupported",
-                    9: "wrongNetwork", 10: "unavailableNetwork"]
-    let kinds = [1: "UA", 2: "P2PKH", 3: "P2SH", 4: "TEX", 5: "Sapling", 6: "Sprout"]
-    let networks = [1: "mainnet", 2: "testnet", 3: "regtest"]
-    let states = [0: "absent", 1: "ownedReceive", 2: "ownedChange", 3: "foreign",
-                  4: "notFoundInWindow", 5: "notChecked"]
-    guard let verdictName = verdicts[Int(verdict)], let kind = kinds[Int(addressKind)],
-          let active = networks[Int(activeNetwork)], let detected = networks[Int(detectedNetwork)],
-          let orchard = states[Int(orchardState)], let sapling = states[Int(saplingState)],
-          let transparent = states[Int(transparentState)] else { return nil }
+    guard let verdictName = VaultNativeStatusTable.addressVerdictLabels[verdict],
+          let kind = VaultNativeStatusTable.addressKindLabels[addressKind],
+          let active = VaultNativeStatusTable.addressNetworkLabels[activeNetwork],
+          let detected = VaultNativeStatusTable.addressNetworkLabels[detectedNetwork],
+          let orchard = VaultNativeStatusTable.addressComponentStateLabels[orchardState],
+          let sapling = VaultNativeStatusTable.addressComponentStateLabels[saplingState],
+          let transparent = VaultNativeStatusTable.addressComponentStateLabels[transparentState] else { return nil }
     return address.withBytes { bytes in
       ["handle": handle, "accountIndex": 0, "verdict": verdictName,
        "addressKind": kind, "activeNetwork": active, "detectedNetwork": detected,

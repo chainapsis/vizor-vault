@@ -59,7 +59,7 @@ struct IOSDirectRecoveryNative: IOSRecoveryNative {
   ) throws {
     defer { vault_mobile_free(result.response) }
     guard result.status == 0 else {
-      throw result.status == 5 ? IOSVaultFailure.expired : IOSVaultFailure.native
+      throw result.status == VaultStatusCode.expired ? IOSVaultFailure.expired : IOSVaultFailure.native
     }
     guard result.response.len == 22, let data = result.response.data else {
       throw IOSVaultFailure.native
@@ -460,7 +460,7 @@ final class IOSRecoverySession {
     var released = true
     if let owned {
       let status = native.abort(owned)
-      released = status == 0 || status == 5 || native.reset()
+      released = VaultNativeStatusTable.draftReleasedStatuses.contains(status) || native.reset()
     }
     eraseBuffers()
     if !released { return .failure(failCleanup()) }
@@ -492,13 +492,7 @@ final class IOSRecoverySession {
     guard result.status == 0 else {
       // Every failed begin leaves this caller without a draft. In particular,
       // Pending belongs to another owner and must never trigger global reset.
-      switch result.status {
-      case 1: throw IOSVaultFailure.corrupt
-      case 4: throw IOSVaultFailure.busy
-      case 5: throw IOSVaultFailure.expired
-      case 7: throw IOSVaultFailure.unavailable
-      default: throw IOSVaultFailure.native
-      }
+      throw VaultNativeStatusTable.recoveryFailure(result.status)
     }
     guard withUnsafeBytes(of: result.lease, { $0.contains { $0 != 0 } }) else {
       if !native.reset() { throw failCleanup() }
@@ -530,7 +524,7 @@ final class IOSRecoverySession {
                                     maximum: Int = 48,
                                     _ body: (UnsafeBufferPointer<UInt8>) throws -> T) throws -> T {
     defer { vault_mobile_free(result.response) }
-    guard result.status == 0 else { throw result.status == 5 ? IOSVaultFailure.expired : IOSVaultFailure.native }
+    guard result.status == 0 else { throw result.status == VaultStatusCode.expired ? IOSVaultFailure.expired : IOSVaultFailure.native }
     guard let pointer = result.response.data, result.response.len > 0, result.response.len <= maximum,
           exact == nil || result.response.len == exact else { throw IOSVaultFailure.native }
     return try body(UnsafeBufferPointer(start: pointer, count: result.response.len))

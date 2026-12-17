@@ -280,8 +280,7 @@ impl NativeSigningRoundOperation {
                 .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
             for location in member.as_ref().required_signatures() {
                 coordinates.push((
-                    pool_from_review(location.pool)
-                        .map_err(|_| SigningRoundFinishError::BindingMismatch)?,
+                    vault_protocol::PoolId::from(location.pool),
                     location.action_index,
                 ));
             }
@@ -430,17 +429,6 @@ pub(crate) fn prepare_signing_request(
         #[cfg(test)]
         revalidation_failure: None,
     })
-}
-
-fn pool_from_review(
-    pool: vault_core::spend::ReviewPool,
-) -> Result<vault_protocol::PoolId, SigningRoundPrepareError> {
-    match pool {
-        vault_core::spend::ReviewPool::Transparent => Ok(vault_protocol::PoolId::Transparent),
-        vault_core::spend::ReviewPool::Orchard => Ok(vault_protocol::PoolId::Orchard),
-        vault_core::spend::ReviewPool::Ironwood => Ok(vault_protocol::PoolId::Ironwood),
-        vault_core::spend::ReviewPool::Sapling => Ok(vault_protocol::PoolId::Sapling),
-    }
 }
 
 fn map_member_finish_error(

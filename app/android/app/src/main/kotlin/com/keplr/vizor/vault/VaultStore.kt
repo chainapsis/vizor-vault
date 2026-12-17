@@ -132,13 +132,8 @@ internal class AndroidVaultStore(
                     val encrypted = cryptoGuarded(VaultCryptoPhase.ENCRYPT_FINAL) { cipher.doFinal(payload) }
                     try {
                         viewingToken?.let { install -> directPayload(payload) {
-                            when (native.viewingInstallPrepare(install, it)) {
-                                0 -> Unit
-                                4 -> throw VaultFailure(VaultFailureCode.BUSY)
-                                5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                                14, 15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                                else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                            }
+                            val status = native.viewingInstallPrepare(install, it)
+                            if (status != 0) throw VaultFailure(viewingInstallFailure(status))
                         } }
                         VaultEnvelope.encrypted(profile, cipher.iv, encrypted).use { envelope ->
                             val record = envelope.encode()
@@ -290,19 +285,14 @@ internal class AndroidVaultStore(
                 try {
                     lifetime.requireActive(ticket)
                     if (payload.size != VaultEnvelope.PLAINTEXT_BYTES) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                    when (native.validate(payload)) {
-                        0 -> Unit
-                        1 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                        else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                    }
+                    val validation = native.validate(payload)
+                    if (validation != 0) throw VaultFailure(custodyValidationFailure(validation))
                     // The complete fixed Mainnet custody record passed. Derive
                     // only the native-selected transaction network for purposes
                     // that use it; phrase viewing does not derive an account.
-                    if (purpose != ReadPurpose.NETWORK_ENTRY && purpose != ReadPurpose.PHRASE_REVEAL) when (native.networkStatus(payload)) {
-                        0 -> Unit
-                        11, 12 -> throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
-                        1 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                        else -> throw VaultFailure(VaultFailureCode.NATIVE)
+                    if (purpose != ReadPurpose.NETWORK_ENTRY && purpose != ReadPurpose.PHRASE_REVEAL) {
+                        val status = native.networkStatus(payload)
+                        if (status != 0) throw VaultFailure(custodyNetworkFailure(status))
                     }
                     lifetime.requireActive(ticket)
                     val result = when (purpose) {
@@ -312,18 +302,12 @@ internal class AndroidVaultStore(
                             // Publish before checking the post-call lifetime: cleanup must
                             // close the exact terminal if native signing already succeeded.
                             if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) roundPublished?.invoke()
-                            nativePayload(packet, maximumSize = 64, viewingStaleIsUnavailable = true)
+                            nativePayload(packet, maximumSize = 64, roundFinish = true)
                         }
                         ReadPurpose.NETWORK_ENTRY -> {
-                            when (native.networkPrepare(lease!!, payload)) {
-                                0 -> ByteArray(0)
-                                1 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                                2, 6, 15 -> throw VaultFailure(VaultFailureCode.CANCELLED)
-                                4 -> throw VaultFailure(VaultFailureCode.BUSY)
-                                5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                                11 -> throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
-                                else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                            }
+                            val status = native.networkPrepare(lease!!, payload)
+                            if (status != 0) throw VaultFailure(networkEntryFailure(status))
+                            ByteArray(0)
                         }
                         ReadPurpose.PHRASE_REVEAL -> {
                             val packet = native.revealPhrase(phraseHandle!!, payload)
@@ -331,14 +315,9 @@ internal class AndroidVaultStore(
                             catch (failure: Exception) { packet.fill(0); throw failure }
                         }
                         ReadPurpose.PASSPHRASE_OPEN -> directPayload(payload) {
-                            when (native.passphrasePrepare(lease!!, it)) {
-                                0 -> ByteArray(0)
-                                3 -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                                4 -> throw VaultFailure(VaultFailureCode.BUSY)
-                                5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                                7, 14, 15 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                                else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                            }
+                            val status = native.passphrasePrepare(lease!!, it)
+                            if (status != 0) throw VaultFailure(passphrasePrepareFailure(status))
+                            ByteArray(0)
                         }
                     }
                     if (!lifetime.isActive(ticket)) {
@@ -386,24 +365,12 @@ internal class AndroidVaultStore(
             packet: ByteArray,
             exactSize: Int? = null,
             maximumSize: Int = 70 * 1024,
-            viewingStaleIsUnavailable: Boolean = false,
+            roundFinish: Boolean = false,
         ): ByteArray {
             try {
                 if (packet.size < 4 || packet.size > 4 + maximumSize) throw VaultFailure(VaultFailureCode.NATIVE)
-                when (ByteBuffer.wrap(packet).int) {
-                    0 -> Unit
-                    1 -> throw VaultFailure(VaultFailureCode.NATIVE)
-                    5 -> throw VaultFailure(VaultFailureCode.EXPIRED)
-                    11, 12 -> throw VaultFailure(VaultFailureCode.NETWORK_MISMATCH)
-                    14 -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                    15 -> throw VaultFailure(if (viewingStaleIsUnavailable) {
-                        VaultFailureCode.UNAVAILABLE
-                    } else VaultFailureCode.CUSTODY_CORRUPT)
-                    22 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
-                    23 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_VERSION)
-                    26 -> throw VaultFailure(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE)
-                    else -> throw VaultFailure(VaultFailureCode.NATIVE)
-                }
+                val status = ByteBuffer.wrap(packet).int
+                if (status != 0) throw VaultFailure(if (roundFinish) roundFinishFailure(status) else draftPayloadFailure(status))
                 if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
                 if (exactSize != null && packet.size != 4 + exactSize) throw VaultFailure(VaultFailureCode.NATIVE)
                 return packet.copyOfRange(4, packet.size)

@@ -200,9 +200,11 @@ extension IOSUnifiedScanCoordinator {
     defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     let nonzero = Self.nonzero(begin.lease)
     guard begin.status == 0, nonzero else {
-      if nonzero, !Self.released(scan.cancelNeutral(begin.lease)) { scan.markCleanupFault(); root.block() }
+      let failure = VaultNativeStatusTable.vaultBeginRejectionFailure(begin.status)
+      if nonzero { _ = scan.cancelNeutral(begin.lease) }
+      if nonzero || failure == nil { scan.markCleanupFault(); root.block() }
       root.close()
-      return .failure(hasCleanupFault ? .storage : Self.failure(begin.status))
+      return .failure(hasCleanupFault ? .storage : (failure ?? .storage))
     }
     guard let alias = IOSUnifiedScanCommand.identity(scan.makeAlias()) else {
       if !Self.released(scan.cancelNeutral(begin.lease)) { scan.markCleanupFault(); root.block() }
@@ -268,8 +270,8 @@ extension IOSUnifiedScanCoordinator {
         scan.retireNeutral(current, failure: .storage); return .inactive
       }
       if classified.status != 0 {
-        if let failure = classified.terminalFailure {
-          scan.retireNeutral(current, failure: classified.status == 13 ? .unavailable : failure)
+        if classified.terminalFailure != nil {
+          scan.retireNeutral(current, failure: VaultNativeStatusTable.unifiedFailure(classified.status))
           return .inactive
         }
       } else {
@@ -454,10 +456,19 @@ extension IOSUnifiedScanCoordinator {
               let result else {
           fail(self.scan.operation === current ? .storage : .cancelled); return
         }
-        if [UInt32(1), 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 32, 34].contains(result.status), !Self.nonzero(result.scan),
-           result.unique_fragments == 0, result.expected_fragments == 0,
-           result.frame_state == 0 {
-          fail(Self.failure(result.status))
+        // A canonical failure never owns a scan or selected capture. Leave
+        // nonzero tokens to the exact cancellation path in adoptUnified.
+        if !Self.nonzero(result.scan) {
+          guard VaultNativeStatusTable.unifiedPacketStatuses.contains(result.status),
+                result.status != 0, result.unique_fragments == 0,
+                result.expected_fragments == 0, result.frame_state == 0 else {
+            self.scan.markCleanupFault(); current.storageOwner.block()
+            fail(.storage)
+            return
+          }
+          let failure = VaultNativeStatusTable.unifiedFailure(result.status)
+          if failure == .storage { self.scan.markCleanupFault(); current.storageOwner.block() }
+          fail(failure)
           return
         }
         let ready = result.status == 0 && result.frame_state == 3
@@ -658,15 +669,16 @@ extension IOSUnifiedScanCoordinator {
       }
     case "error":
       if Set(result.keys) == ["nativeStatus"],
-         let status = Self.strictUInt32(result["nativeStatus"]), status != 0 {
+         let status = Self.strictUInt32(result["nativeStatus"]),
+         VaultNativeStatusTable.unifiedFailure(status).nativeStatus != nil {
         _ = mailbox.publishFailure(code: "native", nativeStatus: status)
         return
       }
-      let stable = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
-                    "camera_permission", "network_mismatch", "resource_limit", "storage", "native",
-                    "one_time_address_verification_disabled"]
-      let code = result["code"] as? String
-      _ = mailbox.publishFailure(code: code.map(stable.contains) == true ? code! : "native")
+      let local = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
+                   "camera_permission", "storage", "native"]
+      let code = result["code"] as? String ?? "native"
+      let known = local.contains(code) || VaultNativeStatusTable.unifiedRefusalCauses.contains(code)
+      _ = mailbox.publishFailure(code: known ? code : "native")
     case "revoked": _ = mailbox.publishFailure(code: "cancelled", revoked: true)
     default: break
     }
@@ -831,13 +843,5 @@ extension IOSUnifiedScanCoordinator {
   private static func nonzero(_ token: VaultNativeToken) -> Bool {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
-  private static func failure(_ status: UInt32) -> IOSVaultFailure {
-    switch status {
-    case 4: return .busy
-    case 5: return .expired
-    case 7, 14, 15: return .unavailable
-    case 9: return .storage
-    default: return IOSVaultFailure.requestRefusal(status) ?? .native
-    }
-  }
+
 }

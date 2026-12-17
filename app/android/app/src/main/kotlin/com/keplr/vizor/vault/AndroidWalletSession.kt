@@ -218,7 +218,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         sessionLockWaiters[lease.id]?.let { it.add(completion); return }
         sessionLockWaiters[lease.id] = mutableListOf(completion)
         fun terminal(result: SessionTransitionResult) {
-            if (result.status !in setOf(0, 5, 15)) activity.sessionSelection.failed(lease)
+            if (result.status !in lockTerminalStatuses) activity.sessionSelection.failed(lease)
             activity.runOnUiThread {
                 sessionLockReply = lease.id to result
                 val callbacks = sessionLockWaiters.remove(lease.id).orEmpty()
@@ -229,7 +229,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             probeExecutor.execute {
                 try {
                     var next = activity.sessionSelection.step(lease, ::terminal)
-                    while (next.status == 4) {
+                    while (next.status == VaultStatusCode.PENDING) {
                         activity.sessionSelection.pause(10)
                         next = activity.sessionSelection.step(lease, ::terminal)
                     }
@@ -266,10 +266,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 if (!settleSessionLockTask(lease)) return@runOnUiThread
                 if (result.status == 0) {
                     if (activity.sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                } else if (result.status != 15) {
+                } else if (result.status != VaultStatusCode.VIEWING_STALE) {
                     showWalletLockFailureGuidance()
                 }
-                if (result.status == 5 && lifecycleLockForegroundRetryPending && isForeground) {
+                if (result.status == VaultStatusCode.EXPIRED && lifecycleLockForegroundRetryPending && isForeground) {
                     lockWalletForLifecycle()
                 }
             }
@@ -315,7 +315,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         fun finish() {
             val closed = receipt ?: return
             if (replied || closed.status == 0 && cleanup == null) return
-            if (closed.status == 5 && cleanup == null) {
+            if (closed.status == VaultStatusCode.EXPIRED && cleanup == null) {
                 // Either deadline settles the same exact native cleanup facts.
                 // Clear before invoking: the cleanup callback may finish synchronously.
                 val expire = expireJoin; expireJoin = null
@@ -326,7 +326,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             deadline?.let(accountHandler::removeCallbacks)
             val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
             settleSessionLockTask(lease)
-            if (replaced || closed.status == 15 ||
+            if (replaced || closed.status == VaultStatusCode.VIEWING_STALE ||
                 closed.status == 0 && !activity.sessionSelection.current(lease)) {
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
             }
@@ -336,7 +336,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 result.success(mapOf("version" to 1, "status" to "locked"))
             } else {
                 showWalletLockFailureGuidance()
-                val expiredCleanly = closed.status == 5 && cleanup == true && !custodyFault
+                val expiredCleanly = closed.status == VaultStatusCode.EXPIRED && cleanup == true && !custodyFault
                 result.error(if (expiredCleanly) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
             }
         }
@@ -410,12 +410,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     binding.fill(0)
                 }
                 val status = activity.rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
-                if (status != 0) throw VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
+                if (status != 0) throw VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
                 token?.fill(0); token = null
             } catch (error: Exception) { terminal = error }
             var released = try {
                 token?.let { owned ->
-                    activity.rustAdmission.transition { NativeBridge.networkSwitchCancel(owned) } in setOf(0, 2, 6)
+                    activity.rustAdmission.transition { NativeBridge.networkSwitchCancel(owned) } in networkCancelStatuses
                 } ?: true
             } finally {
                 token?.fill(0); token = null
@@ -475,7 +475,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     val needsRead = try {
                         val status = if (packet.size >= 4) java.nio.ByteBuffer.wrap(packet).int else -1
                         if (packet.size != 40 || status != 0) {
-                            finish(VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
+                            finish(VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
                             return
                         }
                         token?.fill(0)

@@ -2,7 +2,6 @@ import '../../../core/wallet/wallet_context.dart';
 import '../../../core/qr/response_limits.dart';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
 
 import '../../address_check/native/address_check_client.dart';
 import '../../../core/native/native_client.dart';
@@ -457,7 +456,7 @@ sealed class SelectedScanState {
         );
       }
       final rawFailure = map.containsKey('nativeStatus')
-          ? _selectedNativeFailure(map['nativeStatus'])
+          ? NativeFailure.fromNativeStatus(map['nativeStatus'])
           : null;
       if (rawFailure != null && phase != SelectedScanPhase.error) {
         throw const FormatException();
@@ -502,22 +501,6 @@ final class SelectedScanSnapshot extends SelectedScanState {
   final NativeFailure? failure;
   String? get code => failure?.code;
   VaultNativeStatus? get nativeStatus => failure?.nativeStatus;
-}
-
-NativeFailure _selectedNativeFailure(Object? value) {
-  final failure = NativeFailure.fromNativeStatus(value);
-  // The iOS selected-event mailbox previously folded other request causes to
-  // its generic refusal; Android retained them. Preserve that presentation at
-  // the consumer while both native mailboxes retain the original number.
-  if (defaultTargetPlatform == TargetPlatform.iOS &&
-      !const {
-        VaultNativeStatus.networkMismatch,
-        VaultNativeStatus.resourceLimit,
-        VaultNativeStatus.oneTimeAddressVerificationDisabled,
-      }.contains(failure.nativeStatus)) {
-    return NativeFailure('native', nativeStatus: failure.nativeStatus);
-  }
-  return failure;
 }
 
 enum SelectedScanUnavailableStatus { retired, absent }

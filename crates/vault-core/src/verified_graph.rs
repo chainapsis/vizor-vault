@@ -1,7 +1,7 @@
 //! Derives dependencies from verified facts in one independent request.
 use crate::{
     ReviewNetwork,
-    spend::{OutputRole, ReviewPool, ValidatedSpend},
+    spend::{OutputRole, ValidatedSpend},
     transparent_inputs::{
         ReviewedTransparentInput, ReviewedTransparentOutput, TransparentDependency,
     },
@@ -191,14 +191,6 @@ fn review_network(network: ReviewNetwork) -> Option<NetworkId> {
         ReviewNetwork::Testnet => Some(NetworkId::Testnet),
     }
 }
-fn pool_id(pool: ReviewPool) -> PoolId {
-    match pool {
-        ReviewPool::Transparent => PoolId::Transparent,
-        ReviewPool::Sapling => PoolId::Sapling,
-        ReviewPool::Orchard => PoolId::Orchard,
-        ReviewPool::Ironwood => PoolId::Ironwood,
-    }
-}
 fn append_member(
     next: &mut VerifiedGraphFacts,
     ordinal: u32,
@@ -208,7 +200,7 @@ fn append_member(
     for input in facts.shielded_inputs() {
         next.shielded_inputs.push(RetainedShieldedInput {
             ordinal,
-            pool: pool_id(input.pool()),
+            pool: input.pool().into(),
             action_index: input.action_index(),
             value_zat: input.value_zat(),
             recipient: *input.recipient(),
@@ -219,7 +211,7 @@ fn append_member(
     for output in facts.shielded_outputs() {
         next.shielded_outputs.push(RetainedShieldedOutput {
             ordinal,
-            pool: pool_id(output.pool()),
+            pool: output.pool().into(),
             action_index: output.action_index(),
             value_zat: output.value_zat(),
             receiver: output.receiver().copied(),

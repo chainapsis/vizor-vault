@@ -15,16 +15,7 @@ pub(crate) enum MemberError {
 impl MemberError {
     pub(crate) fn is_resource(&self) -> bool {
         match self {
-            Self::Spend(error) => matches!(
-                error,
-                SpendError::ResourceBytes(_)
-                    | SpendError::ResourceActions
-                    | SpendError::ResourceCollections
-                    | SpendError::ResourceSignatures
-                    | SpendError::ResourceReviewItems
-                    | SpendError::ResourceReviewBytes
-                    | SpendError::ResourceAddress
-            ),
+            Self::Spend(error) => error.is_resource(),
             Self::Voting(error) => *error == GovernanceValidationError::Resource,
             Self::Validation(error) => *error == SigningRoundPrepareError::ResourceLimit,
         }

@@ -2,6 +2,8 @@ import '../qr/response_limits.dart';
 import 'review_memo.dart';
 import 'supported_consensus_branches.dart';
 
+part 'spend_codes.dart';
+
 const int _standaloneSchemaVersion = 2;
 const int _roundMemberSchemaVersion = 1;
 const int _maximumMoney = ResponseLimits.maximumMoney;
@@ -272,7 +274,7 @@ final class SpendReview {
 
       final requestId = _bytes(value['request_id'], 32);
       final requestDigest = _bytes(value['request_digest'], 32);
-      final network = _network(value['network']);
+      final network = decodeSpendNetwork(value['network']);
       final accountCommitment = _bytes(value['account_commitment'], 32);
       final transactionVersion = _uint(value['transaction_version'], 7);
       if (transactionVersion < 5) {
@@ -619,7 +621,7 @@ SpendInput _input(Object? value) {
     'authorization',
     'address_source',
   });
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (pool == SpendPool.transparent) {
     throw const FormatException();
   }
@@ -658,12 +660,7 @@ SpendTransparentInput _transparentInput(Object? value) {
     'sighash_type',
     'sighash',
   });
-  final scope = switch (map['scope']) {
-    'external' => SpendTransparentInputScope.external,
-    'internal' => SpendTransparentInputScope.internal,
-    'ephemeral' => SpendTransparentInputScope.ephemeral,
-    _ => throw const FormatException(),
-  };
+  final scope = _transparentScope(map['scope']);
   return SpendTransparentInput._(
     actionIndex: _uint(map['action_index'], _maximumUint32),
     prevoutTxid: _bytes(map['prevout_txid'], 32),
@@ -691,7 +688,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
     'memo',
     'memo_kind',
   });
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) throw const FormatException();
   final role = _outputRole(map['role']);
   final addressKind = _addressKind(map['address_kind']);
@@ -791,7 +788,7 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
 SpendOpaqueZeroOutput _opaqueZeroOutput(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'count'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
     throw const FormatException();
   }
@@ -807,7 +804,7 @@ SpendPoolBalance _poolBalance(Object? value) {
   final output = _uint(map['output_zat'], _maximumMoney);
   final net = _signed(map['net_zat'], _maximumMoney);
   if (net != input - output) throw const FormatException();
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) throw const FormatException();
   return SpendPoolBalance._(
     pool: pool,
@@ -820,7 +817,7 @@ SpendPoolBalance _poolBalance(Object? value) {
 SpendSignatureLocation _signatureLocation(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'action_index'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) {
     throw const FormatException();
   }
@@ -833,7 +830,7 @@ SpendSignatureLocation _signatureLocation(Object? value) {
 SpendActionCount _actionCount(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'actions'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (!_allowedReviewPools.contains(pool)) throw const FormatException();
   final maximum = switch (pool) {
     SpendPool.sapling ||
@@ -930,7 +927,7 @@ SpendScope _scope(
 DeferredAnchorUpdate _anchorUpdate(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'action_index', 'nullifier'});
-  final pool = _pool(map['pool']);
+  final pool = decodeSpendPool(map['pool']);
   if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
     throw const FormatException();
   }
@@ -1271,58 +1268,6 @@ List<int> _bytesOneOf(Object? value, Set<int> lengths) {
   }
   return List<int>.unmodifiable(value.cast<int>());
 }
-
-SpendNetwork _network(Object? value) => switch (value) {
-  'mainnet' => SpendNetwork.mainnet,
-  'testnet' => SpendNetwork.testnet,
-  _ => throw const FormatException(),
-};
-
-SpendPool _pool(Object? value) => switch (value) {
-  'transparent' => SpendPool.transparent,
-  'sapling' => SpendPool.sapling,
-  'orchard' => SpendPool.orchard,
-  'ironwood' => SpendPool.ironwood,
-  _ => throw const FormatException(),
-};
-
-SpendInputAddressSource _inputAddressSource(Object? value) => switch (value) {
-  'standard' => SpendInputAddressSource.standard,
-  'one_time' => SpendInputAddressSource.oneTime,
-  'refund' => SpendInputAddressSource.refund,
-  _ => throw const FormatException(),
-};
-
-SpendInputAuthorization _inputAuthorization(Object? value) => switch (value) {
-  'required' => SpendInputAuthorization.required,
-  'preauthorized_dummy' => SpendInputAuthorization.preauthorizedDummy,
-  _ => throw const FormatException(),
-};
-
-SpendOutputRole _outputRole(Object? value) => switch (value) {
-  'external_payment' => SpendOutputRole.externalPayment,
-  'owned_external_payment' => SpendOutputRole.ownedExternalPayment,
-  'owned_internal' => SpendOutputRole.ownedInternal,
-  'claimed_own_payment' => SpendOutputRole.claimedOwnPayment,
-  _ => throw const FormatException(),
-};
-
-SpendAddressKind _addressKind(Object? value) => switch (value) {
-  'unified' => SpendAddressKind.unified,
-  'sapling' => SpendAddressKind.sapling,
-  'transparent' => SpendAddressKind.transparent,
-  'tex' => SpendAddressKind.tex,
-  'quantum_safe' => SpendAddressKind.quantumSafe,
-  _ => throw const FormatException(),
-};
-
-SpendReceiverKind _receiverKind(Object? value) => switch (value) {
-  'transparent' => SpendReceiverKind.transparent,
-  'sapling' => SpendReceiverKind.sapling,
-  'orchard' => SpendReceiverKind.orchard,
-  'quantum_safe' => SpendReceiverKind.quantumSafe,
-  _ => throw const FormatException(),
-};
 
 String _locationIdentity(SpendPool pool, int actionIndex) =>
     '${pool.index}:$actionIndex';

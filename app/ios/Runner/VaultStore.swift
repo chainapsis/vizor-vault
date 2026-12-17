@@ -300,7 +300,7 @@ final class IOSVaultCoordinator {
             }
           }
           defer { withUnsafeMutableBytes(of: &begun.token) { IOSSharedSpendBytes.erase($0) } }
-          guard begun.status == 0 else { finish(.failure(begun.status == 4 ? .busy : .native)); return }
+          guard begun.status == 0 else { finish(.failure(begun.status == VaultStatusCode.pending ? .busy : .native)); return }
           scope.clearToken()
           scope.token = begun.token
           if begun.requires_read == 0 { finish(.success(())); return }
@@ -324,7 +324,7 @@ final class IOSVaultCoordinator {
         guard let authorize = self.selectedVerification else { finish(.failure(.unavailable)); return }
         var challenge = generation.withBytes { vault_network_authorization_begin($0.baseAddress, $0.count) }
         defer { withUnsafeMutableBytes(of: &challenge.token) { IOSSharedSpendBytes.erase($0) } }
-        guard challenge.status == 0 else { finish(.failure(challenge.status == 4 ? .busy : .native)); return }
+        guard challenge.status == 0 else { finish(.failure(challenge.status == VaultStatusCode.pending ? .busy : .native)); return }
         scope.token = challenge.token
         let request = IOSSelectedWalletVerificationRequest(
           lease: IOSWalletBytes.tokenData(challenge.token), deadline: scope.deadline,
@@ -366,7 +366,7 @@ final class IOSVaultCoordinator {
           generation.withBytes { $0.elementsEqual(proposed) }
         }) else { throw IOSVaultFailure.custodyCorrupt }
         let status = admission.transition { vault_network_switch_commit(token) }
-        guard status == 0 else { throw status == 4 ? IOSVaultFailure.busy : IOSVaultFailure.native }
+        guard status == 0 else { throw status == VaultStatusCode.pending ? IOSVaultFailure.busy : IOSVaultFailure.native }
         scope.clearToken()
         viewingBootstrap = .ready
       } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
@@ -374,7 +374,7 @@ final class IOSVaultCoordinator {
     if var token = scope.token {
       defer { withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) } }
       let status = admission.transition { vault_network_switch_cancel(token) }
-      if ![UInt32(0), 2, 6].contains(status) { scope.owner.block(); outcome = .failure(.storage) }
+      if !VaultNativeStatusTable.networkCancelStatuses.contains(status) { scope.owner.block(); outcome = .failure(.storage) }
     }
     scope.clearToken()
     scope.generation?.erase()

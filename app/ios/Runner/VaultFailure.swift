@@ -62,7 +62,7 @@ enum IOSVaultFailure: Error, Equatable {
 
   /// Internal session faults are process-custody failures, never a retryable request refusal.
   static func ownerFailure(_ status: UInt32) -> Self? {
-    status == 9 ? .storage : requestRefusal(status)
+    status == VaultStatusCode.internalError ? .storage : requestRefusal(status)
   }
 
   // Apply only to errors from fixed protected storage or its decoded payload.
