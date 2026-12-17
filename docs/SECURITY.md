@@ -289,6 +289,10 @@ input presentation and a bounded submission, not Dart authorization or custody.
   broadcast; retain the existing static accessibility labels and value-free
   feedback. This does not hide deliberate accessibility exploration or
   observation of the keypad.
+- A failed [password keyboard read](ARCHITECTURE.md#password-keyboard-preference)
+  must neither block password entry nor attach a system text client. In Vault
+  keyboard mode, focused hardware input uses the same bounded visible-ASCII
+  editor as the panel. It grants no additional submission or authorization rights.
 - App-password fields are obscured by default. An explicit Show/Hide action may
   reveal text temporarily only with its value excluded from semantics and
   platform text input still using `obscureText: true`; submit, background and

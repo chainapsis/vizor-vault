@@ -889,10 +889,20 @@ Unreadable/corrupt preferences or failed writes force immediate lock and return
 preference uses the existing protected, backup-excluded app directory. A new
 setting applies to the next background epoch, never extends an existing one.
 
+## Password keyboard preference
+
+The public `app_appearance` channel accepts `passwordKeyboardRead {version:1}`
+and `passwordKeyboardWrite {version:1,enabled:bool}`. Both return
+`{version:1,enabled:bool}`. An absent value defaults to off. Flutter shares the
+startup read with the first password prompt and waits for an outstanding
+request. A failed read leaves the stored value unknown. The form uses the Vault
+keyboard for that prompt and the next prompt requests a fresh read. Only an
+explicit Settings change writes the preference.
+
 ## App appearance
 
 The public `com.keplr.vizor.vault/app_appearance` MethodChannel is separate
-from vault-context and credential authority. It accepts only
+from vault-context and credential authority. For theme selection it accepts
 `appAppearanceRead {version:1}` or
 `appAppearanceWrite {version:1,theme:"system"|"light"|"dark"}` and replies with
 exactly `{version:1,theme:"system"|"light"|"dark"}` after native readback.

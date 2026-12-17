@@ -161,11 +161,15 @@ final class CredentialRouteController extends ChangeNotifier
       unawaited(_revoke(run));
       return;
     }
+    final inputMethod = method ?? run.localMethod ?? step.method;
+    if (inputMethod == CredentialMethod.password) {
+      passwordKeyboard?.call().prepareForPrompt();
+    }
     final remaining = remainingDelayMs;
     _frame = CredentialFormState(
       context: run.context,
       purpose: step.purpose,
-      method: method ?? run.localMethod ?? step.method,
+      method: inputMethod,
       remainingMs: remaining,
       feedback: remaining > 0 ? CredentialFeedback.delayed : run.feedback,
     );

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../native/app_appearance_client.dart';
@@ -9,13 +11,21 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
   bool get busy => _busy;
   bool _busy = false;
   bool? get enabled => _enabled;
+  // A failed read changes the effective keyboard, never the stored preference.
+  bool get useVaultKeyboard => _enabled ?? true;
+  bool _hasPrompted = false;
   bool saveFailed = false;
   bool _disposed = false;
 
   static const title = 'Vault keyboard for passwords';
   static const detail =
       'Use the built-in keyboard instead of the system keyboard for all vaults.';
-  static const unavailable = 'Couldn’t load the password keyboard setting.';
+
+  void prepareForPrompt() {
+    // The first prompt shares the startup read, even if it already failed.
+    if (_hasPrompted && _enabled == null && !_busy) unawaited(load());
+    _hasPrompted = true;
+  }
 
   Future<bool> _exchange(bool? value) async {
     final reply = await PlatformAppAppearanceClient.channel
