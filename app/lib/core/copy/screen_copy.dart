@@ -465,8 +465,8 @@ abstract final class ScreenCopy {
   static const temporaryAddress = 'Temporary address';
   static const paymentRoute = 'Payment route';
   static const combinedFee = 'Combined fee';
-  static const texFundingFee = '1. Transfer fee';
-  static const texPaymentFee = '2. Payment fee';
+  static const texFundingFee = 'Transfer fee';
+  static const texPaymentFee = 'Payment fee';
   static String poolSemantics(String label, String pool) => '$label, $pool';
   static const shieldedPayment = 'Shielded payment';
   static const toRecipient = 'To recipient';

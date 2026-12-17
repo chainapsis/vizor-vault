@@ -1,4 +1,5 @@
 import 'review_exposure.dart';
+import 'tex_payment_route.dart';
 import '../../../core/design/widgets/review_currency.dart';
 import '../../../core/design/theme/theme.dart';
 
@@ -44,6 +45,7 @@ class RoundDetailsScreen extends StatelessWidget {
         : const <NativeSigningRoundMember>[];
     final spends = paymentMembers.map((member) => member.review.review);
     final owned = vote == null && reviewProvesOwnedDestinations(spends);
+    final route = TexPaymentRoute.forRound(round);
     final page = StepScaffold(
       title: vote == null
           ? ScreenCopy.transactionDetails
@@ -116,8 +118,12 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
         ] else ...[
+          if (route != null) ...[route, sectionGap],
           Section(
             label: 'Pools',
+            footer: route == null
+                ? null
+                : 'Transfer output ${round.intermediates.single.actionIndex + 1} funds the payment.',
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -133,80 +139,89 @@ class RoundDetailsScreen extends StatelessWidget {
             Note(message, tone: NoteTone.warn),
             sectionGap,
           ],
-          if (!owned)
-            Section(
-              children: [
-                if (round.externalOutgoingZat > 0)
+          if (route != null)
+            ..._transferDetails(round.members.first.review.review)
+          else ...[
+            if (!owned)
+              Section(
+                children: [
+                  if (round.externalOutgoingZat > 0)
+                    DetailRow(
+                      label: ScreenCopy.toRecipients,
+                      value: round.network.amount(round.externalOutgoingZat),
+                    ),
                   DetailRow(
-                    label: ScreenCopy.toRecipients,
-                    value: round.network.amount(round.externalOutgoingZat),
+                    label: 'Total fees',
+                    value: round.network.amount(round.feeZat),
                   ),
-                DetailRow(
-                  label: 'Total fees',
-                  value: round.network.amount(round.feeZat),
-                ),
-                VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.reviewTotalDebit,
-                  child: DetailRow(
-                    label: 'Total leaving',
-                    value: round.network.amount(round.totalLeavingZat),
-                    emphasis: true,
+                  VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.reviewTotalDebit,
+                    child: DetailRow(
+                      label: 'Total leaving',
+                      value: round.network.amount(round.totalLeavingZat),
+                      emphasis: true,
+                    ),
                   ),
+                ],
+              ),
+            if (!owned) sectionGap,
+            for (final (index, member) in round.members.indexed) ...[
+              Section(
+                label: ScreenCopy.transactionOf(
+                  index + 1,
+                  round.members.length,
                 ),
-              ],
-            ),
-          if (!owned) sectionGap,
-          for (final (index, member) in round.members.indexed) ...[
-            Section(
-              label: ScreenCopy.transactionOf(index + 1, round.members.length),
-              footer: !owned || index == round.members.length - 1
-                  ? '${ScreenCopy.offlineChainLimit}${(owned ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
-                  : null,
-              children: [
-                ...reviewOutputRows(
-                  member.review.review,
-                  move:
-                      owned ||
-                      (fromBatchSummary &&
-                          member.review.review.paymentDestinations.isEmpty &&
-                          reviewProvesOwnedDestinations([
-                            member.review.review,
-                          ])),
-                  isIntermediate: (output) =>
-                      round.isIntermediateOutput(member.ordinal, output),
-                ),
-                DetailRow(
-                  label: 'Tx fee',
-                  value: round.network.amount(member.review.review.feeZat),
-                ),
-                ...reviewNonstandardInputRows(member.review.review),
-                ...reviewScheduleRows(member.review.review),
-                DetailRow(
-                  label: ScreenCopy.expiryLabel(
-                    member.review.review.expiryHeight,
+                footer: !owned || index == round.members.length - 1
+                    ? '${ScreenCopy.offlineChainLimit}${(owned ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
+                    : null,
+                children: [
+                  ...reviewOutputRows(
+                    member.review.review,
+                    move:
+                        owned ||
+                        (fromBatchSummary &&
+                            member.review.review.paymentDestinations.isEmpty &&
+                            reviewProvesOwnedDestinations([
+                              member.review.review,
+                            ])),
+                    isIntermediate: (output) =>
+                        round.isIntermediateOutput(member.ordinal, output),
                   ),
-                  value: member.review.review.expiryHeight == 0
-                      ? ScreenCopy.noExpiry
-                      : formatBlockHeight(member.review.review.expiryHeight),
-                ),
-              ],
-            ),
-            sectionGap,
-          ],
-          if (round.intermediates.isNotEmpty) ...[
-            Section(
-              label: 'Spent from an earlier transaction',
-              children: [
-                for (final link in round.intermediates)
                   DetailRow(
-                    label:
-                        '${ScreenCopy.fromTransaction(link.parentOrdinal + 1)} · ${reviewPoolName(link.pool)}',
-                    value: round.network.amount(link.valueZat),
-                    below: Text(ScreenCopy.outputOrdinal(link.actionIndex + 1)),
+                    label: 'Tx fee',
+                    value: round.network.amount(member.review.review.feeZat),
                   ),
-              ],
-            ),
-            sectionGap,
+                  ...reviewNonstandardInputRows(member.review.review),
+                  ...reviewScheduleRows(member.review.review),
+                  DetailRow(
+                    label: ScreenCopy.expiryLabel(
+                      member.review.review.expiryHeight,
+                    ),
+                    value: member.review.review.expiryHeight == 0
+                        ? ScreenCopy.noExpiry
+                        : formatBlockHeight(member.review.review.expiryHeight),
+                  ),
+                ],
+              ),
+              sectionGap,
+            ],
+            if (round.intermediates.isNotEmpty) ...[
+              Section(
+                label: 'Spent from an earlier transaction',
+                children: [
+                  for (final link in round.intermediates)
+                    DetailRow(
+                      label:
+                          '${ScreenCopy.fromTransaction(link.parentOrdinal + 1)} · ${reviewPoolName(link.pool)}',
+                      value: round.network.amount(link.valueZat),
+                      below: Text(
+                        ScreenCopy.outputOrdinal(link.actionIndex + 1),
+                      ),
+                    ),
+                ],
+              ),
+              sectionGap,
+            ],
           ],
         ],
       ],
@@ -223,5 +238,36 @@ class RoundDetailsScreen extends StatelessWidget {
       minimum: VaultTaskMinimum.withContent(context, 54),
       child: page,
     );
+  }
+
+  List<Widget> _transferDetails(SpendReview transfer) {
+    final inputs = reviewNonstandardInputRows(transfer);
+    final outputs = reviewOutputRows(
+      transfer,
+      move: false,
+      shownInRoute: (output) => round.isIntermediateOutput(0, output),
+    );
+    return [
+      if (inputs.isNotEmpty) ...[
+        Section(label: ScreenCopy.inputs, children: inputs),
+        sectionGap,
+      ],
+      if (outputs.isNotEmpty) ...[
+        Section(label: ScreenCopy.outputs, children: outputs),
+        sectionGap,
+      ],
+      Section(
+        label: ScreenCopy.expiry,
+        footer: ScreenCopy.offlineChainLimit,
+        children: [
+          DetailRow(
+            label: ScreenCopy.expiryLabel(transfer.expiryHeight),
+            value: transfer.expiryHeight == 0
+                ? ScreenCopy.noExpiry
+                : formatBlockHeight(transfer.expiryHeight),
+          ),
+        ],
+      ),
+    ];
   }
 }

@@ -5,6 +5,7 @@ import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
+import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
@@ -312,6 +313,7 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
   Map<String, dynamic> source, {
   String intermediateRole = 'external_payment',
   String finalRole = 'external_payment',
+  bool transparentFunding = false,
 }) {
   const intermediateZat = 110000;
   const paymentZat = 100000;
@@ -472,6 +474,33 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
       },
     ]
     ..['members'] = [parent, child];
+  if (transparentFunding) {
+    // Give the transfer the same one-input transparent shape as the payment.
+    final funding = jsonDecode(jsonEncode(childReview)) as Map<String, dynamic>;
+    funding['transparent_inputs'][0]
+      ..['scope'] = 'external'
+      ..['value_zat'] = intermediateZat + feeZat;
+    for (final balance in funding['pool_balances'] as List) {
+      if (balance['pool'] == 'transparent') {
+        balance['input_zat'] = intermediateZat + feeZat;
+        balance['output_zat'] = intermediateZat;
+      }
+    }
+    for (final key in [
+      'outputs',
+      'external_payment_zat',
+      'external_debit_zat',
+    ]) {
+      funding[key] = parentReview[key];
+    }
+    parent['review'] = funding;
+    for (final pool in content['pools'] as List) {
+      pool['input_zat'] = pool['pool'] == 'transparent'
+          ? 2 * intermediateZat + feeZat
+          : 0;
+      pool['net_zat'] = '${pool['input_zat'] - pool['owned_output_zat']}';
+    }
+  }
   return result;
 }
 
@@ -4068,9 +4097,14 @@ void main() {
     }
   }
 
-  for (final finalRole in ['external_payment', 'owned_internal']) {
+  for (final (finalRole, transparentFunding) in [
+    ('external_payment', false),
+    ('external_payment', true),
+    ('owned_internal', false),
+  ]) {
     testWidgets(
-      'same-round linked TEX excludes intermediate funding for $finalRole',
+      'same-round linked TEX excludes intermediate funding for $finalRole '
+      'with ${transparentFunding ? 'transparent' : 'shielded'} funds',
       (tester) async {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
@@ -4078,6 +4112,7 @@ void main() {
           roundReviewBuilder: (id) => _sameRoundLinkedTexReview(
             service.defaultRoundReview(id),
             finalRole: finalRole,
+            transparentFunding: transparentFunding,
           ),
         )..installChannel();
         final controller = SharedRequestController(
@@ -4158,8 +4193,44 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(RoundDetailsScreen), findsOneWidget);
-        expect(find.text('Spent from an earlier transaction'), findsOneWidget);
-        expect(find.text('To a later transaction'), findsOneWidget);
+        if (internalDestination) {
+          expect(find.byType(TexPaymentRoute), findsNothing);
+          expect(
+            find.text('Spent from an earlier transaction'),
+            findsOneWidget,
+          );
+          expect(find.text('To a later transaction'), findsOneWidget);
+        } else {
+          expect(find.byType(TexPaymentRoute), findsOneWidget);
+          expect(find.text('Spent from an earlier transaction'), findsNothing);
+          expect(find.text('To a later transaction'), findsNothing);
+          expect(
+            find.text('Transfer output 1 funds the payment.'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('Mixed'),
+            transparentFunding ? findsNothing : findsOneWidget,
+          );
+          expect(
+            find.textContaining('moving between pools'),
+            transparentFunding ? findsNothing : findsOneWidget,
+          );
+          expect(find.text('TEX address'), findsOneWidget);
+          expect(find.text('0.0011 TAZ'), findsOneWidget);
+          expect(find.text('0.0012 TAZ'), findsNWidgets(2));
+          for (final label in [
+            'Vault funds, 0.0012 TAZ',
+            'Transfer fee, 0.0001 TAZ',
+            'Temporary address, 0.0011 TAZ',
+            'Payment fee, 0.0001 TAZ',
+            'Recipient, 0.001 TAZ',
+          ]) {
+            expect(find.bySemanticsLabel(label), findsOneWidget);
+          }
+          expect(find.widgetWithText(DetailRow, '0.0002 TAZ'), findsOneWidget);
+          expect(find.text('Network fee'), findsOneWidget);
+        }
         expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
         final addresses = tester
             .widgetList<AddressBlock>(find.byType(AddressBlock))
@@ -4177,6 +4248,97 @@ void main() {
         expect(controller.review, same(frozen));
         expect(service.approvals, isEmpty);
         await _closeController(tester, controller);
+      },
+    );
+  }
+
+  for (final transparent in [false, true]) {
+    testWidgets(
+      'TEX route keeps ${transparent ? 'transparent' : 'shielded'} transfer change separate',
+      (tester) async {
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = _sameRoundLinkedTexReview(
+          service.defaultRoundReview(sharedSpendFixtureHandle),
+          transparentFunding: transparent,
+        );
+        final content = source['content'];
+        final transfer = content['members'][0]['review'];
+        final outputs = transfer['outputs'] as List;
+        final change = 'tm${'2' * 33}';
+        outputs.single['action_index'] = 1;
+        outputs.insert(0, {
+          ...outputs.single as Map<String, Object?>,
+          'action_index': 0,
+          'role': 'owned_internal',
+          'address': change,
+          'amount_zat': 50000,
+        });
+        content['verified_intermediates'].single['action_index'] = 1;
+        content['members'][1]['review']['transparent_inputs'][0]['prevout_index'] =
+            1;
+        transfer['action_counts'][0]['actions'] = 2;
+        transfer['resource_usage']['total_actions'] += 1;
+        final pool = transparent ? 'transparent' : 'ironwood';
+        final inputs =
+            transfer[transparent ? 'transparent_inputs' : 'inputs'] as List;
+        inputs.firstWhere((input) => input['value_zat'] > 0)['value_zat'] +=
+            50000;
+        for (final balance in transfer['pool_balances'] as List) {
+          if (balance['pool'] == pool) balance['input_zat'] += 50000;
+          if (balance['pool'] == 'transparent') balance['output_zat'] += 50000;
+          balance['net_zat'] = balance['input_zat'] - balance['output_zat'];
+        }
+        for (final balance in content['pools'] as List) {
+          if (balance['pool'] == pool) balance['input_zat'] += 50000;
+          if (balance['pool'] == 'transparent') {
+            balance['owned_output_zat'] += 50000;
+          }
+          balance['net_zat'] =
+              '${balance['input_zat'] - balance['owned_output_zat']}';
+        }
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: sharedSpendFixtureHandle,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RoundDetailsScreen(
+              round: round,
+              walletName: 'Vault 1',
+              onBack: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Transfer output 2 funds the payment.'),
+          findsOneWidget,
+        );
+        expect(find.text('Change'), findsOneWidget);
+        expect(find.text('0.0005 TAZ'), findsOneWidget);
+        expect(find.text('0.0012 TAZ'), findsNWidgets(2));
+        final blocks = tester
+            .widgetList<AddressBlock>(find.byType(AddressBlock))
+            .toList();
+        expect(blocks.map((block) => block.address), [
+          'tm${'1' * 33}',
+          'textest1${'q' * 32}',
+          change,
+        ]);
+        for (final (index, kind) in [
+          'Transparent, yours',
+          'TEX address',
+        ].indexed) {
+          await tester.ensureVisible(find.byType(AddressBlock).at(index));
+          await tester.pumpAndSettle();
+          final full = ScreenCopy.fullAddress(blocks[index].address);
+          expect(
+            find.bySemanticsLabel(RegExp(RegExp.escape('$kind, $full'))),
+            findsOneWidget,
+          );
+        }
       },
     );
   }

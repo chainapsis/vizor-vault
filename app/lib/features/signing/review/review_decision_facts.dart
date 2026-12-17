@@ -20,8 +20,11 @@ List<Widget> reviewOutputRows(
   SpendReview review, {
   required bool move,
   bool Function(SpendOutput)? isIntermediate,
+  bool Function(SpendOutput)? shownInRoute,
 }) => [
-  for (final (index, output) in review.outputs.indexed) ...[
+  for (final (index, output) in review.outputs.indexed.where(
+    (entry) => shownInRoute?.call(entry.$2) != true,
+  )) ...[
     if (output.amountZat > 0 ||
         output.role == SpendOutputRole.externalPayment ||
         (output.memo?.kind == ReviewMemoKind.text &&

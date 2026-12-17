@@ -507,9 +507,13 @@ radius and a 3-point stroke.
   like an ordinary linked-TEX payment. It uses the Send title and approval
   verb, and leads with the amount the recipient gets, the full TEX address
   and “Combined fee”. Its info note says that funds pass through a
-  temporary address in this vault and that the payment is public. Details
-  shows the temporary address in the payment route and itemizes both fees.
-  Never label the intermediate “Back to you” or add it to the total.
+  temporary address in this vault and that the payment is public.
+  TexPaymentRoute connects Vault funds, the vault's temporary transparent
+  address and the full TEX recipient in ordinary and Quantum-Safe payment
+  details. Use the same transparent PoolIcon as PayeeCard for both address
+  badges. Attach each fee to its leg and show the network fee and total
+  leaving once below. Keep the recipient in TEX form. Never label the
+  intermediate “Back to you” or add it to the total.
   Collection rows place the pool below the amount.
   A multi-recipient transaction uses Review payment and the recipient-count
   caption. Batch Transaction rows open the shared single-payment review with
