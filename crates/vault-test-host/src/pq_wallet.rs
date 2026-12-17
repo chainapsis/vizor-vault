@@ -19,7 +19,7 @@ use orchard::{
     value::NoteValue,
 };
 use pczt::v3::Pczt;
-use pq_keys::{
+use zakura_pq_keys::{
     PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
 use secp256k1::{PublicKey, SecretKey, ecdsa};
