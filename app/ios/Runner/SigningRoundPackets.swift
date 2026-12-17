@@ -244,7 +244,11 @@ final class IOSSigningRoundReview {
   let requestDigest: String
   let memberCount: Int
 
+  /// Freeze the PIN summary with the same network and total as the verified review.
+  let pinSigningDetail: [String: Any]?
+
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
+    let network = IOSVaultNetwork.selected
     guard binding.count == 32, !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumReviewBytes,
           Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
@@ -253,7 +257,7 @@ final class IOSSigningRoundReview {
           review["profile"] as? String == "signing_request",
           Self.digest(review["operation_id"]), Self.digest(review["request_digest"]),
           Self.digest(review["account_commitment"]),
-          review["network"] as? String == IOSVaultNetwork.selected.label,
+          review["network"] as? String == network.label,
           Self.digest(review["review_binding"]),
           review["review_binding"] as? String == IOSSharedSpendBytes.hex(binding),
           let count = Self.uint(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers), count > 0,
@@ -267,13 +271,14 @@ final class IOSSigningRoundReview {
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull,
           let content = review["content"] as? [String: Any],
           Self.validContent(content, purpose: purpose, count: count,
-            network: review["network"] as! String, account: review["account_commitment"] as! String)
+            network: network.label, account: review["account_commitment"] as! String)
     else { return nil }
     self.review = review
     self.binding = binding
     self.operationId = review["operation_id"] as! String
     self.requestDigest = review["request_digest"] as! String
     self.memberCount = count
+    self.pinSigningDetail = Self.pinSigningDetail(purpose: purpose, content: content, network: network)
   }
 
   /// Foundation may normalize an integral JSON decimal such as `1.0` to an
@@ -311,17 +316,11 @@ final class IOSSigningRoundReview {
 
   deinit { close() }
 
-  /// The same bound total used by the preceding Rust review. Native formats
-  /// it once; Dart receives no recipient, fee or amount arithmetic.
-  var pinSigningDetail: [String: Any]? {
-    Self.pinSigningDetail(for: review)
-  }
-
-  static func pinSigningDetail(for review: [String: Any]) -> [String: Any]? {
-    if review["purpose"] as? String == "voting_delegation" { return ["kind": "vote"] }
-    guard let purpose = review["purpose"] as? String,
-          purpose == "payment" || purpose == "pq_transparent",
-          let content = review["content"] as? [String: Any],
+  static func pinSigningDetail(
+    purpose: String, content: [String: Any], network: IOSVaultNetwork
+  ) -> [String: Any]? {
+    if purpose == "voting_delegation" { return ["kind": "vote"] }
+    guard purpose == "payment" || purpose == "pq_transparent",
           let total = Self.uint(content["total_leaving_zat"]),
           let fee = Self.uint(content["fee_zat"]),
           total >= fee else { return nil }
@@ -330,12 +329,9 @@ final class IOSSigningRoundReview {
     let whole = String(total / 100_000_000)
     let amount = fraction.isEmpty ? whole : whole + "." + fraction
     let unit: String
-    switch review["network"] as? String {
-    case "mainnet": unit = "ZEC"
-    #if DEBUG && VAULT_APP_E2E
-    case "testnet": unit = "TAZ"
-    #endif
-    default: return nil
+    switch network {
+    case .mainnet: unit = "ZEC"
+    case .testnet: unit = "TAZ"
     }
     return ["kind": "amount", "display": amount + " " + unit]
   }

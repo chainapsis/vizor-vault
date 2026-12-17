@@ -27,7 +27,7 @@ enum NativePaymentFixtures {
     let transparentScopes: [String]
     let outputs: [String] // pool, role, address kind, amount, receiver length
     let receiverKinds: [String]
-    let display: String?
+    let display: String
   }
 
   private static let expected: [Fact] = [
@@ -37,7 +37,7 @@ enum NativePaymentFixtures {
          inputs: ["ironwood:refund:required:120000", "ironwood:one_time:required:100000", "ironwood:standard:required:110000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:65000:43", "ironwood:external_payment:unified:250000:43"],
-         receiverKinds: ["orchard", "orchard"], display: nil),
+         receiverKinds: ["orchard", "orchard"], display: "0.00265 TAZ"),
     Fact(path: "owned-external.json", network: "mainnet", geometry: [284, 1],
          amounts: [20000, 10000, 20000],
          pools: ["transparent", "orchard", "ironwood"],
@@ -58,28 +58,28 @@ enum NativePaymentFixtures {
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:external_payment:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: nil),
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.02 TAZ"),
     Fact(path: "payments/owned-transparent.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 15000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:owned_external_payment:transparent:1985000:25"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.00015 TAZ"),
     Fact(path: "payments/transparent.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:25"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.02 TAZ"),
     Fact(path: "payments/transparent-script-hash.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:23"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: nil),
+         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.02 TAZ"),
     Fact(path: "plain-t-mainnet.json", network: "mainnet", geometry: [215, 1],
          amounts: [15000, 100000, 115000],
          pools: ["transparent", "orchard", "ironwood"],
@@ -93,14 +93,14 @@ enum NativePaymentFixtures {
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:1990000:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["sapling", "sapling"], display: nil),
+         receiverKinds: ["sapling", "sapling"], display: "0.0001 TAZ"),
     Fact(path: "sapling-self.json", network: "testnet", geometry: [422, 1],
          amounts: [20000, 0, 20000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:owned_internal:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: nil),
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.0002 TAZ"),
   ]
 
   private struct Sample {
@@ -344,11 +344,9 @@ enum NativePaymentFixtures {
             "\(pool):\(role):\(address):\(amount):\(hex.utf8.count / 2)" == fact.outputs[i],
             output["receiver_kind"] as? String == fact.receiverKinds[i] else { throw Failure.projection }
     }
-    if let display = fact.display {
-      guard let detail = review.pinSigningDetail, detail.count == 2,
-            detail["kind"] as? String == "amount", detail["display"] as? String == display
-      else { throw Failure.projection }
-    } else if review.pinSigningDetail != nil { throw Failure.projection }
+    guard let detail = review.pinSigningDetail, detail.count == 2,
+          detail["kind"] as? String == "amount", detail["display"] as? String == fact.display
+    else { throw Failure.projection }
   }
 
   // Mutations exercise the Swift projection only. The pinned raw bytes stay intact.
@@ -1183,18 +1181,16 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
   }
 
-  func testPinDetailUsesOnlyTheFrozenNetwork() {
-    var review = currentPaymentFixture().review
-    review["network"] = "mainnet"
-    XCTAssertEqual(IOSSigningRoundReview.pinSigningDetail(for: review)?["display"] as? String, "0.0003 ZEC")
-    review["network"] = "testnet"
-    #if DEBUG && VAULT_APP_E2E
-    XCTAssertEqual(IOSSigningRoundReview.pinSigningDetail(for: review)?["display"] as? String, "0.0003 TAZ")
-    #else
-    XCTAssertNil(IOSSigningRoundReview.pinSigningDetail(for: review))
-    #endif
-    review.removeValue(forKey: "network")
-    XCTAssertNil(IOSSigningRoundReview.pinSigningDetail(for: review))
+  func testPinDetailUsesOnlyTheFrozenNetwork() throws {
+    let fixture = currentPaymentFixture()
+    let content = try XCTUnwrap(fixture.review["content"] as? [String: Any])
+    for (network, unit) in [(IOSVaultNetwork.mainnet, "ZEC"), (.testnet, "TAZ")] {
+      let detail = IOSSigningRoundReview.pinSigningDetail(purpose: "payment", content: content, network: network)
+      XCTAssertEqual(detail?["display"] as? String, "0.0003 \(unit)")
+    }
+    var missingNetwork = fixture.review
+    missingNetwork.removeValue(forKey: "network")
+    XCTAssertNil(parseRequestReview(missingNetwork, binding: fixture.binding))
   }
 
   func testCredentialSummaryUsesTheVerifiedBoundTotalAndNotRecipientArithmetic() throws {
