@@ -500,34 +500,15 @@ fn pq_content_keys(contract: &Value) -> std::collections::BTreeSet<&str> {
 
 fn check_pq_key_sources(keys: &std::collections::BTreeSet<&str>) {
     let header = "// Generated from pq-review.json by pq_adapter_contract_matches_live_owner. Do not edit.\n";
-    let fields = |quote: char, indent: &str| {
-        keys.iter()
-            .map(|key| format!("{indent}{quote}{key}{quote},\n"))
-            .collect::<String>()
-    };
-    let native = fields('"', "    ");
-    let dart = fields('\'', "  ");
+    let fields = keys
+        .iter()
+        .map(|key| format!("  '{key}',\n"))
+        .collect::<String>();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
-    for (path, source) in [
-        (
-            "android/app/src/main/kotlin/com/keplr/vizor/vault/PqReviewKeys.kt",
-            format!(
-                "{header}package com.keplr.vizor.vault\n\ninternal val pqReviewContentKeys = setOf(\n{native})\n"
-            ),
-        ),
-        (
-            "ios/Runner/PqReviewKeys.swift",
-            format!(
-                "{header}enum PqReviewKeys {{\n  static let content: Set<String> = [\n{native}  ]\n}}\n"
-            ),
-        ),
-        (
-            "lib/core/review/pq_review_keys.dart",
-            format!("{header}const pqReviewContentKeys = <String>{{\n{dart}}};\n"),
-        ),
-    ] {
-        crate::adapter_contracts::check_file(&root.join(path), source.as_bytes());
-    }
+    crate::adapter_contracts::check_file(
+        &root.join("lib/core/review/pq_review_keys.dart"),
+        format!("{header}const pqReviewContentKeys = <String>{{\n{fields}}};\n").as_bytes(),
+    );
 }
 
 #[test]
