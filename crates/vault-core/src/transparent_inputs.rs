@@ -179,6 +179,27 @@ pub struct ReviewedTransparentOutput {
     pub classification: TransparentOutputClassification,
 }
 
+/// A parent outpoint and the facts a verified child input must reproduce.
+/// Callers prove the input key against the input script before matching.
+pub struct TransparentDependency<'a> {
+    pub effect_hash: [u8; 32],
+    pub index: u32,
+    pub value_zat: u64,
+    pub script_pubkey: &'a [u8],
+}
+
+impl TransparentDependency<'_> {
+    pub fn spent_by(&self, txid: [u8; 32], index: u32, value_zat: u64, pubkey: &[u8; 33]) -> bool {
+        self.effect_hash == txid
+            && self.index == index
+            && self.value_zat != 0
+            && self.value_zat == value_zat
+            && secp256k1::PublicKey::from_slice(pubkey).is_ok_and(|key| {
+                TransparentAddress::from_pubkey(&key).script().to_bytes() == self.script_pubkey
+            })
+    }
+}
+
 /// Validates every transparent input as an owned, unsigned BIP-44 P2PKH coin.
 ///
 /// Empty transparent bundles are valid and return an empty vector. A non-empty

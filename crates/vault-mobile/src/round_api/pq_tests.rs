@@ -28,6 +28,7 @@ use vault_test_host::pq_wallet::{
 mod adapter_contract;
 
 mod harness;
+mod linked_tex;
 pub(super) use harness::{
     HIDDEN, assert_retired, completes, displayed, open_hidden_vault, sign, take, testnet_account,
     wallet,

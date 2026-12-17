@@ -312,7 +312,7 @@ fn review_pq_request(
         fee_zat: prepared.review().fee(),
         total_leaving_zat,
         pools: Vec::new(),
-        verified_intermediates: Vec::new(),
+        verified_intermediates: prepared.review().intermediate().into_iter().collect(),
         geometry,
     });
     let binding = RoundOwnerBinding {

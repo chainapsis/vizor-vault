@@ -2,7 +2,9 @@
 use crate::{
     ReviewNetwork,
     spend::{OutputRole, ReviewPool, ValidatedSpend},
-    transparent_inputs::{ReviewedTransparentInput, ReviewedTransparentOutput},
+    transparent_inputs::{
+        ReviewedTransparentInput, ReviewedTransparentOutput, TransparentDependency,
+    },
 };
 use vault_protocol::{
     NetworkId, PoolId, signing_limits::MAX_INTERMEDIATES, signing_round::SigningRoundRequest,
@@ -380,10 +382,18 @@ fn actual_edges_for_request(
             candidate = Some(output);
         }
         if let Some(output) = candidate {
-            if output.fact.value_zat == 0
-                || output.fact.value_zat != input.fact.value_zat
-                || !transparent_script_matches(&input.fact, &output.fact)
-            {
+            let parent = TransparentDependency {
+                effect_hash: output.parent_effect_hash,
+                index: output.fact.action_index,
+                value_zat: output.fact.value_zat,
+                script_pubkey: &output.fact.script_pubkey,
+            };
+            if !parent.spent_by(
+                input.fact.prevout_txid,
+                input.fact.prevout_index,
+                input.fact.value_zat,
+                &input.fact.pubkey,
+            ) {
                 return Err(GraphCheckError::InvalidDependencyFacts);
             }
             let coordinate = OutputCoordinate {
@@ -436,23 +446,6 @@ fn actual_edges_for_request(
     }
     edges.sort_unstable();
     Ok(edges)
-}
-
-fn transparent_script_matches(
-    input: &ReviewedTransparentInput,
-    output: &ReviewedTransparentOutput,
-) -> bool {
-    use zcash_script::script::Evaluable;
-
-    secp256k1::PublicKey::from_slice(&input.pubkey)
-        .ok()
-        .map(|pubkey| {
-            transparent::address::TransparentAddress::from_pubkey(&pubkey)
-                .script()
-                .to_bytes()
-                == output.script_pubkey
-        })
-        .unwrap_or(false)
 }
 
 #[cfg(test)]

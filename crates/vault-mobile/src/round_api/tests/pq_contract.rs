@@ -22,6 +22,7 @@ fn input_root() -> std::path::PathBuf {
 
 fn output_kind(kind: PqOutputKind) -> &'static str {
     match kind {
+        PqOutputKind::Ephemeral => "ephemeral",
         PqOutputKind::Transparent => "transparent",
         PqOutputKind::TransparentChange => "transparent_change",
         PqOutputKind::PqTransparent => "pq_transparent",
@@ -31,6 +32,7 @@ fn output_kind(kind: PqOutputKind) -> &'static str {
 
 fn output_role(role: PqOutputRole) -> &'static str {
     match role {
+        PqOutputRole::Intermediate => "intermediate",
         PqOutputRole::Recipient => "recipient",
         PqOutputRole::OwnAddressPayment => "own_address_payment",
         PqOutputRole::VerifiedReturn => "verified_return",
@@ -179,6 +181,8 @@ fn capture_selected_pq(
         assert_eq!(content["kept_zat"], facts.kept_value());
         assert_eq!(content["expiry_height"], facts.expiry_height());
         let action = match facts.action() {
+            PqAction::TexFunding => "tex_funding",
+            PqAction::TexPayment => "tex_payment",
             PqAction::Send => "send",
             PqAction::MoveIn => "move_in",
             PqAction::MoveOut => "move_out",

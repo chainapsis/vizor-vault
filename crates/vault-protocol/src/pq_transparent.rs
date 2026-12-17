@@ -59,6 +59,8 @@ pub struct PqTransparentRequest {
     account_commitment: AccountCommitment,
     pczt: Vec<u8>,
     funding: Vec<Vec<u8>>,
+    child: Option<Zeroizing<Vec<u8>>>,
+    approval: Option<Box<Zeroizing<[u8; 64]>>>,
     request_digest: RequestDigest,
 }
 
@@ -85,8 +87,12 @@ fn write_request<'a, W: Write>(
     account: AccountCommitment,
     pczt: &[u8],
     funding: impl ExactSizeIterator<Item = &'a [u8]>,
+    (child, approval): (Option<&[u8]>, Option<&[u8; 64]>),
 ) -> Result<(), Error> {
-    start(e, 5)?;
+    start(
+        e,
+        5 + u64::from(child.is_some()) + u64::from(approval.is_some()),
+    )?;
     digest(e, 2, id.as_bytes())?;
     uint(e, 3, network as u64)?;
     digest(e, 4, account.as_bytes())?;
@@ -96,6 +102,12 @@ fn write_request<'a, W: Write>(
         .map_err(|_| Error::CborEncode)?;
     for tx in funding {
         e.bytes(tx).map_err(|_| Error::CborEncode)?;
+    }
+    if let Some(child) = child {
+        digest(e, 7, child)?;
+    }
+    if let Some(proof) = approval {
+        digest(e, 8, proof)?;
     }
     Ok(())
 }
@@ -108,11 +120,48 @@ impl PqTransparentRequest {
         pczt: &[u8],
         funding: &[&[u8]],
     ) -> Result<Self, Error> {
-        if pczt.is_empty() {
+        Self::build(
+            request_id,
+            network,
+            account_commitment,
+            pczt,
+            funding,
+            None,
+            None,
+        )
+    }
+
+    /// Freeze both transactions. Supply the first response's approval only when signing B.
+    pub fn linked_tex(
+        id: RequestId,
+        network: NetworkId,
+        account: AccountCommitment,
+        parent: &[u8],
+        funding: &[&[u8]],
+        child: &[u8],
+        approval: Option<&[u8; 64]>,
+    ) -> Result<Self, Error> {
+        Self::build(id, network, account, parent, funding, Some(child), approval)
+    }
+
+    fn build(
+        request_id: RequestId,
+        network: NetworkId,
+        account_commitment: AccountCommitment,
+        pczt: &[u8],
+        funding: &[&[u8]],
+        child: Option<&[u8]>,
+        approval: Option<&[u8; 64]>,
+    ) -> Result<Self, Error> {
+        if approval.is_some() && child.is_none() {
+            return Err(Error::CborShape);
+        }
+        if pczt.is_empty() || child.is_some_and(<[u8]>::is_empty) {
             return Err(Error::EmptyPczt);
         }
-        if pczt.len() > MAX_PQ_PCZT_BYTES {
-            return Err(Error::PcztTooLarge(pczt.len()));
+        let size = pczt.len().saturating_add(child.map_or(0, <[u8]>::len));
+        if size > MAX_PQ_PCZT_BYTES {
+            return Err(Error::PcztTooLarge(size));
         }
         if funding.len() > signing_limits().pq_inputs
             || funding.iter().any(|tx| tx.len() > MAX_PQ_FUNDING_BYTES)
@@ -123,7 +172,7 @@ impl PqTransparentRequest {
             return Err(Error::CborShape);
         }
         // Measure the full map on borrowed slices before retaining any payload.
-        // The digest preimage alone omits five map keys.
+        // The digest preimage omits the map keys.
         let mut counter = Encoder::new(CountingWriter::default());
         write_request(
             &mut counter,
@@ -132,6 +181,8 @@ impl PqTransparentRequest {
             account_commitment,
             pczt,
             funding.iter().copied(),
+            // A must leave room for the mandatory receipt on the second scan.
+            (child, child.map(|_| approval.unwrap_or(&[0; 64]))),
         )?;
         let length = counter.into_writer().len();
         if length > UrMessageType::PqRequest.admission().envelope_bytes {
@@ -144,6 +195,8 @@ impl PqTransparentRequest {
             account_commitment,
             pczt: copy_bytes(pczt)?,
             funding: Vec::new(),
+            child: child.map(copy_bytes).transpose()?.map(Zeroizing::new),
+            approval: approval.copied().map(Zeroizing::new).map(Box::new),
             request_digest: RequestDigest::new([0; 32]),
         };
         request
@@ -153,7 +206,7 @@ impl PqTransparentRequest {
         for tx in funding {
             request.funding.push(copy_bytes(tx)?);
         }
-        request.request_digest = request.compute_digest()?;
+        request.request_digest = request.compute_digest(approval)?;
         Ok(request)
     }
 
@@ -182,10 +235,29 @@ impl PqTransparentRequest {
         self.request_digest
     }
 
-    fn compute_digest(&self) -> Result<RequestDigest, Error> {
+    pub fn tex_child(&self) -> Option<&[u8]> {
+        self.child.as_ref().map(|bytes| bytes.as_slice())
+    }
+
+    pub fn tex_approval(&self) -> Option<&[u8; 64]> {
+        self.approval.as_deref().map(|proof| &**proof)
+    }
+
+    /// The second scan authenticates the first scan, excluding only the proof itself.
+    pub fn tex_approval_digest(&self) -> Result<[u8; 32], Error> {
+        if self.child.is_none() {
+            return Err(Error::CborShape);
+        }
+        Ok(domain_hash(
+            crate::hash_domains::PQ_TEX_APPROVAL,
+            self.compute_digest(None)?.as_bytes(),
+        ))
+    }
+
+    fn compute_digest(&self, approval: Option<&[u8; 64]>) -> Result<RequestDigest, Error> {
         let preimage = encode_exact(|e| {
             (|| {
-                e.array(5)?
+                e.array(5 + u64::from(self.child.is_some()) + u64::from(approval.is_some()))?
                     .bytes(self.request_id.as_bytes())?
                     .u8(self.network as u8)?
                     .bytes(self.account_commitment.as_bytes())?
@@ -193,6 +265,12 @@ impl PqTransparentRequest {
                     .array(self.funding.len() as u64)?;
                 for tx in &self.funding {
                     e.bytes(tx)?;
+                }
+                if let Some(child) = self.tex_child() {
+                    e.bytes(child)?;
+                }
+                if let Some(proof) = approval {
+                    e.bytes(proof)?;
                 }
                 Ok(())
             })()
@@ -213,6 +291,7 @@ impl PqTransparentRequest {
                 self.account_commitment,
                 &self.pczt,
                 self.funding(),
+                (self.tex_child(), self.tex_approval()),
             )
         })
     }
@@ -224,12 +303,17 @@ impl PqTransparentRequest {
         for raw in array_values(f.require(6)?, signing_limits().pq_inputs)? {
             funding.push(Decoder::new(raw).bytes().map_err(|_| Error::CborDecode)?);
         }
-        Self::new(
+        Self::build(
             RequestId::new(fixed(&f, 2)?),
             NetworkId::try_from(small(&f, 3)?)?,
             AccountCommitment::new(fixed(&f, 4)?),
             bytes(&f, 5)?,
             &funding,
+            f.get(7).map(|_| bytes(&f, 7)).transpose()?,
+            f.get(8)
+                .map(|_| fixed(&f, 8).map(Zeroizing::new))
+                .transpose()?
+                .as_deref(),
         )
     }
 }
@@ -319,12 +403,21 @@ impl Signatures {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Approval(Zeroizing<[u8; 64]>);
+impl std::fmt::Debug for Approval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Approval(..)")
+    }
+}
+
 /// Signatures only. The receiver verifies them against its own retained request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PqTransparentResponse {
     request_id: RequestId,
     request_digest: RequestDigest,
     signatures: Signatures,
+    approval: Option<Approval>,
 }
 
 impl PqTransparentResponse {
@@ -362,6 +455,7 @@ impl PqTransparentResponse {
             request_id,
             request_digest,
             signatures,
+            approval: None,
         })
     }
 
@@ -389,8 +483,24 @@ impl PqTransparentResponse {
         }
     }
 
+    pub fn with_tex_approval(mut self, proof: [u8; 64]) -> Result<Self, Error> {
+        if !matches!(self.signatures, Signatures::Pq(_)) {
+            return Err(Error::CborShape);
+        }
+        self.approval = Some(Approval(Zeroizing::new(proof)));
+        Ok(self)
+    }
+
+    pub fn tex_approval(&self) -> Option<&[u8; 64]> {
+        self.approval.as_ref().map(|a| &*a.0)
+    }
+
     pub fn verify_binding(&self, request: &PqTransparentRequest) -> Result<(), Error> {
-        if self.request_id != request.request_id || self.request_digest != request.request_digest {
+        if self.request_id != request.request_id
+            || self.request_digest != request.request_digest
+            || self.approval.is_some() != (request.child.is_some() && request.approval.is_none())
+            || (request.approval.is_some() && self.transparent_signatures().len() != 1)
+        {
             return Err(Error::RequestBindingMismatch);
         }
         Ok(())
@@ -398,7 +508,7 @@ impl PqTransparentResponse {
 
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         encode_exact(|e| {
-            start(e, 3)?;
+            start(e, 3 + u64::from(self.approval.is_some()))?;
             digest(e, 2, self.request_id.as_bytes())?;
             digest(e, 3, self.request_digest.as_bytes())?;
             let values = match &self.signatures {
@@ -418,7 +528,11 @@ impl PqTransparentResponse {
                 }
                 Ok(())
             })()
-            .map_err(|_: minicbor::encode::Error<()>| Error::CborEncode)
+            .map_err(|_: minicbor::encode::Error<()>| Error::CborEncode)?;
+            if let Some(proof) = self.tex_approval() {
+                digest(e, 6, proof)?;
+            }
+            Ok(())
         })
     }
 
@@ -433,11 +547,16 @@ impl PqTransparentResponse {
             }
             _ => return Err(Error::CborShape),
         };
-        Self::from_parts(
+        let response = Self::from_parts(
             RequestId::new(fixed(&f, 2)?),
             RequestDigest::new(fixed(&f, 3)?),
             signatures,
-        )
+        )?;
+        if f.get(6).is_some() {
+            response.with_tex_approval(fixed(&f, 6)?)
+        } else {
+            Ok(response)
+        }
     }
 }
 

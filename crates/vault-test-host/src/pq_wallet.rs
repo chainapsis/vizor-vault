@@ -6,6 +6,8 @@
 //! spends from. Every field can be made wrong so that a signer can be shown to
 //! refuse it.
 
+pub mod linked_tex;
+
 use std::{collections::BTreeMap, convert::Infallible};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -485,7 +487,7 @@ impl PqWallet {
 
     /// Funds the payment's coins and writes its unsigned PCZT.
     pub fn build(&self, payment: &Payment) -> Result<Unsigned> {
-        self.build_with_rule(payment, &FeeRule::standard())
+        self.build_with_rule(payment, &FeeRule::standard(), None)
     }
 
     /// Builds valid commitments at an explicit fee for fee-warning boundary tests.
@@ -493,6 +495,7 @@ impl PqWallet {
         self.build_with_rule(
             payment,
             &zcash_primitives::transaction::fees::fixed::FeeRule::non_standard(zatoshis(fee)?),
+            None,
         )
     }
 
@@ -500,6 +503,7 @@ impl PqWallet {
         &self,
         payment: &Payment,
         rule: &FR,
+        tex: Option<String>,
     ) -> Result<Unsigned>
     where
         FR::Error: std::fmt::Debug,
@@ -536,6 +540,12 @@ impl PqWallet {
         let add = |remainder: u64| -> Result<Builder<Schedule, ()>> {
             let mut builder =
                 builder(network, anchor).with_expiry_height(payment.expiry_height.into());
+            if tex.is_some() {
+                // An ordinary transparent child alone does not select v7.
+                builder
+                    .propose_version::<Infallible>(TxVersion::V7)
+                    .map_err(|e| anyhow!("{e:?}"))?;
+            }
             if let Some((key, note, path)) = &note {
                 builder
                     .add_ironwood_spend::<Infallible>(key.clone(), *note, path.clone())
@@ -616,6 +626,16 @@ impl PqWallet {
             .pczt_parts;
         // A finished PCZT cannot be edited, so derivations go into its parts.
         if let Some(bundle) = parts.transparent.as_mut() {
+            if let Some(address) = tex {
+                bundle
+                    .update_with(|mut b| {
+                        b.update_output_with(0, |mut output| {
+                            output.set_user_address(address);
+                            Ok(())
+                        })
+                    })
+                    .map_err(|e| anyhow!("{e:?}"))?;
+            }
             for (position, coin) in payment.coins.iter().enumerate() {
                 for derivation in &coin.derivations {
                     let parsed = derivation.parse()?;

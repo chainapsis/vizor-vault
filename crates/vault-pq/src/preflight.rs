@@ -50,6 +50,14 @@ pub(crate) struct Preflight<'a> {
 }
 
 pub(crate) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
+    parse(bytes, coin_type, false)
+}
+
+pub(super) fn tex_child(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
+    parse(bytes, coin_type, true)
+}
+
+fn parse(bytes: &[u8], coin_type: u32, tex: bool) -> Result<Preflight<'_>, PqError> {
     let mut r = Reader { bytes };
     if r.take(4)? != b"PCZT" {
         return Err(PqError::Malformed);
@@ -131,7 +139,11 @@ pub(crate) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqErro
         r.absent_collection()?; // proprietary
     }
     // Ordinary coins move to post-quantum keys, so at least one output pays one.
-    if transparent_inputs > 0 && pq_outputs == 0 {
+    if tex {
+        if (transparent_inputs, transparent_outputs, pq_outputs) != (1, 1, 0) {
+            return Err(PqError::Unsupported);
+        }
+    } else if transparent_inputs > 0 && pq_outputs == 0 {
         return Err(PqError::Unsupported);
     }
 

@@ -60,11 +60,13 @@ pub(crate) fn encode_pq_transparent_review_json(
             account_commitment: HexBytes(account.as_bytes()),
             expiry_height: review.expiry_height(),
             input_kind: match review.spend() {
-                PqSpend::PqCoins { .. } => "pq_transparent",
+                PqSpend::PqCoins { .. } | PqSpend::TexPayment => "pq_transparent",
                 PqSpend::MoveIn { .. } => "transparent",
             },
             input_zat: review.input_value(),
             action: match action {
+                PqAction::TexFunding => "tex_funding",
+                PqAction::TexPayment => "tex_payment",
                 PqAction::Send => "send",
                 PqAction::MoveIn => "move_in",
                 PqAction::MoveOut => "move_out",
@@ -82,6 +84,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                 .iter()
                 .map(|output| PqOutputJson {
                     kind: match output.kind() {
+                        PqOutputKind::Ephemeral => "ephemeral",
                         PqOutputKind::Transparent => "transparent",
                         PqOutputKind::PqTransparent => "pq_transparent",
                         PqOutputKind::TransparentChange => "transparent_change",
@@ -90,6 +93,7 @@ pub(crate) fn encode_pq_transparent_review_json(
                     address: output.address(),
                     amount_zat: output.value(),
                     role: match output.role() {
+                        PqOutputRole::Intermediate => "intermediate",
                         PqOutputRole::Recipient => "recipient",
                         PqOutputRole::OwnAddressPayment => "own_address_payment",
                         PqOutputRole::VerifiedReturn => "verified_return",

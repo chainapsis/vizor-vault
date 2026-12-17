@@ -354,7 +354,22 @@ impl PqPrepared {
                 .take(inputs)
                 .map(|index| PqInputSignature::new(index, &[0; PQ_SIGNATURE_BYTES]))
                 .collect::<Result<_, _>>()
-                .and_then(|signatures| PqTransparentResponse::new(self.request(), signatures)),
+                .and_then(|signatures| PqTransparentResponse::new(self.request(), signatures))
+                .and_then(|response| {
+                    if self.request().tex_child().is_some() {
+                        response.with_tex_approval([0; 64])
+                    } else {
+                        Ok(response)
+                    }
+                }),
+            PqSpend::TexPayment => PqTransparentResponse::for_transparent_inputs(
+                self.request(),
+                vec![ActionSignature {
+                    pool: PoolId::Transparent,
+                    action_index: 0,
+                    signature: [0; 64],
+                }],
+            ),
             PqSpend::MoveIn { inputs } => PqTransparentResponse::for_transparent_inputs(
                 self.request(),
                 (0..)

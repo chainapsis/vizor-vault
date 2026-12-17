@@ -685,7 +685,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final internalMove = pqTransparent != null
-          ? pqTransparent.action != PqReviewAction.send
+          ? !pqTransparent.linkedTex &&
+                pqTransparent.action != PqReviewAction.send
           : roundReview?.allMembersInternalMove ?? false;
       final linkedInternalMove =
           roundReview?.isPayment == true &&
@@ -712,7 +713,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final unit = roundReview == null ? null : reviewUnit(roundReview.network);
-      final approvalAction = votingRound != null
+      final texStep = pqTransparent?.linkedTex == true
+          ? (pqTransparent!.action == PqReviewAction.texFunding ? 1 : 2)
+          : null;
+      final approvalAction = texStep != null
+          ? 'sign $texStep of 2'
+          : votingRound != null
           ? ScreenCopy.delegateAmountVerb(approvalAmount, unit: unit)
           : shielding
           ? ScreenCopy.protectAmountVerb(approvalAmount, unit: unit)
@@ -725,7 +731,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     presentationReview.paymentDestinations.isEmpty)
           ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
           : ScreenCopy.sendAmountVerb(approvalAmount, unit: unit);
-      final pendingDescription = votingRound != null
+      final pendingDescription = texStep != null
+          ? 'Signing transaction $texStep of 2'
+          : votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
@@ -784,6 +792,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : pqTransparent != null
                 ? switch (pqTransparent.action) {
+                    PqReviewAction.texFunding => ScreenCopy.texFundingTitle,
+                    PqReviewAction.texPayment => ScreenCopy.texPaymentTitle,
                     PqReviewAction.send => ScreenCopy.sendFromQuantumStorage,
                     PqReviewAction.moveIn => ScreenCopy.moveToQuantumStorage,
                     PqReviewAction.moveOut || PqReviewAction.shielding =>

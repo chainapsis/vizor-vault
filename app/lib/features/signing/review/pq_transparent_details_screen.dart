@@ -31,6 +31,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
   final VoidCallback onBack;
 
   String _label(NativePqTransparentOutput output) => switch (output.role) {
+    PqOutputRole.intermediate => ScreenCopy.temporaryAddress,
     PqOutputRole.recipient => ScreenCopy.toRecipient,
     PqOutputRole.ownAddressPayment => ScreenCopy.paymentToOwnAddress,
     PqOutputRole.verifiedReturn => ScreenCopy.backToYou,
@@ -73,7 +74,7 @@ class PqTransparentDetailsScreen extends StatelessWidget {
         ),
         sectionGap,
         Section(
-          label: ScreenCopy.outputs,
+          label: review.linkedTex ? 'Payment route' : ScreenCopy.outputs,
           children: [
             for (final output in review.outputs)
               DetailRow(
@@ -83,7 +84,9 @@ class PqTransparentDetailsScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      pqOutputKindLabel(output.kind),
+                      review.linkedTex && output.headline
+                          ? ScreenCopy.texAddress
+                          : pqOutputKindLabel(output.kind),
                       style: context.type.callout,
                     ),
                     const SizedBox(height: 4),
@@ -91,8 +94,20 @@ class PqTransparentDetailsScreen extends StatelessWidget {
                   ],
                 ),
               ),
+            if (review.linkedTex) ...[
+              DetailRow(
+                label: ScreenCopy.texFundingFee,
+                value: review.network.amount(
+                  review.feeZat - review.texPaymentFeeZat,
+                ),
+              ),
+              DetailRow(
+                label: ScreenCopy.texPaymentFee,
+                value: review.network.amount(review.texPaymentFeeZat),
+              ),
+            ],
             DetailRow(
-              label: 'Fee',
+              label: review.linkedTex ? ScreenCopy.combinedFee : 'Fee',
               value: review.network.amount(review.feeZat),
             ),
           ],

@@ -214,6 +214,27 @@ fn only_the_defined_request_keys_are_admitted() {
     ];
     PqTransparentRequest::decode(&map(&valid)).unwrap();
 
+    let proof = byte_string(&[5; 64]);
+    let mut linked = valid.to_vec();
+    linked.push((8, &proof));
+    assert_eq!(
+        PqTransparentRequest::decode(&map(&linked)),
+        Err(Error::CborShape)
+    );
+    linked.insert(5, (7, &pczt));
+    let second = PqTransparentRequest::decode(&map(&linked)).unwrap();
+    linked.pop();
+    let first = PqTransparentRequest::decode(&map(&linked)).unwrap();
+    assert_eq!(
+        first.tex_approval_digest().unwrap(),
+        second.tex_approval_digest().unwrap()
+    );
+    assert_ne!(first.request_digest(), second.request_digest());
+    linked.push((8, &id));
+    assert_eq!(
+        PqTransparentRequest::decode(&map(&linked)),
+        Err(Error::InvalidFixedLength { expected: 64 })
+    );
     for missing in 0..valid.len() {
         let mut entries = valid.to_vec();
         entries.remove(missing);
@@ -223,7 +244,7 @@ fn only_the_defined_request_keys_are_admitted() {
         );
     }
     // Information keys, which other families skip, are refused as well.
-    for extra in [0, 1, 7, 19, 20, 21, 63, 64, 255] {
+    for extra in [0, 1, 9, 19, 20, 21, 63, 64, 255] {
         let mut entries = valid.to_vec();
         entries.push((extra, &testnet));
         entries.sort_by_key(|(key, _)| *key);
@@ -433,7 +454,8 @@ fn a_response_signs_post_quantum_or_ordinary_inputs_but_not_both() {
     let decode = |entries: &[Entry<'_>]| PqTransparentResponse::decode(&map(entries));
     decode(&[(2, &id), (3, &digest), (4, pq)]).unwrap();
     decode(&[(2, &id), (3, &digest), (5, &ordinary)]).unwrap();
-    let refused: [&[Entry<'_>]; 7] = [
+    let proof = byte_string(&[5; 64]);
+    let refused: [&[Entry<'_>]; 8] = [
         &[(2, &id), (3, &digest)],
         &[(2, &id), (3, &digest), (4, pq), (5, &ordinary)],
         // One kind under the key of the other.
@@ -441,7 +463,8 @@ fn a_response_signs_post_quantum_or_ordinary_inputs_but_not_both() {
         &[(2, &id), (3, &digest), (5, pq)],
         // Undefined keys.
         &[(1, &id), (2, &id), (3, &digest), (5, &ordinary)],
-        &[(2, &id), (3, &digest), (5, &ordinary), (6, &id)],
+        &[(2, &id), (3, &digest), (5, &ordinary), (6, &proof)],
+        &[(2, &id), (3, &digest), (5, &ordinary), (7, &id)],
         &[(2, &id), (3, &digest), (5, &ordinary), (20, &id)],
     ];
     for entries in refused {
@@ -722,4 +745,45 @@ fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
     let mut repairs: Vec<u32> = all.iter().copied().filter(|s| *s > 20).collect();
     repairs.sort_unstable();
     assert_eq!(repairs, (21..=1024).collect::<Vec<_>>());
+}
+
+#[test]
+fn linked_pair_shares_the_pczt_budget_and_reserves_room_for_retry() {
+    let base = request();
+    let parent = vec![0; MAX_PQ_PCZT_BYTES - 1];
+    let build = |child: &[u8], funding: &[&[u8]], proof: Option<&[u8; 64]>| {
+        PqTransparentRequest::linked_tex(
+            base.request_id(),
+            base.network(),
+            base.account_commitment(),
+            &parent,
+            funding,
+            child,
+            proof,
+        )
+    };
+    let a = build(&[1], &[], None).unwrap();
+    assert!(matches!(
+        build(&[1, 2], &[], None),
+        Err(Error::PcztTooLarge(_))
+    ));
+    let b = build(&[1], &[], Some(&[3; 64])).unwrap();
+    assert_eq!(b.encode().unwrap().len(), a.encode().unwrap().len() + 67);
+    let full = vec![0; MAX_PQ_FUNDING_BYTES];
+    let rest = vec![0; 128 * 1024 - 2 * full.len() - b.encode().unwrap().len() - 9];
+    let funding: &[&[u8]] = &[&full, &full, &rest];
+    assert_eq!(
+        build(&[1], funding, Some(&[3; 64]))
+            .unwrap()
+            .encode()
+            .unwrap()
+            .len(),
+        128 * 1024
+    );
+    let mut extra = rest;
+    extra.push(0);
+    assert!(matches!(
+        build(&[1], &[&full, &full, &extra], None),
+        Err(Error::EnvelopeTooLarge(_))
+    ));
 }

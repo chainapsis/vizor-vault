@@ -131,7 +131,7 @@ fn keep(
 
 /// The transaction without proofs or signatures. It has no shielded bundle, so the
 /// shielded types only fill their places.
-struct Effects;
+pub(super) struct Effects;
 
 impl Authorization for Effects {
     type TransparentAuth = EffectsOnly;
@@ -142,6 +142,32 @@ impl Authorization for Effects {
 /// What each input signs. Upstream keeps its own assembly of the same parts private;
 /// tests hold the two equal.
 fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
+    let effects = transparent_effects(pczt)?;
+    let hashes = V7SignatureHashes::new(&effects, &[]).map_err(|_| PqError::Unsupported)?;
+    pczt.transparent()
+        .inputs()
+        .iter()
+        .enumerate()
+        .map(|(index, input)| {
+            input
+                .with_signable_input(index, |signable| {
+                    hashes.signature_hash(&SignableInput::Transparent(signable))
+                })
+                .map(|digest| *digest.as_ref())
+                .map_err(|_| PqError::Unsupported)
+        })
+        .collect()
+}
+
+pub(super) fn tex_input(key: Key, child: &Pczt) -> Result<Input, PqError> {
+    let [digest] = digests(child)?
+        .try_into()
+        .map_err(|_| PqError::InputCount)?;
+    Ok(Input { key, digest })
+}
+
+/// Both linked legs and move-ins have only transparent value and the fee.
+pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects>, PqError> {
     // Nothing is shielded, so the fee is all that the coins hold beyond the outputs.
     let fee = ZatBalance::from(pczt.fee().map_err(|_| PqError::Amounts)?);
     // Preflight refuses a lock time and a ZIP 233 amount, so both are zero here.
@@ -165,20 +191,7 @@ fn digests(pczt: &Pczt) -> Result<Vec<[u8; 32]>, PqError> {
     effects
         .check_v7_transaction_rules()
         .map_err(|_| PqError::Unsupported)?;
-    let hashes = V7SignatureHashes::new(&effects, &[]).map_err(|_| PqError::Unsupported)?;
-    pczt.transparent()
-        .inputs()
-        .iter()
-        .enumerate()
-        .map(|(index, input)| {
-            input
-                .with_signable_input(index, |signable| {
-                    hashes.signature_hash(&SignableInput::Transparent(signable))
-                })
-                .map(|digest| *digest.as_ref())
-                .map_err(|_| PqError::Unsupported)
-        })
-        .collect()
+    Ok(effects)
 }
 
 // zakura-transparent 7.0.0 AccountPrivKey wraps bip32 0.6.0

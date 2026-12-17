@@ -1,0 +1,152 @@
+{
+  "cases": [
+    {
+      "id": "standalone",
+      "review": {
+        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "content": {
+          "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+          "action": "move_out",
+          "change_index_unusual": false,
+          "expiry_height": 5000100,
+          "fee_above_standard": false,
+          "fee_zat": 50000,
+          "headline_zat": 1450000,
+          "input_kind": "pq_transparent",
+          "input_zat": 1500000,
+          "kept_zat": 1450000,
+          "network": "testnet",
+          "outputs": [
+            {
+              "address": "tmGAaNKMwAogzVwNiFQNZeTEqAScF87GprC",
+              "amount_zat": 1450000,
+              "headline": true,
+              "kind": "transparent_change",
+              "role": "verified_return"
+            }
+          ],
+          "recipient_count": 0,
+          "total_leaving_zat": 50000
+        },
+        "member_count": 1,
+        "network": "testnet",
+        "operation_id": "8383838383838383838383838383838383838383838383838383838383838383",
+        "profile": "signing_request",
+        "projected_response_geometry": {
+          "canonical_bytes": 7890,
+          "fragment_count": 14,
+          "max_qr_side": null,
+          "qr_payload_bytes": null
+        },
+        "purpose": "pq_transparent",
+        "request_digest": "29d32a94fb9f2c432173e5f814feae82dd3755a82fbff47bf5cd980b636fefb7",
+        "review_binding": "c06c39b8d57e83ba3cf2b65e92aaaf23eb2ffa432e9f2b8dbaf1493e8e7b3e5c",
+        "schema_version": 1
+      }
+    },
+    {
+      "id": "tex_funding",
+      "review": {
+        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "content": {
+          "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+          "action": "tex_funding",
+          "change_index_unusual": false,
+          "expiry_height": 5000100,
+          "fee_above_standard": false,
+          "fee_zat": 60000,
+          "headline_zat": 1440000,
+          "input_kind": "pq_transparent",
+          "input_zat": 1500000,
+          "kept_zat": 0,
+          "network": "testnet",
+          "outputs": [
+            {
+              "address": "tmGAaNKMwAogzVwNiFQNZeTEqAScF87GprC",
+              "amount_zat": 1450000,
+              "headline": false,
+              "kind": "ephemeral",
+              "role": "intermediate"
+            },
+            {
+              "address": "textest1v9skzctpv9skzctpv9skzctpv9skzctp9ftwh9",
+              "amount_zat": 1440000,
+              "headline": true,
+              "kind": "transparent",
+              "role": "recipient"
+            }
+          ],
+          "recipient_count": 1,
+          "total_leaving_zat": 1500000
+        },
+        "member_count": 1,
+        "network": "testnet",
+        "operation_id": "8383838383838383838383838383838383838383838383838383838383838383",
+        "profile": "signing_request",
+        "projected_response_geometry": {
+          "canonical_bytes": 7957,
+          "fragment_count": 14,
+          "max_qr_side": null,
+          "qr_payload_bytes": null
+        },
+        "purpose": "pq_transparent",
+        "request_digest": "1939d7f77e9e495b8706dca0b0f45c37710631bb28bff05b82c56d62808ddfc6",
+        "review_binding": "7c5e5402c2de6c9c20d906541a778873ba265a350c6c3e30a42868adc0273569",
+        "schema_version": 1
+      }
+    },
+    {
+      "id": "tex_payment",
+      "review": {
+        "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+        "content": {
+          "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
+          "action": "tex_payment",
+          "change_index_unusual": false,
+          "expiry_height": 5000100,
+          "fee_above_standard": false,
+          "fee_zat": 60000,
+          "headline_zat": 1440000,
+          "input_kind": "pq_transparent",
+          "input_zat": 1500000,
+          "kept_zat": 0,
+          "network": "testnet",
+          "outputs": [
+            {
+              "address": "tmGAaNKMwAogzVwNiFQNZeTEqAScF87GprC",
+              "amount_zat": 1450000,
+              "headline": false,
+              "kind": "ephemeral",
+              "role": "intermediate"
+            },
+            {
+              "address": "textest1v9skzctpv9skzctpv9skzctpv9skzctp9ftwh9",
+              "amount_zat": 1440000,
+              "headline": true,
+              "kind": "transparent",
+              "role": "recipient"
+            }
+          ],
+          "recipient_count": 1,
+          "total_leaving_zat": 1500000
+        },
+        "member_count": 1,
+        "network": "testnet",
+        "operation_id": "8383838383838383838383838383838383838383838383838383838383838383",
+        "profile": "signing_request",
+        "projected_response_geometry": {
+          "canonical_bytes": 142,
+          "fragment_count": 1,
+          "max_qr_side": null,
+          "qr_payload_bytes": null
+        },
+        "purpose": "pq_transparent",
+        "request_digest": "d37183f3cea68d295c37c51403d18ff1d01100059a93f27ebe516c9f4e08a635",
+        "review_binding": "0ca28a1f5af67cfebc97d2a1b080408f97d3bb1b1ab2eb3a2b720b40191d9240",
+        "schema_version": 1
+      }
+    }
+  ],
+  "normalized_fields": [],
+  "public_fixture": true
+}

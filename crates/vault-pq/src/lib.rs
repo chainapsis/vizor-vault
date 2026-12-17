@@ -16,6 +16,7 @@
 //! before it signs, so no signature exists for a review that showed a false claim.
 
 mod keys;
+mod linked_tex;
 mod move_in;
 mod preflight;
 mod shielding;
@@ -33,7 +34,10 @@ use transparent::{
     address::{Script, TransparentAddress},
     pq::{ParameterSet, single_key},
 };
-use vault_core::consensus_parameters::network_parameters;
+use vault_core::{
+    consensus_parameters::network_parameters,
+    signing_round_verification::SigningRoundVerifiedIntermediate,
+};
 use vault_protocol::{
     AccountCommitment, NetworkId, ReviewHash,
     pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
@@ -123,9 +127,14 @@ impl PqAccount {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PqSpend {
     /// Post-quantum coins.
-    PqCoins { inputs: usize },
+    PqCoins {
+        inputs: usize,
+    },
     /// Ordinary coins of the account, paying its own external PQ keys.
-    MoveIn { inputs: usize },
+    MoveIn {
+        inputs: usize,
+    },
+    TexPayment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +146,7 @@ pub enum PqOutputKind {
     TransparentChange = 3,
     /// Becomes a shielded note that review proves ours.
     Shielded = 4,
+    Ephemeral = 5,
 }
 
 /// What the user approves. A transparent-funded request moves in; a payment to
@@ -149,6 +159,8 @@ pub enum PqAction {
     MoveIn = 1,
     MoveOut = 2,
     Shielding = 3,
+    TexFunding = 4,
+    TexPayment = 5,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +173,7 @@ pub enum PqOutputRole {
     OwnAddressPayment = 1,
     /// Review proved ownership using the viewing identity.
     VerifiedReturn = 2,
+    Intermediate = 3,
 }
 
 /// One output, described only by what the transaction itself commits to.
@@ -197,6 +210,7 @@ impl PqReviewOutput {
             PqOutputRole::OwnAddressPayment
         } else {
             match self.kind {
+                PqOutputKind::Ephemeral => PqOutputRole::Intermediate,
                 PqOutputKind::TransparentChange | PqOutputKind::Shielded => {
                     PqOutputRole::VerifiedReturn
                 }
@@ -212,6 +226,7 @@ impl PqReviewOutput {
     /// Whether the headline counts this output and shows it first.
     pub fn in_headline(&self, action: PqAction) -> bool {
         match action {
+            PqAction::TexFunding | PqAction::TexPayment => self.role() == PqOutputRole::Recipient,
             PqAction::Send => matches!(
                 self.role(),
                 PqOutputRole::Recipient | PqOutputRole::OwnAddressPayment
@@ -234,7 +249,8 @@ pub struct PqReview {
     input_value: u64,
     outputs: Vec<PqReviewOutput>,
     fee: u64,
-    conventional_fee: u64,
+    fee_above_standard: bool,
+    intermediate: Option<SigningRoundVerifiedIntermediate>,
     expiry_height: u32,
     hash: ReviewHash,
 }
@@ -247,6 +263,10 @@ impl std::fmt::Debug for PqReview {
 }
 
 impl PqReview {
+    pub const fn intermediate(&self) -> Option<SigningRoundVerifiedIntermediate> {
+        self.intermediate
+    }
+
     pub const fn spend(&self) -> PqSpend {
         self.spend
     }
@@ -263,12 +283,21 @@ impl PqReview {
     pub fn recipient_count(&self) -> usize {
         self.outputs
             .iter()
-            .filter(|output| !output.stays_in_account())
+            .filter(|output| {
+                matches!(
+                    output.role(),
+                    PqOutputRole::Recipient | PqOutputRole::OwnAddressPayment
+                )
+            })
             .count()
     }
 
     pub fn action(&self) -> PqAction {
-        if matches!(self.spend, PqSpend::MoveIn { .. }) {
+        if self.spend == PqSpend::TexPayment {
+            PqAction::TexPayment
+        } else if self.intermediate.is_some() {
+            PqAction::TexFunding
+        } else if matches!(self.spend, PqSpend::MoveIn { .. }) {
             PqAction::MoveIn
         } else if self.recipient_count() != 0 {
             PqAction::Send
@@ -320,7 +349,7 @@ impl PqReview {
 
     /// Display-only; never refuses a request.
     pub fn fee_above_standard(&self) -> bool {
-        self.fee > self.conventional_fee
+        self.fee_above_standard
     }
 
     /// Display-only: an own transparent address is so far along that a restored wallet
@@ -360,7 +389,17 @@ pub fn sign(
     let seed = SecretVec::new(seed.to_vec());
     prove_ownership(&seed, &account, &checked.claims)?;
     match checked.signing {
-        Signing::PqCoins(coins) => sign_pq_coins(&seed, account.params(), request, &coins),
+        Signing::PqCoins(coins) => {
+            let response = sign_pq_coins(&seed, account.params(), request, &coins)?;
+            if request.tex_child().is_some() {
+                linked_tex::approve(seed.expose_secret(), &account, request, response)
+            } else {
+                Ok(response)
+            }
+        }
+        Signing::TexPayment(input) => {
+            move_in::sign(seed.expose_secret(), &account, request, &[*input])
+        }
         Signing::MoveIn(inputs) => move_in::sign(seed.expose_secret(), &account, request, &inputs),
     }
 }
@@ -458,6 +497,7 @@ struct Claim {
 
 /// What signing needs from the kind of spend that was checked.
 enum Signing {
+    TexPayment(Box<move_in::Input>),
     PqCoins(Vec<PqCoin>),
     MoveIn(Vec<move_in::Input>),
 }
@@ -498,7 +538,7 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         input_value,
         outputs,
         claims,
-        signing,
+        mut signing,
     } = if pczt.transparent().inputs().is_empty() {
         check_pq_coins(account, request, &mut pczt, preflight.ironwood.as_ref())?
     } else {
@@ -513,6 +553,7 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
     }
     let mut review = PqReview {
         spend: match &signing {
+            Signing::TexPayment(_) => return Err(PqError::Unsupported),
             Signing::PqCoins(coins) => PqSpend::PqCoins {
                 inputs: coins.len(),
             },
@@ -523,15 +564,20 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         input_value,
         outputs,
         fee,
-        conventional_fee: conventional_fee(
-            &pczt,
-            params,
-            target,
-            preflight.ironwood.as_ref().map_or(0, |notes| notes.len()),
-        )?,
+        intermediate: None,
+        fee_above_standard: fee
+            > conventional_fee(
+                &pczt,
+                params,
+                target,
+                preflight.ironwood.as_ref().map_or(0, |notes| notes.len()),
+            )?,
         expiry_height: u32::from(pczt.expiry_height()),
         hash: ReviewHash::new([0; 32]),
     };
+    if let Some(child) = request.tex_child() {
+        linked_tex::check(account, request, &pczt, child, &mut review, &mut signing)?;
+    }
     review.hash = review_hash(request, &review, &signing)?;
     Ok(Checked {
         review,
@@ -904,6 +950,7 @@ fn review_hash(
     hash.update(request.request_digest().as_bytes());
     let (spend_kind, digests): (u8, Vec<_>) = match signing {
         Signing::PqCoins(coins) => (1, coins.iter().map(|coin| coin.message.digest).collect()),
+        Signing::TexPayment(input) => (3, vec![input.digest()]),
         Signing::MoveIn(inputs) => (2, inputs.iter().map(move_in::Input::digest).collect()),
     };
     hash.update([spend_kind]);

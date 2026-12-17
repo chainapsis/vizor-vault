@@ -133,6 +133,7 @@ final class NativeVotingRoundContent extends NativeSigningRoundContent {
 }
 
 enum NativePqTransparentOutputKind {
+  ephemeral,
   transparent,
   quantumSafe,
 
@@ -143,11 +144,11 @@ enum NativePqTransparentOutputKind {
   shielded,
 }
 
-enum PqReviewAction { send, moveIn, moveOut, shielding }
+enum PqReviewAction { send, moveIn, moveOut, shielding, texFunding, texPayment }
 
 enum PqInputKind { transparent, quantumSafe }
 
-enum PqOutputRole { recipient, ownAddressPayment, verifiedReturn }
+enum PqOutputRole { recipient, ownAddressPayment, verifiedReturn, intermediate }
 
 final class NativePqTransparentOutput {
   const NativePqTransparentOutput._({
@@ -186,6 +187,15 @@ final class NativePqTransparentContent extends NativeSigningRoundContent {
   });
 
   final PqReviewAction action;
+
+  bool get linkedTex =>
+      action == PqReviewAction.texFunding ||
+      action == PqReviewAction.texPayment;
+
+  // The verified intermediate is fully consumed. Its excess over the
+  // recipient amount pays the second fee.
+  int get texPaymentFeeZat => outputs.first.amountZat - headlineZat;
+
   final PqInputKind inputKind;
   final int inputZat;
   final int headlineZat;
@@ -740,7 +750,7 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
   if (outputs.isEmpty) {
     throw const FormatException();
   }
-  return NativePqTransparentContent._(
+  final review = NativePqTransparentContent._(
     network: network,
     accountCommitmentHex: _hex(content['account_commitment'], 32),
     expiryHeight: _positiveUint(content['expiry_height'], 0xffffffff),
@@ -751,6 +761,8 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
     },
     inputZat: _positiveMoney(content['input_zat']),
     action: switch (content['action']) {
+      'tex_funding' => PqReviewAction.texFunding,
+      'tex_payment' => PqReviewAction.texPayment,
       'send' => PqReviewAction.send,
       'move_in' => PqReviewAction.moveIn,
       'move_out' => PqReviewAction.moveOut,
@@ -766,6 +778,39 @@ NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
     keptZat: _uint(content['kept_zat'], _maximumMoney),
     outputs: List.unmodifiable(outputs.map(_pqOutput)),
   );
+  final bridge = review.outputs.first;
+  final recipient = review.outputs.last;
+  if (review.linkedTex) {
+    if (review.inputKind != PqInputKind.quantumSafe ||
+        review.outputs.length < 2 ||
+        bridge.kind != NativePqTransparentOutputKind.ephemeral ||
+        bridge.role != PqOutputRole.intermediate ||
+        bridge.headline ||
+        recipient.kind != NativePqTransparentOutputKind.transparent ||
+        recipient.role != PqOutputRole.recipient ||
+        !recipient.headline ||
+        recipient.amountZat != review.headlineZat ||
+        review.texPaymentFeeZat < 0 ||
+        review.texPaymentFeeZat > review.feeZat ||
+        review.outputs
+            .skip(1)
+            .take(review.outputs.length - 2)
+            .any(
+              (o) =>
+                  !o.isQuantumSafe ||
+                  o.role != PqOutputRole.ownAddressPayment ||
+                  o.headline,
+            )) {
+      throw const FormatException();
+    }
+  } else if (review.outputs.any(
+    (o) =>
+        o.kind == NativePqTransparentOutputKind.ephemeral ||
+        o.role == PqOutputRole.intermediate,
+  )) {
+    throw const FormatException();
+  }
+  return review;
 }
 
 NativePqTransparentOutput _pqOutput(Object? value) {
@@ -779,6 +824,7 @@ NativePqTransparentOutput _pqOutput(Object? value) {
     kind: switch (output['kind']) {
       'pq_transparent' => NativePqTransparentOutputKind.quantumSafe,
       'transparent' => NativePqTransparentOutputKind.transparent,
+      'ephemeral' => NativePqTransparentOutputKind.ephemeral,
       'transparent_change' => NativePqTransparentOutputKind.transparentChange,
       'shielded' => NativePqTransparentOutputKind.shielded,
       _ => throw const FormatException(),
@@ -786,6 +832,7 @@ NativePqTransparentOutput _pqOutput(Object? value) {
     address: address,
     amountZat: _positiveMoney(output['amount_zat']),
     role: switch (output['role']) {
+      'intermediate' => PqOutputRole.intermediate,
       'recipient' => PqOutputRole.recipient,
       'own_address_payment' => PqOutputRole.ownAddressPayment,
       'verified_return' => PqOutputRole.verifiedReturn,
