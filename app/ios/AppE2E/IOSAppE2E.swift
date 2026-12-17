@@ -265,7 +265,7 @@ private enum IOSR3RecoveryRelay {
     let env = ProcessInfo.processInfo.environment
     precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--vault-") }
-      == ["--vault-app-e2e", "--vault-r3-created-relay-e2e"])
+      == ["--vault-app-e2e", "--vault-system-password-keyboard-e2e", "--vault-r3-created-relay-e2e"])
     precondition(env["VAULT_R3_CAPTURE_POLICY_CHECKED"] == "1")
     precondition(env["VAULT_IOS_R3_NONCE"]?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled && !iosPresentationE2EEnabled

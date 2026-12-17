@@ -465,6 +465,10 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                         else result.success(receipt ?: SetupFlowRequest.absent(request))
                     "continueSetupFlow" -> {
                         if (!host.isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
+                        // A focus-only transient cover has no onPause. Refuse before
+                        // changing the parent, so Flutter pauses and keeps the step.
+                        if (request.action != "resumeDisplay" && (!host.nativeWindowFocused || host.appPrivacyCover.held))
+                            throw VaultFailure(VaultFailureCode.INACTIVE)
                         val parent = owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
                         if (parent.displaySuspended && request.action != "resumeDisplay") throw VaultFailure(VaultFailureCode.INACTIVE)
                         val scope = host.setupScope?.takeIf { host.nativeScope === it && it.owner.isCurrent }

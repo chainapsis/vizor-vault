@@ -167,7 +167,9 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
         val phase = value["phase"] as? String
         val id = value["id"] as? String
-        if (id != null && activity.unifiedScans.passiveSelection(id)) return@runOnUiThread
+        // A passive selection reports through its selected-state mailbox, but
+        // a close waiting there still owes Flutter its delayed-cleanup notice.
+        if (id != null && phase != "cleanupDelayed" && activity.unifiedScans.passiveSelection(id)) return@runOnUiThread
         if (phase in setOf("revoked", "error") && id != null) {
             if (host.nativeScope?.let { it.kind == ScopeKind.SHARED_SPEND && it.id == id } != true) {
                 host.accountChannel?.invokeMethod("sharedSpendEvent", value)

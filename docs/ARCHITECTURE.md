@@ -408,7 +408,9 @@ result when a signing cleanup or response hide is still draining at its notice
 deadline ([`SigningCleanupWatch`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningCleanupWatch.kt)).
 It is non-terminal: the pending close reply still carries the only cleanup
 result. Dart records it only while a close or hide is waiting and clears it
-when that wait settles. The [security rule](SECURITY.md#native-ownership-lifecycle-and-secret-memory)
+when that wait settles. It is the one `sharedSpendEvent` still delivered while
+a unified scan holds the request as a passive selection, whose scan screen
+shows the same notice. The [security rule](SECURITY.md#native-ownership-lifecycle-and-secret-memory)
 owns the deadline and blocking behavior.
 
 #### One global privacy host
@@ -912,8 +914,11 @@ and `passwordKeyboardWrite {version:1,enabled:bool}`. Both return
 `{version:1,enabled:bool}`. An absent value defaults to on. Flutter shares the
 startup read with the first password prompt and waits for an outstanding
 request. A failed read leaves the stored value unknown. The form uses the Vault
-keyboard for that prompt and the next prompt requests a fresh read. Only an
-explicit Settings change writes the preference.
+keyboard for that prompt and the next prompt requests a fresh read. The Vault
+keyboard's system-keyboard switch applies to the current prompt only, after a
+successful or failed read alike: it clears both fields, attaches the system
+editor and writes nothing. Only an explicit Settings change writes the
+preference.
 
 ## App appearance
 

@@ -51,6 +51,7 @@ import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
+import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
     show ReviewMessageRow;
@@ -1344,6 +1345,64 @@ void main() {
       await tester.pumpAndSettle();
       expect(exits, 1);
       expect(service.approvals, isEmpty);
+    });
+  }
+
+  for (final (code, title) in [
+    ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
+    ('unsupported_version', ScreenCopy.updateRequestRefusal),
+    ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
+  ]) {
+    testWidgets('refusal $code after an approval attempt keeps its heading', (
+      tester,
+    ) async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final controller = SharedRequestController(
+        service,
+        camera: _AllowedCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      var attempts = 0;
+      // The first approval times out back to review; the retry is refused.
+      service.onFinish = (_, _) async =>
+          throw NativeFailure(attempts++ == 0 ? 'expired' : code);
+      await controller.start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: controller.close,
+            cameraBuilder: _CameraPreview().build,
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!);
+      await _finishScanCompletion(tester);
+      expect(controller.phase, RequestPhase.reviewing);
+      // Approval waits on painted frames; pump while it settles.
+      final timedOut = controller.approve();
+      await _pumpFrames(tester, count: 12);
+      await timedOut;
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.approvalAttempt, 1);
+      final refused = controller.approve();
+      await _pumpFrames(tester, count: 12);
+      await refused;
+      await _pumpFrames(tester, count: 12);
+      expect(controller.approvalAttempt, greaterThan(0));
+      expect(controller.message?.code, isNotNull);
+      expect(find.byType(RequestRefusalPage), findsNothing);
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(ScreenCopy.paymentCannotBeSigned), findsNothing);
     });
   }
 

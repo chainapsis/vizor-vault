@@ -370,6 +370,11 @@ class RecoveryInstrumentation : Instrumentation() {
             android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES else 0))
 
     override fun onStart() {
+        // Password lanes type through the system IME. Since the Vault password
+        // keyboard became the fresh-install default, run as an installation that
+        // explicitly turned it off; the sensitive-surface lane sets its own value.
+        check(targetContext.getSharedPreferences("vizor_app_appearance", 0).edit()
+            .putBoolean("password_keyboard", false).commit())
         saveBusyArguments?.let { RecoverySaveBusyFixture(this).run(it); return }
         val report = Bundle()
         check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
