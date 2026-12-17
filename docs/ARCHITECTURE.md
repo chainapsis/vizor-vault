@@ -914,8 +914,11 @@ and `passwordKeyboardWrite {version:1,enabled:bool}`. Both return
 `{version:1,enabled:bool}`. An absent value defaults to on. Flutter shares the
 startup read with the first password prompt and waits for an outstanding
 request. A failed read leaves the stored value unknown. The form uses the Vault
-keyboard for that prompt and the next prompt requests a fresh read. Only an
-explicit Settings change writes the preference.
+keyboard for that prompt and the next prompt requests a fresh read. The Vault
+keyboard's system-keyboard switch applies to the current prompt only, after a
+successful or failed read alike: it clears both fields, attaches the system
+editor and writes nothing. Only an explicit Settings change writes the
+preference.
 
 ## App appearance
 

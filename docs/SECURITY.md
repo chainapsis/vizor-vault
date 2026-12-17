@@ -293,7 +293,10 @@ input presentation and a bounded submission, not Dart authorization or custody.
   passwords by default. Users can disable either option in Settings or turn
   off PIN shuffling during initial vault creation.
 - A failed [password keyboard read](ARCHITECTURE.md#password-keyboard-preference)
-  must neither block password entry nor attach a system text client. In Vault
+  must neither block password entry nor attach a system text client on its
+  own. The prompt opens on the Vault keyboard; only the user's explicit
+  per-prompt switch to the system keyboard, which clears typed text and saves
+  nothing, may attach one, as it may after a successful read. In Vault
   keyboard mode, focused hardware input uses the same bounded visible-ASCII
   editor as the panel. It grants no additional submission or authorization rights.
 - App-password fields are obscured by default. An explicit Show/Hide action may
