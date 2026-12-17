@@ -231,8 +231,25 @@ final class SetupFlowController extends ChangeNotifier {
     final selectedMethod = method;
     final selectedBiometrics = useBiometrics;
     await _continue(
-      () => _client.continueFlow(frame, selectedMethod, selectedBiometrics),
+      () => _pauseUnderCover(
+        () => _client.continueFlow(frame, selectedMethod, selectedBiometrics),
+      ),
     );
+  }
+
+  /// Native refuses a public action that races transient OS cover with
+  /// `vault_inactive` before changing the parent. Keep the same frame; the
+  /// action needs a fresh tap after return. Actual background, Lock and
+  /// capture still end setup through the native terminal receipt.
+  static Future<SetupFlowSnapshot> _pauseUnderCover(
+    Future<SetupFlowSnapshot> Function() invoke,
+  ) async {
+    try {
+      return await invoke();
+    } on NativeFailure catch (failure) {
+      if (failure.code != 'vault_inactive') rethrow;
+      throw const _SetupActionPaused();
+    }
   }
 
   Future<void> continueBackup(SetupBackupAction action) async {
@@ -249,7 +266,9 @@ final class SetupFlowController extends ChangeNotifier {
         action == SetupBackupAction.showWordsAgain) {
       _wordPreparationPhase = frame.phase;
     }
-    await _continue(() => _client.continueBackup(frame, action));
+    await _continue(
+      () => _pauseUnderCover(() => _client.continueBackup(frame, action)),
+    );
   }
 
   /// The sole beginQuiz caller: no native admission before both W exchanges wipe.
@@ -375,6 +394,9 @@ final class SetupFlowController extends ChangeNotifier {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         if (error is SetupDisplaySuspended) {
           _nativeCovered = false;
+        } else if (error is _SetupActionPaused) {
+          _nativeCovered = false;
+          _saveRequested = false;
         } else {
           await _failAfterCleanup(error);
         }
@@ -658,4 +680,8 @@ final class SetupFlowController extends ChangeNotifier {
     unawaited(cancel());
     super.dispose();
   }
+}
+
+final class _SetupActionPaused implements Exception {
+  const _SetupActionPaused();
 }

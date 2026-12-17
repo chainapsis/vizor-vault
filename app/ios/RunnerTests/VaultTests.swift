@@ -11709,6 +11709,60 @@ final class VaultTests: XCTestCase {
     try checkEmptyRecoveryCredentialLock(background: true, leavesAgain: true)
   }
 
+  func testSetupContinueUnderTransientCoverRefusesInactiveAndKeepsTheParent() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      messenger.configure(bridge, presenter: presenter)
+      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
+
+    let id = String(repeating: "d", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", [
+      "version": 1, "id": id, "mode": "restore",
+      "profile": "ios-keychain-device-passcode",
+    ]) as? [String: Any])
+    XCTAssertEqual(begun["phase"] as? String, "lockChoice")
+    let identity: [String: Any] = ["version": 1, "id": id,
+      "generation": try XCTUnwrap(begun["generation"])]
+    // A Continue tap that reaches native after willResignActive.
+    onMain { bridge.willResignActive() }
+    let refused = bridgeCall(messenger, "continueSetupFlow", identity.merging([
+      "revision": 1, "method": "pin", "useBiometrics": false,
+    ]) { _, new in new })
+    XCTAssertEqual((refused as? FlutterError)?.code, "vault_inactive",
+                   "A transient-cover refusal must be distinguishable from busy")
+    onMain { bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    let kept = try XCTUnwrap(bridgeCall(messenger, "readSetupFlow", identity) as? [String: Any])
+    XCTAssertEqual(kept["phase"] as? String, "lockChoice")
+    XCTAssertEqual((kept["revision"] as? NSNumber)?.int64Value, 1, "The parent did not advance")
+    _ = bridgeCall(messenger, "cancelSetupFlow", identity)
+    let retired = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !bridge.testRecoveryAdmissionIsBusy }
+    }, evaluatedWith: nil)
+    wait(for: [retired], timeout: 8)
+  }
+
   private func checkEmptyRecoveryCredentialLock(background: Bool, leavesAgain: Bool = false,
                                                inputWake: Bool = false) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
