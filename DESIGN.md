@@ -1069,7 +1069,7 @@ The Password view offers **Vault keyboard for passwords**.
 The installation preference defaults on. Wait for a pending read before
 opening an editor. If the read fails, use the built-in keyboard for that
 prompt without saving a preference. Retry silently on the next password prompt.
-Keep the chosen keyboard stable while editing. Settings shows the effective
+Preference changes never replace a live editor. Settings shows the effective
 choice and allows an explicit change. PIN, extra words, recovery words and
 OS prompts remain independent.
 
@@ -1082,6 +1082,17 @@ Backspace deletes at the caret and Enter advances or submits through the
 existing form action. The panel uses focusable buttons
 with static character names, distinct case, named punctuation and selected
 page and Shift semantics. Do not announce typed values or add key sounds.
+
+Place a 44-point toolbar above the keys. Show **Vault keyboard** on the
+left in secondary caption text. Omit it above 140% text or in a four-column
+pane. Keep **System keyboard** and the existing keyboard icon on the right
+on one line. Above 200% the row grows with the text. The switch is the first
+control in keyboard traversal and announces “Use system keyboard for this
+entry. Clears what you typed.”
+
+Clear both editors before connecting the system keyboard and focus the first
+field. The switch lasts for the current prompt only. Leave the saved preference
+untouched and use it again on the next prompt.
 
 Keep a fixed letter order, one-shot Shift, Delete, ABC, 123 and #+= pages.
 Together they cover all 94 visible ASCII characters without a space key.

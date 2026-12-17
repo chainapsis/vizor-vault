@@ -14,9 +14,11 @@ class VaultPasswordKeyboard extends StatefulWidget {
     super.key,
     required this.onKey,
     required this.onDelete,
+    required this.onSystemKeyboard,
   });
   final ValueChanged<int> onKey;
   final VoidCallback onDelete;
+  final VoidCallback onSystemKeyboard;
 
   static const _letters = 'qwertyuiopasdfghjklzxcvbnm';
   static const _numbers = r'1234567890!@#$%^&*()-_+=.?';
@@ -27,7 +29,11 @@ class VaultPasswordKeyboard extends StatefulWidget {
       ? 5
       : 4;
   static double keyHeight(double scale) => math.max(48, 32 * scale);
+
+  static double _toolbarHeight(double scale) => math.max(44, 16 * scale + 12);
+
   static double height(double width, double scale) =>
+      _toolbarHeight(scale) +
       12 +
       (28 / columns(width, scale)).ceil() * (keyHeight(scale) + 4) +
       keyHeight(scale) +
@@ -106,6 +112,67 @@ class _VaultPasswordKeyboardState extends State<VaultPasswordKeyboard> {
       ),
     );
     return fixed ? SizedBox(width: 48, child: button) : Expanded(child: button);
+  }
+
+  Widget _toolbar(int columns, double scale) {
+    final c = context.colors;
+    final style = context.type.caption.copyWith(
+      fontSize: 14,
+      height: 16 / 14,
+      fontWeight: FontWeight.w500,
+    );
+    final switcher = Pressable(
+      identifier: '${VaultSemanticIds.passwordKeyboard}.system',
+      semanticLabel:
+          'Use system keyboard for this entry. Clears what you typed.',
+      onPressed: widget.onSystemKeyboard,
+      scale: 1,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(VaultIcons.keyboard, size: 16, color: c.ink),
+            const SizedBox(width: 4),
+            Text(
+              'System keyboard',
+              maxLines: 1,
+              style: style.copyWith(color: c.ink),
+            ),
+          ],
+        ),
+      ),
+    );
+    return SizedBox(
+      height: VaultPasswordKeyboard._toolbarHeight(scale),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (scale <= 1.4 && columns != 4) ...[
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  // The panel already announces its name.
+                  child: ExcludeSemantics(
+                    child: Text(
+                      'Vault keyboard',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style.copyWith(color: c.inkSecondary),
+                    ),
+                  ),
+                ),
+              ),
+              switcher,
+            ] else
+              Flexible(child: switcher),
+          ],
+        ),
+      ),
+    );
   }
 
   static const _names = <int, String>{
@@ -261,8 +328,15 @@ class _VaultPasswordKeyboardState extends State<VaultPasswordKeyboard> {
                 ],
               ),
             );
-            final keepTabs = enlarged || box.maxHeight >= 2 * (h + 4) + 16;
-            final keepLast = !enlarged && box.maxHeight >= 3 * (h + 4) + 16;
+            final gridHeight =
+                box.maxHeight -
+                VaultPasswordKeyboard._toolbarHeight(scale) -
+                16;
+            // In short panes, keep at least a tappable strip of keys above pinned tabs.
+            final keepTabs =
+                gridHeight >= 2 * (h + 4) ||
+                (enlarged && gridHeight >= h + 4 + 44);
+            final keepLast = !enlarged && gridHeight >= 3 * (h + 4);
             Widget inset(Widget child) => Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: child,
@@ -282,6 +356,7 @@ class _VaultPasswordKeyboardState extends State<VaultPasswordKeyboard> {
               padding: const EdgeInsets.only(top: 6, bottom: 10),
               child: Column(
                 children: [
+                  _toolbar(cols, scale),
                   Expanded(
                     child: enlarged
                         ? RawScrollbar(

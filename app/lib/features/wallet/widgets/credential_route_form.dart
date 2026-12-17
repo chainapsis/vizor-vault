@@ -160,6 +160,22 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     unawaited(HapticFeedback.selectionClick());
   }
 
+  /// Leaves the Vault keyboard for this prompt only. Nothing typed on it may
+  /// reach the system editor, and the saved preference stays as it is.
+  void _useSystemKeyboard() {
+    if (!mounted || !_enabled || _builtIn != true) return;
+    _password.clear();
+    _confirmation.clear();
+    // Reuse the form's post-frame autofocus once the system field is mounted.
+    _primaryFocus.unfocus();
+    _confirmationFocus.unfocus();
+    setState(() {
+      _builtIn = false;
+      _focusedPasswordField = null;
+      _focused = false;
+    });
+  }
+
   bool get _checking =>
       widget.controller.phase == CredentialRoutePhase.checking;
   CredentialFeedback get _visibleFeedback =>
@@ -1366,6 +1382,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                   VaultPasswordKeyboard(
                     onKey: _type,
                     onDelete: () => _type(null),
+                    onSystemKeyboard: _useSystemKeyboard,
                   ),
                 )
               : const SizedBox.shrink(),
