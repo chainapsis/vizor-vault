@@ -1026,4 +1026,94 @@ void main() {
       }
     },
   );
+
+  for (final (flow, purpose) in [
+    (CredentialFlow.unlock, CredentialPurpose.unlock),
+    (CredentialFlow.signing, CredentialPurpose.authorize),
+    (CredentialFlow.setupCreate, CredentialPurpose.set),
+  ]) {
+    testWidgets('system keyboard starts empty for this prompt only in $flow', (
+      tester,
+    ) async {
+      final pref = PasswordKeyboardPreference();
+      addTearDown(pref.dispose);
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (call) async {
+          calls.add(call.method);
+          return {'version': 1, 'enabled': true};
+        },
+      );
+      await pref.load();
+      final paired = purpose == CredentialPurpose.set;
+      final (native, _) = await mount(
+        tester,
+        platform: paired ? TargetPlatform.iOS : TargetPlatform.android,
+        method: CredentialMethod.password,
+        keyboard: pref,
+        flow: flow,
+        purpose: purpose,
+      );
+      final fields = tester
+          .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+          .toList();
+      expect(fields, hasLength(paired ? 2 : 1));
+      for (final field in fields) {
+        if (field != fields.first) {
+          await tester.tap(find.text('Next'));
+          await _paint(tester);
+        }
+        await tester.tap(
+          vaultControl('${VaultSemanticIds.passwordKeyboard}.key.97'),
+        );
+        await _paint(tester);
+        await typePassword(tester);
+        expect(field.controller.length, _password.length + 1);
+      }
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+
+      final system = vaultControl(
+        '${VaultSemanticIds.passwordKeyboard}.system',
+      );
+      await tester.tap(system);
+      await _paint(tester);
+      expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      for (final field in fields) {
+        expect(field.controller.isEmpty, isTrue);
+      }
+      expect(
+        tester
+            .widget<VaultSecretTextField>(_primary)
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue,
+      );
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      // Check every state sent during attachment, including the first.
+      final states = tester.testTextInput.log
+          .where((call) => call.method == 'TextInput.setEditingState')
+          .map((call) => call.arguments['text']);
+      expect(states, isNotEmpty);
+      expect(states, everyElement(''));
+      expect(pref.enabled, isTrue);
+      expect(calls, ['passwordKeyboardRead']);
+
+      tester.testTextInput.enterText(_password);
+      await _paint(tester);
+      expect(fields.first.controller.length, _password.length);
+      if (paired) {
+        await tester.tap(_confirmation);
+        await _paint(tester);
+        expect(tester.testTextInput.editingState?['text'], '');
+        tester.testTextInput.enterText(_password);
+        await _paint(tester);
+      }
+      await submit(tester);
+      expect(native.comparisons, 1);
+      expect(system, findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(calls, ['passwordKeyboardRead']);
+    });
+  }
 }
