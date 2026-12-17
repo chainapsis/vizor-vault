@@ -1,0 +1,261 @@
+{
+  "schema": "vizor.vault.wallet-parity.v1",
+  "wallet": {
+    "repository": "chainapsis/vizor-wallet-private",
+    "commit": "5a57cc76f29b82187670c0618302296e151e63ad",
+    "checked": "2026-12-17",
+    "capabilities": [
+      "ordinarySend",
+      "transparentShielding",
+      "shieldedToQuantumSafe",
+      "quantumSafeSend",
+      "quantumSafeToTex",
+      "quantumSafeDeposit",
+      "quantumSafeToOwnShielded",
+      "quantumSafeToOwnTransparent",
+      "donation",
+      "swapDeposit",
+      "privateSwap",
+      "giftCard",
+      "giftCardBatch",
+      "voting",
+      "ironwoodMigrationImmediate",
+      "ironwoodMigrationPrivate",
+      "walletLinkExport",
+      "multipleAccounts"
+    ],
+    "vault_capabilities": [
+      "ordinarySend",
+      "transparentShielding",
+      "shieldedToQuantumSafe",
+      "quantumSafeSend",
+      "quantumSafeToTex",
+      "quantumSafeDeposit",
+      "quantumSafeToOwnShielded",
+      "quantumSafeToOwnTransparent",
+      "donation",
+      "swapDeposit",
+      "giftCard",
+      "giftCardBatch",
+      "voting",
+      "ironwoodMigrationImmediate"
+    ]
+  },
+  "features": [
+    {
+      "feature": "Shielded send to a unified, transparent or TEX address, or to the account itself",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "ordinarySend",
+      "rows": ["ordinary-orchard-shielded-ua", "ordinary-orchard-transparent", "ordinary-orchard-tex", "ordinary-orchard-own-shielded", "ordinary-orchard-own-transparent"],
+      "vault": "works",
+      "notes": "Orchard-protocol notes in the Orchard or Ironwood pool"
+    },
+    {
+      "feature": "Send funded by Sapling notes",
+      "software": "works", "keystone": "partial", "ledger": "not supported",
+      "capability": "ordinarySend",
+      "rows": ["ordinary-sapling-shielded-ua", "ordinary-sapling-transparent", "ordinary-sapling-tex", "ordinary-sapling-own-ironwood", "ordinary-sapling-own-sapling", "ordinary-sapling-own-transparent"],
+      "refused": ["ordinary-sapling-quantum-safe", "ordinary-sapling-own-quantum-safe", "ordinary-sapling-own-orchard"],
+      "vault": "works",
+      "notes": "Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route was not checked. Ledger refuses any Sapling spend or output"
+    },
+    {
+      "feature": "Sapling balance to another wallet's Sapling address",
+      "software": "works", "keystone": "not supported", "ledger": "not supported",
+      "capability": null,
+      "rows": [],
+      "vault": "out of scope",
+      "notes": "Product decision. Vault refuses a valued external Sapling output"
+    },
+    {
+      "feature": "Quantum-Safe balance to a transparent or Quantum-Safe address",
+      "software": "works", "keystone": "works", "ledger": "Testnet",
+      "capability": "quantumSafeSend",
+      "rows": ["ordinary-quantum-safe-transparent", "ordinary-quantum-safe-quantum-safe", "ordinary-quantum-safe-own-quantum-safe"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Quantum-Safe balance to another wallet's Ironwood unified address",
+      "software": "works", "keystone": "works", "ledger": "Testnet",
+      "capability": "quantumSafeSend",
+      "rows": ["ordinary-quantum-safe-shielded-ua"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Quantum-Safe balance to a TEX address",
+      "software": "not supported", "keystone": "not supported", "ledger": "not supported",
+      "capability": "quantumSafeToTex",
+      "rows": ["ordinary-quantum-safe-tex"],
+      "vault": "works",
+      "notes": "Vault signs both linked transactions in one approval"
+    },
+    {
+      "feature": "Shielded balance to a Quantum-Safe address, own or another wallet's",
+      "software": "works", "keystone": "works", "ledger": "Testnet",
+      "capability": "shieldedToQuantumSafe",
+      "rows": ["ordinary-orchard-quantum-safe", "ordinary-orchard-own-quantum-safe"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Transparent balance to another wallet's Quantum-Safe address",
+      "software": "works", "keystone": "works", "ledger": "unknown",
+      "capability": "quantumSafeDeposit",
+      "rows": ["ordinary-transparent-quantum-safe"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Quantum-Safe deposit (transparent to own Quantum-Safe)",
+      "software": "works", "keystone": "works", "ledger": "Testnet",
+      "capability": "quantumSafeDeposit",
+      "rows": ["ordinary-transparent-own-quantum-safe"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Quantum-Safe withdraw to own shielded",
+      "software": "works", "keystone": "works", "ledger": "Testnet",
+      "capability": "quantumSafeToOwnShielded",
+      "rows": ["ordinary-quantum-safe-own-shielded"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Quantum-Safe withdraw to own transparent",
+      "software": "works", "keystone": "works", "ledger": "Testnet",
+      "capability": "quantumSafeToOwnTransparent",
+      "rows": ["ordinary-quantum-safe-own-transparent"],
+      "vault": "works",
+      "notes": "Wallet entry points do not yet tell it apart from a Quantum-Safe send"
+    },
+    {
+      "feature": "Transparent shielding",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "transparentShielding",
+      "rows": ["ordinary-transparent-own-shielded"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Donation",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "donation",
+      "rows": ["ordinary-orchard-shielded-ua"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Swap and Pay (ZEC deposit)",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "swapDeposit",
+      "rows": [],
+      "vault": "works",
+      "notes": "The deposit is an ordinary send"
+    },
+    {
+      "feature": "Private swap (one-time deposit and refund addresses)",
+      "software": "works", "keystone": "not supported", "ledger": "not supported",
+      "capability": "privateSwap",
+      "rows": [],
+      "vault": "out of scope",
+      "notes": "Product decision. It signs with a local seed"
+    },
+    {
+      "feature": "Gift Card, single",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "giftCard",
+      "rows": [],
+      "vault": "works",
+      "notes": "Funding is an ordinary send"
+    },
+    {
+      "feature": "Gift Card batch",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "giftCardBatch",
+      "rows": ["ordinary-orchard-multiple-shielded-ua"],
+      "vault": "works",
+      "notes": "One transaction with several card outputs"
+    },
+    {
+      "feature": "Several external recipients in one payment",
+      "software": "not supported", "keystone": "not supported", "ledger": "not supported",
+      "capability": null,
+      "rows": ["batch-orchard-shielded-ua"],
+      "vault": "not supported",
+      "notes": "Product decision: one external recipient per payment. Wallet parses multi-recipient ZIP 321 requests but pays none of them"
+    },
+    {
+      "feature": "Ironwood migration, immediate",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "ironwoodMigrationImmediate",
+      "rows": ["migration-orchard-own-ironwood-immediate"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Ironwood migration, private",
+      "software": "works", "keystone": "works", "ledger": "not supported",
+      "capability": "ironwoodMigrationPrivate",
+      "rows": [],
+      "vault": "not supported",
+      "notes": "Product decision"
+    },
+    {
+      "feature": "Voting",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "voting",
+      "rows": ["voting-orchard-hotkey"],
+      "vault": "works",
+      "notes": ""
+    },
+    {
+      "feature": "Shielded memo",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": null,
+      "rows": [],
+      "vault": "works",
+      "notes": "Ledger shows up to 1,024 bytes of memo text per transaction, then hashes. Vault display not checked on a device"
+    },
+    {
+      "feature": "Receive (unified, transparent, Quantum-Safe)",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": null,
+      "rows": [],
+      "vault": "works",
+      "notes": "Rescan the account QR if Quantum-Safe keys run out"
+    },
+    {
+      "feature": "Viewing key export",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": null,
+      "rows": [],
+      "vault": "partial",
+      "notes": "Sapling excluded: its full DFVK carries proving authority"
+    },
+    {
+      "feature": "Wallet link export",
+      "software": "works", "keystone": "works", "ledger": "works",
+      "capability": "walletLinkExport",
+      "rows": [],
+      "vault": "on hold",
+      "notes": "Product decision"
+    },
+    {
+      "feature": "Multiple accounts",
+      "software": "works", "keystone": "unknown", "ledger": "unknown",
+      "capability": "multipleAccounts",
+      "rows": [],
+      "vault": "deferred",
+      "notes": "Product decision. Vault accounts stay at ZIP 32 account zero"
+    }
+  ],
+  "unmapped_rows": {
+    "ordinary-transparent-transparent": "Wallet builds no transparent-funded payment to this recipient for any signer",
+    "ordinary-transparent-shielded-ua": "Wallet builds no transparent-funded payment to this recipient for any signer",
+    "ordinary-transparent-tex": "Wallet builds no transparent-funded payment to this recipient for any signer",
+    "ordinary-transparent-own-transparent": "Wallet builds no transparent-funded payment to this recipient for any signer"
+  }
+}
