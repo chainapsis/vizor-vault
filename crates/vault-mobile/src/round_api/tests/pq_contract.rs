@@ -274,12 +274,17 @@ fn export_pq_adapter_capture() {
             )
             .unwrap();
         }
-        std::fs::write(directory.join("manifest.json"), serde_json::to_vec_pretty(&json!({
-            "public_fixture": true, "public_entropy_hex": "00".repeat(32), "passphrase": "",
-            "network": "testnet", "builder": "vault_test_host::pq_wallet::PqWallet::public",
-            "builder_sha256": hex::encode(Sha256::digest(std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../vault-test-host/src/pq_wallet.rs")).unwrap())),
-            "normalized_fields": [], "families": FAMILIES
-        })).unwrap()).unwrap();
+        std::fs::write(
+            directory.join("manifest.json"),
+            serde_json::to_vec_pretty(&json!({
+                "public_fixture": true, "public_entropy_hex": "00".repeat(32), "passphrase": "",
+                "network": "testnet", "builder": "vault_test_host::pq_wallet::PqWallet::public",
+                "builder_sha256": builder_sha256(),
+                "normalized_fields": [], "families": FAMILIES
+            }))
+            .unwrap(),
+        )
+        .unwrap();
     }
     let output =
         std::path::PathBuf::from(std::env::var_os("VAULT_PQ_CAPTURE_EXPORT_PATH").unwrap());
@@ -363,6 +368,38 @@ fn contract_cases(family: &str, mut capture: Value) -> Value {
     capture
 }
 
+fn builder_sha256() -> String {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../vault-test-host/src/pq_wallet.rs");
+    hex::encode(Sha256::digest(std::fs::read(source).unwrap()))
+}
+
+#[test]
+fn pq_fixture_provenance_names_the_current_builder() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let recorded = |path: &str, pointer: &str| -> String {
+        let value: Value =
+            serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap();
+        value.pointer(pointer).unwrap().as_str().unwrap().to_owned()
+    };
+    for (path, pointer) in [
+        (
+            "adapter-contracts/pq-inputs/manifest.json",
+            "/builder_sha256",
+        ),
+        (
+            "adapter-contracts/pq-review.json",
+            "/provenance/builder_sha256",
+        ),
+        (
+            "hash-domains-v1/adapter-contracts/pq-review.json",
+            "/provenance/builder_sha256",
+        ),
+    ] {
+        assert_eq!(recorded(path, pointer), builder_sha256(), "{path}");
+    }
+}
+
 pub(in crate::round_api) fn pq_adapter_contract() -> Value {
     let provenance: Value =
         serde_json::from_slice(&std::fs::read(input_root().join("manifest.json")).unwrap())
@@ -371,6 +408,11 @@ pub(in crate::round_api) fn pq_adapter_contract() -> Value {
     assert_eq!(provenance["public_entropy_hex"], "00".repeat(32));
     assert_eq!(provenance["passphrase"], "");
     assert_eq!(provenance["normalized_fields"], json!([]));
+    assert_eq!(
+        provenance["builder_sha256"],
+        builder_sha256(),
+        "refresh the pq-inputs manifest and the adapter contracts: pq_wallet.rs changed"
+    );
     json!({"schema": "vault.pq-review-adapter-contract.v1", "public_fixture": true,
         "normalized_fields": [], "provenance": provenance,
         "families": FAMILIES.into_iter().map(family_contract).collect::<Vec<_>>()})

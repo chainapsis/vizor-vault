@@ -83,6 +83,22 @@ class CrateBoundaryTests(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.assertTrue(core.validate_core_manifest({"features": {feature: []}}))
 
+    def test_core_dev_dependencies_are_an_explicit_allowlist(self):
+        self.assertEqual(core.validate_core_manifest({"dev_dependencies": {name: {} for name in core.CORE_ALLOWED_DEV_DEPENDENCIES}}), [])
+        self.assertIn("vault-test-host", core.CORE_ALLOWED_DEV_DEPENDENCIES)
+        for name in ("tokio", "rusqlite", "vault-store"):
+            with self.subTest(dependency=name):
+                self.assertEqual(core.validate_core_manifest({"dev_dependencies": {name: {}}}), [
+                    {"package": name, "features": [], "reason": "unreviewed dev-dependency in the signer test lane"}])
+
+    def test_current_core_manifest_dev_dependencies_pass_the_allowlist(self):
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
+            cwd=Path(__file__).resolve().parents[1], text=True))
+        package = next(item for item in metadata["packages"] if item["name"] == "vault-core")
+        dev = {item["name"] for item in package["dependencies"] if item.get("kind") == "dev"}
+        self.assertEqual(dev - core.CORE_ALLOWED_DEV_DEPENDENCIES, set())
+
     def test_core_keeps_the_existing_upstream_validation_dependencies(self):
         self.assertEqual(core.validate_core_manifest({"dependencies": {"orchard": {}, "sapling": {}, "pczt": {}, "sha2": {}, "zeroize": {}}}), [])
 

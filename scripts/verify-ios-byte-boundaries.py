@@ -318,6 +318,16 @@ def _verify_review_owner(owner, spec, expected_review):
         raise RuntimeError(f"Exact review evidence changed for {owner['case']}/{owner['phase']}")
 
 
+def expected_runtime_events():
+    """The aggregate the app reports is the sum of its owners' event counts.
+
+    Derive it from the same per-owner expectations `verify_evidence` enforces, so the
+    two cannot drift apart when a case's source-part count changes.
+    """
+    total = (CASES[0]["sourceParts"] + 2) + (RECOVERY["sourceParts"] + 2) * (len(CASES) - 1)
+    return total + sum(case["sourceParts"] for case in CASES[1:])
+
+
 def verify_evidence(evidence, manifest, boundary_review, recovery_review):
     required = {"schema", "captureBoundary", "fixture", "boundaryReviewSha256", "recoveryReviewSha256",
                 "baseline", "totals", "deltas", "owners", "cameraStopProtectedReads",
@@ -339,7 +349,7 @@ def verify_evidence(evidence, manifest, boundary_review, recovery_review):
         raise RuntimeError("Invalid byte-boundary counters")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-        "renderEvents": 0, "runtimeEvents": 592,
+        "renderEvents": 0, "runtimeEvents": expected_runtime_events(),
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected byte-boundary custody or event counts")
 

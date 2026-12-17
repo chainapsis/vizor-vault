@@ -70,8 +70,9 @@ def evidence(manifest, review):
                    review_owner(case[0], handles[index * 2 + 1], "b" * 64, review)]
     baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
                 "renderEvents": 1, "runtimeEvents": 0}
+    # The app reports the sum of the owners' event counts; never hardcode it here.
     deltas = {"protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-              "renderEvents": 0, "runtimeEvents": 1452}
+              "renderEvents": 0, "runtimeEvents": sum(owner["eventCount"] for owner in owners)}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     recovery_handles = handles[1::2]
@@ -136,6 +137,22 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
         self.assertIn("var lastResponse: [String: Any]?", source)
         self.assertIn("var terminalResponse: [String: Any]?", source)
         self.assertNotIn('"responses": responses', source[source.index("private final class IntakeBudgetContext"):source.index("static let keychain")])
+
+    def test_runtime_event_aggregate_is_the_owner_sum_the_app_reports(self):
+        value = evidence(self.manifest, self.review)
+        owner_sum = sum(owner["eventCount"] for owner in value["owners"])
+        self.assertEqual(LANE["expected_runtime_events"](), owner_sum)
+        self.assertEqual(value["deltas"]["runtimeEvents"], owner_sum)
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn('owners.reduce(0) { $0 + $1.eventCount })', source)
+
+    def test_runtime_event_aggregate_drift_is_rejected(self):
+        for delta in (-1, 1, 592 - 710 if "intake-budgets" == "byte-boundaries" else 1452 - 2737):
+            value = evidence(self.manifest, self.review)
+            value["deltas"]["runtimeEvents"] += delta
+            value["totals"]["runtimeEvents"] += delta
+            with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "Unexpected intake-budget custody or terminal counts"):
+                LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_native_resource_terminal_must_not_emit_after_owner_invalidation(self):
         value = evidence(self.manifest, self.review)

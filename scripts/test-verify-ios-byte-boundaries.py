@@ -70,8 +70,9 @@ def evidence(manifest, boundary_review, recovery_review):
                                 LANE["RECOVERY"], recovery_review)]
     baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
                 "renderEvents": 1, "runtimeEvents": 0}
+    # The app reports the sum of the owners' event counts; never hardcode it here.
     deltas = {"protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-              "renderEvents": 0, "runtimeEvents": 592}
+              "renderEvents": 0, "runtimeEvents": sum(owner["eventCount"] for owner in owners)}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     review_handles = [handles[index] for index in (0, 2, 4, 6)]
@@ -146,6 +147,22 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Exact review evidence changed"):
             LANE["verify_evidence"](evidence(self.manifest, changed, self.recovery_review),
                 self.manifest, changed, self.recovery_review)
+
+    def test_runtime_event_aggregate_is_the_owner_sum_the_app_reports(self):
+        value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+        owner_sum = sum(owner["eventCount"] for owner in value["owners"])
+        self.assertEqual(LANE["expected_runtime_events"](), owner_sum)
+        self.assertEqual(value["deltas"]["runtimeEvents"], owner_sum)
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn('owners.reduce(0) { $0 + $1.eventCount })', source)
+
+    def test_runtime_event_aggregate_drift_is_rejected(self):
+        for delta in (-1, 1, 592 - 710 if "byte-boundaries" == "byte-boundaries" else 1452 - 2737):
+            value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+            value["deltas"]["runtimeEvents"] += delta
+            value["totals"]["runtimeEvents"] += delta
+            with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "Unexpected byte-boundary custody or event counts"):
+                LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
 
     def test_exact_pczt_limit_must_reach_the_boundary_review(self):
         value = evidence(self.manifest, self.boundary_review, self.recovery_review)

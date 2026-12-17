@@ -227,6 +227,19 @@ def _valid_progress(value, unique, expected):
             and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected)
 
 
+RECOVERY_EVENT_COUNT = 107
+
+
+def expected_runtime_events():
+    """The aggregate the app reports is the sum of its owners' event counts.
+
+    Derive it from the same per-owner expectations `verify_evidence` enforces, so the
+    two cannot drift apart when a case's accepted-frame count changes.
+    """
+    return sum((accepted + 1 if accepted else 1) + RECOVERY_EVENT_COUNT
+               for _, _, accepted, *_ in CASES)
+
+
 def verify_evidence(evidence, manifest, expected_review):
     required = {"schema", "captureBoundary", "fixture", "expectedReviewSha256", "baseline", "totals",
                 "deltas", "owners", "cameraStopProtectedReads", "sharedSpendCameraStops",
@@ -248,7 +261,7 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Invalid intake-budget counters")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-        "renderEvents": 0, "runtimeEvents": 1452,
+        "renderEvents": 0, "runtimeEvents": expected_runtime_events(),
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected intake-budget custody or terminal counts")
 
@@ -291,7 +304,7 @@ def verify_evidence(evidence, manifest, expected_review):
               or failure["firstResponse"] != {"ok": False, "error": "camera_resource_limit"}):
             raise RuntimeError("Decoded-ASCII camera rejection crossed into native intake")
 
-        if (recovery["eventCount"] != 107
+        if (recovery["eventCount"] != RECOVERY_EVENT_COUNT
                 or recovery["phaseCounts"] != {"scanProgress": 104, "scanReady": 1, "review": 1, "revoked": 1}
                 or recovery["nativeCompletions"] != 105 or recovery["cameraEmissions"] != 105
                 or recovery["error"] is not None or recovery["revoked"] != {}
