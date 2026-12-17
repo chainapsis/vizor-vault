@@ -25,8 +25,8 @@ fn generated_fixture_pins_exact_boundaries_and_economic_review() {
     );
     assert_eq!(cases[0]["pcztBytes"], PCZT_LIMIT);
     assert_eq!(cases[1]["pcztBytes"], PCZT_LIMIT + 1);
-    assert_eq!(cases[2]["payloadBytes"], MAX_ENVELOPE_BYTES);
-    assert_eq!(cases[3]["payloadBytes"], MAX_ENVELOPE_BYTES + 1);
+    assert_eq!(cases[2]["payloadBytes"], MAX_SIGNING_ENVELOPE_BYTES);
+    assert_eq!(cases[3]["payloadBytes"], MAX_SIGNING_ENVELOPE_BYTES + 1);
     assert_eq!(cases[0]["expectedTerminal"], "preflightComplete");
     assert_eq!(cases[1]["expectedTerminal"], "resource_limit");
     assert_eq!(cases[2]["expectedTerminal"], "invalid_input");

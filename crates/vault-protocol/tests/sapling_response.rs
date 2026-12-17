@@ -176,7 +176,7 @@ fn missing_extra_duplicate_reversed_unknown_or_malformed_entries_are_refused() {
 }
 
 #[test]
-fn maximum_authoritative_shape_fits_unchanged_cycles_at_every_density() {
+fn wide_indices_and_both_scopes_fit_at_every_density() {
     let request = request(40, u32::MAX);
     let items = (0..40)
         .map(|member| {
@@ -200,7 +200,7 @@ fn maximum_authoritative_shape_fits_unchanged_cycles_at_every_density() {
             )
         })
         .collect();
-    // Conservative protocol-width maximum, including two large child-array
+    // Wide action indices and two large child-array
     // headers. Native PCZT validation further bounds actual action indices.
     let value = SigningRoundResponse::new_with_sapling_proof_keys(
         &request,
@@ -219,22 +219,23 @@ fn maximum_authoritative_shape_fits_unchanged_cycles_at_every_density() {
     );
     let bytes = value.encode_sensitive().unwrap();
     assert_eq!(bytes.len(), 7334);
-    for (piece, count, cap) in [(400, 19, 32), (200, 37, 64), (100, 74, 128)] {
+    for (piece, count, cap) in [(600, 13, 219), (200, 37, 128), (100, 74, 128)] {
         let encoder = UrFragmentEncoder::for_signing_round_response(&value, piece).unwrap();
         let profile = QrTransportProfile {
             fragment_data_bytes: piece,
             frame_interval: Duration::from_millis(200),
             max_source_parts: cap,
-            max_transport_bytes: 12800,
+            max_transport_bytes: vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
             max_fragment_utf8_bytes: 4096,
             max_renderable_qr_utf8_bytes: 4096,
-            max_unique_fragments: 256,
-            max_ingest_attempts: 512,
-            max_cumulative_fragment_bytes: 512 * 1024,
+            max_unique_fragments: 512,
+            max_ingest_attempts: 1024,
+            max_cumulative_fragment_bytes: 1_572_864,
         };
         assert_eq!(profile.shape(bytes.len()).unwrap().primary_parts, count);
         assert_eq!(encoder.fragment_count(), count);
-        assert_eq!(profile.shape(12800).unwrap().primary_parts, cap);
-        assert!(profile.shape(12801).is_err());
+        let limit = profile.max_transport_bytes.min(piece * cap);
+        assert_eq!(profile.shape(limit).unwrap().primary_parts, cap);
+        assert!(profile.shape(limit + 1).is_err());
     }
 }

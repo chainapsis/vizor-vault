@@ -34,8 +34,8 @@
         73
       ],
       "frameCount": 13,
-      "repairFrameCount": 266,
-      "slotCount": 389,
+      "repairFrameCount": 388,
+      "slotCount": 511,
       "starts": [
         [
           0,
@@ -66,8 +66,8 @@
         128
       ],
       "frameCount": 22,
-      "repairFrameCount": 63,
-      "slotCount": 277,
+      "repairFrameCount": 297,
+      "slotCount": 511,
       "starts": [
         [
           0,
@@ -92,14 +92,33 @@
       ]
     },
     {
+      "canonicalBytes": 131072,
+      "coarserFrameCounts": [],
+      "frameCount": 219,
+      "repairFrameCount": 279,
+      "slotCount": 498,
+      "starts": [
+        [
+          0,
+          219,
+          true
+        ],
+        [
+          219,
+          219,
+          true
+        ]
+      ]
+    },
+    {
       "canonicalBytes": 7890,
       "coarserFrameCounts": [
         40,
         79
       ],
       "frameCount": 14,
-      "repairFrameCount": 246,
-      "slotCount": 379,
+      "repairFrameCount": 378,
+      "slotCount": 511,
       "starts": [
         [
           0,
@@ -129,8 +148,8 @@
         79
       ],
       "frameCount": 27,
-      "repairFrameCount": 200,
-      "slotCount": 306,
+      "repairFrameCount": 404,
+      "slotCount": 510,
       "starts": [
         [
           0,
@@ -155,8 +174,8 @@
         118
       ],
       "frameCount": 40,
-      "repairFrameCount": 114,
-      "slotCount": 272,
+      "repairFrameCount": 354,
+      "slotCount": 512,
       "starts": [
         [
           0,

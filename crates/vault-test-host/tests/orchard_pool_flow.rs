@@ -509,7 +509,7 @@ fn check_inflow(funding: Funding) {
             let result = identity.prepare_signing_request(
                 SpendPolicy::provisional_exact(network, branch),
                 request,
-                SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                SigningRoundLimits::for_signing_request().unwrap(),
             );
             assert!(
                 matches!(result, Err(SigningRoundPrepareError::OrchardInflow)),
@@ -566,7 +566,7 @@ fn orchard_change_and_outflow_still_prepare() {
                 let result = identity.prepare_signing_request(
                     SpendPolicy::provisional_exact(network, branch),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                    SigningRoundLimits::for_signing_request().unwrap(),
                 );
                 assert!(
                     result.is_ok(),
@@ -605,7 +605,7 @@ fn zero_orchard_balance_is_admitted_when_ironwood_pays_the_fee() {
                     .prepare_signing_request(
                         SpendPolicy::provisional_exact(network, branch),
                         request,
-                        SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap()
+                        SigningRoundLimits::for_signing_request().unwrap()
                     )
                     .is_ok()
             );
@@ -640,7 +640,7 @@ fn v5_orchard_inflow_is_refused_and_outflow_is_preserved() {
                 let result = identity.prepare_signing_request(
                     SpendPolicy::provisional_exact(network, branch),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                    SigningRoundLimits::for_signing_request().unwrap(),
                 );
                 if admitted {
                     assert!(result.is_ok(), "V5 outflow: {:?}", result.err());
@@ -693,7 +693,7 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
             let native = identity.prepare_signing_request(
                 SpendPolicy::provisional_exact(network, branch),
                 request,
-                SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                SigningRoundLimits::for_signing_request().unwrap(),
             );
             assert!(matches!(native, Err(SigningRoundPrepareError::Binding)));
         }
@@ -1023,7 +1023,7 @@ fn nu8_expiry_outside_the_floor_and_node_maximum_is_refused_before_approval() {
                 let review = identity.prepare_signing_request(
                     policy,
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                    SigningRoundLimits::for_signing_request().unwrap(),
                 );
                 assert!(
                     review.as_ref().err() == Some(&review_expected),

@@ -1246,8 +1246,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final count in [13, 32, 33]) {
-    testWidgets('explicit round player admits at most 32 frames: $count', (
+  const primaryLimit = ResponseLimits.ordinaryResponseFrames;
+  for (final count in [13, primaryLimit, primaryLimit + 1]) {
+    testWidgets('round player checks the primary limit for $count frames', (
       tester,
     ) async {
       final source = _FakeSource(count);
@@ -1255,12 +1256,12 @@ void main() {
       await tester.pumpWidget(
         _host(
           source,
-          maximumFrameCount: 32,
+          maximumFrameCount: primaryLimit,
           onUnavailable: (_) => unavailable++,
         ),
       );
       await tester.pump();
-      if (count > 32) {
+      if (count > primaryLimit) {
         expect(source.calls, isEmpty);
         expect(unavailable, 1);
       } else {

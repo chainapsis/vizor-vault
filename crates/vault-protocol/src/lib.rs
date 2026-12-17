@@ -52,16 +52,14 @@ pub const MAX_SEQUENCE_NUMBER: u32 = 1024;
 pub const MAX_UNIQUE_FRAGMENTS: usize = 256;
 pub const MAX_INGEST_ATTEMPTS: usize = 512;
 pub const MAX_CUMULATIVE_UR_BYTES: usize = 512 * 1024;
-pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = PRODUCT_SIGNING.request.source_parts;
-pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize =
-    PRODUCT_SIGNING.request.unique_fragments;
-pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize =
-    PRODUCT_SIGNING.request.ingest_attempts;
+pub const MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
+pub const MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
+pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = UNIFIED_TRANSPORT.ingest_attempts;
 pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
-    PRODUCT_SIGNING.request.cumulative_ur_bytes;
-pub const MAX_SIGNING_ENVELOPE_BYTES: usize = PRODUCT_SIGNING.request.envelope_bytes;
-pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = PRODUCT_SIGNING.total_pczt;
-/// Shared display ceilings. Typed round admission retains its smaller limits.
+    UNIFIED_TRANSPORT.cumulative_ur_bytes;
+pub const MAX_SIGNING_ENVELOPE_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes;
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = 130_843;
+/// Shared transport ceilings for ordinary and post-quantum responses.
 pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
 pub const MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS: usize = UNIFIED_TRANSPORT.unique_fragments;
 /// Counts every displayed slot, including repeated originals.
@@ -113,22 +111,6 @@ const STANDARD_UR_ADMISSION: UrAdmissionLimits = UrAdmissionLimits {
     cumulative_ur_bytes: MAX_CUMULATIVE_UR_BYTES,
 };
 
-#[cfg(test)]
-const SIGNING_ROUND_REQUEST_UR_ADMISSION: UrAdmissionLimits = PRODUCT_SIGNING.request;
-
-#[derive(Clone, Copy)]
-struct SigningLimits {
-    request: UrAdmissionLimits,
-    round_response: UrAdmissionLimits,
-    response_passes: usize,
-    members: usize,
-    signatures: usize,
-    total_pczt: usize,
-    pq_inputs: usize,
-    ordinary_response: ResponseLimit,
-    pq_response: ResponseLimit,
-}
-
 const UNIFIED_TRANSPORT: UrAdmissionLimits = UrAdmissionLimits {
     envelope_bytes: 131_072,
     source_parts: 256,
@@ -151,64 +133,16 @@ const UNIFIED_RESPONSE: ResponseLimit = ResponseLimit {
         .div_ceil(signing_limits::RESPONSE_FRAGMENT_BYTES),
 };
 
-const UNIFIED_SIGNING: SigningLimits = SigningLimits {
-    request: UNIFIED_TRANSPORT,
-    round_response: UNIFIED_TRANSPORT,
-    response_passes: 2,
-    members: 1_683,
-    signatures: 1_896,
-    total_pczt: 130_843,
-    pq_inputs: 16,
-    ordinary_response: UNIFIED_RESPONSE,
-    pq_response: UNIFIED_RESPONSE,
-};
-
-/// Ordinary signing release gate. Requires device qualification of both directions
-/// and matching platform limits. No request, build flag or runtime setting can
-/// select the larger bounds.
-pub const UNIFIED_SIGNING_QUALIFIED: bool = false;
-const PRODUCT_SIGNING: SigningLimits = if UNIFIED_SIGNING_QUALIFIED {
-    UNIFIED_SIGNING
-} else {
-    SigningLimits {
-        request: UrAdmissionLimits {
-            envelope_bytes: MAX_ENVELOPE_BYTES,
-            source_parts: 180,
-            unique_fragments: 512,
-            ingest_attempts: 2_048,
-            cumulative_ur_bytes: 2 * 1024 * 1024,
-        },
-        round_response: STANDARD_UR_ADMISSION,
-        response_passes: 1,
-        members: 40,
-        signatures: 96,
-        total_pczt: MAX_PCZT_BYTES,
-        pq_inputs: UNIFIED_SIGNING.pq_inputs,
-        ordinary_response: ResponseLimit {
-            frames: 32,
-            bytes: 12_800,
-        },
-        pq_response: UNIFIED_RESPONSE,
-    }
-};
-
 /// Shared signing policy for SDK consumers and the generated mobile adapters.
 pub mod signing_limits {
-    use super::{PRODUCT_SIGNING, ResponseLimit};
+    use super::{ResponseLimit, UNIFIED_RESPONSE};
 
     pub use super::{
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
         pq_transparent::MAX_PQ_INPUTS,
     };
     /// All originals in a Wallet plan, possibly split across multiple requests.
-    pub const MAX_PLAN_ORIGINALS: usize = {
-        const PLAN_CAPACITY: usize = 64;
-        if MEMBERS > PLAN_CAPACITY {
-            MEMBERS
-        } else {
-            PLAN_CAPACITY
-        }
-    };
+    pub const MAX_PLAN_ORIGINALS: usize = MEMBERS;
 
     // Independent up-front reservation. Do not scale with structural member counts.
     pub const FACTS: usize = 5_120;
@@ -216,18 +150,14 @@ pub mod signing_limits {
     pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
     pub const MEMBER_JSON_BYTES: usize = 128 * 1024;
 
-    // Wallet plans the request with the same limits as the typed PQ decoder.
-    pub const COMPACT_RESPONSE_FRAMES: usize = 24_000 / RESPONSE_FRAGMENT_BYTES;
-    pub const COMPACT_RESPONSE_UNIQUE: usize =
-        super::PRODUCT_SIGNING.round_response.unique_fragments;
     pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
     pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
     pub const PQ_UNIQUE_FRAGMENTS: usize = super::UNIFIED_TRANSPORT.unique_fragments;
     pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
     pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
     pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
-    pub const ORDINARY_RESPONSE: ResponseLimit = PRODUCT_SIGNING.ordinary_response;
-    pub const PQ_RESPONSE: ResponseLimit = PRODUCT_SIGNING.pq_response;
+    pub const ORDINARY_RESPONSE: ResponseLimit = UNIFIED_RESPONSE;
+    pub const PQ_RESPONSE: ResponseLimit = UNIFIED_RESPONSE;
     pub const COARSER_PIECE_BYTES: [usize; 2] = [200, 100];
     pub const MAX_SIDE: usize = 117;
     pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
@@ -246,14 +176,6 @@ pub mod signing_limits {
     pub const MAX_VOTING_BALLOTS: u64 = MAX_MONEY / BALLOT_DIVISOR;
 }
 
-fn signing_limits() -> SigningLimits {
-    #[cfg(test)]
-    if let Some(limits) = signing_capacity_tests::MEASUREMENT.get() {
-        return limits;
-    }
-    PRODUCT_SIGNING
-}
-
 /// Unique repair allowance for one signing response. Charge all coarser
 /// originals, including any unselected cycle. Pass the returned budget to
 /// both [repair_tail_len] and [UrFragmentEncoder::repair_tail].
@@ -261,14 +183,7 @@ fn signing_limits() -> SigningLimits {
 /// Every complete group adds a repeated primary to the attempt count.
 /// Only the other slots in the group consume new sequence numbers.
 pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Result<usize, Error> {
-    let policy = signing_limits();
-    // Preserve the compact playback schedule for all previously supported
-    // responses (up to 24,000 bytes). Only PQ can exceed it in product builds.
-    let (limits, passes) = if primary <= signing_limits::COMPACT_RESPONSE_FRAMES {
-        (policy.round_response, policy.response_passes)
-    } else {
-        (UNIFIED_TRANSPORT, 2)
-    };
+    let limits = UNIFIED_TRANSPORT;
     if primary == 0 || primary > limits.source_parts as usize || coarser.len() > 2 {
         return Err(Error::ResourceLimit);
     }
@@ -285,7 +200,7 @@ pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Resu
         .unique_fragments
         .checked_sub(originals)
         .ok_or(Error::UniqueFragmentLimit)?;
-    let slots = (limits.ingest_attempts / passes)
+    let slots = MAX_SIGNING_RESPONSE_SLOTS
         .checked_sub(originals)
         .ok_or(Error::IngestAttemptLimit)?;
     if primary == 1 {
@@ -300,9 +215,9 @@ pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Resu
 impl UrMessageType {
     fn admission(self) -> UrAdmissionLimits {
         match self {
-            Self::RoundRequest => signing_limits().request,
-            Self::RoundResponse => signing_limits().round_response,
-            Self::PqRequest | Self::PqResponse => UNIFIED_TRANSPORT,
+            Self::RoundRequest | Self::RoundResponse | Self::PqRequest | Self::PqResponse => {
+                UNIFIED_TRANSPORT
+            }
             Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
         }
     }
@@ -326,9 +241,9 @@ pub enum ReassemblyLifetime {
 /// supported-device bound remains subject to physical performance measurement.
 pub const MAX_ACTION_SIGNATURES: usize = 64;
 /// Maximum number of child transactions in one logical signing round.
-pub const MAX_SIGNING_ROUND_MEMBERS: usize = PRODUCT_SIGNING.members;
+pub const MAX_SIGNING_ROUND_MEMBERS: usize = 1_683;
 /// Maximum number of action signatures across one logical signing-round response.
-pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = PRODUCT_SIGNING.signatures;
+pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 1_896;
 pub const MAX_UFVK_BYTES: usize = 1024;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
@@ -2148,29 +2063,25 @@ mod boundary_tests {
 
     #[test]
     fn response_capacity_uses_actual_direct_body_bytes_at_each_density() {
-        for (piece, cap) in [(400, 32), (200, 64), (100, 128)] {
-            // Public inert bytes isolate transport arithmetic. This does not
-            // claim an approval-valid or semantically valid response body.
-            let mut encoder = UrFragmentEncoder::from_sensitive_envelope(
-                Zeroizing::new(vec![0x5a; 12_800]),
-                piece,
-                UrMessageType::RoundResponse.as_str(),
-            )
-            .unwrap();
+        for (piece, bytes, cap) in [(600, 131_072, 219), (200, 51_200, 256), (100, 25_600, 256)] {
+            let encode = |size| {
+                UrFragmentEncoder::from_sensitive_envelope(
+                    Zeroizing::new(vec![0x5a; size]),
+                    piece,
+                    UrMessageType::RoundResponse.as_str(),
+                )
+            };
+            let mut encoder = encode(bytes).unwrap();
             assert_eq!(encoder.fragment_count(), cap);
             let frame = Zeroizing::new(encoder.next_fragment().unwrap());
-            let parsed = preflight(&frame, STANDARD_UR_ADMISSION).unwrap();
-            assert_eq!(parsed.metadata.unwrap().message_length, 12_800);
-            let over = UrFragmentEncoder::from_sensitive_envelope(
-                Zeroizing::new(vec![0x5a; 12_801]),
-                piece,
-                UrMessageType::RoundResponse.as_str(),
-            );
-            if piece == 100 {
-                assert!(matches!(over, Err(Error::FragmentCountLimit(129))));
+            let parsed = preflight(&frame, UNIFIED_TRANSPORT).unwrap();
+            assert_eq!(parsed.metadata.unwrap().message_length as usize, bytes);
+            let expected = if piece == 600 {
+                Error::EnvelopeTooLarge(bytes + 1)
             } else {
-                assert_eq!(over.unwrap().fragment_count(), cap + 1);
-            }
+                Error::FragmentCountLimit(257)
+            };
+            assert_eq!(encode(bytes + 1).map(|_| ()), Err(expected));
         }
     }
 
@@ -2334,7 +2245,7 @@ mod boundary_tests {
         let mut round = UrFragmentEncoder::from_public_envelope(
             vec![0; MAX_ENVELOPE_BYTES],
             400,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UNIFIED_TRANSPORT,
             UrMessageType::RoundRequest.as_str(),
         )
         .unwrap();
@@ -2352,7 +2263,7 @@ mod boundary_tests {
         let mut oversized_single = UrFragmentEncoder::from_public_envelope(
             vec![0; MAX_ENVELOPE_BYTES],
             400,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UNIFIED_TRANSPORT,
             UrMessageType::Account.as_str(),
         )
         .unwrap();
@@ -2365,53 +2276,39 @@ mod boundary_tests {
 
     #[test]
     fn request_encoder_enforces_exact_source_part_boundaries() {
-        let full_envelope = vec![0; MAX_ENVELOPE_BYTES];
         let request = UrFragmentEncoder::from_public_envelope(
-            full_envelope.clone(),
-            400,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            vec![0; MAX_SIGNING_ENVELOPE_BYTES],
+            512,
+            UNIFIED_TRANSPORT,
             UrMessageType::RoundRequest.as_str(),
         )
         .unwrap();
-        assert_eq!(request.fragment_count(), 180);
-        assert_eq!(
-            UrFragmentEncoder::from_public_envelope(
-                full_envelope,
-                400,
-                STANDARD_UR_ADMISSION,
-                UrMessageType::RoundRequest.as_str(),
-            )
-            .map(|_| ()),
-            Err(Error::FragmentCountLimit(180))
-        );
+        assert_eq!(request.fragment_count(), 256);
 
         let exact_200 = UrFragmentEncoder::from_public_envelope(
-            vec![0; 36_000],
+            vec![0; 51_200],
             200,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UNIFIED_TRANSPORT,
             UrMessageType::RoundRequest.as_str(),
         )
         .unwrap();
-        assert_eq!(exact_200.fragment_count(), 180);
+        assert_eq!(exact_200.fragment_count(), 256);
         assert_eq!(
             UrFragmentEncoder::from_public_envelope(
-                vec![0; 36_001],
+                vec![0; 51_201],
                 200,
-                SIGNING_ROUND_REQUEST_UR_ADMISSION,
+                UNIFIED_TRANSPORT,
                 UrMessageType::RoundRequest.as_str(),
             )
             .map(|_| ()),
-            Err(Error::FragmentCountLimit(181))
+            Err(Error::FragmentCountLimit(257))
         );
     }
 
     #[test]
     fn request_accounting_guards_accept_exact_unique_and_cumulative_limits() {
         let fragments = fragments();
-        let mut unique = BoundedUrReassembler::new(
-            ReassemblyLifetime::Untimed,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
-        );
+        let mut unique = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, UNIFIED_TRANSPORT);
         fill_bounded_seen(&mut unique, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS - 1);
         assert!(matches!(
             unique
@@ -2428,10 +2325,8 @@ mod boundary_tests {
         ));
         assert!(unique.seen.is_empty());
 
-        let mut cumulative = BoundedUrReassembler::new(
-            ReassemblyLifetime::Untimed,
-            SIGNING_ROUND_REQUEST_UR_ADMISSION,
-        );
+        let mut cumulative =
+            BoundedUrReassembler::new(ReassemblyLifetime::Untimed, UNIFIED_TRANSPORT);
         cumulative.cumulative_bytes =
             MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES - fragments[0].len();
         cumulative
@@ -2464,11 +2359,11 @@ mod boundary_tests {
             .map(|_| encoder.next_fragment().unwrap())
             .collect();
         let mut reassembler = UrReassembler::new();
-        fill_seen(&mut reassembler, MAX_UNIQUE_FRAGMENTS - 1);
+        fill_seen(&mut reassembler, MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS - 1);
         assert!(matches!(
             reassembler.receive(&fragments[0], Duration::ZERO).unwrap(),
             ReceiveStatus::Incomplete {
-                unique_fragments: MAX_UNIQUE_FRAGMENTS,
+                unique_fragments: MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS,
                 ..
             }
         ));

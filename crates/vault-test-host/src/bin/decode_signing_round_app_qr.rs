@@ -17,8 +17,10 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_core::AccountContext;
 use vault_protocol::{
-    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
-    Message, ReceiveStatus, UrMessageType, UrReassembler,
+    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, Message, ReceiveStatus,
+    UrMessageType, UrReassembler,
+    signing_limits::ORDINARY_RESPONSE,
     signing_round::{
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
@@ -26,7 +28,6 @@ use vault_protocol::{
 };
 
 const USAGE: &str = "usage: decode_signing_round_app_qr <account|request|response> <decoded-frames.json> <fresh-output.cbor>";
-const MAX_FRAMES_JSON_BYTES: usize = MAX_CUMULATIVE_UR_BYTES + MAX_INGEST_ATTEMPTS * 4 + 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -51,6 +52,25 @@ impl Kind {
             Self::Request => "request",
             Self::Response => "response",
         }
+    }
+
+    fn primary_limits(self) -> (usize, usize) {
+        match self {
+            Kind::Account => (MAX_FRAGMENT_COUNT as usize, MAX_CUMULATIVE_UR_BYTES),
+            Kind::Request => (
+                MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize,
+                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+            ),
+            Kind::Response => (
+                ORDINARY_RESPONSE.frames,
+                MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
+            ),
+        }
+    }
+
+    fn max_json_bytes(self) -> usize {
+        let (parts, bytes) = self.primary_limits();
+        bytes + parts * 4 + 2
     }
 
     fn ur_type(self) -> UrMessageType {
@@ -84,7 +104,7 @@ fn run() -> Result<()> {
     ensure!(arguments.next().is_none(), USAGE);
 
     let kind = Kind::parse(&kind)?;
-    let frames = read_frames(Path::new(&frames_path))?;
+    let frames = read_frames(kind, Path::new(&frames_path))?;
     let canonical = decode_to_path(kind, &frames, &output)?;
     println!(
         "{}",
@@ -100,8 +120,8 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn read_frames(path: &Path) -> Result<Vec<String>> {
-    let json = read_bounded(path, MAX_FRAMES_JSON_BYTES)?;
+fn read_frames(kind: Kind, path: &Path) -> Result<Vec<String>> {
+    let json = read_bounded(path, kind.max_json_bytes())?;
     serde_json::from_slice(&json).context("parse decoded frames JSON")
 }
 
@@ -165,8 +185,9 @@ fn decode_to_path(kind: Kind, frames: &[String], output: &Path) -> Result<Vec<u8
 
 fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
     ensure!(!frames.is_empty(), "decoded frames are empty");
+    let (parts, bytes) = kind.primary_limits();
     ensure!(
-        frames.len() <= MAX_FRAGMENT_COUNT as usize,
+        frames.len() <= parts,
         "decoded primary cycle has too many frames"
     );
     let mut cumulative = 0usize;
@@ -179,7 +200,7 @@ fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
             .checked_add(frame.len())
             .context("decoded frame byte count overflow")?;
         ensure!(
-            cumulative <= MAX_CUMULATIVE_UR_BYTES,
+            cumulative <= bytes,
             "decoded frame bytes exceed the cumulative limit"
         );
         let prefix = format!("ur:{}/", kind.ur_type().as_str());

@@ -542,9 +542,7 @@ final class IOSSigningRoundMetadata {
           let repair = Self.integer(value["repairFrameCount"]),
           // Bound the repair tail by the unique fragments left after all cycles.
           case let originals = count + coarser.reduce(0, +),
-          case let unique = count <= IOSSigningRoundLimits.compactResponseFrames
-            ? IOSSigningRoundLimits.compactResponseUniqueFragments : IOSSigningRoundLimits.responseUniqueFragments,
-          case let budget = unique - originals,
+          case let budget = IOSSigningRoundLimits.responseUniqueFragments - originals,
           budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget,
           repair <= IOSSigningRoundLimits.maximumResponseSlots - originals
     else { return nil }

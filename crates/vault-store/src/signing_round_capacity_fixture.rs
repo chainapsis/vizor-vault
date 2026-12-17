@@ -20,6 +20,7 @@ pub enum SigningRoundCapacityShape {
     LowIndices,
     HighIndices,
     WiderIndices,
+    MaximumResponse,
 }
 
 pub struct SigningRoundCapacityFixture {
@@ -27,12 +28,15 @@ pub struct SigningRoundCapacityFixture {
     pub response: SigningRoundResponse,
 }
 
-/// Builds forty distinct constructor-validated children with 96 fixed signatures.
+/// Builds forty distinct constructor-validated children with synthetic signatures.
 pub fn signing_round_capacity_fixture(
     shape: SigningRoundCapacityShape,
 ) -> SigningRoundCapacityFixture {
     const MEMBERS: usize = 40;
-    const SIGNATURES: usize = 96;
+    let signatures = match shape {
+        SigningRoundCapacityShape::MaximumResponse => vault_protocol::signing_limits::SIGNATURES,
+        _ => 96,
+    };
 
     let account = AccountCommitment::new([0x22; 32]);
     let requests = (0..MEMBERS)
@@ -69,19 +73,27 @@ pub fn signing_round_capacity_fixture(
         .iter()
         .enumerate()
         .map(|(ordinal, _request)| {
-            let count = SIGNATURES / MEMBERS + usize::from(ordinal < SIGNATURES % MEMBERS);
+            let count = signatures / MEMBERS + usize::from(ordinal < signatures % MEMBERS);
             let signatures = (0..count)
                 .map(|local| {
-                    let action_index = match shape {
-                        SigningRoundCapacityShape::LowIndices => local,
-                        SigningRoundCapacityShape::HighIndices => 24 + local,
-                        SigningRoundCapacityShape::WiderIndices => {
-                            usize::try_from(u32::MAX).expect("u32 action index")
-                                - (count - local - 1)
+                    let (pool, action_index) = match shape {
+                        SigningRoundCapacityShape::MaximumResponse => {
+                            // Spread each child's 47–48 signatures over two pools. Widen
+                            // 22 indices in the first child to fill the 128 KiB envelope.
+                            let wide = ordinal == 0 && local >= count - 22;
+                            let pool = [PoolId::Transparent, PoolId::Orchard][local / 24];
+                            (pool, local % 24 + if wide { 24 } else { 0 })
                         }
+                        SigningRoundCapacityShape::LowIndices => (PoolId::Orchard, local),
+                        SigningRoundCapacityShape::HighIndices => (PoolId::Orchard, 24 + local),
+                        SigningRoundCapacityShape::WiderIndices => (
+                            PoolId::Orchard,
+                            usize::try_from(u32::MAX).expect("u32 action index")
+                                - (count - local - 1),
+                        ),
                     };
                     ActionSignature {
-                        pool: PoolId::Orchard,
+                        pool,
                         action_index: u32::try_from(action_index).expect("capacity action index"),
                         signature: [0x5a; 64],
                     }

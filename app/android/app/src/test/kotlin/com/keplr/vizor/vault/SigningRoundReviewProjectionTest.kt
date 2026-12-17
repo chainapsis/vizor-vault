@@ -163,7 +163,7 @@ class SigningRoundReviewProjectionTest {
         assertFalse(valid(projection(0)))
     }
 
-    @Test fun paymentAndVotingUseTheirOwnResponseLimits() {
+    @Test fun paymentAndVotingUseTheUnifiedResponseLimits() {
         for (review in listOf(projection(ResponseLimits.maximumMembers), IndependentAdapterCaptures.review("ordinary-send"))) {
             fun accepts(bytes: Any, frames: Any): Boolean {
                 val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
@@ -222,7 +222,7 @@ class SigningRoundReviewProjectionTest {
             "expected_prefix_digest", "projected_prefix_digest", "final_round")) {
             assertFalse(key, valid(projection().also { it[key] = null }))
         }
-        for (count in listOf<Any>(0, -1, 1.0, true, 41, 0x1_0000_0000L)) {
+        for (count in listOf<Any>(0, -1, 1.0, true, ResponseLimits.maximumMembers + 1, 0x1_0000_0000L)) {
             assertFalse(valid(projection().also { it["member_count"] = count }))
         }
         for (key in listOf("request_digest", "account_commitment", "network", "member_count")) {
@@ -249,9 +249,9 @@ class SigningRoundReviewProjectionTest {
         assertFalse(valid(root + ("network" to "testnet")))
     }
     @Test fun boundsResponseEnvelopeAndRejectsRetiredPrefixAuthority() {
-        fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to 2, "max_qr_side" to null, "qr_payload_bytes" to null)
-        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024) }))
-        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(70 * 1024 + 1) }))
+        fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to ResponseLimits.ordinaryResponseFrames, "max_qr_side" to null, "qr_payload_bytes" to null)
+        assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.ordinaryResponseBytes) }))
+        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.ordinaryResponseBytes + 1) }))
         assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
         assertFalse(valid(projection().also { it["round_index"] = 1 }))
         assertFalse(valid(projection().also { it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32) }))

@@ -954,7 +954,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
             Ok(())
         );
     }
-    for (limit, frames) in [(ordinary, 32), (pq, 219)] {
+    for (limit, frames) in [(ordinary, 219), (pq, 219)] {
         assert_eq!(
             validate_projected_response_fragment_count(frames, limit),
             Ok(())
@@ -970,7 +970,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
     let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
-    for (limit, bytes, frames) in [(ordinary, 12_800, 22), (pq, 131_072, 219)] {
+    for (limit, bytes, frames) in [(ordinary, 131_072, 219), (pq, 131_072, 219)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),
             Ok(())
@@ -999,7 +999,7 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
     // encoded current-schema fixture or an authorization-valid response.
     // The second case mirrors the synthetic Dart reply. Both fields fit
     // their bounds, but 1,201 bytes require three frames.
-    for geometry in [(24_001, 41), (1_201, 2)] {
+    for geometry in [(131_073, 219), (1_201, 2)] {
         PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(geometry)));
         assert!(matches!(
             prepare_request(
@@ -1028,21 +1028,11 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
 }
 
 #[test]
-fn an_ordinary_round_keeps_its_12_800_byte_response_limit() {
+fn an_ordinary_round_accepts_the_unified_response_limit_before_approval() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    // Raw geometry overrides; 12,801 bytes is 22 frames, inside the post-quantum limit.
-    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((12_801, 22))));
-    assert!(matches!(
-        prepare_request(
-            request.clone(),
-            SpendPolicy::provisional(crate::selected_network()),
-            limits(),
-        ),
-        Err(VaultNativeStatus::ResponseLimit)
-    ));
-    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((12_800, 22))));
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some((131_072, 219))));
     let admitted = prepare_request(
         request,
         SpendPolicy::provisional(crate::selected_network()),

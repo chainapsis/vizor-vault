@@ -703,10 +703,10 @@ fn assert_balanced_tail(encoder: &UrFragmentEncoder, budget: usize) -> usize {
 fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
     let response = response();
     // One signature as displayed: 14 frames, one primary frame in every two, and the budget
-    // that 256 unique fragments leave beside the cycles of 14, 40 and 79 frames.
+    // left after reserving two passes through the cycles of 14, 40 and 79 frames.
     let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
     assert_eq!(encoder.fragment_count(), 14);
-    let budget = 256 - 14 - 40 - 79;
+    let budget = vault_protocol::signing_response_repair_budget(14, &[40, 79]).unwrap();
     assert!(assert_balanced_tail(&encoder, budget) > budget);
 
     // Twenty frames, one primary frame in every three; then with every sequence number

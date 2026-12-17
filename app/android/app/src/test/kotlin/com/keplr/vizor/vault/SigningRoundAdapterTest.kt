@@ -1329,32 +1329,32 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.protected.reads)
     }
 
-    @Test fun `metadata finish is lazy and permits thirty two round frames`() {
+    @Test fun `metadata finish is lazy and permits the maximum response cycle`() {
         val f = Fixture()
-        f.native.responseCount = 32
-        f.native.responseRepair = 280
-        f.native.memberCount = 40
+        f.native.responseCount = 219
+        f.native.responseRepair = 279
+        f.native.memberCount = ResponseLimits.maximumMembers
         f.native.responseSide = 117
         val response = f.response()
-        assertEquals(32, response["frameCount"])
+        assertEquals(219, response["frameCount"])
         assertFalse(response.containsKey("frames"))
         assertEquals(0, f.native.frameCalls)
         val display = response["displayId"] as String
-        // Slots 32 to 311 are the primary playback's repair tail.
-        for (index in listOf(0, 15, 31, 32, 311)) {
+        // Slots 219 to 497 are the primary playback's repair tail.
+        for (index in listOf(0, 15, 218, 219, 497)) {
             val modules = f.frame(display, index)!!
             assertEquals(117 * 117, modules.size)
             assertEquals(0x31.toByte(), modules[0])
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         }
-        assertNull(f.frame(display, 312))
+        assertNull(f.frame(display, 498))
         assertEquals(5, f.native.frameCalls)
         assertEquals(1, f.protected.reads)
     }
 
     @Test fun `round-only frame edges preserve one approval and exact display ownership`() {
         // The primary playback's repair tail follows the cycles; one frame has none.
-        for ((count, repair) in listOf(1 to 0, 12 to 488, 13 to 486, 32 to 280)) {
+        for ((count, repair) in listOf(1 to 0, 12 to 500, 13 to 498, 219 to 279)) {
             val f = Fixture()
             f.native.responseCount = count
             f.native.responseRepair = repair
@@ -1378,9 +1378,9 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun `forty one members reject before approval and final metadata must match forty`() {
+    @Test fun `oversized rounds reject before approval and final metadata must match review`() {
         val over = Fixture()
-        over.native.memberCount = 41
+        over.native.memberCount = ResponseLimits.maximumMembers + 1
         assertEquals(VaultFailureCode.NATIVE, (runCatching { over.reviewed() }.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, over.protected.reads)
         assertEquals(0, over.native.approvals)
@@ -1532,9 +1532,9 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.native.rollbacks)
     }
 
-    @Test fun `forty one frame projection is refused before approval`() {
+    @Test fun `one frame over the maximum rejects before approval`() {
         val f = Fixture()
-        f.native.responseCount = 41
+        f.native.responseCount = ResponseLimits.maximumFrames + 1
         val reviewed = runCatching { f.reviewed() }
         assertEquals(VaultFailureCode.NATIVE, (reviewed.exceptionOrNull() as VaultFailure).code)
         assertEquals(0, f.native.approvals)

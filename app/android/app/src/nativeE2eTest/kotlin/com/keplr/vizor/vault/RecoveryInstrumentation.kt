@@ -1129,13 +1129,13 @@ class RecoveryInstrumentation : Instrumentation() {
         checkUrMessageType(types.getString("roundResponse"), VaultUrMessageType.ROUND_RESPONSE)
         check(manifest.getInt("memberCount") == 39)
         check(manifest.getInt("requiredSignatures") == 94)
-        check(manifest.getInt("sourcePartLimit") == 180)
+        check(manifest.getInt("sourcePartLimit") == 256)
         check(manifest.getBoolean("sameCanonicalRequestForEveryCarrier"))
         val fixtureCases = manifest.getJSONArray("cases")
         check(fixtureCases.length() == 3)
         val expectedParts = mapOf(
-            "at-source-limit" to 180,
-            "over-source-limit" to 181,
+            "at-source-limit" to 256,
+            "over-source-limit" to 257,
             "recovery-request" to 83,
         )
         expectedParts.forEach { (name, count) ->
@@ -1314,7 +1314,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(unified.getJSONObject("capture").getBoolean("allReleased"))
             val accepted = scenario != SourcePartBoundaryScenario.OVER_SOURCE_LIMIT
             val delivered = when (scenario) {
-                SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 180
+                SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 256
                 SourcePartBoundaryScenario.OVER_SOURCE_LIMIT -> 1
                 SourcePartBoundaryScenario.RECOVERY_REQUEST -> 83
             }

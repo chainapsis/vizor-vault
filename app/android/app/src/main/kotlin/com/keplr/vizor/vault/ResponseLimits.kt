@@ -2,8 +2,6 @@
 package com.keplr.vizor.vault
 
 object ResponseLimits {
-    const val compactResponseFrames = 40
-    const val compactResponseUniqueFragments = 256
     const val maximumAccountedReviewBytes = 2787347
     const val maximumActionsPerPool = 64
     const val maximumBallots = 168000000
@@ -15,7 +13,7 @@ object ResponseLimits {
     const val maximumFrames = 219
     const val maximumIntermediates = 64
     const val maximumMemberJsonBytes = 131072
-    const val maximumMembers = 40
+    const val maximumMembers = 1683
     const val maximumMetadataBytes = 4096
     const val maximumMoney = 2100000000000000
     const val maximumPlaybackFrames = 219
@@ -31,11 +29,11 @@ object ResponseLimits {
     const val maximumRoundNameBytes = 384
     const val maximumSequenceNumber = 1024
     const val maximumSide = 117
-    const val maximumSignatures = 96
+    const val maximumSignatures = 1896
     const val maximumSignerPcztBytes = 65536
     const val maximumTotalActions = 128
-    const val ordinaryResponseBytes = 12800
-    const val ordinaryResponseFrames = 32
+    const val ordinaryResponseBytes = 131072
+    const val ordinaryResponseFrames = 219
     const val pqResponseBytes = 131072
     const val pqResponseFrames = 219
     const val repairSlotsPerFragment = 2

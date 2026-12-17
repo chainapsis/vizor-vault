@@ -788,7 +788,8 @@ enum IOSCanonicalPairedE2E {
           vault_ur_message_type($0.baseAddress, $0.count)
         }
       }
-      let limit = family == VAULT_UR_ROUND_REQUEST.rawValue ? 180 : 32
+      let limit = family == VAULT_UR_ROUND_REQUEST.rawValue
+        ? IOSSigningRoundLimits.requestSourceParts : IOSSigningRoundLimits.maximumFrames
       guard messageType(first) == family, (1...limit).contains(frames.count),
             Set(frames).count == frames.count else { return false }
       return frames.enumerated().allSatisfy { index, frame in

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::spend::{SpendPolicy, SpendReview, SpendScope};
 use vault_protocol::{
-    Error, MAX_ENVELOPE_BYTES,
+    Error, MAX_SIGNING_ENVELOPE_BYTES,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES, Message,
     NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
@@ -29,7 +29,7 @@ use crate::{
 const PCZT_LIMIT: usize = 64 * 1024;
 const BOUNDARY_FRAGMENT_BYTES: usize = 1024;
 const RECOVERY_FRAGMENT_BYTES: usize = 200;
-const MAX_CARRIER_JSON_BYTES: usize = 256 * 1024;
+const MAX_CARRIER_JSON_BYTES: usize = 288 * 1024;
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
 const MAX_METADATA_ITEM_BYTES: usize = 1024;
 
@@ -122,8 +122,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let mut over_pczt = boundary_pczt.clone();
     over_pczt.push(0);
     let over_pczt_payload = raw_round_request_envelope(&source_validated.request, &over_pczt);
-    let at_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES);
-    let over_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES + 1);
+    let at_envelope = raw_structural_envelope(MAX_SIGNING_ENVELOPE_BYTES);
+    let over_envelope = raw_structural_envelope(MAX_SIGNING_ENVELOPE_BYTES + 1);
 
     let carriers = [
         Carrier {
@@ -168,7 +168,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             expected_packet_category: "resource_limit",
             protocol_terminal: Some(format!(
                 "{:?}",
-                Error::ClaimedMessageLength((MAX_ENVELOPE_BYTES + 1) as u32)
+                Error::ClaimedMessageLength((MAX_SIGNING_ENVELOPE_BYTES + 1) as u32)
             )),
             expected_review: None,
             source_relation: "synthetic incomplete sign-request map one byte above the cap",
@@ -203,7 +203,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "sourcePcztSha256": digest_hex(source_request.pczt()),
         "limits": {
             "pcztBytes": PCZT_LIMIT,
-            "envelopeBytes": MAX_ENVELOPE_BYTES,
+            "envelopeBytes": MAX_SIGNING_ENVELOPE_BYTES,
             "fragmentDataBytes": BOUNDARY_FRAGMENT_BYTES,
             "sourceParts": MAX_FRAGMENT_COUNT,
             "fragmentTextBytes": MAX_UR_FRAGMENT_BYTES,
@@ -401,7 +401,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     }))?;
     ensure!(
         frame_bytes.len() <= MAX_CARRIER_JSON_BYTES,
-        "{} carrier exceeds 256 KiB",
+        "{} carrier exceeds 288 KiB",
         carrier.id
     );
     let frames_path = format!("{}/frames.json", carrier.id);

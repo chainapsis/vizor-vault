@@ -825,7 +825,7 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
                 let result = identity.prepare_signing_request(
                     SpendPolicy::provisional(network),
                     request,
-                    SigningRoundLimits::new(40, 5120, 96, 2787347, 40).unwrap(),
+                    SigningRoundLimits::for_signing_request().unwrap(),
                 );
                 assert_eq!(result.err().unwrap(), expected);
             }
@@ -1048,7 +1048,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                     .collect(),
             )
             .unwrap();
-            let limits = SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).unwrap();
+            let limits = SigningRoundLimits::for_signing_request().unwrap();
             let prepared = identity
                 .prepare_signing_request(SpendPolicy::provisional(network), request.clone(), limits)
                 .unwrap();

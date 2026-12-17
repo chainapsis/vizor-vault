@@ -8,7 +8,6 @@ use pq_transparent::{
 };
 
 std::thread_local! {
-    pub(super) static MEASUREMENT: std::cell::Cell<Option<SigningLimits>> = const { std::cell::Cell::new(None) };
     static FULL_WRITERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -20,7 +19,6 @@ pub(super) fn observe_writer(limit: usize) {
 
 #[test]
 fn checking_round_capacity_does_not_materialize_a_discarded_body() {
-    let _policy = measure();
     FULL_WRITERS.set(0);
     let request = Message::SigningRoundRequest(Box::new(ordinary(&[65535, 65308]).unwrap()));
     let reply = Message::SigningRoundResponse(Box::new(response(1896, 42).unwrap()));
@@ -49,20 +47,6 @@ fn checking_round_capacity_does_not_materialize_a_discarded_body() {
             .encode_sensitive()
             .is_err()
     );
-}
-
-struct Measurement;
-
-impl Drop for Measurement {
-    fn drop(&mut self) {
-        MEASUREMENT.set(None);
-    }
-}
-
-fn measure() -> Measurement {
-    assert!(MEASUREMENT.get().is_none());
-    MEASUREMENT.set(Some(UNIFIED_SIGNING));
-    Measurement
 }
 
 fn payment(parents: &[&[u8]]) -> Result<PqTransparentRequest, Error> {
@@ -180,7 +164,6 @@ fn exact_parent_envelopes_and_one_byte_overflow() {
 
 #[test]
 fn sensitive_response_limit_and_reordered_reassembly() {
-    let _policy = measure();
     for kind in [UrMessageType::RoundResponse, UrMessageType::PqResponse] {
         let encoder = UrFragmentEncoder::from_sensitive_envelope(
             Zeroizing::new(vec![42; 131072]),
@@ -213,7 +196,6 @@ fn sensitive_response_limit_and_reordered_reassembly() {
 
 #[test]
 fn signing_sessions_share_receive_budgets_and_reset() {
-    let _policy = measure();
     for family in [
         UrMessageType::RoundRequest,
         UrMessageType::RoundResponse,
@@ -266,7 +248,6 @@ fn ordinary(sizes: &[usize]) -> Result<SigningRoundRequest, Error> {
 
 #[test]
 fn independent_request_structural_boundaries() {
-    let _policy = measure();
     for (sizes, bytes, piece, count) in [
         (vec![1; 1683], 131071, 600, 219),
         (vec![1; 987], 76783, 300, 256),
@@ -313,7 +294,6 @@ fn response(signatures: usize, high: usize) -> Result<SigningRoundResponse, Erro
 
 #[test]
 fn independent_response_signature_and_byte_limits_are_separate() {
-    let _policy = measure();
     for (n, extra, size) in [(1111, 0, 76839), (1896, 0, 131030), (1896, 42, 131072)] {
         let value = response(n, extra).unwrap();
         let body = value.encode_sensitive().unwrap();
@@ -337,59 +317,41 @@ fn independent_response_signature_and_byte_limits_are_separate() {
 }
 
 #[test]
-fn measurement_does_not_change_product_or_account_admission() {
-    assert!(ordinary(&[1; 41]).is_err());
-    assert!(response(97, 0).is_err());
-    assert!(payment(&[&[1][..]; 17]).is_err());
-    {
-        let _policy = measure();
-        assert!(ordinary(&[1; 41]).is_ok());
-        assert!(response(97, 0).is_ok());
-        assert!(payment(&[&[1][..]; 16]).is_ok());
-        let kind = UrMessageType::Account;
-        let mut encoder = ur::Encoder::new(&[42; 1290], 10, kind.as_str()).unwrap();
-        let mut receiver = UrReassembler::new();
-        assert_eq!(
-            receiver.receive(&encoder.next_part().unwrap(), Duration::ZERO),
-            Err(Error::FragmentCountLimit(129))
-        );
-        assert_eq!(kind.admission().envelope_bytes, 70 * 1024);
-        // A canonical map containing two independently permitted information
-        // values still exceeds the account-specific 2 KiB bound.
-        let mut account = minicbor::Encoder::new(Vec::new());
-        account
-            .map(2)
-            .unwrap()
-            .u8(24)
-            .unwrap()
-            .bytes(&[0; 1024])
-            .unwrap()
-            .u8(25)
-            .unwrap()
-            .bytes(&[0; 1024])
-            .unwrap();
-        assert!(matches!(
-            Message::decode_for_ur_type(kind.as_str(), &account.into_writer()),
-            Err(Error::ResourceLimit)
-        ));
-        assert!(matches!(
-            Message::decode_for_ur_type(kind.as_str(), &[0; 71681]),
-            Err(Error::EnvelopeTooLarge(71681))
-        ));
-        assert!(
-            std::thread::spawn(|| ordinary(&[1; 41]).is_err())
-                .join()
-                .unwrap()
-        );
-    }
-    assert!(ordinary(&[1; 41]).is_err());
-    assert!(response(97, 0).is_err());
-    assert!(payment(&[&[1][..]; 17]).is_err());
+fn account_keeps_its_own_transport_and_body_limits() {
+    let kind = UrMessageType::Account;
+    let mut encoder = ur::Encoder::new(&[42; 1290], 10, kind.as_str()).unwrap();
+    let mut receiver = UrReassembler::new();
+    assert_eq!(
+        receiver.receive(&encoder.next_part().unwrap(), Duration::ZERO),
+        Err(Error::FragmentCountLimit(129))
+    );
+    assert_eq!(kind.admission().envelope_bytes, 70 * 1024);
+    // A canonical map containing two independently permitted information
+    // values still exceeds the account-specific 2 KiB bound.
+    let mut account = minicbor::Encoder::new(Vec::new());
+    account
+        .map(2)
+        .unwrap()
+        .u8(24)
+        .unwrap()
+        .bytes(&[0; 1024])
+        .unwrap()
+        .u8(25)
+        .unwrap()
+        .bytes(&[0; 1024])
+        .unwrap();
+    assert!(matches!(
+        Message::decode_for_ur_type(kind.as_str(), &account.into_writer()),
+        Err(Error::ResourceLimit)
+    ));
+    assert!(matches!(
+        Message::decode_for_ur_type(kind.as_str(), &[0; 71681]),
+        Err(Error::EnvelopeTooLarge(71681))
+    ));
 }
 
 #[test]
 fn family_specific_metadata_and_duplicate_budgets() {
-    let _policy = measure();
     for family in [
         UrMessageType::RoundRequest,
         UrMessageType::RoundResponse,
@@ -489,7 +451,6 @@ fn oversized_pq_arrays_and_indices_fail_before_transport() {
 #[test]
 fn indexed_repair_frames_fit_two_complete_passes() {
     use std::collections::HashSet;
-    let _policy = measure();
     for (bytes, coarse, slots, distinct) in [
         (601, vec![200, 100], 511, 262),
         (12800, vec![200, 100], 511, 412),
@@ -561,9 +522,6 @@ fn indexed_repair_frames_fit_two_complete_passes() {
 
 #[test]
 fn response_groups_are_maximal_at_every_length() {
-    assert_eq!(signing_response_repair_budget(22, &[64, 128]), Ok(42));
-    assert_eq!(signing_response_repair_budget(40, &[120]), Ok(96));
-    let _policy = measure();
     assert!(signing_response_repair_budget(257, &[]).is_err());
     assert!(signing_response_repair_budget(22, &[64, 129]).is_err());
     assert!(signing_response_repair_budget(22, &[22]).is_err());
@@ -602,7 +560,6 @@ fn typed_round_receivers_complete_at_directional_limits() {
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
     };
-    let _policy = measure();
     let request = ordinary(&[38285, 38286]).unwrap();
     let mut tx = UrFragmentEncoder::for_signing_round_request(&request, 300).unwrap();
     let mut rx = SigningRoundRequestReassembler::new();
@@ -651,7 +608,6 @@ fn typed_round_receivers_complete_at_directional_limits() {
 
 #[test]
 fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
-    let _policy = measure();
     let request = ordinary(&[65535, 65306]).unwrap();
     let mut body = request.encode_sensitive().unwrap();
     assert_eq!(body.len(), 131070);
@@ -688,20 +644,9 @@ fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
 }
 
 #[test]
-fn unified_profile_is_scoped_to_signing_and_requires_device_qualification() {
-    assert_eq!(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, 180);
-    assert_eq!(MAX_SIGNING_ENVELOPE_BYTES, 71_680);
-    assert_eq!(MAX_SIGNING_TOTAL_PCZT_BYTES, 65_536);
-    assert_eq!(UrMessageType::RoundResponse.admission().source_parts, 128);
-    assert_eq!(
-        UrMessageType::RoundResponse.admission().unique_fragments,
-        256
-    );
+fn unified_profile_is_scoped_to_signing() {
     assert_eq!(MAX_SIGNING_RESPONSE_SLOTS, 512);
-    assert_eq!(MAX_SIGNING_ROUND_MEMBERS, 40);
-    assert_eq!(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, 96);
     assert_eq!(pq_transparent::MAX_PQ_FUNDING_TRANSACTIONS, 16);
-    let _policy = measure();
     for kind in [
         UrMessageType::RoundRequest,
         UrMessageType::RoundResponse,

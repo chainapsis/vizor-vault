@@ -89,7 +89,6 @@ fn playback<T: PartialEq>(
 
 #[test]
 fn switching_density_preserves_attempts_and_deadline() {
-    let _policy = measure();
     let reply = response(97, 0).unwrap();
     let frame = |piece| {
         let tx = UrFragmentEncoder::for_signing_round_response(&reply, piece).unwrap();
@@ -119,7 +118,6 @@ fn switching_density_preserves_attempts_and_deadline() {
 
 #[test]
 fn ordinary_playback_at_both_request_limits_and_response_limit() {
-    let _policy = measure();
     for (piece, sizes) in [(300, [38285, 38286]), (600, [65535, 65308])] {
         let request = ordinary(&sizes).unwrap();
         let tx = UrFragmentEncoder::for_signing_round_request(&request, piece).unwrap();
@@ -143,7 +141,6 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
 
 #[test]
 fn pq_playback_from_both_request_limits_to_sixteen_signatures() {
-    let _policy = measure();
     for (piece, size) in [(300, 68481), (600, 122753)] {
         let mut parents = (0..16).map(|i| vec![i; size / 16]).collect::<Vec<_>>();
         parents[0].extend(vec![0; size % 16]);

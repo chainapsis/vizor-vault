@@ -136,7 +136,7 @@ internal class E2EUnifiedCaptures {
     fun sourcePartFrameResult(record: ScanCaptureRecord, ordinal: Int, bytes: ByteArray) {
         synchronized(sourcePartGate) {
             val item = activeSourceParts ?: return
-            check(record === activeRecord && ordinal in 2..180 && bytes.size in 1..128 * 1024)
+            check(record === activeRecord && ordinal in 2..256 && bytes.size in 1..128 * 1024)
             val parsed = JSONObject(bytes.toString(Charsets.UTF_8))
             check(parsed.getString("handle") == item.getString("selectedHandle"))
             val results = item.getJSONArray("selectedTailResults")
@@ -560,7 +560,7 @@ internal class E2EReviewQrView(
             } else {
                 JSONObject(encoded).getJSONArray("frames")
             }
-            check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 181)
+            check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 257)
             List(array.length()) { index -> array.getString(index).also { frame ->
                 check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
             } }

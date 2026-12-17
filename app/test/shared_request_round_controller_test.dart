@@ -17,7 +17,6 @@ import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
-import 'support/independent_adapter_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 
@@ -393,34 +392,29 @@ void main() {
     },
   );
 
-  // The primary playback continues past its 32 frames with the repair tail
-  // that native defines after the cycles: one primary frame in every five,
-  // until the cycles and repair frames fill one receiver's 256 fragments.
-  for (final (coarseCounts, repairFrames) in [
-    (<int>[64, 128], 40),
-    (<int>[128], 120),
-    (<int>[], 280),
+  // Complete repair groups fit after all cycles within the 512 slots.
+  for (final (primaryCount, coarseCounts, repairFrames) in [
+    (32, <int>[64, 128], 285),
+    (32, <int>[128], 350),
+    (ResponseLimits.ordinaryResponseFrames, <int>[], 279),
   ]) {
     testWidgets(
-      'round screen completes 32 frames with one help step for $coarseCounts',
+      'round screen completes $primaryCount frames with one help step for $coarseCounts',
       (tester) async {
-        const primaryCount = 32;
         final repairSlot = coarseCounts.fold(
           primaryCount,
           (slot, count) => slot + count,
         );
-        // A synthetic 32-frame projection fits PQ. Payment is capped at 12,800 bytes.
-        final service = RecordingSharedSpendService(
+        late final RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
           canonicalRound: true,
-          roundReviewBuilder: (_) {
-            final review = independentReviewCapture(
-              'pq-review.json',
-              family: 'send',
-            );
+          roundReviewBuilder: (id) {
+            final review = service.defaultRoundReview(id);
             review['projected_response_geometry'] = {
               ...review['projected_response_geometry'] as Map<String, dynamic>,
-              'canonical_bytes':
-                  primaryCount * ResponseLimits.responseFragmentBytes,
+              'canonical_bytes': coarseCounts.isEmpty
+                  ? ResponseLimits.ordinaryResponseBytes
+                  : primaryCount * ResponseLimits.responseFragmentBytes,
               'fragment_count': primaryCount,
             };
             return review;

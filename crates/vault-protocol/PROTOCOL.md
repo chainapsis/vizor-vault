@@ -47,8 +47,9 @@ Software-version metadata is never emitted. Its former key `20` is reserved
 and invalid on account and round-response bodies. Round children and
 post-quantum messages reject all information keys.
 
-Ordinary messages allow 70 KiB per body and 64 KiB per PCZT. Post-quantum
-messages allow 128 KiB per body and 8 KiB per PCZT. A parser
+Ordinary and post-quantum signing share a 128 KiB body limit in both
+directions. An ordinary PCZT is at most 64 KiB and a post-quantum PCZT
+at most 8 KiB. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
@@ -66,11 +67,12 @@ which takes fewer modules, and Vault draws its own that way. A scanner converts 
 that starts with `UR:` to lowercase first. Fragment
 data defaults to 800 bytes in the SDK; the protocol limit is 1536 bytes. The
 [Wallet send profiles](../../docs/QR_TRANSPORT.md#wallet-request-send-profiles)
-choose their own piece sizes and playback interval. General messages
-allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
-receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
-1024, 512, 2048, and 2 MiB respectively. Post-quantum requests and responses
-allow 256, 1024, 512, 1024, and 1,572,864 bytes respectively. One receive session admits exactly
+choose their own piece sizes and playback interval. Account transport allows
+128 source fragments, sequence number 1024, 256 unique fragments, 512
+receive attempts and 512 KiB cumulative UR text. All signing requests and
+responses allow 256 source fragments, sequence number 1024, 512 unique
+fragments, 1024 attempts and 1,572,864 bytes of cumulative UR text.
+One receive session admits exactly
 one UR type and one message. For account and response families, a validated
 fragment with the same message length and CRC32 and a different piece size
 restarts partial reassembly with the new geometry. Progress counts only
@@ -79,9 +81,8 @@ session-wide unique-fragment budgets carry over. A matching single-part frame
 may finish a partial multipart scan. A different message is still a mixed
 session. Signing requests retain one geometry for the entire scan.
 
-Vault round responses start with 600-byte pieces. An ordinary round's response is at most
-12,800 bytes; a [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
-131,072 bytes and 219 primary frames.
+All signing responses use 600-byte primary pieces and allow at most
+131,072 canonical bytes and 219 primary frames.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
 when both are present the 200-byte cycle has at most 64. A cycle with the same
 frame count as the preceding cycle is omitted; generation stops at the first
@@ -217,13 +218,14 @@ operation ID for each request and retains its own operation/step mapping. The Va
 has no manifest, continuation index, request count, final marker or prefix state.
 Keys 5/6/7/8/10 are invalid, including null values.
 
-Children number 1 to 40, with exact local ordinals `0..n-1` in array order:
+Children number 1 to 1,683, with exact local ordinals `0..n-1` in array order:
 
 `{1:ordinal u32, 2:request_id b32, 3:pczt bstr, 4:request_hash b32}`.
 
 Child IDs and digests are unique. Recompute each child hash from its exact PCZT,
-ID, network and selected account. Each and the sum of child PCZTs are at most
-64 KiB; the decoded envelope remains bounded to 70 KiB. Children are closed maps.
+ID, network and selected account. Each PCZT is at most 64 KiB. Together they
+may occupy at most 130,843 bytes, subject to the 128 KiB envelope including
+all headers and metadata. Children are closed maps.
 Admitted bounded top-level information is checked before skipping and never
 enters canonical authority identity, Hreq or Hreview. An information-only variant
 has the same request identity; malformed/noncanonical information still refuses.
@@ -267,7 +269,7 @@ arrays in exact request order, without repeated IDs or ordinals:
 Child count equals request count. Recompute Hreq and Hreview from the exact
 retained originals and verified current-request reviews, then verify every
 signature at its exact member and coordinate. Each child has 1 to 64 signatures;
-the request has at most 96 total. Missing, extra, swapped, duplicate or foreign
+the request has at most 1,896 total. Missing, extra, swapped, duplicate or foreign
 members cannot pass. There is no cross-request response authority.
 
 For each member, derive required coordinates from verified ownership in the
@@ -327,7 +329,7 @@ The SDK setter is not an ownership validator: it currently only stores a key.
 All operation, network, account, independent-request and aggregate-review bindings remain mandatory. Recompute them from the retained
 request and original PCZTs, not a modified working copy. Sapling signatures
 use pool 2 and the original Sapling **spend** index. Child order, exact required
-coordinate set, 64 signatures per child, 96 per round, and original-PCZT
+coordinate set, 64 signatures per child, 1,896 per round, and original-PCZT
 signature verification remain unchanged. No hash definition below changes.
 Sapling signatures do not authenticate the serialized proof-key field itself;
 its semantic binding is the exact required scope set and scoped-FVK relation,
@@ -415,14 +417,11 @@ authentication and signing keep their separate 120-second action cap.
 **Capacity.** With six required response fields, adding key 11 with one entry costs
 exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
 and 64-byte strings included). Vault projects that cost and the actual
-signature coordinates before approval, without deriving keys. The 70 KiB
-envelope, response frame/piece limits, review bounds and 40-member/96-signature
-limits are unchanged. The v1 direct-body transport admits exactly 12,800
-canonical response bytes, 22 source frames of 600-byte pieces; 12,801 is refused
-before approval. The maximum known-field structural projection uses 96
-signatures, 40 nonempty children, two scopes and widest integer fields; it fits
-that cap. A projection that is only one byte over is refused, and
-density changes never enlarge the response byte budget. Unknown information
+signature coordinates before approval, without deriving keys. The complete
+response, including both scopes when required, must fit in 131,072 bytes
+and 219 primary frames. Member, signature and byte ceilings are independent.
+Wider indices or proof keys can put a structurally valid signature count
+over the byte limit. Changing density never increases that limit. Unknown information
 metadata is not emitted as native response padding. An over-cap response is
 refused before protected key access, never truncated or split into an
 unreviewed extra operation.

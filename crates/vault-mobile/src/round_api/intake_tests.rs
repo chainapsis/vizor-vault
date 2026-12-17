@@ -201,19 +201,21 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
 }
 
 #[test]
-fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
-    const REQUEST: &[u8] = include_bytes!("../../../../fixtures/source-part-boundary/request.cbor");
+fn request_profile_maximum_source_progress_and_duplicate_stay_native_owned() {
+    const REQUEST: &[u8] =
+        include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/request.cbor");
     const MANIFEST: &[u8] =
-        include_bytes!("../../../../fixtures/source-part-boundary/manifest.json");
-    const FRAMES: &[u8] =
-        include_bytes!("../../../../fixtures/source-part-boundary/at-source-limit/frames.json");
+        include_bytes!("../../../../fixtures/hash-domains-v1/source-part-boundary/manifest.json");
+    const FRAMES: &[u8] = include_bytes!(
+        "../../../../fixtures/hash-domains-v1/source-part-boundary/at-source-limit/frames.json"
+    );
 
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
 
     let manifest: serde_json::Value = serde_json::from_slice(MANIFEST).unwrap();
     let frame_set: serde_json::Value = serde_json::from_slice(FRAMES).unwrap();
-    let frozen_frames = frame_set["frames"]
+    let frames = frame_set["frames"]
         .as_array()
         .unwrap()
         .iter()
@@ -240,26 +242,15 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
         u64::from(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
     );
     assert_eq!(
-        frozen_frames.len(),
-        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
-    );
-
-    assert!(SigningRoundRequest::decode(REQUEST).is_err());
-    let request = vault_test_host::round_fixture::retained_public_request(REQUEST);
-    let bytes = request.encode().unwrap();
-    let fragment_bytes = bytes
-        .len()
-        .div_ceil(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize);
-    let frames = fragments_with_size(&request, fragment_bytes);
-    assert_eq!(
         frames.len(),
         MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
     );
-    assert_eq!(SigningRoundRequest::decode(&bytes).unwrap(), request);
-    // The manifest pins field 4 of the retained CBOR. The independent
-    // request uses the current account domain for the same public wallet.
-    assert_eq!(&REQUEST[38..41], &[4, 0x58, 0x20]);
-    assert_eq!(manifest["accountCommitment"], hex::encode(&REQUEST[41..73]));
+
+    let request = SigningRoundRequest::decode(REQUEST).unwrap();
+    assert_eq!(
+        manifest["accountCommitment"],
+        hex::encode(request.account_commitment().as_bytes())
+    );
     assert_eq!(
         request.account_commitment(),
         fixture_tests::public_bip39_vault(request.network())
@@ -283,7 +274,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
     };
     assert_eq!(*completed, request);
 
-    let first_fragment = frames[0].as_str();
+    let first_fragment = frames[0];
     assert_eq!(
         manifest["cases"][0]["framesSha256"],
         hex::encode(sha2::Sha256::digest(FRAMES))
@@ -3115,7 +3106,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let hidden = camera_stopped(&staged.scan).unwrap().hidden;
     // Raw geometry override exercises the refusal path; this is not an
     // encoded current-schema fixture or an authorization-valid response.
-    let over_limit_geometry = (24_001, 41);
+    let over_limit_geometry = (131_073, 219);
 
     PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(

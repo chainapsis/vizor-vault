@@ -165,7 +165,7 @@ pub fn single_request(request: SigningRequest) -> Result<SigningRoundRequest> {
 }
 
 pub fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).expect("nonzero fixture limits")
+    SigningRoundLimits::for_signing_request().expect("nonzero fixture limits")
 }
 
 /// Derives the single current O+S+T profile for documented public fixture material.

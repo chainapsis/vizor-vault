@@ -69,10 +69,14 @@ fn request_bytes(sizes: &[usize]) -> Vec<u8> {
             SigningRoundRequestChild::new(
                 index as u32,
                 SigningRequest::new(
-                    RequestId::new([index as u8 + 1; 32]),
+                    RequestId::new({
+                        let mut id = [0; 32];
+                        id[..4].copy_from_slice(&(index as u32 + 1).to_be_bytes());
+                        id
+                    }),
                     NetworkId::Testnet,
                     account,
-                    vec![index as u8 + 1; *size],
+                    vec![(index % 255 + 1) as u8; *size],
                 )
                 .unwrap(),
             )
@@ -168,25 +172,25 @@ fn generated_fixture() -> String {
             ur::encode(&body, UrMessageType::RoundRequest.as_str()),
         );
     }
-    for size in [65_536, 65_537] {
+    for size in [130_843, 130_844] {
         row(
             &format!("combined-pczt-{size}"),
             "combined_pczt",
             size,
-            if size == 65_536 {
+            if size == 130_843 {
                 "complete"
             } else {
                 "resource_limit"
             },
-            hex(&request_bytes(&[32_768, size - 32_768])),
+            hex(&request_bytes(&[65_535, size - 65_535])),
         );
     }
-    for count in [40, 41] {
+    for count in [1683, 1684] {
         row(
             &format!("children-{count}"),
             "children",
             count,
-            if count == 40 {
+            if count == 1683 {
                 "complete"
             } else {
                 "resource_limit"
@@ -229,7 +233,7 @@ fn single_part_piece_data_boundaries() {
         let (kind, payload) = ur::decode(&row.data).unwrap();
         assert_eq!(kind, ur::ur::Kind::SinglePart);
         assert_eq!(payload.len(), row.size);
-        let checked = preflight(&row.data, SIGNING_ROUND_REQUEST_UR_ADMISSION);
+        let checked = preflight(&row.data, UNIFIED_TRANSPORT);
         if row.expected_preflight == "accepted" {
             assert!(checked.is_ok());
         } else {
@@ -345,7 +349,10 @@ fn combined_pczt_and_child_count_boundaries() {
         for row in rows {
             assert_eq!(row.expected_preflight, "not_applicable");
             let bytes = unhex(&row.data);
-            assert!(bytes.len() <= MAX_ENVELOPE_BYTES);
+            assert_eq!(
+                bytes.len() <= MAX_SIGNING_ENVELOPE_BYTES,
+                row.expected_decode == "complete"
+            );
             let result = SigningRoundRequest::decode(&bytes);
             if row.expected_decode == "complete" {
                 let request = result.unwrap();
@@ -368,12 +375,22 @@ fn combined_pczt_and_child_count_boundaries() {
                     assert_eq!(request.children().len(), row.size);
                 }
             } else {
-                assert_eq!(result, Err(Error::ResourceLimit), "{}", row.id);
+                assert_eq!(
+                    result,
+                    Err(Error::EnvelopeTooLarge(bytes.len())),
+                    "{}",
+                    row.id
+                );
             }
             let received = receive_round_body(&bytes);
             match row.expected_public_receiver.as_str() {
                 "complete" => assert_eq!(received, Ok(()), "{}", row.id),
-                "resource_limit" => assert_eq!(received, Err(Error::ResourceLimit), "{}", row.id),
+                "resource_limit" => assert_eq!(
+                    received,
+                    Err(Error::ClaimedMessageLength(bytes.len() as u32)),
+                    "{}",
+                    row.id
+                ),
                 _ => panic!("unknown public receiver expectation"),
             }
         }

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend};
 use vault_protocol::{
-    ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
-    PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
+    ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_SIGNING_ENVELOPE_BYTES,
+    MAX_SIGNING_TOTAL_PCZT_BYTES, Message, PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
     logical_manifest::LogicalOperationId,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
@@ -32,8 +32,9 @@ const MAX_INPUT_BYTES: usize = 128 * 1024;
 const COMPANION_FRAGMENT_DATA_BYTES: usize = 200;
 const COMPANION_FRAME_INTERVAL_MS: usize = 200;
 use vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES as VAULT_RESPONSE_FRAGMENT_DATA_BYTES;
-const MAX_COMPANION_REQUEST_FRAMES: usize = 128;
-const MAX_VAULT_RESPONSE_FRAMES: usize = 12;
+const MAX_COMPANION_REQUEST_FRAMES: usize =
+    vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize;
+const MAX_VAULT_RESPONSE_FRAMES: usize = vault_protocol::signing_limits::ORDINARY_RESPONSE.frames;
 const MAX_VAULT_QR_MODULES: usize = 117;
 const NATIVE_RESPONSE_CARRIER_BYTES: usize = 192 * 1024;
 const EXPECTED_FIXTURES: [(&str, usize); 4] = [
@@ -385,8 +386,8 @@ fn inspect_unified_rounds(root: &Path) -> Result<Value> {
             "shippingPartitionPlanner": false,
         },
         "limitsObserved": {
-            "perRoundPcztBytes": MAX_PCZT_BYTES,
-            "perRoundEnvelopeBytes": MAX_ENVELOPE_BYTES,
+            "perRoundPcztBytes": MAX_SIGNING_TOTAL_PCZT_BYTES,
+            "perRoundEnvelopeBytes": MAX_SIGNING_ENVELOPE_BYTES,
             "requestFragmentDataBytes": COMPANION_FRAGMENT_DATA_BYTES,
             "requestMaxPrimaryFrames": MAX_COMPANION_REQUEST_FRAMES,
             "responseFragmentDataBytes": VAULT_RESPONSE_FRAGMENT_DATA_BYTES,
@@ -595,7 +596,7 @@ fn inspect_unified_fixture(
                     "cryptographicallyValid": false,
                     "canonicalBytes": measured.response_bytes,
                     "canonicalSha256": measured.response_sha256,
-                    "primaryFrames400Bytes": measured.response_frames,
+                    "primaryFrames600Bytes": measured.response_frames,
                     "maximumQrModules": measured.response_max_modules,
                 },
                 "fit": measured.fit,
@@ -806,7 +807,7 @@ fn measure_round(
         .map(|node| node.validated.review().resource_usage.review_cbor_bytes as usize)
         .sum::<usize>();
     let mut failures = Vec::new();
-    if pczt_bytes > MAX_PCZT_BYTES {
+    if pczt_bytes > MAX_SIGNING_TOTAL_PCZT_BYTES {
         failures.push("pczt-bytes");
     }
     if total_actions > policy.max_total_actions {
@@ -821,13 +822,13 @@ fn measure_round(
     if required_signatures > policy.max_required_signatures {
         failures.push("required-signatures");
     }
-    if request_bytes.len() > MAX_ENVELOPE_BYTES {
+    if request_bytes.len() > MAX_SIGNING_ENVELOPE_BYTES {
         failures.push("request-envelope-bytes");
     }
     if request_transport.0 > MAX_COMPANION_REQUEST_FRAMES {
         failures.push("request-primary-frames");
     }
-    if response_bytes.len() > MAX_ENVELOPE_BYTES {
+    if response_bytes.len() > MAX_SIGNING_ENVELOPE_BYTES {
         failures.push("response-envelope-bytes");
     }
     if response_transport.0 > MAX_VAULT_RESPONSE_FRAMES {
