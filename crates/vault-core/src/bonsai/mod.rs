@@ -1,9 +1,10 @@
 //! Review and signing of one experimental post-quantum transparent transaction, and
 //! export of the public keys and the address a wallet receives at.
 //!
-//! A transaction spends a few post-quantum coins, or moves ordinary transparent coins
-//! of the account to its own post-quantum keys. Spent post-quantum coins can also move
-//! to the account's own transparent or shielded balance.
+//! A transaction spends a few post-quantum coins, or spends ordinary transparent coins
+//! of the account to its own post-quantum key or to another wallet's post-quantum
+//! address. Spent post-quantum coins can also move to the account's own transparent or
+//! shielded balance.
 //!
 //! Review and signing use the selected account's network and require the request,
 //! transaction and account key origins to agree with it.
@@ -127,7 +128,8 @@ impl PqAccount {
 pub enum PqSpend {
     /// Post-quantum coins.
     PqCoins { inputs: usize },
-    /// Ordinary coins of the account, paying its own external PQ keys.
+    /// Ordinary coins of the account, paying its own external PQ key, another
+    /// wallet's PQ address, or both.
     MoveIn { inputs: usize },
     /// Post-quantum coins of A, then the one ordinary input of the linked TEX
     /// payment B that spends A's intermediate output.
@@ -147,8 +149,9 @@ pub enum PqOutputKind {
     Ephemeral = 5,
 }
 
-/// What the user approves. A transparent-funded request moves in; a payment to
-/// an own external PQ key still sends value in the conservative review total.
+/// What the user approves. A transparent-funded request moves in unless it pays
+/// another wallet, when it sends; a payment to an own external PQ key still sends
+/// value in the conservative review total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PqAction {
@@ -292,9 +295,15 @@ impl PqReview {
     }
 
     pub fn action(&self) -> PqAction {
+        let pays_another_wallet = self
+            .outputs
+            .iter()
+            .any(|output| output.role() == PqOutputRole::Recipient);
         if matches!(self.spend, PqSpend::LinkedTex { .. }) {
             PqAction::TexPayment
-        } else if matches!(self.spend, PqSpend::MoveIn { .. }) {
+        } else if matches!(self.spend, PqSpend::MoveIn { .. }) && !pays_another_wallet {
+            // A move-in that also pays another wallet is a payment, and its
+            // headline counts that recipient too.
             PqAction::MoveIn
         } else if self.recipient_count() != 0 {
             PqAction::Send

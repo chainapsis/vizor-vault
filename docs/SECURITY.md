@@ -1407,7 +1407,9 @@ the seed before the review would mean authenticating twice. Instead:
   a change address. Proven transparent and shielded returns count as kept.
   An own-address post-quantum payment counts as a recipient and in the payment
   headline; a move-in remains a move-in and includes that payment in its
-  headline. The full address is shown for every output. Review warns when a
+  headline. A transparent-funded request that also pays another wallet's
+  post-quantum address is reviewed as a payment, and its headline counts every
+  recipient and own-address payment. The full address is shown for every output. Review warns when a
   returning transparent output's index is unusually high.
 - The version 1 approved review hash commits to the whole request, spend kind,
   input value, fee, expiry, each output's kind, role, value and address, and the
@@ -1441,10 +1443,15 @@ that still holds a dummy spending key. The network checks the anchor and
 proof. Review ignores outputs proven to hold nothing, which only pad the bundle.
 
 A move-in spends ordinary transparent coins without the checks of an ordinary
-payment, so this path cannot pay anyone else. Review proves from the account's public
-key that every input is ours and that every transparent output returns to the address
-of an input. Every post-quantum output must claim the account's first key, and signing
-proves each claim before it signs any input.
+payment. Review proves from the account's public key that every input is ours and that
+every transparent output returns to the address of an input, so no transparent output
+pays anyone else. A post-quantum output may pay another wallet. One that carries a key
+origin of this seed must name the account's first key, and signing proves each such
+claim before it signs any input. One without such an origin is an external payment,
+exactly as for a [shielded payment to a Quantum-Safe address](#shielded-payment-to-a-quantum-safe-address):
+review shows its full Quantum-Safe address and amount, labels it a recipient and
+counts it as leaving. Every input signs with SIGHASH_ALL, so each signature commits to
+every output and pays only what review showed.
 
 Amounts are assured differently. A payment carries the transactions that created its
 coins, so the value and fee shown are true. Their signatures may be missing, because the
@@ -1453,7 +1460,9 @@ payment carries none: requiring them would put a parser for every old transactio
 version before untrusted bytes. So a signature can exist for a move-in review that
 showed a false input value, and with it a false fee. It cannot be mined: each signature
 commits to the value and script of every ordinary coin spent and to the fee, so the
-network refuses it for the real coins.
+network refuses it for the real coins. An external post-quantum payment does not
+change this: its address and amount are in the signed transaction, and a misstated
+input value yields signatures that cannot be mined.
 
 #### Shielded payment to a Quantum-Safe address
 
