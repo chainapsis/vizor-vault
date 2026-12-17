@@ -12,23 +12,23 @@ unicode-normalization = { version = "=0.1.26", default-features = false }
 # BLAKE2b personalized hashes in the governance delegation derivation. MIT.
 blake2b_simd = { version = "=1.0.5", default-features = false }
 # PrfExpand domains for governance note randomness. zcash/zcash_spec; MIT OR Apache-2.0.
-zcash_spec = { version = "=0.2.1", default-features = false }
+zcash_spec = { workspace = true }
 # Canonical CBOR for review, prefix, governance and TEX context encodings. BlueOak-1.0.0.
 minicbor = { version = "=0.19.1", features = ["alloc"] }
 # Orchard and Ironwood keys, PCZT bundle verification and spend authorization. zakura-core/common; MIT OR Apache-2.0.
-orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false, features = ["backend-halo2", "zip32-addresses"] }
+orchard = { workspace = true, features = ["backend-halo2", "zip32-addresses"] }
 # Pallas field and group arithmetic for the governance derivation. zakura-core/common; MIT OR Apache-2.0.
-pasta_curves = { package = "zakura-pasta-curves", version = "=7.0.0", default-features = false, features = ["alloc", "bits"] }
+pasta_curves = { workspace = true, features = ["alloc", "bits"] }
 # Poseidon hashes for governance VAN and rho derivation. zakura-core/common; MIT OR Apache-2.0.
-poseidon = { package = "zakura-halo2-poseidon", version = "=7.0.0", default-features = false }
+poseidon = { workspace = true }
 # Sinsemilla note commitments in the governance derivation. zakura-core/common; MIT OR Apache-2.0.
-sinsemilla = { package = "zakura-sinsemilla", version = "=7.0.0", default-features = false }
+sinsemilla = { workspace = true }
 # Sapling keys, addresses, note decryption and spend signing. zakura-core/common; MIT OR Apache-2.0.
-sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false }
+sapling = { workspace = true }
 # PCZT verifier and signer roles. v3-signer adds ZIP 374 parsing and PQ digests without v3 finalization. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer", "v3-signer"] }
+pczt = { workspace = true, features = ["signer", "v3-signer"] }
 # ZIP 333 Bonsai key derivation and signing. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zakura-pq-keys = { version = "=0.2.0-rc.3", default-features = false }
+zakura-pq-keys = { workspace = true }
 # Bounded PCZT preflight and wire projections of upstream PCZT fields. MIT OR Apache-2.0.
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 # Transparent ECDSA signing and signature verification. rust-bitcoin; CC0-1.0.
@@ -46,23 +46,23 @@ sha2 = "=0.10.9"
 # Error type derives. MIT OR Apache-2.0.
 thiserror = "2"
 # Unified address and UFVK encoding and parsing. zakura-core/common; MIT OR Apache-2.0.
-zcash_address = { package = "zakura-address", version = "=7.0.0", default-features = false }
+zcash_address = { workspace = true }
 # Transparent bundle types, account keys and derivation. zakura-core/common; MIT OR Apache-2.0.
-transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
+transparent = { workspace = true, features = ["transparent-inputs"] }
 # Unified spending and full viewing key derivation. zakura-core/common; MIT OR Apache-2.0.
-zcash_keys = { package = "zakura-keys", version = "=7.0.0", default-features = false, features = ["orchard", "sapling", "std", "transparent-inputs"] }
+zcash_keys = { workspace = true, features = ["orchard", "sapling", "std", "transparent-inputs"] }
 # Sapling and Ironwood note decryption and output recovery checks. zakura-core/common; MIT OR Apache-2.0.
-zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0", default-features = false }
+zcash_note_encryption = { workspace = true }
 # Network parameters, consensus branches and memo types. zakura-core/common; MIT OR Apache-2.0.
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.0", default-features = false, features = ["std"] }
+zcash_protocol = { workspace = true, features = ["std"] }
 # Transaction ID digests, ZIP-317 fees and v7 funding transactions. zakura-core/common; MIT OR Apache-2.0.
-zcash_primitives = { package = "zakura-primitives", version = "=7.0.0", default-features = false }
+zcash_primitives = { workspace = true }
 # Transparent script parsing and classification. zakura-core/common; Apache-2.0.
-zcash_script = { package = "zakura-zcash-script", version = "=0.0.4", default-features = false }
+zcash_script = { workspace = true }
 # ZIP-32 account ids, scopes, diversifiers and seed fingerprints. zcash/zip32; MIT OR Apache-2.0.
-zip32 = { version = "=0.2.1", default-features = false }
+zip32 = { workspace = true }
 # One-time IVK key ids for refund and one-time receive inputs. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.3" }
+one_time_ivk = { workspace = true }
 # Clears owned seed, key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
 zeroize = "1.9.1"
 
@@ -72,4 +72,4 @@ serde_json = "1"
 # Wallet side of the post-quantum requests under test. This workspace.
 vault-test-host = { path = "../vault-test-host" }
 # Full receiver construction is used only by the public account-context fixture. zakura-core/common; MIT OR Apache-2.0.
-zcash_keys = { package = "zakura-keys", version = "=7.0.0", default-features = false, features = ["zip32-addresses"] }
+zcash_keys = { workspace = true, features = ["zip32-addresses"] }

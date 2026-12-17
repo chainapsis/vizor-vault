@@ -13,7 +13,7 @@ anyhow = "1"
 # Hex encoding of fixture bytes, keys and digests. MIT OR Apache-2.0.
 hex = "0.4"
 # Commitment tree positions and witnesses for synthetic anchors. MIT OR Apache-2.0.
-incrementalmerkletree = "0.8"
+incrementalmerkletree = { workspace = true }
 # UR fountain encoding for boundary and intake-budget QR fixtures.
 # KeystoneHQ fork of dspicher/ur-rs; MIT.
 keystone-ur = "=0.1.1"
@@ -24,9 +24,9 @@ minicbor = { version = "=0.19.1", features = ["alloc", "std"] }
 # Non-empty recipient lists required by the TEX proposal builder. MIT.
 nonempty = "0.11"
 # Orchard bundle building and verification for synthetic transactions. zakura-core/common; MIT OR Apache-2.0.
-orchard = { package = "zakura-orchard", version = "=7.0.0", features = ["weighted-merkle", "circuit-composition"] }
+orchard = { workspace = true, default-features = true, features = ["weighted-merkle", "circuit-composition"] }
 # PCZT creation, proving, signing, finalization and extraction for synthetic requests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", features = [
+pczt = { workspace = true, default-features = true, features = [
     "io-finalizer",
     "orchard",
     "prover",
@@ -39,13 +39,13 @@ pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", features = [
 # QR frame and SVG rendering for fixture QR inputs and measurements. MIT OR Apache-2.0.
 qrcode = { version = "=0.14.1", default-features = false, features = ["svg"] }
 # Pallas arithmetic in Sapling measurement and governance component tests. zakura-core/common; MIT OR Apache-2.0.
-pasta_curves = { package = "zakura-pasta-curves", version = "=7.0.0", default-features = false, features = ["alloc", "bits"] }
+pasta_curves = { workspace = true, features = ["alloc", "bits"] }
 # PCZT global encoding in fixture builders. MIT OR Apache-2.0.
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 # Randomness for synthetic transaction building. MIT OR Apache-2.0.
 rand = "0.10"
 # Sapling circuit and test keys for synthetic Sapling fixtures. zakura-core/common; MIT OR Apache-2.0.
-sapling = { package = "zakura-sapling-crypto", version = "=7.0.0", default-features = false, features = ["circuit", "test-dependencies"] }
+sapling = { workspace = true, features = ["circuit", "test-dependencies"] }
 # Transparent signature checks in the signing round fixture. rust-bitcoin; CC0-1.0.
 secp256k1 = "=0.33.1"
 # Secret wrapper exposed by the wallet test database API. Apache-2.0 OR MIT.
@@ -58,7 +58,7 @@ serde_json = "1"
 bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "alloc"] }
 # The NU8 family below imitates the wallet side of post-quantum transparent
 # requests, at the versions vault-core signs with. zakura-core; MIT OR Apache-2.0.
-pq_keys = { package = "zakura-pq-keys", version = "=0.2.0-rc.3", default-features = false }
+zakura-pq-keys = { workspace = true }
 # Custody-free transaction validation under test. This workspace.
 vault-core = { path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
@@ -68,29 +68,29 @@ vault-protocol = { path = "../vault-protocol" }
 # Fixture digests and manifest hashes. RustCrypto; MIT OR Apache-2.0.
 sha2 = "0.10"
 # Note commitment trees for synthetic anchors. MIT OR Apache-2.0.
-shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2", features = ["legacy-api"] }
+shardtree = { workspace = true, features = ["legacy-api"] }
 # Error type derives. MIT OR Apache-2.0.
 thiserror = "2"
 # Transparent keys and inputs in synthetic fixtures. zakura-core/common; MIT OR Apache-2.0.
-transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
+transparent = { workspace = true, features = ["transparent-inputs"] }
 # Wallet proposals and PCZT construction for synthetic requests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zcash_client_backend = { package = "zakura-client-backend", version = "=0.2.0-rc.3", default-features = false, features = ["orchard", "pczt", "test-dependencies", "transparent-inputs"] }
+zcash_client_backend = { workspace = true, features = ["orchard", "pczt", "test-dependencies", "transparent-inputs"] }
 # In-memory test wallet database for the TEX fixture. zakura-core/wallet-libraries; MIT OR Apache-2.0.
-zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.2.0-rc.3", default-features = false, features = ["orchard", "serde", "test-dependencies", "transparent-inputs"] }
+zcash_client_sqlite = { workspace = true, features = ["orchard", "serde", "test-dependencies", "transparent-inputs"] }
 # Unified address encoding in fixtures. zakura-core/common; MIT OR Apache-2.0.
-zcash_address = { package = "zakura-address", version = "=7.0.0", default-features = false }
+zcash_address = { workspace = true }
 # Account keys and viewing keys for synthetic accounts. zakura-core/common; MIT OR Apache-2.0.
-zcash_keys = { package = "zakura-keys", version = "=7.0.0", default-features = false, features = ["orchard", "transparent-inputs"] }
+zcash_keys = { workspace = true, features = ["orchard", "transparent-inputs"] }
 # Note decryption checks in synthetic fixtures. zakura-core/common; MIT OR Apache-2.0.
-zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.0" }
+zcash_note_encryption = { workspace = true, default-features = true }
 # Transaction types, fees and IDs for synthetic transactions. zakura-core/common; MIT OR Apache-2.0.
-zcash_primitives = { package = "zakura-primitives", version = "=7.0.0", features = ["non-standard-fees", "transparent-inputs", "backend-halo2"] }
+zcash_primitives = { workspace = true, default-features = true, features = ["non-standard-fees", "transparent-inputs", "backend-halo2"] }
 # Network parameters, values and memos. zakura-core/common; MIT OR Apache-2.0.
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.0" }
+zcash_protocol = { workspace = true, default-features = true }
 # ZIP-32 account and diversifier indices. zcash/zip32; MIT OR Apache-2.0.
-zip32 = "0.2"
+zip32 = { workspace = true, default-features = true }
 # Sapling proving parameters for signing measurements. zakura-core/common; MIT OR Apache-2.0.
-zcash_proofs = { package = "zakura-proofs", version = "=7.0.0", default-features = false }
+zcash_proofs = { workspace = true }
 
 [dev-dependencies]
 # File-backed admission and restart tests using the host wallet's SQLite version. MIT.
