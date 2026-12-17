@@ -42,8 +42,14 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
         binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null),
   );
   // App startup now waits for this public installation preference as well as
-  // native presentation readiness. Unrelated host fixtures use the OS default;
-  // appearance-specific tests replace this channel or inject their own client.
+  // native presentation readiness. Unrelated host fixtures follow the system
+  // theme and model an installation that explicitly opted out of PIN
+  // shuffling and the Vault password keyboard, whose fresh-install default is
+  // on, so their key and text-entry helpers keep a fixed layout and a system
+  // text client. pin_shuffle_test, unlock_options_test and
+  // credential_retry_presentation_test replace this channel to cover the
+  // default-on paths; other appearance-specific tests do the same or inject
+  // their own client.
   binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('com.keplr.vizor.vault/app_appearance'),
     (call) async {

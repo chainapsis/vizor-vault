@@ -933,6 +933,51 @@ void main() {
   );
 
   testWidgets(
+    'after a failed read only an explicit switch attaches the system keyboard',
+    (tester) async {
+      final pref = PasswordKeyboardPreference();
+      addTearDown(pref.dispose);
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (call) async {
+          calls.add(call.method);
+          if (calls.length == 1) throw PlatformException(code: 'unavailable');
+          return {'version': 1, 'enabled': true};
+        },
+      );
+      await pref.load();
+      final (native, _) = await mount(
+        tester,
+        platform: TargetPlatform.android,
+        method: CredentialMethod.password,
+        keyboard: pref,
+      );
+      expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+
+      await tester.tap(
+        vaultControl('${VaultSemanticIds.passwordKeyboard}.system'),
+      );
+      await _paint(tester);
+      expect(find.byType(VaultPasswordKeyboard), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      // The switch is for this prompt; it neither saves nor re-reads.
+      expect(pref.enabled, isNull);
+      expect(calls, ['passwordKeyboardRead']);
+
+      tester.testTextInput.enterText(_password);
+      await _paint(tester);
+      await submit(tester);
+      expect(native.comparisons, 1);
+      // The next prompt reads afresh and is back on the Vault keyboard.
+      expect(calls, ['passwordKeyboardRead', 'passwordKeyboardRead']);
+      expect(find.byType(VaultPasswordKeyboard), findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    },
+  );
+
+  testWidgets(
     'hardware input edits the focused field and Enter advances then submits',
     (tester) async {
       final pref = PasswordKeyboardPreference();
