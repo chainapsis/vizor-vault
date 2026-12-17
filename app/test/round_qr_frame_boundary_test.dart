@@ -102,7 +102,6 @@ void main() {
     'round channel requires bytes and exact four-field frame request',
     () async {
       final descriptor = await response();
-      expect(descriptor.isSigningRound, isTrue);
       final frame = await service.responseFrame(id, descriptor, 1);
       frame.close();
       expect(service.channelCalls.last.arguments, {

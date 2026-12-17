@@ -131,11 +131,9 @@ final class SharedSpendResponse {
     required this.frameCount,
     required this.coarserFrameCounts,
     required this.repairFrameCount,
-    required this.isSigningRound,
   });
   final String id;
   final String displayId;
-  final bool isSigningRound;
   final int frameCount;
 
   /// Rust's schedule, which native code passes on: the coarser cycles after
@@ -350,10 +348,7 @@ abstract interface class SigningRoundClient {
   );
   Future<SigningScanCancelOutcome> cancel(String id, {String? handle});
   Future<void> concealResponse(String id, String displayId);
-  Future<SharedSpendResponse> redisplayResponse(
-    String id, {
-    required bool signingRound,
-  });
+  Future<SharedSpendResponse> redisplayResponse(String id);
   Future<bool> cancelReview(String id, SharedRoundBinding binding);
   Future<void> terminate(String id);
 }
@@ -463,9 +458,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           ..remove('outcome')
           ..remove('ownerId')
           ..['id'] = ownerId;
-        return SharedRoundReplay(
-          _response(ownerId, response, signingRound: true),
-        );
+        return SharedRoundReplay(_response(ownerId, response));
       default:
         throw const NativeFailure('shared_spend_cleanup');
     }
@@ -504,7 +497,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       final value = context.unwrap(credentialPurposeValue(receipt));
       _throwMethodError(value, id);
       try {
-        return _response(id, value, signingRound: true);
+        return _response(id, value);
       } catch (_) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
@@ -629,10 +622,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
   );
 
   @override
-  Future<SharedSpendResponse> redisplayResponse(
-    String id, {
-    required bool signingRound,
-  }) async {
+  Future<SharedSpendResponse> redisplayResponse(String id) async {
     _requireId(id, 'invalid_shared_spend_response');
     final value = await _invoke('redisplaySharedSpendResponse', {
       'version': 1,
@@ -640,7 +630,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     });
     _throwMethodError(value, id);
     try {
-      return _response(id, value, signingRound: signingRound);
+      return _response(id, value);
     } catch (_) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
@@ -815,11 +805,7 @@ SharedSpendRevoked _revoked(String id, Object? value) {
   });
 }
 
-SharedSpendResponse _response(
-  String id,
-  Object? value, {
-  required bool signingRound,
-}) {
+SharedSpendResponse _response(String id, Object? value) {
   // This receipt has no purpose/byte projection. The controller must match it
   // to the immutable family-bounded review before publishing any frame source.
   final reply = _exactMap(value, const {
@@ -840,7 +826,6 @@ SharedSpendResponse _response(
       reply['phase'] != 'response' ||
       frameCount is! int ||
       frameCount < 1 ||
-      !signingRound ||
       frameCount > ResponseLimits.maximumFrames) {
     throw const FormatException();
   }
@@ -874,7 +859,6 @@ SharedSpendResponse _response(
   }
   return SharedSpendResponse._(
     id: id,
-    isSigningRound: signingRound,
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
     coarserFrameCounts: List.unmodifiable(coarser),

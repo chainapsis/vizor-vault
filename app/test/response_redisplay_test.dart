@@ -92,7 +92,7 @@ void main() {
           } else if (successor) {
             service.onStart = (_) async => throw const NativeFailure('busy');
           } else {
-            service.onRedisplay = (_, _) async =>
+            service.onRedisplay = (_) async =>
                 throw const NativeFailure('busy');
           }
           await (successor
@@ -149,7 +149,7 @@ void main() {
     final id = controller.operationId!;
     await controller.hideResponse();
     barrier = Completer<void>();
-    service.onRedisplay = (_, _) async => throw const NativeFailure('busy');
+    service.onRedisplay = (_) async => throw const NativeFailure('busy');
     final retry = controller.redisplayResponse();
     await _flush();
     expect(controller.phase, RequestPhase.closing);
@@ -270,7 +270,6 @@ void main() {
       expect(controller.canRedisplayResponse, isTrue);
       await controller.redisplayResponse();
       expect(service.redisplays, [id, id]);
-      expect(service.redisplayModes, [true, true]);
     },
   );
 
@@ -290,13 +289,11 @@ void main() {
         await service.dispose();
       });
       await _sign(controller, service);
-      expect(controller.response?.isSigningRound, isTrue);
 
       await controller.hideResponse();
       await controller.redisplayResponse();
 
-      expect(service.redisplayModes, [true]);
-      expect(controller.response?.isSigningRound, isTrue);
+      expect(service.redisplays, hasLength(1));
       final frame = await controller.responseSource!.load(0);
       expect(frame.isClosed, isFalse);
       frame.close();
@@ -392,10 +389,10 @@ void main() {
       final id = controller.operationId!;
       final reply = await PlatformSigningRoundClient(
         selectedContext: fixtureWalletContext,
-      ).redisplayResponse(id, signingRound: true);
+      ).redisplayResponse(id);
       await controller.hideResponse();
       final gate = Completer<SharedSpendResponse>();
-      service.onRedisplay = (_, _) => gate.future;
+      service.onRedisplay = (_) => gate.future;
       final pending = controller.redisplayResponse();
       expect(controller.phase, RequestPhase.verifying);
       controller.onLifecycle(AppLifecycleState.paused);
@@ -426,7 +423,7 @@ void main() {
     });
     await _sign(controller, service);
     await controller.hideResponse();
-    service.onRedisplay = (_, _) async => throw const NativeFailure('expired');
+    service.onRedisplay = (_) async => throw const NativeFailure('expired');
     await controller.redisplayResponse();
     expect(controller.response, isNull);
     expect(controller.canRedisplayResponse, isFalse);

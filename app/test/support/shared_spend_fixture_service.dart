@@ -70,7 +70,6 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   final concealedResponses = <({String id, String displayId})>[];
   final cancelledReviews = <({String id, SharedRoundBinding binding})>[];
   final redisplays = <String>[];
-  final redisplayModes = <bool>[];
   final terminated = <String>[];
   final channelCalls = <MethodCall>[];
   final _signingRoundById = <String, bool>{};
@@ -91,8 +90,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   onResponseFrame;
   Future<void> Function(String id)? onCancel;
   Future<void> Function(String id)? onNativeCleanup;
-  Future<SharedSpendResponse> Function(String id, bool signingRound)?
-  onRedisplay;
+  Future<SharedSpendResponse> Function(String id)? onRedisplay;
   Future<void> Function(String id)? onTerminate;
   int displayLookupCalls = 0;
   Future<Object?> Function()? onDisplayLookup;
@@ -177,15 +175,11 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   }
 
   @override
-  Future<SharedSpendResponse> redisplayResponse(
-    String id, {
-    required bool signingRound,
-  }) async {
+  Future<SharedSpendResponse> redisplayResponse(String id) async {
     redisplays.add(id);
-    redisplayModes.add(signingRound);
     return onRedisplay == null
-        ? _platform.redisplayResponse(id, signingRound: signingRound)
-        : onRedisplay!(id, signingRound);
+        ? _platform.redisplayResponse(id)
+        : onRedisplay!(id);
   }
 
   @override

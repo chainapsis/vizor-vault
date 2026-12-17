@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/qr/qr_frame_source.dart';
 import '../../../core/qr/response_limits.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/presentation_preferences_client.dart';
@@ -584,6 +585,39 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     );
   }
 
+  /// The signed response's QR player. Its preparing placeholder and its
+  /// playback share these settings, so the placeholder cannot drift from the
+  /// player that replaces it.
+  static const _responseFrameInterval = Duration(milliseconds: 167);
+
+  Widget _responsePlayer(
+    SharedSpendResponse response,
+    QrFrameSource source, {
+    required double maxSide,
+    required bool helpOpen,
+    required VoidCallback onHelp,
+    Key? plateKey,
+    bool preparing = false,
+  }) => LazyQrFramePlayer(
+    helpOpen: helpOpen,
+    onHelp: onHelp,
+    plateKey: plateKey,
+    source: source,
+    label: ScreenCopy.signedResponseQr,
+    maximumFrameCount: ResponseLimits.maximumPlaybackFrames,
+    frameInterval: _responseFrameInterval,
+    maxSide: maxSide,
+    platePadding: 16,
+    preparing: preparing,
+    semanticsIdentifierForPosition: VaultSemanticIds.qrResponseFrame,
+    onUnavailable: (failure) => _qrUnavailable(
+      response.id,
+      response.displayId,
+      ResponseFailureBoundary.responseFrame,
+      failure,
+    ),
+  );
+
   void _qrUnavailable(
     String operationId,
     String displayId,
@@ -983,72 +1017,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                         .presentationLease,
                                                     failure,
                                                   ),
-                                              preparing: LazyQrFramePlayer(
+                                              preparing: _responsePlayer(
+                                                response,
+                                                source,
+                                                maxSide: responseMaxSide,
                                                 helpOpen: responseHelpOpen,
                                                 onHelp: openResponseHelp,
-                                                source: source,
-
-                                                label:
-                                                    ScreenCopy.signedResponseQr,
-                                                maximumFrameCount:
-                                                    response.isSigningRound
-                                                    ? ResponseLimits
-                                                          .maximumPlaybackFrames
-                                                    : 12,
-                                                frameInterval: Duration(
-                                                  milliseconds:
-                                                      response.isSigningRound
-                                                      ? 167
-                                                      : 500,
-                                                ),
-                                                maxSide: responseMaxSide,
-                                                platePadding: 16,
                                                 preparing: true,
-                                                semanticsIdentifierForPosition:
-                                                    VaultSemanticIds
-                                                        .qrResponseFrame,
-                                                onUnavailable: (failure) =>
-                                                    _qrUnavailable(
-                                                      response.id,
-                                                      response.displayId,
-                                                      ResponseFailureBoundary
-                                                          .responseFrame,
-                                                      failure,
-                                                    ),
                                               ),
-                                              child: LazyQrFramePlayer(
+                                              child: _responsePlayer(
+                                                response,
+                                                source,
+                                                maxSide: responseMaxSide,
                                                 helpOpen: responseHelpOpen,
                                                 onHelp: openResponseHelp,
                                                 plateKey:
                                                     widget.responsePlateKey,
-                                                source: source,
-
-                                                maxSide: responseMaxSide,
-                                                platePadding: 16,
-                                                label:
-                                                    ScreenCopy.signedResponseQr,
-                                                maximumFrameCount:
-                                                    response.isSigningRound
-                                                    ? ResponseLimits
-                                                          .maximumPlaybackFrames
-                                                    : 12,
-                                                frameInterval: Duration(
-                                                  milliseconds:
-                                                      response.isSigningRound
-                                                      ? 167
-                                                      : 500,
-                                                ),
-                                                semanticsIdentifierForPosition:
-                                                    VaultSemanticIds
-                                                        .qrResponseFrame,
-                                                onUnavailable: (failure) =>
-                                                    _qrUnavailable(
-                                                      response.id,
-                                                      response.displayId,
-                                                      ResponseFailureBoundary
-                                                          .responseFrame,
-                                                      failure,
-                                                    ),
                                               ),
                                             ),
                                             details: Padding(

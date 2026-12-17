@@ -1062,7 +1062,6 @@ final class SharedRequestController extends ChangeNotifier {
 
     final presentedReview = review ?? _review;
     if (presentedReview is! SharedRoundReviewReady ||
-        !pending.isSigningRound ||
         pending.frameCount !=
             presentedReview.review.projectedResponseFragments) {
       throw const NativeFailure('invalid_shared_spend_response');
@@ -1304,11 +1303,7 @@ final class SharedRequestController extends ChangeNotifier {
       if (retainedReview == null) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
-      // Only signing-round responses are published, so only they are retained.
-      final pending = await _service.redisplayResponse(
-        current.id,
-        signingRound: true,
-      );
+      final pending = await _service.redisplayResponse(current.id);
       if (_disposed ||
           !identical(_operation, current) ||
           current.cleanup != null ||
@@ -1387,7 +1382,7 @@ final class SharedRequestController extends ChangeNotifier {
         current.session == null &&
         current.roundBinding == null) {
       // A failed successor stage has already retired its request while
-      // preserving the accepted prefix or response. Closing that failed
+      // preserving the retained response. Closing that failed
       // request is presentation-only; lifecycle and context exits use the
       // explicit terminal path below to retire the logical owner.
       _settledOutcome = PrivateCloseOutcome.retainedResponse;

@@ -159,7 +159,7 @@ void main() {
         expect(controller.phase, RequestPhase.responded);
         expect(controller.review, same(published));
         expect(service.redisplays, [controller.operationId]);
-        expect(service.redisplayModes, [true]);
+        expect(service.redisplays, hasLength(1));
       },
     );
 

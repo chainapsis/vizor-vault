@@ -1125,8 +1125,7 @@ void main() {
 
       await controller.redisplayResponse();
       expect(controller.phase, RequestPhase.responded);
-      expect(controller.response?.isSigningRound, isTrue);
-      expect(service.redisplayModes, [true]);
+      expect(service.redisplays, hasLength(1));
       final frame = await controller.responseSource!.load(0);
       expect(frame.isClosed, isFalse);
       frame.close();

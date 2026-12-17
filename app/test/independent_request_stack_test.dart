@@ -59,7 +59,7 @@ void main() {
         'coarserFrameCounts': facts['coarserFrameCounts'],
         'repairFrameCount': facts['repairFrameCount'],
       };
-      final result = client.redisplayResponse(id, signingRound: true);
+      final result = client.redisplayResponse(id);
       if (row['accepted'] == true) {
         final response = await result;
         expect(response.frameCount, facts['frameCount']);
