@@ -8,6 +8,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** The Rust PQ review captures, including transparent coins paying another wallet's Quantum-Safe address. */
+internal val PQ_REVIEW_FAMILIES = listOf("send", "move_in", "move_out", "shielding", "transparent_send", "transparent_mixed_send")
+
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [IndependentPqNetworkBridge::class])
 class PqReviewAdapterContractTest {
@@ -16,12 +19,12 @@ class PqReviewAdapterContractTest {
         assertTrue(corpus.getBoolean("public_fixture"))
         assertEquals(0, corpus.getJSONArray("normalized_fields").length())
         val families = corpus.getJSONArray("families")
-        assertEquals(listOf("send", "move_in", "move_out", "shielding"), (0 until families.length()).map { families.getJSONObject(it).getString("family") })
+        assertEquals(PQ_REVIEW_FAMILIES, (0 until families.length()).map { families.getJSONObject(it).getString("family") })
         for (familyIndex in 0 until families.length()) {
             val family = families.getJSONObject(familyIndex)
             val cases = family.getJSONArray("cases")
             val values = (0 until cases.length()).map { cases.getJSONObject(it) }
-            val hasOwnPayment = family.getString("family") in setOf("send", "move_in")
+            val hasOwnPayment = family.getString("family") in setOf("send", "move_in", "transparent_mixed_send")
             val expectedIds = setOf("valid", "wrong_schema", "wrong_binding", "unknown_content_field", "member_count",
                 "obsolete_role", "unknown_output_field", "total_leaving_conflict", "headline_conflict", "wrong_fee_type",
                 "oversized_outputs", "oversized_geometry", "status_32", "status_33") +

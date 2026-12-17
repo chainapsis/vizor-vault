@@ -8450,8 +8450,11 @@ final class VaultTests: XCTestCase {
     let ordinary = try OrdinarySendAdapterContract.load()
     let families = [("ordinary", ordinary.cases, ordinary.binding)] +
       (try PqReviewAdapterContract.load()) + (try VotingReviewAdapterContract.load())
+    // A transparent-funded send to another wallet's Quantum-Safe address shows its
+    // total leaving, the fee included.
     let amounts = ["ordinary": "0.0003", "send": "0.015", "move_in": "0.025",
-                   "move_out": "0.0005", "shielding": "0.0006"]
+                   "move_out": "0.0005", "shielding": "0.0006",
+                   "transparent_send": "0.03", "transparent_mixed_send": "0.03"]
     for selected in [IOSVaultNetwork.mainnet, .testnet] {
       if selected == .testnet { switchSelectedNetwork(coordinator, store, to: selected) }
       XCTAssertEqual(IOSVaultNetwork.selected, selected)

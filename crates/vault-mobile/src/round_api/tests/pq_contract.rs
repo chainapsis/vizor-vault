@@ -4,6 +4,49 @@ use sha2::{Digest, Sha256};
 use vault_core::bonsai::{PqAction, PqOutputKind, PqOutputRole};
 
 const FAMILIES: [&str; 4] = ["send", "move_in", "move_out", "shielding"];
+/// Transparent-funded requests that pay another wallet's post-quantum key, alone or
+/// beside a claimed own payment. Review shows each as a send. Their request bytes are
+/// generated here, outside the frozen four-action manifest.
+const TRANSPARENT_SEND_FAMILIES: [&str; 2] = ["transparent_send", "transparent_mixed_send"];
+
+fn contract_families() -> impl Iterator<Item = &'static str> {
+    FAMILIES.into_iter().chain(TRANSPARENT_SEND_FAMILIES)
+}
+
+fn action_of(family: &str) -> &str {
+    if TRANSPARENT_SEND_FAMILIES.contains(&family) {
+        "send"
+    } else {
+        family
+    }
+}
+
+fn has_own_payment(family: &str) -> bool {
+    matches!(family, "send" | "move_in" | "transparent_mixed_send")
+}
+
+fn transparent_funded(family: &str) -> bool {
+    matches!(
+        family,
+        "move_in" | "transparent_send" | "transparent_mixed_send"
+    )
+}
+
+/// The committed request of a transparent-send family, which must be exactly what the
+/// public test wallet builds. `VAULT_WRITE_ADAPTER_CONTRACTS=1` writes it.
+fn transparent_send_request(family: &str) -> Vec<u8> {
+    let (id, unsigned) = match family {
+        "transparent_send" => (0xc1, move_in_external(&wallet())),
+        "transparent_mixed_send" => (0xc2, move_in_mixed(&wallet())),
+        other => panic!("unknown transparent send {other}"),
+    };
+    let bytes = request(id, &unsigned).encode().unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs")
+        .join(format!("{family}.request.cbor"));
+    crate::adapter_contracts::check_file(&path, &bytes);
+    bytes.to_vec()
+}
 
 struct PublicReviewBuffer(VaultMobileBuffer);
 impl Drop for PublicReviewBuffer {
@@ -49,19 +92,25 @@ fn capture_pq_with_authority_faults(family: &str, authority_faults: bool) -> Val
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_testnet();
     let name = format!("{family}.request.cbor");
-    let source = std::fs::read(input_root().join(&name)).unwrap();
-    let original = PqTransparentRequest::decode(&source).unwrap();
-    let raw = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs")
-            .join(name),
-    )
-    .unwrap();
+    let raw = if FAMILIES.contains(&family) {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs")
+                .join(&name),
+        )
+        .unwrap()
+    } else {
+        transparent_send_request(family)
+    };
     let request = PqTransparentRequest::decode(&raw).unwrap();
-    assert_eq!(request.request_id(), original.request_id());
-    assert_eq!(request.network(), original.network());
-    assert_eq!(request.pczt(), original.pczt());
-    assert!(request.funding().eq(original.funding()));
+    if FAMILIES.contains(&family) {
+        let source = std::fs::read(input_root().join(&name)).unwrap();
+        let original = PqTransparentRequest::decode(&source).unwrap();
+        assert_eq!(request.request_id(), original.request_id());
+        assert_eq!(request.network(), original.network());
+        assert_eq!(request.pczt(), original.pczt());
+        assert!(request.funding().eq(original.funding()));
+    }
     assert_eq!(request.encode().unwrap().as_slice(), raw);
     assert_eq!(request.network(), NetworkId::Testnet);
     assert_eq!(request.account_commitment(), testnet_account(None));
@@ -187,21 +236,48 @@ fn capture_selected_pq(
             PqAction::MoveOut => "move_out",
             PqAction::Shielding => "shielding",
         };
-        assert_eq!(family, action);
+        assert_eq!(action_of(family), action);
         assert_eq!(content["action"], action);
         let outputs: Vec<_> = facts.outputs().iter().map(|output| json!({
             "kind": output_kind(output.kind()), "address": output.address(), "amount_zat": output.value(),
             "role": output_role(output.role()), "headline": output.in_headline(facts.action())
         })).collect();
         assert_eq!(content["outputs"], json!(outputs));
-        if matches!(family, "send" | "move_in") {
+        if has_own_payment(family) {
             assert!(outputs.iter().any(
                 |output| output["role"] == "own_address_payment" && output["headline"] == true
             ));
             assert!(facts.recipient_count() > 0);
         }
+        if TRANSPARENT_SEND_FAMILIES.contains(&family) {
+            // The other wallet's output: its full address and amount, sent, leaving.
+            let paid: Vec<_> = facts
+                .outputs()
+                .iter()
+                .filter(|output| output.role() == PqOutputRole::Recipient)
+                .collect();
+            let [paid] = paid.as_slice() else {
+                panic!("one external recipient")
+            };
+            assert_eq!(paid.kind(), PqOutputKind::PqTransparent);
+            assert!(!paid.is_claimed_own_key() && paid.in_headline(facts.action()));
+            assert!(paid.address().starts_with("tutest1"));
+            assert_eq!(
+                outputs
+                    .iter()
+                    .filter(|output| output["address"] == paid.address()
+                        && output["amount_zat"] == paid.value()
+                        && output["role"] == "recipient"
+                        && output["headline"] == true)
+                    .count(),
+                1
+            );
+            assert_eq!(facts.kept_value(), 0);
+            assert_eq!(facts.total_leaving(), facts.headline_value() + facts.fee());
+            assert_eq!(facts.total_leaving(), facts.input_value());
+        }
         let geometry = snapshot.projected_response_geometry();
-        let (kind, size, frames) = if family == "move_in" {
+        let (kind, size, frames) = if transparent_funded(family) {
             ("transparent", 211, 1)
         } else {
             ("pq_transparent", 7_890, 14)
@@ -332,7 +408,7 @@ fn contract_cases(family: &str, mut capture: Value) -> Value {
         changed["content"][field] = json!(original["content"][field].as_u64().unwrap() + 1);
         add(id, changed);
     }
-    if matches!(family, "send" | "move_in") {
+    if has_own_payment(family) {
         let mut changed = original.clone();
         let own = changed["content"]["outputs"]
             .as_array_mut()
@@ -373,7 +449,7 @@ pub(in crate::round_api) fn pq_adapter_contract() -> Value {
     assert_eq!(provenance["normalized_fields"], json!([]));
     json!({"schema": "vault.pq-review-adapter-contract.v1", "public_fixture": true,
         "normalized_fields": [], "provenance": provenance,
-        "families": FAMILIES.into_iter().map(family_contract).collect::<Vec<_>>()})
+        "families": contract_families().map(family_contract).collect::<Vec<_>>()})
 }
 
 #[test]
@@ -389,19 +465,22 @@ fn actual_pq_camera_captures_four_actions() {
 // Only the field names are shared. Each decoder still validates its own values.
 fn pq_content_keys(contract: &Value) -> std::collections::BTreeSet<&str> {
     let families = contract["families"].as_array().unwrap();
-    assert_eq!(families.len(), FAMILIES.len());
-    let mut schemas = families.iter().zip(FAMILIES).map(|(capture, family)| {
-        assert_eq!(capture["family"], family);
-        let valid = &capture["cases"][0];
-        assert_eq!(valid["id"], "valid");
-        assert_eq!(valid["status"], 0);
-        valid["review"]["content"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>()
-    });
+    assert_eq!(families.len(), contract_families().count());
+    let mut schemas = families
+        .iter()
+        .zip(contract_families())
+        .map(|(capture, family)| {
+            assert_eq!(capture["family"], family);
+            let valid = &capture["cases"][0];
+            assert_eq!(valid["id"], "valid");
+            assert_eq!(valid["status"], 0);
+            valid["review"]["content"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
     let keys = schemas.next().unwrap();
     assert_eq!(keys.len(), 14);
     for schema in schemas {

@@ -444,7 +444,8 @@ A *payment* spends 1 to 16 post-quantum coins, and may shield value to the accou
 itself.
 A *move-in* spends 1 to 20 ordinary transparent coins of the account. Its transparent
 outputs return only to the account; its post-quantum outputs pay the account's key 0,
-another wallet's post-quantum address, or both.
+another wallet's post-quantum address, or both. One that pays another wallet is
+reviewed as a send; it is still a move-in on the wire.
 These families are separate from signing rounds and change none of their types
 or limits. A scanned header is classified for native code as the round message
 in the same role, so a request takes the round's native route and a response is
@@ -650,8 +651,8 @@ domain version 1 is independent of the message and review schema versions.
   input_value_u64_be || fee_u64_be ||
   expiry_u32_be || action_u8 || headline_value_u64_be || recipient_count_u32_be ||
   kept_value_u64_be || total_leaving_u64_be || output_count_u32_be || outputs)`.
-  Spend kind is `1` for post-quantum inputs, `2` for a transparent move-in
-  or `3` for a linked TEX payment,
+  Spend kind is `1` for post-quantum inputs, `2` for a move-in (transparent inputs,
+  whether its action is move-in or send) or `3` for a linked TEX payment,
   with one 32-byte signature digest per input, in input order; kind `3` lists A's
   inputs, then B's one input. Action is `0` send,
   `1` move-in, `2` move-out, `3` shielding or `4` TEX payment. Each output is

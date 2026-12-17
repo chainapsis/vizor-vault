@@ -59,7 +59,12 @@ producer or silently rewrite its provenance.
 ## Adapter contracts
 
 [The frozen PQ manifest](adapter-contracts/pq-inputs/manifest.json) covers
-`send`, `move_in`, `move_out` and `shielding`. Its original producer
+`send`, `move_in`, `move_out` and `shielding`. The PQ review contract also covers
+`transparent_send` and `transparent_mixed_send`: transparent coins paying another
+wallet's Quantum-Safe address, alone or beside the account's own key, which review
+shows as sends. [`pq_adapter_contract_matches_live_owner`](../crates/vault-mobile/src/round_api/tests/pq_contract.rs)
+builds their requests from the public test wallet and checks them against
+`hash-domains-v1/adapter-contracts/pq-inputs`; the regeneration command below writes them. Its original producer
 [`export_pq_adapter_capture`](../crates/vault-mobile/src/round_api/tests/pq_contract.rs)
 refuses to overwrite that directory. [`export_hash_domain_captures`](../crates/vault-protocol/tests/hash_domain_captures.rs)
 rebinds these four requests for the current hash domains.
