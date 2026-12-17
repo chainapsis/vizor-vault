@@ -393,10 +393,12 @@ fn change_must_pay_a_key_of_ours_that_a_restore_would_find() {
     // Our origin for a key the output does not pay.
     let misnamed = to_change(foreign.commitment(0).unwrap(), wallet.origin(0).unwrap());
     assert_eq!(refusal(&misnamed), PqError::KeyOrigin);
-    // Another seed's origin: ZIP 374 has a signer ignore it, so this is a payment.
-    let theirs = to_change(foreign.commitment(0).unwrap(), theirs);
+    // Another seed's origin: ZIP 374 has a signer ignore it, so this is a payment,
+    // and the only one: a Quantum-Safe payment pays one other wallet.
+    let mut theirs = to_change(foreign.commitment(0).unwrap(), theirs);
+    theirs.outputs.remove(0);
     let shown = accept(&export(&wallet.build(&theirs).unwrap()));
-    assert!(!shown.outputs()[1].is_claimed_own_key());
+    assert!(!shown.outputs()[0].is_claimed_own_key());
     // Change goes no higher than a spent key, where a restored wallet finds it.
     for (index, accepted) in [(0, true), (1, true), (2, false), (10, false)] {
         let mut payment = to_change(
@@ -473,6 +475,8 @@ fn unreviewed_bundles_and_inputs_are_refused() {
     let wallet = wallet();
     let mut ironwood = wallet.payment().unwrap();
     ironwood.outputs[0].to = Receiver::Ironwood;
+    // The builder writes the memo on the last output, so pay Ironwood last.
+    ironwood.outputs.swap(0, 1);
     ironwood.memo = b"not displayed".to_vec();
     assert_eq!(refusal(&ironwood), PqError::Unsupported);
 
@@ -673,12 +677,19 @@ fn an_approval_signs_only_the_request_it_reviewed() {
         )
         .unwrap(),
     );
-    // The same transaction without the claim that its change is ours.
+    // The same transaction without the claim that its change is ours pays a second
+    // wallet, which neither review nor the approval admits.
     let mut unclaimed = wallet.payment().unwrap();
     unclaimed.outputs[1].origin = None;
     let unclaimed = export(&wallet.build(&unclaimed).unwrap());
-    assert!(!accept(&unclaimed).outputs()[1].is_claimed_own_key());
-    others.push(unclaimed);
+    assert_eq!(
+        review(account(), &unclaimed).unwrap_err(),
+        PqError::MultipleExternalRecipients
+    );
+    assert_eq!(
+        sign(wallet.seed(), account(), &unclaimed, approved).unwrap_err(),
+        PqError::MultipleExternalRecipients
+    );
     for request in &others {
         accept(request);
         assert_eq!(

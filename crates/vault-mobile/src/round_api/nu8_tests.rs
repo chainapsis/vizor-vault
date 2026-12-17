@@ -488,3 +488,80 @@ fn version_3_members_outside_the_quantum_safe_shape_are_invalid_input() {
     .err();
     assert_eq!(refused, Some(VaultNativeStatus::BindingMismatch));
 }
+
+/// A version 7 round that pays Quantum-Safe outputs pays one other wallet, as
+/// Quantum-Safe funds do. The rule counts external roles in every pool; this
+/// builder writes no user address for an external Ironwood output, so only
+/// Quantum-Safe recipients are exercised here.
+#[test]
+fn version_7_quantum_safe_payments_pay_one_other_wallet() {
+    use vault_test_host::pq_wallet::{EXPIRY_HEIGHT, Output, Payment, PqWallet, Receiver};
+    let network = vault_protocol::NetworkId::Testnet;
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let other = PqWallet::public_on(network, "other").unwrap();
+    let pay = |to, origin| Output {
+        to,
+        value: Some(300_000),
+        origin,
+    };
+    let theirs = || pay(Receiver::PqTransparent(other.commitment(0).unwrap()), None);
+    let ours = || {
+        pay(
+            Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+            Some(wallet.origin(0).unwrap()),
+        )
+    };
+    for (case, (outputs, expected)) in [
+        // Two Quantum-Safe recipients, as Vault 26f8a7c79 accepted.
+        (
+            vec![theirs(), theirs()],
+            Some(VaultNativeStatus::MultipleExternalRecipients),
+        ),
+        // One recipient beside a payment to our own key.
+        (vec![theirs(), ours()], None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = crate::round_api::pq_tests::install_on(network);
+        let mut outputs = outputs;
+        // Change to the account's first internal Ironwood address.
+        outputs.push(Output {
+            to: wallet.shield().unwrap().outputs[0].to,
+            value: None,
+            origin: None,
+        });
+        let payment = Payment {
+            inputs: vec![],
+            coins: vec![],
+            outputs,
+            paths: vec![],
+            memo: vec![],
+            note: Some(2_000_000),
+            expiry_height: EXPIRY_HEIGHT,
+        };
+        let unsigned = wallet.build_spending_own_note(&payment).unwrap();
+        let account = crate::round_api::pq_tests::account_for(network, None);
+        let request = final_one_child_round(
+            SigningRequest::new(RequestId::new([0x74; 32]), network, account, unsigned.pczt)
+                .unwrap(),
+        );
+        let prepared = prepare_request(
+            request,
+            vault_core::spend::SpendPolicy::provisional_exact(
+                network,
+                SupportedConsensusBranch::Nu8,
+            ),
+            SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap(),
+        );
+        match (prepared, expected) {
+            (Ok(begun), None) => {
+                let _ = terminal_cancel(begun.terminal_cancel());
+            }
+            (Err(status), Some(expected)) => assert_eq!(status, expected, "case {case}"),
+            (Ok(_), Some(expected)) => panic!("case {case}: expected {expected:?}"),
+            (Err(status), None) => panic!("case {case}: refused {status:?}"),
+        }
+    }
+}

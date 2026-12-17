@@ -63,8 +63,9 @@ a crafted signing request or by getting around Vault's own authentication.
   require Vault to prove ownership of each post-quantum input and each
   output claimed for the selected account before signing. Signing an
   [external Ironwood payment](docs/SECURITY.md#ironwood-payments-from-quantum-safe-coins)
-  under a shielding approval or exceeding the single external output limit
-  also violates this policy.
+  under a shielding approval, or a Quantum-Safe payment to more than
+  [one external recipient](docs/SECURITY.md#one-external-recipient-per-quantum-safe-payment)
+  on any path, also violates this policy.
 - Any channel other than QR: network, Bluetooth, NFC, USB, deep links, sharing
   or the clipboard.
 - Test-only custody or test code reachable in a release build. The authorized

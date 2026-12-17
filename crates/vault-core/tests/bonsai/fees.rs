@@ -41,22 +41,26 @@ fn pq_and_shielding_fee_boundaries_follow_aggregate_input_bytes() {
 fn output_dominated_fees_count_actual_scripts_and_pq_outputs() {
     for network in NETWORKS {
         let (wallet, account) = selected(network);
+        // One external recipient; the other outputs pay this account's own key.
+        let own = Output {
+            to: Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+            value: Some(1_234),
+            origin: Some(wallet.origin(0).unwrap()),
+        };
         for (receiver, output_bytes) in [
             (Receiver::P2sh, 32usize),
             (Receiver::PqTransparent([7; 32]), 42),
         ] {
             let mut payment = wallet.payment().unwrap();
             let change = payment.outputs.pop().unwrap();
-            payment.outputs = vec![
-                Output {
-                    to: receiver,
-                    value: Some(1_234),
-                    origin: None
-                };
-                15
-            ];
+            payment.outputs = vec![Output {
+                to: receiver,
+                value: Some(1_234),
+                origin: None,
+            }];
+            payment.outputs.extend(vec![own.clone(); 14]);
             payment.outputs.push(change);
-            let actions = (15 * output_bytes + 42).div_ceil(34);
+            let actions = (output_bytes + 14 * 42 + 42).div_ceil(34);
             boundary(&wallet, &account, &payment, actions as u64 * 5_000);
         }
     }

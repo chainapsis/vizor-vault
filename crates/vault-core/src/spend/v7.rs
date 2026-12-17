@@ -447,6 +447,17 @@ pub(super) fn analyze<R: SpendRequestView>(
         });
     }
 
+    // Quantum-Safe payments pay one other wallet: an external Ironwood or
+    // Quantum-Safe recipient, never two, as for Quantum-Safe funds.
+    if outputs
+        .iter()
+        .filter(|output| output.role == OutputRole::ExternalPayment)
+        .count()
+        > 1
+    {
+        return Err(SpendError::MultipleExternalRecipients);
+    }
+
     let total_output = ironwood_output_zat
         .checked_add(pq_output_zat)
         .ok_or(SpendError::Overflow)?;
