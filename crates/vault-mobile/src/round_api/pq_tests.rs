@@ -27,6 +27,7 @@ use vault_test_host::pq_wallet::{
 
 #[path = "tests/pq_contract.rs"]
 mod adapter_contract;
+pub(super) use adapter_contract::pq_adapter_contract;
 
 mod harness;
 mod linked_tex;

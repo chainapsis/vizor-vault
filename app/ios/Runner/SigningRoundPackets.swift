@@ -260,7 +260,7 @@ final class IOSSigningRoundReview {
           let purpose = review["purpose"] as? String,
           let responseLimits = IOSSigningRoundLimits.forReview(purpose),
           let geometry = review["projected_response_geometry"] as? [String: Any],
-          Set(geometry.keys) == ["canonical_bytes", "fragment_count", "max_qr_side", "qr_payload_bytes"],
+          Set(geometry.keys) == SigningReviewKeys.projectedResponseGeometry,
           Self.uint(geometry["canonical_bytes"], maximum: responseLimits.bytes)
             .map({ $0 > 0 }) == true,
           Self.integer(geometry["fragment_count"]).map({ $0 > 0 && $0 <= responseLimits.frames }) == true,
@@ -389,7 +389,7 @@ final class IOSSigningRoundReview {
           }) else { return false }
     switch purpose {
     case "payment":
-      guard Set(content.keys) == ["fee_zat", "fee_above_standard", "change_index_unusual", "total_leaving_zat", "pools", "verified_intermediates", "members"],
+      guard Set(content.keys) == SigningReviewKeys.paymentContent,
             uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
             Self.boolean(content["change_index_unusual"]) != nil,
             Self.boolean(content["fee_above_standard"]) != nil,
@@ -410,8 +410,7 @@ final class IOSSigningRoundReview {
   }
 
   private static func validVotingContent(_ content: [String: Any], members: [[String: Any]]) -> Bool {
-    let fields: Set<String> = ["round_id", "round_name", "snapshot_height", "hotkey_address", "hotkey_receiver", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "members"]
-    guard Set(content.keys) == fields, digest(content["round_id"]),
+    guard Set(content.keys) == SigningReviewKeys.votingContent, digest(content["round_id"]),
           let title = content["round_name"] as? String, (1...IOSSigningRoundLimits.maximumRoundNameBytes).contains(title.utf8.count),
           title.utf8.elementsEqual(title.precomposedStringWithCanonicalMapping.utf8),
           !title.unicodeScalars.contains(where: { scalar in

@@ -363,7 +363,7 @@ fn contract_cases(family: &str, mut capture: Value) -> Value {
     capture
 }
 
-fn pq_adapter_contract() -> Value {
+pub(in crate::round_api) fn pq_adapter_contract() -> Value {
     let provenance: Value =
         serde_json::from_slice(&std::fs::read(input_root().join("manifest.json")).unwrap())
             .unwrap();

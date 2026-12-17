@@ -226,7 +226,7 @@ fn export_batch_continuation_capture() {
     .unwrap();
 }
 
-fn batch_adapter_contract() -> Value {
+pub(super) fn batch_adapter_contract() -> Value {
     let mut capture = capture_batch_continuation();
     let original = capture.as_object_mut().unwrap().remove("review").unwrap();
     let mut schema = original.clone();
