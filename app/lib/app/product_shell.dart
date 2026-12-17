@@ -856,6 +856,13 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     ),
   );
 
+  String? get _scanConnectionStatus {
+    if (!controller.hasConnectionWarning) return null;
+    return controller.ignoredOfflineRisk
+        ? ScreenCopy.onlineIgnored
+        : ScreenCopy.connectedToNetwork;
+  }
+
   Widget _buildShell(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => PopScope(
@@ -960,13 +967,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             ),
             AppStage.shell => _mainShell(),
             AppStage.unifiedScan => UnifiedScanScreen(
-              connectionOnline:
-                  controller
-                      .connections
-                      ?.observation
-                      .homeBlockingCauses
-                      .isNotEmpty ??
-                  false,
+              connectionStatus: _scanConnectionStatus,
               controller: controller.unified,
               cameraBuilder: widget.cameraBuilder,
               onExit: _closeUnifiedScan,
@@ -993,13 +994,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 when _closingScan ||
                     controller.requests.showsUnifiedScanPresentation =>
               UnifiedScanScreen(
-                connectionOnline:
-                    controller
-                        .connections
-                        ?.observation
-                        .homeBlockingCauses
-                        .isNotEmpty ??
-                    false,
+                connectionStatus: _scanConnectionStatus,
                 controller: controller.unified,
                 selectedController: controller.requests,
                 cameraBuilder: widget.cameraBuilder,
@@ -1007,21 +1002,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 cancelIdentifier: VaultSemanticIds.requestCancel,
               ),
             AppStage.requestReview => SharedRequestScreen(
-              connectionOnline:
-                  controller
-                      .connections
-                      ?.observation
-                      .homeBlockingCauses
-                      .isNotEmpty ??
-                  false,
+              connectionStatus: _scanConnectionStatus,
               controller: controller.requests,
-              connectionWarning:
-                  controller
-                          .connections
-                          ?.observation
-                          .homeBlockingCauses
-                          .isNotEmpty ==
-                      true
+              connectionWarning: controller.hasConnectionWarning
                   ? HomeConnectionWarningStrip(
                       connections: controller.connections!,
                     )
@@ -1044,13 +1027,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               controller: controller.unified,
               addressCheckScope:
                   '${controller.homeWalletName} · ${signerNetworkState.signerNetworkLabel}',
-              connectionOnline:
-                  controller
-                      .connections
-                      ?.observation
-                      .homeBlockingCauses
-                      .isNotEmpty ??
-                  false,
+              connectionStatus: _scanConnectionStatus,
               onExit: controller.closeAddressCheck,
             ),
             AppStage.addressCheck => AddressScreen(
@@ -1559,9 +1536,8 @@ class _HomeScreenState extends State<HomeScreen> {
             !controller.homeAccessUnavailable &&
             controller.hasViewingContext;
         final enabled = !connectionBlocked && controlsAvailable;
-        final observation = controller.connections?.observation;
         final showsWarning =
-            (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
+            controller.hasConnectionWarning &&
             !controller.homeAccessUnavailable;
         final animateEntrance = _animateHomeEntrance ??= !scannerOwnsForeground;
         final scrollKey = PageStorageKey((

@@ -1783,17 +1783,24 @@ diagnostics path is allowed. No forensic-erasure claim follows deletion.
 ### Connection warning
 
 Observed offline risks block new Scan, Connect/account QR, My address,
-address-verification and recovery-phrase entry until the person explicitly chooses **Ignore until
-Vizor Vault locks**. Blocking causes are Airplane Mode off and enabled Wi-Fi,
-Bluetooth or Location Services on Android, and a detected network path or
-enabled Location Services on iOS. iOS cannot read Airplane Mode; its detected
-path covers cellular. USB-debugging advice is not a Home blocking cause.
-The ignore choice is memory-only and bound to the opened
-wallet presentation epoch; an offline observation, Lock or wallet retirement
-invalidates it. Keep connection status visible on Home and scans after that choice;
-a connection change does not retire an admitted review. It does
-not change native authorization or turn a connection observation into an air-gap
-guarantee. Unknown checks remain incomplete rather than observed unsafe states.
+address-verification and recovery-phrase entry until the person explicitly
+chooses **Ignore until Vizor Vault closes**. Blocking causes are Airplane Mode
+off and enabled Wi-Fi, Bluetooth or Location Services on Android, and a detected
+network path or enabled Location Services on iOS. iOS cannot read Airplane Mode.
+Its detected path covers cellular. USB-debugging advice is not a Home blocking
+cause.
+
+Ignore covers only the blocking causes observed at confirmation. Keep that set
+in process memory across Lock, Auto-lock and wallet changes. An offline or
+unknown reading hides the status when no blocking cause is observed, but the
+same causes can return without another prompt. A cause outside the set revokes
+the entire choice and blocks new operations again. Process exit clears the
+choice. Never persist or restore it from the security log.
+
+Keep connection status visible on Home and scans while a blocking cause is
+present. A connection change does not retire an admitted review or change
+native authorization. Observations cannot guarantee an air gap. Unknown
+checks remain incomplete rather than observed unsafe states.
 
 Connection advice checks network path, Airplane Mode, Wi-Fi, Bluetooth,
 Location Services and USB debugging separately. Observations are memory-only. Android

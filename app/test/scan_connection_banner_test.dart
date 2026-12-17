@@ -24,7 +24,7 @@ void main() {
         home: Scaffold(
           body: SharedScanViewport(
             fullScreen: true,
-            connectionOnline: online,
+            connectionStatus: online ? ScreenCopy.connectedToNetwork : null,
             maxSide: 375,
             maxHeight: 812,
             camera: const ColoredBox(color: Colors.black),

@@ -81,7 +81,7 @@ class SharedRequestScreen extends StatefulWidget {
     this.presentationService,
     this.onOpenVaultSettings,
     this.connectionWarning,
-    this.connectionOnline = false,
+    this.connectionStatus,
     this.onOpenApplicationSettings,
   });
 
@@ -90,7 +90,7 @@ class SharedRequestScreen extends StatefulWidget {
   final Future<void> Function()? onResponseDone;
   final Key? responsePlateKey;
   final Widget? connectionWarning;
-  final bool connectionOnline;
+  final String? connectionStatus;
   final AccountDisplayName accountName;
   final String? walletName;
   final Widget? accountAvatar;
@@ -319,7 +319,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
-          connectionOnline: widget.connectionOnline,
+          connectionStatus: widget.connectionStatus,
           permissionRequired: true,
           requestViewfinder: true,
           cameraDenied: cameraSettings,
@@ -369,7 +369,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: completing ? RequestPhase.verifying : controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
-          connectionOnline: widget.connectionOnline,
+          connectionStatus: widget.connectionStatus,
           requestViewfinder: true,
           permissionPending: controller.phase == RequestPhase.permission,
           key: ValueKey(visual?.owner ?? id),

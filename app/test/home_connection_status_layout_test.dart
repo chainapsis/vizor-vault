@@ -71,7 +71,7 @@ void main() {
           blocked ? findsOneWidget : findsNothing,
         );
         expect(
-          find.text(ScreenCopy.connectedUntilVaultLocks),
+          find.text(ScreenCopy.onlineIgnored),
           state == 'dismissed' ? findsOneWidget : findsNothing,
         );
         expect(
@@ -79,7 +79,7 @@ void main() {
           state == 'dismissed' ? findsOneWidget : findsNothing,
         );
         if (state == 'dismissed') {
-          const copy = 'Online · Ignored until you lock';
+          const copy = 'Online · Ignored';
           expect(find.text(copy), findsOneWidget);
           expect(find.bySemanticsLabel(copy), findsOneWidget);
           if (scale == 1) {

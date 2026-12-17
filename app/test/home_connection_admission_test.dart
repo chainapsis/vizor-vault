@@ -180,9 +180,14 @@ void main() {
           await app.lockWallet();
           await tester.pumpAndSettle();
           expect(app.walletPresentationEpoch, isNot(epoch));
-          app.ignoreHomeConnectionWarning(walletEpoch: epoch);
-          expect(app.ignoredOfflineRisk, isFalse);
-          expect(app.homeConnectionBlocked, isTrue);
+          expect(app.hasViewingContext, isTrue);
+          expect(app.ignoredOfflineRisk, isTrue);
+          expect(app.homeConnectionBlocked, isFalse);
+          expect(find.text('Online · Ignored'), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+            findsOneWidget,
+          );
         },
       );
     }
@@ -292,49 +297,61 @@ void main() {
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });
 
-  testWidgets(
-    'overridden scanner keeps the connection banner and closes normally',
-    (tester) async {
-      final service = ConnectionFake()..result = mixedSettings;
-      final boundary = GlobalKey();
-      final viewport = captureViewports[1];
-      final rig = await host(tester, service, viewport, boundary: boundary);
-      rig.app.ignoreHomeConnectionWarning(
-        walletEpoch: rig.app.walletPresentationEpoch,
+  testWidgets('overridden scanner updates its banner when new causes appear', (
+    tester,
+  ) async {
+    final service = ConnectionFake()
+      ..result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.on,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
       );
-      await rig.app.openRequestReview();
-      await tester.pumpAndSettle();
-      expect(rig.app.requests.phase, RequestPhase.scanning);
-      expect(rig.app.ignoredOfflineRisk, isTrue);
-      expect(
-        find.textContaining('Ignored until your wallet locks.'),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('scan-connection-warning')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('scan-connection-warning')),
-          matching: find.text(ScreenCopy.connectedToNetwork),
-        ),
-        findsOneWidget,
-      );
-      await captureDesignSurface(
-        tester,
-        boundaryKey: boundary,
-        scenario: 'f8-ignored-during-scan',
-        viewport: viewport,
-        primaryControls: ['Cancel scan'],
-      );
-      await rig.app.closeRequestReview();
-      await tester.pumpAndSettle();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.ignoredOfflineRisk, isTrue);
-      expect(rig.request.approvals, isEmpty);
-    },
-  );
+    final boundary = GlobalKey();
+    final viewport = captureViewports[1];
+    final rig = await host(tester, service, viewport, boundary: boundary);
+    rig.app.ignoreHomeConnectionWarning(
+      walletEpoch: rig.app.walletPresentationEpoch,
+    );
+    await rig.app.openRequestReview();
+    await tester.pumpAndSettle();
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.app.ignoredOfflineRisk, isTrue);
+    final banner = find.byKey(const ValueKey('scan-connection-warning'));
+    expect(
+      find.descendant(of: banner, matching: find.text('Online · Ignored')),
+      findsOneWidget,
+    );
+    await captureDesignSurface(
+      tester,
+      boundaryKey: boundary,
+      scenario: 'f8-ignored-during-scan',
+      viewport: viewport,
+      primaryControls: ['Cancel scan'],
+    );
+    service.result = mixedSettings;
+    await rig.app.connections!.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Online · Ignored'), findsNothing);
+    expect(
+      find.descendant(
+        of: banner,
+        matching: find.text(ScreenCopy.connectedToNetwork),
+      ),
+      findsOneWidget,
+    );
+    await rig.app.closeRequestReview();
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.homeConnectionBlocked, isTrue);
+    expect(
+      vaultControl(VaultSemanticIds.homeConnectionWarning),
+      findsOneWidget,
+    );
+    expect(rig.request.approvals, isEmpty);
+  });
 
   testWidgets(
     'newly active settings warn during a frozen review without retiring it',
