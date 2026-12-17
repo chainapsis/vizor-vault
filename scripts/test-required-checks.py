@@ -3,7 +3,6 @@
 import importlib.util
 import os
 from pathlib import Path
-import re
 import unittest
 import tempfile
 import sys
@@ -629,76 +628,150 @@ class DisplayChecks(unittest.TestCase):
                     self.assertEqual([row.get("anchorSuffix", row.get("anchorPrefix")) for row in missing], [name])
 
 
-# A `${...}` interpolation may itself hold quotes, as in 'row ${row['id']}'.
-DART_STRING = re.compile(r"""'(?:\$\{[^}]*\}|\\.|[^'\\\n])*'|"(?:\$\{[^}]*\}|\\.|[^"\\\n])*\"""")
-DART_DECLARATION = re.compile(
-    rf"\b(test|testWidgets|group)\(\s*((?:(?:{DART_STRING.pattern})\s*)+),")
-DART_INTERPOLATION = re.compile(r"\$\{[^}]*\}|\$\w+")
+anchor_spec = importlib.util.spec_from_file_location(
+    "required_check_anchors", Path(__file__).with_name("required-check-anchors.py"))
+anchor_sources = importlib.util.module_from_spec(anchor_spec)
+anchor_spec.loader.exec_module(anchor_sources)
 
-
-def dart_declares(source, fixtures, name):
-    """Whether a test name declared in this Dart source can start with `name`."""
-    tests, groups = [], []
-    for kind, literals in DART_DECLARATION.findall(source):
-        declared = "".join(literal[1:-1] for literal in DART_STRING.findall(literals))
-        (groups if kind == "group" else tests).append(declared)
-    for declared in tests + [group + " " + test for group in groups for test in tests]:
-        parts = DART_INTERPOLATION.split(declared)
-        if parts[0].startswith(name):
-            return True
-        match = re.fullmatch("(.+?)".join(map(re.escape, parts)), name)
-        # An interpolated fixture name must still be a fixture the source can reach.
-        if match and all(value in fixtures or f"'{value}'" in source
-                         for value in match.groups() if value.endswith(".json")):
-            return True
-    return False
-
-
-def unresolved_anchors(root, rows):
-    """Registered host Rust and Flutter anchors that match no test in the sources."""
-    fixtures = {path.relative_to(root / "fixtures/review-display").as_posix()
-                for path in (root / "fixtures/review-display").rglob("*.json")}
-    functions = {name for path in (root / "crates").rglob("*.rs")
-                 for name in re.findall(r"\bfn\s+(\w+)", path.read_text())}
-    unresolved = []
-    for row in rows:
-        if not row["id"].startswith("host."):
-            continue
-        for anchor in row.get("anchorPrefixes", []):
-            path, name = anchor.split(": ", 1)
-            source = root / "app" / path
-            if not source.is_file() or not dart_declares(source.read_text(), fixtures, name):
-                unresolved.append(anchor)
-        if row.get("format") == "rust":
-            unresolved += [anchor for anchor in row.get("anchorSuffixes", [])
-                           if anchor.rsplit("::", 1)[-1] not in functions]
-    return unresolved
+CORPUS = """const _root = '../fixtures/review-display';
+const _linkedTexPrefix = 'pq/';
+void main() {
+""" + anchor_sources.CORPUS_LISTING + anchor_sources.CORPUS_SPLIT + """
+  test('corpus', () {});
+  for (final path in files) {
+    test('decoded: $path', () {});
+  }
+  for (final path in linkedTex) {
+    test('linked: $path', () {});
+  }
+}
+"""
 
 
 class AnchorsMatchSources(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="vault-check-anchor-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, files):
+        for name, content in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(content)
+
+    def assert_dart(self, source, resolved, unresolved, path="test/a_test.dart"):
+        self.write({"app/" + path: source})
+        anchors = [path + ": " + name for name in resolved + unresolved]
+        rows = [{"id": "host.flutter", "anchorPrefixes": anchors}]
+        self.assertEqual(anchor_sources.unresolved_anchors(self.root, rows), anchors[len(resolved):])
+
     def test_every_registered_host_anchor_matches_a_declared_test(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual(unresolved_anchors(root, checks.load_registry(root)["checks"]), [])
+        rows = checks.load_registry(root)["checks"]
+        self.assertEqual(anchor_sources.unresolved_anchors(root, rows), [])
 
-    def test_an_anchor_that_matches_no_declared_test_is_reported(self):
-        with tempfile.TemporaryDirectory(prefix="vault-check-anchor-") as temporary:
-            root = Path(temporary)
-            for name, content in {
-                    "app/test/a_test.dart": "test('covers warning rounds', () {});\n"
-                                            "test('row ${row['id']}', run);\n"
-                                            "testWidgets(\n  'presents $path',\n  run,\n);\n",
-                    "fixtures/review-display/kept.json": "{}",
-                    "crates/a/src/lib.rs": "fn kept_case() {}\n"}.items():
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text(content)
-            present = ["test/a_test.dart: covers ", "test/a_test.dart: presents kept.json",
-                       "test/a_test.dart: row "]
-            absent = ["test/a_test.dart: covers intermediate rounds",
-                      "test/a_test.dart: presents removed.json", "test/gone_test.dart: "]
-            rows = [{"id": "host.flutter", "anchorPrefixes": present + absent},
-                    {"id": "host.rust", "format": "rust",
-                     "anchorSuffixes": ["::tests::kept_case", "::tests::renamed_case"]}]
-            self.assertEqual(unresolved_anchors(root, rows), absent + ["::tests::renamed_case"])
+    def test_commented_and_unreached_dart_declarations_do_not_count(self):
+        self.assert_dart("""void main() {
+  // test('line', run);
+  /* outer /* nested */ test('block', run); */
+  test('kept // not a comment', () { expect("test('quoted', run);", 1); });
+  if (ready) test('guarded', run);
+  if (ready) {
+    test('conditional', run);
+  }
+  if (ready) for (final v in ['a']) {
+    test('conditional loop $v', run);
+  }
+  for (final v in ['a']) {
+    if (ready) continue;
+    test('skipped $v', run);
+  }
+  test(
+    'split '
+    'literal',
+    run,
+  );
+}
+void unused() {
+  test('helper', run);
+}
+""", ["kept // not a comment", "split literal"],
+                         ["line", "block", "quoted", "guarded", "conditional", "helper", "conditional loop a",
+                          "skipped a"])
+
+    def test_interpolated_values_must_come_from_the_loop(self):
+        self.assert_dart("""void main() {
+  for (final scenario in ['one', 'two']) {
+    testWidgets('Bonsai $scenario run', run);
+  }
+  for (final row in rows) {
+    test('row ${row['id']}', run);
+  }
+}
+""", ["Bonsai one run", "Bonsai two run", "row "], ["Bonsai three run", "row a"])
+
+    def test_viewport_names_come_from_the_indexed_entries(self):
+        self.write({"app/test/support/design_capture.dart": """
+const captureViewports = <CaptureViewport>[
+  (name: _rulesCapture ? '393-dark' : '390-dark', size: Size(390, 844)),
+  (name: '320-light', size: Size(320, 740)),
+];
+"""})
+        self.assert_dart("""import 'support/design_capture.dart';
+void main() {
+  for (final viewport in [captureViewports[0]]) {
+    testWidgets('at ${viewport.name}', run);
+  }
+}
+""", ["at 390-dark"], ["at 393-dark", "at 320-light"])
+
+    def test_a_fixture_name_must_be_in_the_list_of_its_own_loop(self):
+        self.write({"fixtures/review-display/kept.json": "{}",
+                    "fixtures/review-display/pq/linked.json": "{}"})
+        path = anchor_sources.CORPUS_TEST
+        self.assert_dart(CORPUS, ["decoded: kept.json", "linked: pq/linked.json"],
+                         ["decoded: pq/linked.json", "linked: kept.json", "decoded: gone.json"], path)
+        # A list built any other way is not one this can read.
+        narrowed = CORPUS.replace("  test('corpus'", "  files.removeLast();\n  test('corpus'")
+        self.assert_dart(narrowed, ["corpus"], ["decoded: kept.json"], path)
+
+    def test_a_group_prefixes_only_the_tests_inside_it(self):
+        self.assert_dart("""void main() {
+  group('outer', () {
+    test('inside', run);
+  });
+  test('outside', run);
+}
+""", ["outer inside", "outside"], ["outer outside", "inside"])
+
+    def test_rust_anchors_need_a_test_at_that_module_path(self):
+        self.write({
+            "crates/a/src/lib.rs": """mod moved;
+#[cfg(test)]
+#[path = "../extra/kept.rs"]
+mod renamed;
+#[cfg(feature = "off")]
+mod gated;
+mod inline {
+    #[test]
+    fn nested() { let brace = '{'; let text = r#"#[test] fn quoted() {}"#; }
+    fn helper() {}
+    #[test]
+    #[ignore = "slow"]
+    fn skipped() {}
+}
+// #[test] fn commented() {}
+""",
+            "crates/a/src/moved.rs": "#[test]\nfn child() {}\n",
+            "crates/a/extra/kept.rs": "#[test]\nfn there() {}\n",
+            "crates/a/src/gated.rs": "#[test]\nfn hidden() {}\n",
+            "crates/b/src/lib.rs": "#[test]\nfn elsewhere() {}\n"})
+        resolved = ["::inline::nested", "::moved::child", "::renamed::there"]
+        unresolved = ["::other::nested", "::inline::helper", "::inline::skipped", "::quoted",
+                      "::commented", "::gated::hidden", "::elsewhere"]
+        rows = [{"id": "host.rust", "format": "rust", "argv": ["cargo", "test", "-p", "a"],
+                 "anchorSuffixes": resolved + unresolved}]
+        self.assertEqual(anchor_sources.unresolved_anchors(self.root, rows), unresolved)
 
 
 class WalletEvidence(unittest.TestCase):
