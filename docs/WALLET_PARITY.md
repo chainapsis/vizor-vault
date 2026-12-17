@@ -38,6 +38,7 @@ code survey, not from runs on devices.
 | 19 | Viewing key export | works | works | works | partial | keep | Sapling excluded: its full DFVK carries proving authority |
 | 20 | Wallet link export | works | works | works | not supported | on hold | Product decision |
 | 21 | Multiple accounts | works | unknown | unknown | account index 0 only | on hold | Product decision |
+| 22 | Quantum-Safe balance to another wallet's Ironwood UA | works | works | works | in progress | Wallet integration | Vault reviews and signs the payment. Wallet still blocks this destination for Vault accounts. |
 
 ## Support-matrix coverage
 

@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 30] = [
+pub(super) const ALL: [VaultNativeStatus; 31] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -39,6 +39,7 @@ pub(super) const ALL: [VaultNativeStatus; 30] = [
     MixedPurpose,
     ExpiryOutOfRange,
     PqTransparentNotOwned,
+    MultipleExternalRecipients,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +109,7 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | OrchardInflow
         | SaplingNewFunds
         | MixedPurpose
+        | MultipleExternalRecipients
         | ExpiryOutOfRange
         | PqTransparentNotOwned => unreachable!("refusal_name names every request refusal"),
     }
@@ -168,6 +170,7 @@ fn unified_scan(status: VaultNativeStatus) -> Action {
         | OrchardInflow
         | SaplingNewFunds
         | MixedPurpose
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Action::Own,
         // Status 33 is a signing refusal outside the unified scan failure vocabulary.
         Ok
@@ -201,6 +204,7 @@ fn begin_rejection(status: VaultNativeStatus) -> Action {
         | OrchardInflow
         | SaplingNewFunds
         | MixedPurpose
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Action::Own,
         InvalidHandle => Action::Native,
         Ok
@@ -236,6 +240,7 @@ fn product_packet(status: VaultNativeStatus) -> Action {
         | ExternalSaplingRecipient
         | OrchardInflow
         | SaplingNewFunds
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Action::Own,
         Ok
         | InvalidHandle
@@ -266,6 +271,7 @@ fn account_display(status: VaultNativeStatus) -> Action {
         | ExternalSaplingRecipient
         | OrchardInflow
         | SaplingNewFunds
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Action::Own,
         Ok
         | InvalidHandle
@@ -304,6 +310,7 @@ fn passphrase_submit(status: VaultNativeStatus) -> Action {
         | ExternalSaplingRecipient
         | OrchardInflow
         | SaplingNewFunds
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Action::Own,
         Ok
         | InvalidHandle
@@ -340,6 +347,7 @@ fn passphrase_commit(status: VaultNativeStatus) -> Action {
         | ExternalSaplingRecipient
         | OrchardInflow
         | SaplingNewFunds
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Action::Own,
         Ok
         | InvalidHandle
@@ -414,6 +422,7 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | ExternalSaplingRecipient
         | OrchardInflow
         | SaplingNewFunds
+        | MultipleExternalRecipients
         | ExpiryOutOfRange => Admission::Prefixed,
         OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
             Admission::PrefixedAndBare

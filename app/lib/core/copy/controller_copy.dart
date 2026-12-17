@@ -73,6 +73,8 @@ String controllerMessageText(
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.consensusBranchExpiry =>
     ScreenCopy.upgradeExpiryRefusalDetail,
+  ControllerMessageCode.multipleExternalRecipients =>
+    ScreenCopy.multipleExternalRecipientsDetail,
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>

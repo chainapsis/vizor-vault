@@ -404,6 +404,20 @@ fn another_wallets_quantum_safe_address_is_a_payment_shown_and_signed() {
 }
 
 #[test]
+fn two_external_recipients_on_move_in_are_refused() {
+    let other = other_wallet();
+    let mut payment = wallet().move_in(2).unwrap();
+    payment.outputs[0].origin = None;
+    payment.outputs[0].to = Receiver::PqTransparent(other.commitment(0).unwrap());
+    payment.outputs.push(Output {
+        to: Receiver::PqTransparent(other.commitment(1).unwrap()),
+        value: Some(SEND_VALUE),
+        origin: Some(other.origin(1).unwrap()),
+    });
+    assert_eq!(refusal(&payment), PqError::MultipleExternalRecipients);
+}
+
+#[test]
 fn a_move_in_can_also_pay_another_wallet() {
     let wallet = wallet();
     let external = other_wallet().commitment(0).unwrap();

@@ -553,7 +553,7 @@ that claims one of this account's keys must be the single-key output of that
 key, which signing re-derives. Vault checks any other output's body for size
 and commitment without interpreting it as a key.
 
-An Ironwood bundle must only shield value to the account. Vault requires
+An Ironwood bundle may pay external receivers or return value to the account. Vault requires
 the upstream form after IO finalization and before proving.
 
 - The bundle has two actions, flags `7`, note version 3, an anchor and a
@@ -562,9 +562,16 @@ the upstream form after IO finalization and before proving.
   Vault verifies each dummy's identity and authorization under the
   [shielding policy](../../docs/SECURITY.md#experimental-post-quantum-transparent-signing).
 - Every spent note has zero value. The commitments must match the stated values.
-- At least one output has value. The account's external or internal Orchard
-  incoming viewing key must open each such ciphertext as a version 3 note.
-- Every note those keys open must have the canonical empty memo, whatever its value.
+- At least one output has value. For each funded output verify the note
+  commitment from the receiver, value, rseed and spend nullifier. Authenticate
+  its version 3 ciphertext and require the canonical empty memo.
+- The account's external or internal Orchard incoming viewing key must open
+  every funded note to its own addresses. Only these returns count as kept.
+  Require the canonical empty memo even for zero-value notes those keys open.
+- Show each other funded note as a recipient with the full single-receiver UA
+  and amount. Include it in the send headline and total leaving. A payment
+  to an external Ironwood receiver permits no other external output in any
+  pool, even to the same address (status `34`).
 
 A move-in is also refused for:
 
@@ -576,6 +583,8 @@ A move-in is also refused for:
 - a post-quantum output whose origin names this seed's ZIP 333 tree with a key
   index other than 0, the only key that a restored wallet is sure to watch (an
   output without such an origin is an external payment);
+- more than one post-quantum output without a claim on this account
+  (status `34`), including repeated recipients;
 - a transparent output to any address that is not an input's.
 
 A key origin claims that the account owns the coin or output it is on. Signing
@@ -658,7 +667,8 @@ domain version 1 is independent of the message and review schema versions.
   `1` move-in, `2` move-out, `3` shielding or `4` TEX payment. Each output is
   `kind_u8 || role_u8 || value_u64_be || address_length_u32_be || address_utf8`,
   with kind `1` transparent, `2` post-quantum, `3` a transparent address proven
-  the account's own, `4` shielded to the account or `5` ephemeral. Role is `0` recipient,
+  the account's own, `4` shielded to the account, `5` ephemeral or
+  `6` external Ironwood payment. Role is `0` recipient,
   `1` own-address payment, `2` verified return or `3` intermediate. The address length counts UTF-8
   bytes. This hash stays on the device.
 - **Spend review**: `SHA256("vizor-vault/spend-review/v1" || NUL ||

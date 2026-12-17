@@ -70,7 +70,7 @@ internal data class UnifiedScanCommand(
 
 internal fun consumeUnifiedLease(packet: ByteArray?): NativeLease {
     if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + (26..31)) {
+    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + (26..31) + 34) {
         packet.fill(0)
         throw VaultFailure(VaultFailureCode.STORAGE)
     }
@@ -89,7 +89,7 @@ internal class UnifiedRoundAdoption private constructor(
                 if (packet.size != 48) throw VaultFailure(VaultFailureCode.STORAGE)
                 val value = ByteBuffer.wrap(packet)
                 val status = value.int
-                if (status !in (0..23).filter { it != 12 } + (26..31)) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (status !in (0..23).filter { it != 12 } + (26..31) + 34) throw VaultFailure(VaultFailureCode.STORAGE)
                 if (status == 4 && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
                 if (status !in setOf(0, 4)) {
                     if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.STORAGE)

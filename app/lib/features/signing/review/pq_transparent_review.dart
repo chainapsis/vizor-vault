@@ -60,7 +60,7 @@ class PqTransparentReview extends StatelessWidget {
   /// Transaction details always names the vault and network.
   final VoidCallback? onOpenDetails;
 
-  String get _note => quantumExposure(review.action);
+  String get _note => quantumExposure(review);
   @override
   Widget build(BuildContext context) => ReviewCurrency(
     network: review.network,

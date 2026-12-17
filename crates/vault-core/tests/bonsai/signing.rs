@@ -473,6 +473,7 @@ fn unreviewed_bundles_and_inputs_are_refused() {
     let wallet = wallet();
     let mut ironwood = wallet.payment().unwrap();
     ironwood.outputs[0].to = Receiver::Ironwood;
+    ironwood.memo = b"not displayed".to_vec();
     assert_eq!(refusal(&ironwood), PqError::Unsupported);
 
     let mut mixed = wallet.payment().unwrap();

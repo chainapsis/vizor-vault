@@ -363,7 +363,9 @@ fn pq(case: &str, network: NetworkId) -> Outcome {
                 "move_out" => move_out(&wallet),
                 "shielding" => shielding(&wallet),
                 "external_ironwood" => {
-                    paying(&|payment| payment.outputs[0].to = Receiver::Ironwood)
+                    let mut payment = wallet.shield().unwrap();
+                    payment.outputs[0].to = Receiver::Ironwood;
+                    wallet.build(&payment).unwrap()
                 }
                 "external_quantum_safe" => {
                     let other = PqWallet::public_on(network, "other").unwrap();
@@ -703,6 +705,7 @@ fn post_quantum(shown: &Value) -> Derived {
             "transparent" if linked => ("tex", "transparent"),
             "transparent" => ("transparent", "transparent"),
             "pq_transparent" => ("quantum_safe", "quantum_safe"),
+            "shielded_payment" => ("shielded_ua", "ironwood"),
             other => panic!("PQ recipient {other} is outside the matrix"),
         }
     } else if !with_role("own_address_payment").is_empty() {

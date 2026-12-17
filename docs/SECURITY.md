@@ -1441,11 +1441,33 @@ So no signature exists for a review that showed a false label. A host can make t
 user approve a request that is then refused; it cannot make the vault sign one whose
 labels are false.
 
-A payment can shield value only to its own account. Review proves that without the
-seed, so a shielded output may be labeled as verified. The account's Orchard viewing key
-must open the encrypted note, as a wallet that scans the chain does. So the note is the
-account's, holds the value shown, and is found again after a restore. Every spend in the
-bundle must be proven to hold nothing.
+#### Ironwood payments from Quantum-Safe coins
+
+Shielding is restricted to this account. An external Ironwood output requires
+a **Send** review, even alongside a verified return. A shielding approval
+cannot authorize it. The signer derives the action from verified output roles
+and checks the approved hash again before signing. The hash binds the action,
+recipient, amount, fee and total leaving. The host cannot choose the action.
+
+Review checks each action's value commitment
+and recomputes the note commitment from its recipient, value, rseed and the
+spend nullifier. Every funded ciphertext must authenticate as that version 3
+note with the canonical empty memo. For an external receiver, Vault recovers
+the memo using the note-derived encryption key, displays the full single-receiver
+UA and amount, and counts the payment and fee as leaving. The public inputs
+and net amount entering Ironwood remain visible on chain.
+
+Only a note the account's external or internal Orchard viewing key opens
+at the committed address and value counts as kept. A failed opening for
+an owned address refuses the request. Even zero-value notes opened by the
+account must have the canonical empty memo. All spends must be zero-value.
+
+For a payment to an external Ironwood receiver, Vault allows only one
+external output across all pools. A transparent-funded move-in likewise
+allows at most one unclaimed Quantum-Safe output. Count outputs even when
+addresses repeat. Verified returns, dummy padding and own-key claims do
+not use this allowance. Signing still proves every claim. A second external
+output refuses review and signing with `MultipleExternalRecipients` (`34`).
 
 The post-quantum signature covers the fee and the whole Ironwood bundle except its
 anchor, proof and signatures. The wallet supplies the dummy spend signatures.
@@ -1454,6 +1476,8 @@ randomized key using the dummy spend's viewing data. It verifies each
 signature against that action's Ironwood digest. Vault refuses a request
 that still holds a dummy spending key. The network checks the anchor and
 proof. Review ignores outputs proven to hold nothing, which only pad the bundle.
+
+#### Transparent-funded Quantum-Safe payments
 
 A move-in spends ordinary transparent coins without the checks of an ordinary
 payment. Review proves from the account's public key that every input is ours and that
