@@ -332,34 +332,42 @@ void main() {
     },
   );
 
-  testWidgets('Vault keyboard switch saves without credential entry', (
-    tester,
-  ) async {
-    const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
-    var enabled = false;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      if (call.method == 'appAppearanceRead') {
-        return {'version': 1, 'theme': 'system'};
-      }
-      if (call.method == 'passwordKeyboardWrite') {
-        enabled = call.arguments['enabled'] as bool;
-      }
-      return {'version': 1, 'enabled': enabled};
-    });
-    await _mount(tester, captureViewports[1]);
-    await _show(tester, 'Unlock method');
-    await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
-    await tester.pumpAndSettle();
-    await tester.tap(vaultControl(VaultSemanticIds.settingsInputPassword));
-    await tester.pumpAndSettle();
-    await _show(tester, 'Vault keyboard for passwords');
-    await tester.tap(vaultControl(VaultSemanticIds.settingsPasswordKeyboard));
-    await tester.pumpAndSettle();
-    expect(enabled, isTrue);
-    expect(find.text('Vault keyboard for passwords'), findsOneWidget);
-  });
+  for (final unreadable in [false, true]) {
+    testWidgets(
+      'Vault keyboard switch saves without credential entry unreadable=$unreadable',
+      (tester) async {
+        const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+        bool? enabled = unreadable ? null : false;
+        final writes = <bool>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async {
+            if (call.method == 'appAppearanceRead') {
+              return {'version': 1, 'theme': 'system'};
+            }
+            if (call.method == 'passwordKeyboardWrite') {
+              enabled = call.arguments['enabled'] as bool;
+              writes.add(enabled!);
+            }
+            return {'version': 1, 'enabled': enabled};
+          },
+        );
+        await _mount(tester, captureViewports[1]);
+        await _show(tester, 'Unlock method');
+        await tester.tap(vaultControl(VaultSemanticIds.settingsUnlockMethod));
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.settingsInputPassword));
+        await tester.pumpAndSettle();
+        await _show(tester, 'Vault keyboard for passwords');
+        await tester.tap(
+          vaultControl(VaultSemanticIds.settingsPasswordKeyboard),
+        );
+        await tester.pumpAndSettle();
+        expect(writes, [!unreadable]);
+        expect(find.text('Vault keyboard for passwords'), findsOneWidget);
+      },
+    );
+  }
 
   testWidgets('passcode change recovers an optional Settings Vault ID', (
     tester,

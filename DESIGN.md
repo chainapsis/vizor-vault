@@ -1041,16 +1041,20 @@ Converting an enrolled PIN to a password or vice versa requires a separate
 authentication contract across Rust, Android and iOS.
 
 The Password view offers **Vault keyboard for passwords**.
-The installation preference defaults off. Choose the input surface once per
-password prompt. While the preference is unknown, do not open an editor or
-attach platform input. Offer retry on read failure. Only Vault app passwords
-participate. PIN, extra words, recovery words and OS prompts remain independent.
+The installation preference defaults off. Wait for a pending read before
+opening an editor. If the read fails, use the built-in keyboard for that
+prompt without saving a preference. Retry silently on the next password prompt.
+Keep the chosen keyboard stable while editing. Settings shows the effective
+choice and allows an explicit change. PIN, extra words, recovery words and
+OS prompts remain independent.
 
 When enabled, keep the existing masked field, caret, reveal, checks and action
 dock. Use Next to focus the second field and Continue only for a matching pair.
 The built-in panel does not attach a system text client, show the OS Done
-accessory, accept clipboard input or echo the last key. The system option
-continues to support direct physical typing. The panel uses focusable buttons
+accessory, accept clipboard input or echo the last key. With the built-in
+keyboard, the focused field accepts visible ASCII from a physical keyboard.
+Backspace deletes at the caret and Enter advances or submits through the
+existing form action. The panel uses focusable buttons
 with static character names, distinct case, named punctuation and selected
 page and Shift semantics. Do not announce typed values or add key sounds.
 
