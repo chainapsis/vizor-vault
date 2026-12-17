@@ -28,7 +28,7 @@ pub(super) fn unsigned() -> Unsigned {
 }
 
 /// Two ordinary coins to the wallet's own post-quantum key, with change to the first.
-pub(super) fn move_in(wallet: &PqWallet) -> Unsigned {
+pub(in crate::round_api) fn move_in(wallet: &PqWallet) -> Unsigned {
     let mut payment = wallet.move_in(2).unwrap();
     payment.outputs.push(Output {
         to: wallet.own_address(0, 0).unwrap(),
@@ -39,12 +39,12 @@ pub(super) fn move_in(wallet: &PqWallet) -> Unsigned {
 }
 
 /// A coin to the wallet's own transparent address.
-pub(super) fn move_out(wallet: &PqWallet) -> Unsigned {
+pub(in crate::round_api) fn move_out(wallet: &PqWallet) -> Unsigned {
     wallet.build(&wallet.move_out(0, 0).unwrap()).unwrap()
 }
 
 /// A coin to the wallet's own shielded address.
-pub(super) fn shielding(wallet: &PqWallet) -> Unsigned {
+pub(in crate::round_api) fn shielding(wallet: &PqWallet) -> Unsigned {
     wallet.build(&wallet.shield().unwrap()).unwrap()
 }
 
@@ -66,7 +66,10 @@ pub(in crate::round_api) fn testnet_account(passphrase: Option<&str>) -> Account
     account_for(NetworkId::Testnet, passphrase)
 }
 
-pub(super) fn account_for(network: NetworkId, passphrase: Option<&str>) -> AccountCommitment {
+pub(in crate::round_api) fn account_for(
+    network: NetworkId,
+    passphrase: Option<&str>,
+) -> AccountCommitment {
     let material = public_bip39_vault(network);
     match passphrase {
         None => material.account_export(),
@@ -113,7 +116,7 @@ pub(in crate::round_api) fn open_hidden_vault(selection: &InstalledSelection) {
     );
 }
 
-pub(super) fn request_for(
+pub(in crate::round_api) fn request_for(
     id: u8,
     network: NetworkId,
     account: AccountCommitment,
@@ -197,7 +200,7 @@ pub(super) fn acknowledge(scan: VaultNativeToken) -> Result<Reviewed, Refusal> {
     })
 }
 
-pub(super) fn review(request: &PqTransparentRequest) -> Result<Reviewed, Refusal> {
+pub(in crate::round_api) fn review(request: &PqTransparentRequest) -> Result<Reviewed, Refusal> {
     acknowledge(scan(request)?)
 }
 
@@ -213,7 +216,7 @@ pub(in crate::round_api) fn take(buffer: VaultMobileBuffer) -> Vec<u8> {
 
 impl Reviewed {
     /// What native code hands to Flutter, and the binding it approves.
-    pub(super) fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
+    pub(in crate::round_api) fn shown(&self) -> Result<(Value, [u8; 32]), Refusal> {
         let result = crate::vault_custody_round_review(self.review.clone());
         check(result.status)?;
         Ok((
@@ -449,7 +452,7 @@ pub(in crate::round_api) fn assert_retired() {
     );
 }
 
-pub(super) fn install_on(network: NetworkId) -> InstalledSelection {
+pub(in crate::round_api) fn install_on(network: NetworkId) -> InstalledSelection {
     let selection = match network {
         NetworkId::Mainnet => fixture_tests::install_base_selection(),
         NetworkId::Testnet => install_testnet(),

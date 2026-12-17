@@ -52,6 +52,7 @@ producer or silently rewrite its provenance.
 | sapling-owned-migration | VAULT_SAPLING_PADDING_OUTPUT=`<fresh-output>` cargo test --locked -p vault-test-host --test sapling_owned_padding actual_producer_retains_owned_padding_and_unsigned_sapling_spends -- --exact |
 | sapling-payments | Retained copies from the core proof run e1e686ff. Reproduce external-ironwood, transparent, owned-transparent and transparent-script-hash with measure_sapling_signing testnet `<destination>` 2 `<verified-params>` `<fresh-output>` nu7 v6. |
 | sapling-self-only | cargo run --locked -p vault-test-host --bin measure_sapling_signing -- testnet `<sapling-or-ironwood>` 2 `<verified-params>` `<fresh-output>`. Keep the refused orchard capture as a negative control below. |
+| support-matrix | Hand-maintained. [`support_matrix_rows_match_live_review_and_refusal`](../crates/vault-mobile/src/round_api/tests/support_matrix.rs) checks every row against the live review or refusal of its sample, and Wallet imports the file through its SDK update. A known gap is a row where Wallet creates the request and Vault does not process it, or the reverse. |
 | transparent-operations | Coordinated, or stage_protocol_v1_transparent_rounds `<repo-root>` `<fresh-output>`, restages retained originals/proofs/signatures with current round envelopes. It does not create a new online producer run. |
 | transparent-tex-operations | Same restager. These cases derive TEX restrictions from the retained ordinary P2PKH originals; they are not fresh Companion TEX producer captures. |
 

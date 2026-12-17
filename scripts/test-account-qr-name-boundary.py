@@ -5,7 +5,6 @@ These checks constrain wiring/storage/FFI shape. They are not a proof of
 platform secrecy or of every possible future persistence path.
 """
 from pathlib import Path
-import re
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -13,6 +12,14 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def production(path):
     return (ROOT/path).read_text().split('#[cfg(test)]\nmod tests')[0]
+
+
+def scanned(paths):
+    """The checked targets; a scan that finds none must fail, not pass vacuously."""
+    paths=list(paths)
+    if not paths:
+        raise AssertionError('source scan matched no files')
+    return paths
 
 
 class NameBoundary(unittest.TestCase):
@@ -51,16 +58,16 @@ class NameBoundary(unittest.TestCase):
             self.assertRegex(source,r'let mut '+value+r' = Zeroizing::new')
         store=production('crates/vault-store/src/multi_wallet/mod.rs')
         self.assertRegex(store,r'pub fn derived_account_qr_name\([\s\S]*?&self,[\s\S]*?\) -> Result<String, MultiWalletError>')
-        for path in (ROOT/'app').rglob('*'):
-            if path.suffix in {'.dart','.swift','.kt','.h'}:
-                text=path.read_text()
-                self.assertFalse(any(t in text for t in ('NAME_KEY_DOMAIN','derived_account_qr_name','name_key')),str(path))
+        app=scanned(path for path in (ROOT/'app').rglob('*') if path.suffix in {'.dart','.swift','.kt','.h'})
+        self.assertTrue({'.dart','.swift','.kt','.h'} <= {path.suffix for path in app})
+        for path in app:
+            text=path.read_text()
+            self.assertFalse(any(t in text for t in ('NAME_KEY_DOMAIN','derived_account_qr_name','name_key')),str(path))
 
     def test_derived_paint_stays_in_the_live_context_projection(self):
+        # Retained Home names are checked by behaviour in
+        # app/test/wallet_display_owner_test.dart, not by source shape.
         controller=(ROOT/'app/lib/app/app_controller.dart').read_text()
-        for assignment in re.findall(r'_homePresentationName = ([\s\S]*?);',controller):
-            self.assertNotIn('accountDisplayName',assignment)
-            self.assertNotIn('walletDisplayIdentity',assignment)
         owner=(ROOT/'app/lib/features/wallet/state/wallet_display_owner.dart').read_text()
         discard=owner.split('void discardIdentity() {',1)[1].split('\n  }',1)[0]
         self.assertIn('_displayIdentity = null;',discard)
@@ -97,6 +104,12 @@ class NameBoundary(unittest.TestCase):
         self.assertNotIn('account_commitment.as_bytes()',body)
         for path in ('crates/vault-mobile/src/export_api.rs','crates/vault-mobile/src/pq_transparent_api.rs'):
             self.assertIn('.account_export()?',(ROOT/path).read_text())
+
+
+class ScanGuard(unittest.TestCase):
+    def test_a_scan_with_no_targets_fails(self):
+        with self.assertRaises(AssertionError):
+            scanned(path for path in (ROOT/'app').rglob('*') if path.suffix == '.no-such-source')
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

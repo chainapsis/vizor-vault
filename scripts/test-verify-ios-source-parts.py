@@ -905,7 +905,10 @@ class IOSScreenshotShieldE2EGuardTests(unittest.TestCase):
     def test_no_runner_source_disables_the_shield_another_way(self):
         shield = (ROOT / "app/ios/Runner/IOSScreenshotShield.swift").read_text()
         self.assertIn("static let isNativeBlankingEnabled = true", shield)
-        for path in sorted((ROOT / "app/ios/Runner").glob("*.swift")):
+        runner = sorted((ROOT / "app/ios/Runner").glob("*.swift"))
+        # An empty or moved source set must fail rather than pass every negative check.
+        self.assertIn(ROOT / "app/ios/Runner/IOSScreenshotShield.swift", runner)
+        for path in runner:
             source = path.read_text()
             with self.subTest(path=path.name):
                 self.assertNotRegex(source, r"screenshotShield\.setEnabled\(\s*false")
