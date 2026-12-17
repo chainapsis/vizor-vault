@@ -223,18 +223,36 @@ enum IOSWalletNative {
                    material:UnsafeBufferPointer<UInt8> = .init(start:nil,count:0), clock:Data=Data(),token:Data=Data(),kind:Data=Data()) throws -> IOSWalletReply {
     try document.withUnsafeBytes { d in try counter.withUnsafeBytes { c in try clock.withUnsafeBytes { t in try token.withUnsafeBytes { h in try kind.withUnsafeBytes { k in
       let fields=[root, d.bindMemory(to:UInt8.self),c.bindMemory(to:UInt8.self),pin,material,t.bindMemory(to:UInt8.self),h.bindMemory(to:UInt8.self),k.bindMemory(to:UInt8.self)]
-      let count=32+fields.reduce(0){$0+$1.count}
-      guard count <= 4096 else { throw IOSVaultFailure.invalidInput }
-      let input=IOSWalletBytes(count:count);var offset=0
-      for field in fields {
-        let n=UInt32(field.count)
-        for shift in [24,16,8,0] { input.pointer[offset]=UInt8(truncatingIfNeeded:n >> shift);offset+=1 }
-        if let p=field.baseAddress, field.count>0 { input.pointer.advanced(by:offset).update(from:p,count:field.count) }
-        offset+=field.count
+      return try withEncodedInput(fields) { input in
+        try input.withBytes { try IOSWalletReply(vault_wallet_call(command, $0.baseAddress, $0.count)) }
       }
-      return try input.withBytes { try IOSWalletReply(vault_wallet_call(command,$0.baseAddress,$0.count)) }
     } } } } }
   }
+
+  // The ABI packet owns the only app-side copy of the borrowed root for this call.
+  static func withEncodedInput<T>(
+    _ fields: [UnsafeBufferPointer<UInt8>],
+    _ body: (IOSWalletBytes) throws -> T
+  ) throws -> T {
+    let count = 32 + fields.reduce(0) { $0 + $1.count }
+    guard fields.count == 8, count <= 4096 else { throw IOSVaultFailure.invalidInput }
+    let input = IOSWalletBytes(count: count)
+    defer { input.erase() }
+    var offset = 0
+    for field in fields {
+      let n = UInt32(field.count)
+      for shift in [24, 16, 8, 0] {
+        input.pointer[offset] = UInt8(truncatingIfNeeded: n >> shift)
+        offset += 1
+      }
+      if let p = field.baseAddress, field.count > 0 {
+        input.pointer.advanced(by: offset).update(from: p, count: field.count)
+      }
+      offset += field.count
+    }
+    return try body(input)
+  }
+
   static func clock() throws -> Data {
     var boot=timeval(), size=MemoryLayout<timeval>.size
     var mib:[Int32]=[CTL_KERN,KERN_BOOTTIME]
@@ -450,64 +468,45 @@ final class IOSWalletRootStore {
   func withFreshRoot<T>(
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
-    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
-    guard status == errSecSuccess else {
-      switch status {
-      case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
-        // This fixed root never authenticates the user. These statuses are an
-        // unusable custody policy, not an OS/PIN cancellation to retry.
-        throw IOSVaultFailure.custodyCorrupt
-      default: throw IOSVaultFailure.keychain(status).custodyReadFailure
-      }
-    }
-    guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw IOSVaultFailure.custodyCorrupt }
-    let dictionary = unsafeBitCast(object, to: CFDictionary.self)
-    guard let data = try IOSWalletRootQueries.validate(dictionary, requireData: true),
-          let pointer = CFDataGetBytePtr(data) else { throw IOSVaultFailure.custodyCorrupt }
-    let root = UnsafeBufferPointer(start: pointer, count: IOSWalletRootQueries.recordBytes)
-    let checked = try IOSWalletNative.call(8, root: root)
-    defer { checked.close() }
-    guard checked.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.custodyCorrupt }
-    // The buffer is borrowed from the CFData returned by SecItemCopyMatching.
-    // Keep both the returned object and its data explicitly alive through the
-    // callback without introducing another secret-bearing Data copy.
-    return try withExtendedLifetime(object) {
-      try withExtendedLifetime(data) {
-        try body(root)
-      }
-    }
+    try withBorrowedRoot(observing: false, body)
   }
 
   fileprivate func withFreshRootForObservation<T>(
     _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
-    let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
-    guard status == errSecSuccess else { throw Self.queryObservationError(status) }
-    guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else {
-      throw IOSWalletRootObservationError(
-        failure: .custodyCorrupt,
-        issue: .keychainCorrupt)
-    }
-    let dictionary = unsafeBitCast(object, to: CFDictionary.self)
-    guard let data = try IOSWalletRootQueries.validateForObservation(
-      dictionary,
-      requireData: true),
-      let pointer = CFDataGetBytePtr(data) else {
-      throw IOSWalletRootObservationError(
-        failure: .custodyCorrupt,
-        issue: .keychainCorrupt)
-    }
-    let root = UnsafeBufferPointer(start: pointer, count: IOSWalletRootQueries.recordBytes)
-    let checked = try IOSWalletNative.call(8, root: root)
-    defer { checked.close() }
-    guard checked.outcome == IOSWalletOutcome.ok.rawValue else {
-      throw IOSWalletRootObservationError(
-        failure: .custodyCorrupt,
-        issue: .keychainCorrupt)
-    }
-    return try withExtendedLifetime(object) {
-      try withExtendedLifetime(data) {
-        try body(root)
+    try withBorrowedRoot(observing: true, body)
+  }
+
+  private func withBorrowedRoot<T>(
+    observing: Bool, _ body: (UnsafeBufferPointer<UInt8>) throws -> T
+  ) throws -> T {
+    // Security returns read-only CFData. Drain temporary framework references
+    // on every exit and borrow the bytes directly through validation and use.
+    try autoreleasepool {
+      let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
+      guard status == errSecSuccess else {
+        let error = Self.queryObservationError(status)
+        if observing { throw error }
+        throw error.failure
+      }
+      func corrupt() -> Error {
+        if observing {
+          return IOSWalletRootObservationError(failure: .custodyCorrupt, issue: .keychainCorrupt)
+        }
+        return IOSVaultFailure.custodyCorrupt
+      }
+      guard let object, CFGetTypeID(object) == CFDictionaryGetTypeID() else { throw corrupt() }
+      let dictionary = unsafeBitCast(object, to: CFDictionary.self)
+      let value = try observing
+        ? IOSWalletRootQueries.validateForObservation(dictionary, requireData: true)
+        : IOSWalletRootQueries.validate(dictionary, requireData: true)
+      guard let data = value, let pointer = CFDataGetBytePtr(data) else { throw corrupt() }
+      return try withExtendedLifetime((object, data)) {
+        let root = UnsafeBufferPointer(start: pointer, count: IOSWalletRootQueries.recordBytes)
+        let checked = try IOSWalletNative.call(8, root: root)
+        defer { checked.close() }
+        guard checked.outcome == IOSWalletOutcome.ok.rawValue else { throw corrupt() }
+        return try body(root)
       }
     }
   }

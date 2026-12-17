@@ -353,8 +353,8 @@ final class IOSVaultCoordinator {
       do {
         guard scope.owner.isCurrent, scope.current(), lifetime.admissionFailure == nil,
               now() < scope.deadline,
-              vault_network_state().epoch == scope.sourceEpoch, var token = scope.token,
-              let generation = scope.generation else { throw IOSVaultFailure.cancelled }
+              vault_network_state().epoch == scope.sourceEpoch, let generation = scope.generation,
+              var token = scope.token else { throw IOSVaultFailure.cancelled }
         defer { withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) } }
         let targetStore = store
         let observed = targetStore.multiWallet.observation()

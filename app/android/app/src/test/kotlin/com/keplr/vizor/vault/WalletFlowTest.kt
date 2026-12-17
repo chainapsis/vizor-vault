@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WalletFlowTest {
+    @Test fun dispatchErasesRejectedBuffersAndPreservesQueuedBorrows() {
+        val rejected = ByteArray(32) { 1 }
+        rejected.eraseUnlessQueued { false }
+        assertTrue(rejected.all { it == 0.toByte() })
+
+        val interrupted = ByteArray(32) { 2 }
+        val failure = runCatching { interrupted.eraseUnlessQueued { throw InterruptedException() } }
+        assertTrue(failure.exceptionOrNull() is InterruptedException)
+        assertTrue(interrupted.all { it == 0.toByte() })
+
+        val queued = ByteArray(32) { 3 }
+        queued.eraseUnlessQueued { true }
+        assertTrue(queued.all { it == 3.toByte() })
+        queued.fill(0)
+    }
+
     @Test fun rejectedAuthorizationCleanupDispatchErasesAndBlocksCustodyExactlyOnce() {
         val authorization = ByteArray(32) { 8 }
         var blocks = 0

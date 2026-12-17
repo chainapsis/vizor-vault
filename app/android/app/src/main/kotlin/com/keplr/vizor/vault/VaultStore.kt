@@ -18,9 +18,10 @@ internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
 
 private fun <T> directPayload(payload: ByteArray, body: (ByteBuffer) -> T): T {
     val direct = ByteBuffer.allocateDirect(VaultEnvelope.PLAINTEXT_BYTES)
-    direct.put(payload).flip()
-    return try { body(direct) }
-    finally {
+    return try {
+        direct.put(payload).flip()
+        body(direct)
+    } finally {
         direct.clear()
         repeat(direct.capacity()) { direct.put(0) }
         direct.clear()
