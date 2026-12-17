@@ -68,6 +68,39 @@ void main() {
     expect(writes, 3);
   });
 
+  testWidgets('shuffle starts on and persists an explicit opt-out', (
+    tester,
+  ) async {
+    var stored = true;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformAppAppearanceClient.channel,
+      (call) async {
+        if (call.method == 'pinShuffleWrite') {
+          stored = call.arguments['enabled'] as bool;
+        }
+        if (call.method == 'pinShuffleSetupRead') {
+          return {'version': 1, 'enabled': false};
+        }
+        return {'version': 1, 'enabled': stored};
+      },
+    );
+    final pref = PinShuffleController();
+    addTearDown(pref.dispose);
+    expect(pref.confirmed, isNull);
+    expect(pref.enabled, isTrue);
+    expect(await pref.load(), isTrue);
+    expect(pref.confirmed, isTrue);
+    expect(pref.enabled, isTrue);
+    expect(pref.setupComplete, isFalse);
+    expect(await pref.set(false), isTrue);
+    expect(pref.enabled, isFalse);
+    final restart = PinShuffleController();
+    addTearDown(restart.dispose);
+    expect(await restart.load(), isTrue);
+    expect(restart.confirmed, isFalse);
+    expect(restart.enabled, isFalse);
+  });
+
   testWidgets(
     'only active prompts consume a failed read and retry after an uncertain write',
     (tester) async {

@@ -45,9 +45,9 @@ void main() {
   );
 
   testWidgets(
-    'readback resolves a lost write without replay and unknown is not off',
+    'Vault keyboard starts on and a lost opt-out reply does not replay the write',
     (tester) async {
-      var stored = false, invalid = false, writes = 0;
+      var stored = true, invalid = false, writes = 0;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         PlatformAppAppearanceClient.channel,
         (call) async {
@@ -61,20 +61,25 @@ void main() {
       );
       final pref = PasswordKeyboardPreference();
       addTearDown(pref.dispose);
+      expect(pref.enabled, isNull);
+      expect(pref.useVaultKeyboard, isTrue);
       await pref.load();
-      expect(pref.enabled, isFalse);
-      final change = pref.set(true);
-      await pref.set(false);
-      await change;
       expect(pref.enabled, isTrue);
+      expect(pref.useVaultKeyboard, isTrue);
+      final change = pref.set(false);
+      await pref.set(true);
+      await change;
+      expect(pref.enabled, isFalse);
       expect(writes, 1);
       final restart = PasswordKeyboardPreference();
       addTearDown(restart.dispose);
       await restart.load();
-      expect(restart.enabled, isTrue);
+      expect(restart.enabled, isFalse);
+      expect(restart.useVaultKeyboard, isFalse);
       invalid = true;
       await restart.load();
       expect(restart.enabled, isNull);
+      expect(restart.useVaultKeyboard, isTrue);
     },
   );
 

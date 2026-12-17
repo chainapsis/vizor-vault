@@ -234,11 +234,12 @@ extra-word input has its bounded transient exception. Roots, seed bytes
 and Rust read grants never cross this boundary.
 
 The [PIN shuffle preference](../DESIGN.md#unlock-method-and-optional-vault-keyboard)
-is independent of native admission and attempt accounting. Keep keys empty
-during a read (up to 1.5 seconds). A failed refresh retains a confirmed choice.
-Without one, a failed or timed-out read gives one prompt a shuffled keypad
-that accepts input. Never save that choice. The next active prompt silently
-reads again. If a write and its readback both fail, discard the previous
+is independent of native admission and attempt accounting. Shuffle defaults
+to on. The independent setup completion marker defaults to false. Keep keys
+empty during a read (up to 1.5 seconds). A failed refresh retains a confirmed
+choice. Without one, a failed or timed-out read gives one prompt a shuffled
+keypad that accepts input. Never save that choice. The next active prompt
+silently reads again. If a write and its readback both fail, discard the previous
 choice and read afresh on the next prompt without replaying the write.
 A prompt keeps its layout through edits and rebuilds.
 
@@ -913,7 +914,7 @@ setting applies to the next background epoch, never extends an existing one.
 
 The public `app_appearance` channel accepts `passwordKeyboardRead {version:1}`
 and `passwordKeyboardWrite {version:1,enabled:bool}`. Both return
-`{version:1,enabled:bool}`. An absent value defaults to off. Flutter shares the
+`{version:1,enabled:bool}`. An absent value defaults to on. Flutter shares the
 startup read with the first password prompt and waits for an outstanding
 request. A failed read leaves the stored value unknown. The form uses the Vault
 keyboard for that prompt and the next prompt requests a fresh read. Only an

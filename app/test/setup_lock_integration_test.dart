@@ -29,11 +29,15 @@ void main() {
     'continue',
     'back',
     'nativeInterrupt',
-    'shuffle',
+    'keepDefault',
+    'disableShuffle',
+    'enableShuffle',
     'restore',
     'previousSetup',
   ]) {
-    final shuffle = action == 'shuffle';
+    final initiallyEnabled = action != 'enableShuffle';
+    final changeShuffle = action == 'disableShuffle' || !initiallyEnabled;
+    final usePin = changeShuffle || action == 'keepDefault';
     final restore = action == 'restore';
     final previous = action == 'previousSetup';
     final back = action == 'back' || restore || previous;
@@ -43,11 +47,12 @@ void main() {
           ? 'native interruption settles without user action'
           : back
           ? 'Back drains owner ($action)'
-          : shuffle
-          ? 'Shuffle is saved before the first PIN'
+          : usePin
+          ? 'PIN setup respects the shuffle choice ($action)'
           : 'Continue records exact choices after folding'}',
       (tester) async {
-        var stored = false;
+        var stored = initiallyEnabled;
+        var writes = 0;
         messenger.setMockMethodCallHandler(
           const MethodChannel('com.keplr.vizor.vault/app_appearance'),
           (call) async {
@@ -58,6 +63,7 @@ void main() {
               return {'version': 1, 'enabled': previous};
             }
             if (call.method == 'pinShuffleWrite') {
+              writes++;
               stored = call.arguments['enabled'] as bool;
             }
             return {'version': 1, 'enabled': stored};
@@ -115,9 +121,10 @@ void main() {
             return terminal.future;
           }
           if (call.method == 'continueSetupFlow') {
-            expect(arguments['method'], shuffle ? 'pin' : 'password');
-            expect(stored, shuffle);
-            expect(arguments['useBiometrics'], !shuffle);
+            expect(arguments['method'], usePin ? 'pin' : 'password');
+            expect(stored, action != 'disableShuffle');
+            expect(writes, changeShuffle ? 1 : 0);
+            expect(arguments['useBiometrics'], !usePin);
             return advance.future;
           }
           if (call.method == 'cancelSetupFlow') {
@@ -167,11 +174,28 @@ void main() {
         }
         final control = vaultControl(VaultSemanticIds.setupPinShuffle);
         expect(control, restore || previous ? findsNothing : findsOneWidget);
-        if (shuffle) {
+        void expectShuffle(bool enabled) {
+          expect(
+            tester
+                .getSemantics(control)
+                .getSemanticsData()
+                .flagsCollection
+                .isToggled,
+            enabled ? ui.Tristate.isTrue : ui.Tristate.isFalse,
+          );
+        }
+
+        if (usePin) {
           await tester.ensureVisible(control);
-          await tester.tap(control);
           await tester.pumpAndSettle();
-          expect(stored, isFalse);
+          expectShuffle(initiallyEnabled);
+          if (changeShuffle) {
+            await tester.tap(control);
+            await tester.pumpAndSettle();
+            expectShuffle(!initiallyEnabled);
+          }
+          expect(stored, initiallyEnabled);
+          expect(writes, 0);
           await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
         } else if (back) {
           await tester.tap(vaultControl(VaultSemanticIds.actionBack));
