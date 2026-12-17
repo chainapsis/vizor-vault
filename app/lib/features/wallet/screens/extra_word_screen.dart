@@ -280,7 +280,7 @@ class _ExtraWordScreenState extends State<ExtraWordScreen>
         backFenced: checking,
         content: [
           Text(
-            "Your 24 words plus an extra word open another vault. The extra word isn't stored, and a typo opens an empty vault.",
+            "Your 24 words and an extra word open another vault. The extra word isn't saved, and a typo opens an empty vault. It closes when you leave the app.",
             style: context.type.body.copyWith(
               color: context.colors.inkSecondary,
             ),
