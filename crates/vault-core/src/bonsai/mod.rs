@@ -26,6 +26,7 @@ mod signature_tests;
 
 pub use keys::{account_keys, receive_address};
 
+use crate::consensus_parameters::network_parameters;
 use pczt::v3::Pczt;
 use secrecy::{ExposeSecret as _, SecretVec};
 use sha2::{Digest as _, Sha256};
@@ -33,7 +34,6 @@ use transparent::{
     address::{Script, TransparentAddress},
     pq::{ParameterSet, single_key},
 };
-use vault_core::consensus_parameters::network_parameters;
 use vault_protocol::{
     AccountCommitment, NetworkId, ReviewHash,
     pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},

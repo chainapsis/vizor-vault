@@ -49,7 +49,7 @@ static ALLOCATOR: Recording = Recording;
 fn claimed_lengths_reserve_no_more_than_the_request_limit() {
     let wallet = PqWallet::public("").unwrap();
     let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
-    let account = vault_pq::PqAccount {
+    let account = vault_core::bonsai::PqAccount {
         account_index: vault_protocol::VaultAccountIndex::SELECTED,
         network: NetworkId::Testnet,
         commitment: AccountCommitment::new([7; 32]),
@@ -68,7 +68,7 @@ fn claimed_lengths_reserve_no_more_than_the_request_limit() {
         )
         .unwrap();
         LARGEST.store(0, Ordering::Relaxed);
-        let accepted = vault_pq::review(account, &request).is_ok();
+        let accepted = vault_core::bonsai::review(account, &request).is_ok();
         (accepted, LARGEST.load(Ordering::Relaxed))
     };
     assert!(review(funding).0);

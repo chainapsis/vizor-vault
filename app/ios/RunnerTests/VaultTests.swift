@@ -8542,7 +8542,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
-    // Key 0 of the public test seed, as vault-pq pins it.
+    // Key 0 of the public test seed, as the core Bonsai tests pin it.
     XCTAssertEqual(display["address"] as? String,
       try publicQuantumSafeAddress())
     let frame = try XCTUnwrap(display["frame"] as? [String: Any])
@@ -14774,7 +14774,7 @@ final class VaultTests: XCTestCase {
     return (draft.lease, Data())
   }
 
-  /// The public test mnemonic's Quantum-Safe address, from the fixture that vault-pq pins.
+  /// The public test mnemonic's Quantum-Safe address, from the fixture that the core Bonsai tests pin.
   private func publicQuantumSafeAddress() throws -> String {
     let url = try XCTUnwrap(
       Bundle(for: VaultTests.self).url(forResource: "pq-public-vault-testnet", withExtension: "json"))

@@ -2,7 +2,7 @@
 //! completed transaction, and every refusal. Each refusal is asserted for review and,
 //! separately, for signing.
 
-use vault_pq::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
+use vault_core::bonsai::{PqAccount, PqError, PqOutputKind, PqSpend, review, sign};
 use vault_protocol::{
     NetworkId, RequestId, ReviewHash,
     pq_transparent::{PqTransparentRequest, PqTransparentResponse},
@@ -12,8 +12,7 @@ use vault_test_host::pq_wallet::{
 };
 use zip32::Scope;
 
-mod common;
-use common::*;
+use super::common::*;
 
 fn request(pczt: &[u8], funding: &[Vec<u8>]) -> PqTransparentRequest {
     let funding: Vec<&[u8]> = funding.iter().map(Vec::as_slice).collect();

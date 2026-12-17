@@ -698,7 +698,7 @@ view leaves the address concealed. Tapping the seal shows the prepared address
 without another credential prompt in the active vault. Once the native display is
 adopted, the light brightens, the hexagon turns 60 degrees and settles, and
 the plate breaks from the centre outward into squares that drift away inside
-the plate over 1.6 s, uncovering the selected network's address of post-quantum key 0; the address text
+the plate over 1.6 s, uncovering the selected network's [post-quantum key 0 address](crates/vault-core/src/bonsai/keys.rs). The address text
 then fades in. The QR and address never move. Reduce Motion holds the light
 still and replaces the opening with a 100 ms fade. The owner row reads
 "{wallet} · transparent" beside the Quantum-Safe pool sign, and the view has
