@@ -28,7 +28,11 @@ pub(super) const REFERENCED: [&str; 10] = [
 ];
 
 /// Cases outside that corpus carry their review in the display file.
-const EMBEDDED: [&str; 1] = ["linked-transparent-parent.json"];
+const EMBEDDED: [&str; 3] = [
+    "linked-transparent-parent.json",
+    "above-standard-fee.json",
+    "shield-internal.json",
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-display")
@@ -337,6 +341,81 @@ fn linked_transparent_parent_display_matches_live_owner() {
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
     check_embedded(EMBEDDED[0], &capture);
+}
+
+const ABOVE_STANDARD_FEE_INPUT: &str = "above-standard-fee.signer.pczt";
+
+fn above_standard_fee_input() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/independent-native-review-inputs")
+        .join(ABOVE_STANDARD_FEE_INPUT)
+}
+
+/// The fee fixture builder randomizes its transaction, so the signer PCZT is
+/// exported once and retained; only its review is regenerated.
+#[test]
+#[ignore = "writes the retained above-standard-fee payment PCZT once"]
+fn export_above_standard_fee_input() {
+    let path = above_standard_fee_input();
+    assert!(!path.exists(), "export the retained PCZT once");
+    let build = vault_test_host::fixture::build_vault_fee_fixture_for_network(
+        NetworkId::Mainnet,
+        vault_core::SupportedConsensusBranch::Nu6_3,
+        50_000,
+        0,
+    )
+    .unwrap();
+    std::fs::write(path, build.signer_pczt).unwrap();
+}
+
+/// An ordinary payment paying more than the conventional fee, so the fee
+/// warning is presented.
+#[test]
+fn above_standard_fee_display_matches_live_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+    let child = SigningRequest::new(
+        RequestId::new([0x93; 32]),
+        NetworkId::Mainnet,
+        selection.account_commitment,
+        std::fs::read(above_standard_fee_input()).unwrap(),
+    )
+    .unwrap();
+    let request = final_one_child_round(child);
+    let begun = prepare_request(
+        request.clone(),
+        SpendPolicy::provisional(NetworkId::Mainnet),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let capture = capture_live_payment(&request, &snapshot);
+    assert_eq!(capture.display["fee_zat"], 50_000);
+    assert_eq!(capture.display["fee_above_standard"], true);
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    check_embedded(EMBEDDED[1], &capture);
+}
+
+/// Transparent coins moved into this account's shielded pool.
+#[test]
+fn shield_internal_display_matches_live_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let fixture = retained_round_fixture(RetainedRoundCase::ShieldInternal);
+    let begun = prepare_request(
+        fixture.request.clone(),
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let capture = capture_live_payment(&fixture.request, &snapshot);
+    assert_eq!(capture.display["all_members_shielding"], true);
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    check_embedded(EMBEDDED[2], &capture);
 }
 
 #[test]
