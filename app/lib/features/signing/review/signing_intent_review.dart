@@ -196,6 +196,17 @@ class SigningIntentReview extends StatelessWidget {
           type: ScreenCopy.votingAuthority,
         ),
     ];
+    // A payment to this vault's own Quantum-Safe address looks like an external
+    // one until its card; the marker shows it on the first screen. Signing
+    // proves the claim.
+    final paying = recipients.where((recipient) => !recipient.owned);
+    final ownAddressChip =
+        paying.isNotEmpty && paying.every((recipient) => recipient.claimedOwn)
+        ? const KindChip(
+            label: ScreenCopy.paymentToOwnAddress,
+            icon: VaultIcons.wallet,
+          )
+        : null;
     final cardRecipients =
         recipients.length > 1 ||
         (round?.isPayment == true && round!.members.length > 1);
@@ -367,10 +378,10 @@ class SigningIntentReview extends StatelessWidget {
           identifier: VaultSemanticIds.reviewSource,
           child: Column(
             children: [
-              if (saplingPaymentChip(spends) case final chip?) ...[
-                chip,
-                const SizedBox(height: 8),
-              ],
+              for (final chip in [
+                ?saplingPaymentChip(spends),
+                ?ownAddressChip,
+              ]) ...[chip, const SizedBox(height: 8)],
               Semantics(
                 container: true,
                 excludeSemantics: true,
@@ -400,6 +411,9 @@ class SigningIntentReview extends StatelessWidget {
             child: PayeeCard(
               kind: recipient.owned
                   ? ScreenCopy.verifiedThisAccount
+                  // The card names the claim as well as the hero marker.
+                  : recipient.claimedOwn
+                  ? ScreenCopy.paymentToOwnAddress
                   : recipient.addressKind == SpendAddressKind.quantumSafe
                   ? ScreenCopy.quantumSafeAddress
                   : recipient.addressKind == SpendAddressKind.tex
@@ -461,18 +475,23 @@ class SigningIntentReview extends StatelessWidget {
       );
     }
     if (voting == null && onOpenDetails != null) {
+      final amount = ReviewActionAmount(
+        action: action,
+        amountZat: amountZat,
+        centered: true,
+        caption: round != null && round.members.length > 1
+            ? ScreenCopy.transactionCount(round.members.length)
+            : null,
+      );
       return SigningReviewLayout(
         value: VaultIdentifiedSemantics(
           key: const ValueKey('verified-value-source'),
           identifier: VaultSemanticIds.reviewSource,
-          child: ReviewActionAmount(
-            action: action,
-            amountZat: amountZat,
-            centered: true,
-            caption: round != null && round.members.length > 1
-                ? ScreenCopy.transactionCount(round.members.length)
-                : null,
-          ),
+          child: ownAddressChip == null
+              ? amount
+              : Column(
+                  children: [ownAddressChip, const SizedBox(height: 8), amount],
+                ),
         ),
         warnings: [
           ?connectionWarning,
@@ -499,6 +518,9 @@ class SigningIntentReview extends StatelessWidget {
               child: PayeeCard(
                 kind: recipient.owned
                     ? ScreenCopy.verifiedThisAccount
+                    // The card names the claim as well as the hero marker.
+                    : recipient.claimedOwn
+                    ? ScreenCopy.paymentToOwnAddress
                     : recipient.addressKind == SpendAddressKind.quantumSafe
                     ? ScreenCopy.quantumSafeAddress
                     : recipient.addressKind == SpendAddressKind.tex
@@ -520,6 +542,8 @@ class SigningIntentReview extends StatelessWidget {
                   DetailRow(
                     label: recipient.owned
                         ? ScreenCopy.backToYou
+                        : recipient.claimedOwn
+                        ? ScreenCopy.toOwnAddress
                         : ScreenCopy.toRecipient,
                     value: network.amount(value),
                   ),

@@ -39,7 +39,20 @@ List<Widget> reviewOutputRows(
             ? 'To this vault'
             : ScreenCopy.change,
         value: review.network.amount(output.amountZat),
-        below: AddressBlock(output.address),
+        // The Quantum-Safe type travels with the output into details, where
+        // the review's own badge view is not shown.
+        below: output.addressKind == SpendAddressKind.quantumSafe
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AddressBlock(output.address),
+                  const SizedBox(height: 6),
+                  const ReviewInputAddressBadge(
+                    kind: ReviewInputAddressKind.quantumSafe,
+                  ),
+                ],
+              )
+            : AddressBlock(output.address),
       ),
     if (output.memo case final memo? when memo.kind == ReviewMemoKind.text)
       if (memo.decodedText?.isNotEmpty ?? false)
