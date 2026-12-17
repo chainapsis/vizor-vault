@@ -785,7 +785,7 @@ fn foreign_sapling_padding_with_nonzero_value_or_extra_shape_is_refused() {
 }
 
 #[test]
-fn foreign_sapling_padding_readable_through_a_supplied_ock_must_be_empty() {
+fn foreign_sapling_padding_must_recover_to_an_empty_memo() {
     let original = build_outputs(
         NetworkId::Testnet,
         Scope::External,
@@ -810,9 +810,16 @@ fn foreign_sapling_padding_readable_through_a_supplied_ock_must_be_empty() {
             Ok(())
         })
         .unwrap();
-    // Without a disclosed key the ciphertext is unreadable and stays opaque.
-    let opaque = validate_public(original.clone()).unwrap();
-    assert_eq!(opaque_count(&opaque, ReviewPool::Sapling), Some(1));
+    // The explicit recipient and rseed recover the text memo without a key.
+    let invalid = SpendError::InvalidCommitment("invalid Sapling note facts".to_owned());
+    assert_eq!(validate_public(original.clone()).err().unwrap(), invalid);
+    // Upstream padding whose ciphertext does not decrypt is refused too.
+    let automatic = build(NetworkId::Testnet, Scope::External, false);
+    let unreadable = altered(automatic, |json| {
+        let byte = &mut json["sapling"]["outputs"][0]["enc_ciphertext"][0];
+        *byte = json!(byte.as_u64().unwrap() ^ 1);
+    });
+    assert_eq!(validate_public(unreadable).err().unwrap(), invalid);
     let disclosed = altered(original, |json| {
         for (index, ock) in ocks.iter().enumerate() {
             json["sapling"]["outputs"][index]["ock"] = json!(ock);
@@ -824,44 +831,44 @@ fn foreign_sapling_padding_readable_through_a_supplied_ock_must_be_empty() {
     );
 }
 
-/// The schema-1 review CBOR omits opaque counts but binds the request digest,
-/// effect hash and listed output positions; padding is committed through them.
+/// The schema-1 review CBOR omits opaque counts but binds the request digest
+/// and effect hash; padding count and positions are committed through them.
 #[test]
 fn review_hash_commits_to_padding_count_and_positions() {
-    let change_position = |validated: &vault_core::spend::ValidatedSpend| {
-        validated
-            .review()
-            .outputs
-            .iter()
-            .find(|output| output.pool == ReviewPool::Sapling)
+    // Sapling to transparent: two builder dummies and no presigned dummy
+    // spends, so the same transaction with its padding swapped stays valid.
+    let upstream = vault_test_host::sapling_signing_measurement::build_public_upstream(
+        NetworkId::Testnet,
+        1,
+        vault_test_host::sapling_signing_measurement::Destination::Transparent,
+        vault_core::SupportedConsensusBranch::Nu6_3,
+    )
+    .unwrap();
+    let base = validate_public(upstream.clone()).unwrap();
+    assert_eq!(opaque_count(&base, ReviewPool::Sapling), Some(2));
+    let swapped = altered(upstream, |json| {
+        json["sapling"]["outputs"]
+            .as_array_mut()
             .unwrap()
-            .action_index
-    };
-    let build_change = |tag| {
-        validate_public(build_with_rng(
-            NetworkId::Testnet,
-            Scope::External,
-            false,
-            OutputCase::SaplingChange,
-            tag,
-        ))
-        .unwrap()
-    };
-    let base = build_change(0x61);
-    assert_eq!(opaque_count(&base, ReviewPool::Sapling), Some(1));
-    // The builder shuffles the dummy; find a run that places it elsewhere.
-    let moved = (0x62..=0x7f)
-        .map(build_change)
-        .find(|other| change_position(other) != change_position(&base))
-        .expect("the builder shuffle moves the padding output");
-    assert_eq!(opaque_count(&moved, ReviewPool::Sapling), Some(1));
-    assert_ne!(moved.request_digest(), base.request_digest());
-    assert_ne!(moved.effect_hash(), base.effect_hash());
-    assert_ne!(moved.review_hash(), base.review_hash());
+            .swap(0, 1);
+    });
+    let swapped = validate_public(swapped).unwrap();
+    assert_eq!(opaque_count(&swapped, ReviewPool::Sapling), Some(2));
+    assert_eq!(swapped.review().fee_zat, base.review().fee_zat);
+    assert_ne!(swapped.request_digest(), base.request_digest());
+    assert_ne!(swapped.effect_hash(), base.effect_hash());
+    assert_ne!(swapped.review_hash(), base.review_hash());
     // A different padding count is a different transaction and review.
+    let one_dummy = validate_public(build_outputs(
+        NetworkId::Testnet,
+        Scope::External,
+        false,
+        OutputCase::SaplingChange,
+    ))
+    .unwrap();
+    assert_eq!(opaque_count(&one_dummy, ReviewPool::Sapling), Some(1));
     let two_dummies = validate_public(build(NetworkId::Testnet, Scope::External, false)).unwrap();
-    assert_eq!(opaque_count(&two_dummies, ReviewPool::Sapling), Some(2));
-    assert_ne!(two_dummies.review_hash(), base.review_hash());
+    assert_ne!(one_dummy.review_hash(), two_dummies.review_hash());
     // Removing a padding output breaks the binding key: no review exists.
     let removed = altered(build(NetworkId::Testnet, Scope::External, false), |json| {
         json["sapling"]["outputs"].as_array_mut().unwrap().pop();

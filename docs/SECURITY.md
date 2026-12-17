@@ -1117,8 +1117,9 @@ only as opaque counts. This matches the pinned builders that Vizor Wallet
 uses; ZIP 219 and ZIP 318 do not require owned padding, and the former
 owned-padding rule refused every Sapling-funded Wallet request. The assurance
 given up is naming the padding recipient: Vault cannot show where a padding
-note goes or prove its ciphertext empty. Readable nonempty plaintext is still
-refused. An opaque count does not establish empty or random ciphertext;
+note goes. Sapling padding must decrypt from its explicit fields to an empty
+memo; unrecoverable Orchard-family padding cannot be proven empty. Readable
+nonempty plaintext is still refused. An opaque count does not establish empty or random ciphertext;
 deliberately unrecoverable ciphertext may carry arbitrary bounded bytes, and
 the request and review hashes bind those exact bytes.
 Native review JSON is checked against verified facts when generated.

@@ -120,30 +120,36 @@ pub(super) fn scope_for_address(
 /// The pinned Sapling builder pads a bundle with spends to this many outputs.
 const MIN_SAPLING_OUTPUTS: usize = 2;
 
-/// Upstream padding declares no recipient. Plaintext readable through a
-/// supplied outgoing key must be padding-empty, as for Orchard-family padding.
+/// Upstream padding declares no recipient, and its explicit recipient and
+/// rseed make the note plaintext recoverable. The memo must be padding-empty,
+/// so unowned Sapling padding never carries unreadable or nonempty bytes.
 fn check_unowned_zero_padding(output: &sapling::pczt::Output) -> Result<(), SpendError> {
+    use zcash_note_encryption::{Domain, try_output_recovery_with_pkd_esk};
     if output.user_address().is_some() {
         return Err(invalid());
     }
-    if let Some(ock) = output.ock() {
-        let description = sapling::bundle::OutputDescription::from_parts(
-            output.cv().clone(),
-            *output.cmu(),
-            output.ephemeral_key().clone(),
-            *output.enc_ciphertext(),
-            *output.out_ciphertext(),
-            (),
-        );
-        let domain = sapling::note_encryption::SaplingDomain::new(
-            sapling::note_encryption::Zip212Enforcement::On,
-        );
-        let (note, _, memo) =
-            try_output_recovery_with_ock(&domain, ock, &description, output.out_ciphertext())
-                .ok_or_else(invalid)?;
-        if note.cmu() != *output.cmu() || !crate::spend::memo_is_padding(memo) {
-            return Err(invalid());
-        }
+    let note = Note::from_parts(
+        output.recipient().ok_or_else(invalid)?,
+        output.value().ok_or_else(invalid)?,
+        sapling::Rseed::AfterZip212(output.rseed().ok_or_else(invalid)?),
+    );
+    let domain = sapling::note_encryption::SaplingDomain::new(
+        sapling::note_encryption::Zip212Enforcement::On,
+    );
+    let esk = sapling::note_encryption::SaplingDomain::derive_esk(&note).ok_or_else(invalid)?;
+    let pk_d = sapling::note_encryption::SaplingDomain::get_pk_d(&note);
+    let description = sapling::bundle::OutputDescription::from_parts(
+        output.cv().clone(),
+        *output.cmu(),
+        output.ephemeral_key().clone(),
+        *output.enc_ciphertext(),
+        *output.out_ciphertext(),
+        (),
+    );
+    let (recovered, _, memo) =
+        try_output_recovery_with_pkd_esk(&domain, pk_d, esk, &description).ok_or_else(invalid)?;
+    if recovered.cmu() != *output.cmu() || !crate::spend::memo_is_padding(memo) {
+        return Err(invalid());
     }
     Ok(())
 }

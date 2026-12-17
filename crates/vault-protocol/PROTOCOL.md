@@ -880,19 +880,21 @@ request the Wallet built.
 Zero value is proven per output by the existing commitment checks: Sapling
 `cv` and note commitment with the binding-key trapdoor sum, Orchard-family
 `cv_net` and `cmx`, and each pool's value balance. Unowned Sapling padding is
-admitted only while the bundle has exactly the builder's two outputs.
+admitted only while the bundle has exactly the builder's two outputs, and
+only when its explicit recipient and `rseed` recover the note plaintext.
 Plaintext that Vault can read must be padding-empty (all zero bytes or a
-ZIP 302 empty memo): supplied memo plaintext, Orchard-family plaintext
-recovered from the Action's explicit fields, and Sapling plaintext recovered
-through a supplied `ock`. Anything else is refused as `BindingMismatch` (`3`),
+ZIP 302 empty memo): that Sapling plaintext, supplied memo plaintext, and
+Orchard-family plaintext recovered from the Action's explicit fields.
+Anything else is refused as `BindingMismatch` (`3`),
 as is a zero-valued output that declares a `user_address` without proven
 ownership. A zero-valued transparent output is refused as `InvalidInput`
 (`1`), and a positive foreign Orchard output stays refused even when other
 Orchard inputs keep its pool balance nonnegative.
 
-An opaque count proves zero value only. Vault cannot name the padding
-recipient or read unrecoverable ciphertext, which can carry arbitrary bytes
-within the existing bounds. The immutable original request and the
+An opaque count proves zero value; for Sapling it also proves an empty
+memo. Vault cannot name the padding recipient or read unrecoverable
+Orchard-family ciphertext, which can carry arbitrary bytes within the
+existing bounds. The immutable original request and the
 transaction/signature checks bind those exact bytes, and the spend review
 hash binds them through the request digest and effect hash, so the count and
 positions of the padding are part of what is approved. Vault invents no memo,
