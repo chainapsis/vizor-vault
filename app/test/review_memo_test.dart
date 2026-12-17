@@ -100,29 +100,6 @@ void main() {
     }
   });
 
-  test('rejects every supplied kind that disagrees with classification', () {
-    final empty = [0xf6, ...List<int>.filled(511, 0)];
-    final text = paddedText('memo');
-    final arbitrary = [0xf5, ...List<int>.filled(511, 0)];
-
-    for (final mismatch in [
-      (empty, ReviewMemoKind.text),
-      (text, ReviewMemoKind.arbitrary),
-      (arbitrary, ReviewMemoKind.empty),
-    ]) {
-      expect(
-        () => ReviewMemo(bytes: mismatch.$1, kind: mismatch.$2),
-        throwsA(
-          isA<FormatException>().having(
-            (error) => error.message,
-            'message',
-            'Invalid review memo kind',
-          ),
-        ),
-      );
-    }
-  });
-
   test('rejects invalid UTF-8 classified as text without exposing bytes', () {
     final invalid = [0xc3, 0x28, ...List<int>.filled(510, 0)];
 

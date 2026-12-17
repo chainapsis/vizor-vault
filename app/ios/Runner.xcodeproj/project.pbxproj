@@ -113,7 +113,6 @@
 		F10000000000000100000001 /* UnifiedScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000001 /* UnifiedScanTests.swift */; };
 		F10000000000000100000002 /* UnifiedScanCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000002 /* UnifiedScanCoordinator.swift */; };
 		C016BA430000000100000002 /* UnifiedScanTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA430000000200000002 /* UnifiedScanTransfer.swift */; };
-		7D5345414C00000100000093 /* round-review-schema2.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000093 /* round-review-schema2.json */; };
 		19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */; };
 		19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE402 /* batch-review.json */; };
 		19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE502 /* voting-review.json */; };
@@ -312,7 +311,6 @@
 		F10000000000000200000001 /* UnifiedScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000002 /* UnifiedScanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanCoordinator.swift; sourceTree = "<group>"; };
 		C016BA430000000200000002 /* UnifiedScanTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanTransfer.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000093 /* round-review-schema2.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "round-review-schema2.json"; sourceTree = "<group>"; };
 		19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/ordinary-send-review.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE402 /* batch-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/batch-review.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE502 /* voting-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/voting-review.json"; sourceTree = SOURCE_ROOT; };
@@ -403,7 +401,6 @@
 				F25000000000000200000002 /* SelectedScanStateTests.swift */,
 				F27000000000000200000002 /* CaptureAuthorityTests.swift */,
 				F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */,
-				7D5345414C00000200000093 /* round-review-schema2.json */,
 				19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */,
 				19BE12D04B7E0ABF35DBE402 /* batch-review.json */,
 				19BE12D04B7E0ABF35DBE502 /* voting-review.json */,
@@ -747,7 +744,6 @@
 				7D5345414C00000100000053 /* mainnet-receive-addresses.json in Resources */,
 				7D5345414C00000100000054 /* mainnet-manifest.json in Resources */,
 				7D5345414C00000100000055 /* testnet-manifest.json in Resources */,
-				7D5345414C00000100000093 /* round-review-schema2.json in Resources */,
 				19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */,
 				D20261214000000100000001 /* prepared-round-frames.json in Resources */,
 				19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */,

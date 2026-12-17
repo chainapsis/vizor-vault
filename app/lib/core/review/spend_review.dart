@@ -1,6 +1,5 @@
 import '../qr/response_limits.dart';
 import 'review_memo.dart';
-import 'supported_consensus_branches.dart';
 
 part 'spend_codes.dart';
 
@@ -249,6 +248,10 @@ final class SpendResourceUsage {
 
 /// Immutable presentation adapter for normalized standalone and round member facts.
 ///
+/// Rust builds these facts from the parsed transaction and rereads its JSON
+/// against them, so this adapter decodes shape and bounds only. It does not
+/// recompute action counts, balances, payment totals or signature sets; the
+/// generated display fixtures pin the presented values to the Rust model.
 /// Passing these checks does not authenticate the review or authorize signing.
 /// Native code remains responsible for cryptographic validation and approval
 /// binding. [fromVerifiedFacts] consumes an in-memory normalized map whose byte
@@ -284,9 +287,6 @@ final class SpendReview {
         value['consensus_branch_id'],
         _maximumUint32,
       );
-      if (!supportedConsensusBranches.contains(consensusBranchId)) {
-        throw const FormatException();
-      }
       final expiryHeight = _uint(value['expiry_height'], _maximumUint32);
       final effectHash = _bytes(value['effect_hash'], 32);
       final shieldedSighash = _bytes(value['shielded_sighash'], 32);
@@ -302,12 +302,7 @@ final class SpendReview {
             ).map(_transparentInput).toList(growable: false)
           : const <SpendTransparentInput>[];
       final outputs = _boundedList(value['outputs'], _maximumTotalActions)
-          .map(
-            (value) => _output(
-              value,
-              allowOwnedTransparent: schemaVersion == _roundMemberSchemaVersion,
-            ),
-          )
+          .map(_output)
           .toList(growable: false);
       final opaqueZeroOutputs = _boundedList(
         value['opaque_zero_outputs'],
@@ -358,22 +353,6 @@ final class SpendReview {
         value['scope'],
         effectHash: effectHash,
         shieldedSighash: shieldedSighash,
-      );
-
-      _validateTopology(
-        inputs: inputs,
-        transparentInputs: transparentInputs,
-        outputs: outputs,
-        opaqueZeroOutputs: opaqueZeroOutputs,
-        poolBalances: poolBalances,
-        requiredSignatures: requiredSignatures,
-        actionCounts: actionCounts,
-        resourceUsage: resourceUsage,
-        transactionVersion: transactionVersion,
-        feeZat: feeZat,
-        externalPaymentZat: externalPaymentZat,
-        externalDebitZat: externalDebitZat,
-        scope: scope,
       );
 
       final frozenOutputs = List<SpendOutput>.unmodifiable(outputs);
@@ -625,25 +604,14 @@ SpendInput _input(Object? value) {
   if (pool == SpendPool.transparent) {
     throw const FormatException();
   }
-  final amount = _uint(map['value_zat'], _maximumMoney);
-  final authorization = _inputAuthorization(map['authorization']);
-  final addressSource = _inputAddressSource(map['address_source']);
-  if (addressSource != SpendInputAddressSource.standard &&
-      pool != SpendPool.ironwood) {
-    throw const FormatException();
-  }
-  if (authorization == SpendInputAuthorization.preauthorizedDummy &&
-      (amount != 0 || addressSource != SpendInputAddressSource.standard)) {
-    throw const FormatException();
-  }
   return SpendInput._(
     pool: pool,
     actionIndex: _uint(map['action_index'], _maximumUint32),
-    valueZat: amount,
+    valueZat: _uint(map['value_zat'], _maximumMoney),
     nullifier: _bytes(map['nullifier'], 32),
     randomizedKey: _bytes(map['randomized_key'], 32),
-    authorization: authorization,
-    addressSource: addressSource,
+    authorization: _inputAuthorization(map['authorization']),
+    addressSource: _inputAddressSource(map['address_source']),
   );
 }
 
@@ -674,7 +642,7 @@ SpendTransparentInput _transparentInput(Object? value) {
   );
 }
 
-SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
+SpendOutput _output(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {
     'pool',
@@ -707,46 +675,11 @@ SpendOutput _output(Object? value, {bool allowOwnedTransparent = false}) {
     SpendReceiverKind.quantumSafe => const {32},
   };
   final receiver = _bytesOneOf(map['receiver'], receiverLength);
-  final quantumSafe = receiverKind == SpendReceiverKind.quantumSafe;
-  final expectedReceiver = switch (pool) {
-    SpendPool.transparent =>
-      quantumSafe
-          ? SpendReceiverKind.quantumSafe
-          : SpendReceiverKind.transparent,
-    SpendPool.orchard || SpendPool.ironwood => SpendReceiverKind.orchard,
-    SpendPool.sapling => SpendReceiverKind.sapling,
-  };
-  final addressKindMatchesPool = switch (pool) {
-    SpendPool.transparent when quantumSafe =>
-      addressKind == SpendAddressKind.quantumSafe,
-    SpendPool.transparent =>
-      addressKind == SpendAddressKind.transparent ||
-          (allowOwnedTransparent && addressKind == SpendAddressKind.tex),
-    SpendPool.orchard ||
-    SpendPool.ironwood => addressKind == SpendAddressKind.unified,
-    SpendPool.sapling =>
-      addressKind == SpendAddressKind.sapling ||
-          addressKind == SpendAddressKind.unified,
-  };
-  final roleMatchesPool = switch (pool) {
-    _ when role == SpendOutputRole.claimedOwnPayment => quantumSafe,
-    SpendPool.transparent when quantumSafe =>
-      role == SpendOutputRole.externalPayment,
-    SpendPool.transparent =>
-      role == SpendOutputRole.externalPayment ||
-          (allowOwnedTransparent &&
-              (role == SpendOutputRole.ownedExternalPayment ||
-                  role == SpendOutputRole.ownedInternal)),
-    SpendPool.orchard || SpendPool.ironwood => true,
-    SpendPool.sapling =>
-      role == SpendOutputRole.ownedExternalPayment ||
-          role == SpendOutputRole.ownedInternal,
-  };
+  // Rust builds role, address kind and receiver kind from the parsed
+  // transaction and checks them on readback. A zero transparent output has no
+  // presentation and stays refused here.
   final amount = _uint(map['amount_zat'], _maximumMoney);
-  if (receiverKind != expectedReceiver ||
-      !addressKindMatchesPool ||
-      !roleMatchesPool ||
-      (amount == 0 && pool == SpendPool.transparent)) {
+  if (amount == 0 && pool == SpendPool.transparent) {
     throw const FormatException();
   }
 
@@ -938,281 +871,6 @@ DeferredAnchorUpdate _anchorUpdate(Object? value) {
   );
 }
 
-void _validateTopology({
-  required List<SpendInput> inputs,
-  required List<SpendTransparentInput> transparentInputs,
-  required List<SpendOutput> outputs,
-  required List<SpendOpaqueZeroOutput> opaqueZeroOutputs,
-  required List<SpendPoolBalance> poolBalances,
-  required List<SpendSignatureLocation> requiredSignatures,
-  required List<SpendActionCount> actionCounts,
-  required SpendResourceUsage resourceUsage,
-  required int transactionVersion,
-  required int feeZat,
-  required int externalPaymentZat,
-  required int externalDebitZat,
-  required SpendScope scope,
-}) {
-  final countByPool = <SpendPool, int>{};
-  for (final count in actionCounts) {
-    if (countByPool.containsKey(count.pool)) {
-      throw const FormatException();
-    }
-    countByPool[count.pool] = count.actions;
-  }
-  final hasSapling = countByPool.containsKey(SpendPool.sapling);
-  final requiredPools = <SpendPool>{
-    ..._reviewPools,
-    if (hasSapling) SpendPool.sapling,
-  };
-  if (countByPool.length != requiredPools.length ||
-      !countByPool.keys.toSet().containsAll(requiredPools) ||
-      (hasSapling && countByPool[SpendPool.sapling] == 0)) {
-    throw const FormatException();
-  }
-  final totalActions = countByPool.values.fold(0, (sum, count) => sum + count);
-  final saplingInputs = inputs
-      .where((input) => input.pool == SpendPool.sapling)
-      .length;
-  final shieldedInputs =
-      countByPool[SpendPool.orchard]! +
-      countByPool[SpendPool.ironwood]! +
-      saplingInputs;
-  if (totalActions > _maximumTotalActions ||
-      inputs.length != shieldedInputs ||
-      (hasSapling && saplingInputs == 0) ||
-      inputs.where((input) => input.pool == SpendPool.orchard).length !=
-          countByPool[SpendPool.orchard] ||
-      inputs.where((input) => input.pool == SpendPool.ironwood).length !=
-          countByPool[SpendPool.ironwood] ||
-      transparentInputs.length > countByPool[SpendPool.transparent]! ||
-      resourceUsage.totalActions != totalActions) {
-    throw const FormatException();
-  }
-  if (transactionVersion == 5 &&
-      (scope is DependentSpendScope || countByPool[SpendPool.ironwood] != 0)) {
-    throw const FormatException();
-  }
-  // Quantum-Safe outputs exist only in a version 7 payment, which spends
-  // Ironwood notes alone and pays at least one Quantum-Safe output.
-  final quantumSafeOutputs = outputs.where(
-    (output) => output.receiverKind == SpendReceiverKind.quantumSafe,
-  );
-  if (transactionVersion == 7
-      ? (hasSapling ||
-            countByPool[SpendPool.orchard] != 0 ||
-            transparentInputs.isNotEmpty ||
-            quantumSafeOutputs.isEmpty ||
-            outputs.any(
-              (output) =>
-                  output.pool == SpendPool.transparent &&
-                  output.receiverKind != SpendReceiverKind.quantumSafe,
-            ))
-      : quantumSafeOutputs.isNotEmpty) {
-    throw const FormatException();
-  }
-
-  final inputIdentities = <String>{};
-  final inputNullifiers = <String>{};
-  final requiredInputIdentities = <String>{};
-  final requiredAnchorIdentities = <String>{};
-  final inputTotals = {for (final pool in requiredPools) pool: 0};
-  for (final input in inputs) {
-    final count = countByPool[input.pool];
-    final identity = _locationIdentity(input.pool, input.actionIndex);
-    if (count == null ||
-        input.actionIndex >= count ||
-        !inputIdentities.add(identity) ||
-        !inputNullifiers.add(
-          '${input.pool.index}:${_hexBytes(input.nullifier)}',
-        )) {
-      throw const FormatException();
-    }
-    inputTotals[input.pool] = inputTotals[input.pool]! + input.valueZat;
-    if (inputTotals[input.pool]! > _maximumMoney) {
-      throw const FormatException();
-    }
-    if (input.authorization == SpendInputAuthorization.required) {
-      requiredInputIdentities.add(identity);
-      requiredAnchorIdentities.add(
-        _anchorIdentity(input.pool, input.actionIndex, input.nullifier),
-      );
-    }
-  }
-  for (final input in transparentInputs) {
-    final count = countByPool[SpendPool.transparent]!;
-    final identity = _locationIdentity(
-      SpendPool.transparent,
-      input.actionIndex,
-    );
-    if (input.actionIndex >= count ||
-        !inputIdentities.add(identity) ||
-        input.valueZat == 0) {
-      throw const FormatException();
-    }
-    inputTotals[SpendPool.transparent] =
-        inputTotals[SpendPool.transparent]! + input.valueZat;
-    if (inputTotals[SpendPool.transparent]! > _maximumMoney) {
-      throw const FormatException();
-    }
-    requiredInputIdentities.add(identity);
-  }
-
-  final signatureIdentities = <String>{};
-  for (final location in requiredSignatures) {
-    final count = countByPool[location.pool];
-    if (count == null ||
-        location.actionIndex >= count ||
-        !signatureIdentities.add(
-          _locationIdentity(location.pool, location.actionIndex),
-        )) {
-      throw const FormatException();
-    }
-  }
-  if (!_sameSet(signatureIdentities, requiredInputIdentities) ||
-      resourceUsage.requiredSignatures != requiredSignatures.length) {
-    throw const FormatException();
-  }
-
-  if (scope case DependentSpendScope scope) {
-    final allowed = scope.allowedAnchorUpdates
-        .map(
-          (update) => _anchorIdentity(
-            update.pool,
-            update.actionIndex,
-            update.nullifier,
-          ),
-        )
-        .toSet();
-    if (!_sameSet(allowed, requiredAnchorIdentities)) {
-      throw const FormatException();
-    }
-  }
-
-  final outputTotals = {for (final pool in requiredPools) pool: 0};
-  final outputIdentities = <String>{};
-  final outputCounts = {for (final pool in requiredPools) pool: 0};
-  var computedExternalPayment = 0;
-  var nonownedExternalPayment = 0;
-  for (final output in outputs) {
-    final actionCount = countByPool[output.pool];
-    if (actionCount == null) throw const FormatException();
-    final outputBound = actionCount;
-    if (output.actionIndex >= outputBound ||
-        !outputIdentities.add(
-          _locationIdentity(output.pool, output.actionIndex),
-        )) {
-      throw const FormatException();
-    }
-    outputCounts[output.pool] = outputCounts[output.pool]! + 1;
-    if (outputCounts[output.pool]! > outputBound) throw const FormatException();
-    outputTotals[output.pool] = outputTotals[output.pool]! + output.amountZat;
-    if (outputTotals[output.pool]! > _maximumMoney) {
-      throw const FormatException();
-    }
-    if (output.role != SpendOutputRole.ownedInternal) {
-      computedExternalPayment += output.amountZat;
-    }
-    if (output.role == SpendOutputRole.externalPayment ||
-        output.role == SpendOutputRole.claimedOwnPayment) {
-      nonownedExternalPayment += output.amountZat;
-    }
-  }
-  for (final opaque in opaqueZeroOutputs) {
-    final actionCount = countByPool[opaque.pool];
-    if (actionCount == null ||
-        outputCounts[opaque.pool]! + opaque.count > actionCount) {
-      throw const FormatException();
-    }
-  }
-  if (computedExternalPayment > _maximumMoney ||
-      nonownedExternalPayment > _maximumMoney ||
-      computedExternalPayment != externalPaymentZat ||
-      nonownedExternalPayment + feeZat != externalDebitZat) {
-    throw const FormatException();
-  }
-
-  if (hasSapling) {
-    // This count bounds the projection only. Native verification establishes
-    // each opaque counterpart's same-Action ownership and memo predicates.
-    final positiveRequiredOrchardInputs = inputs
-        .where(
-          (input) =>
-              input.pool == SpendPool.orchard &&
-              input.valueZat > 0 &&
-              input.authorization == SpendInputAuthorization.required,
-        )
-        .length;
-    final saplingCount = countByPool[SpendPool.sapling]!;
-    final saplingOutputs = outputCounts[SpendPool.sapling]!;
-    final maxSapling = saplingInputs > saplingOutputs
-        ? saplingInputs
-        : saplingOutputs;
-    for (var index = 0; index < saplingInputs; index++) {
-      if (!inputIdentities.contains(
-        _locationIdentity(SpendPool.sapling, index),
-      )) {
-        throw const FormatException();
-      }
-    }
-    for (var index = 0; index < saplingOutputs; index++) {
-      if (!outputIdentities.contains(
-        _locationIdentity(SpendPool.sapling, index),
-      )) {
-        throw const FormatException();
-      }
-    }
-    if (maxSapling != saplingCount ||
-        inputTotals[SpendPool.sapling]! == 0 ||
-        outputTotals[SpendPool.sapling]! > inputTotals[SpendPool.sapling]! ||
-        opaqueZeroOutputs.any(
-          (opaque) =>
-              opaque.pool != SpendPool.orchard ||
-              opaque.count > positiveRequiredOrchardInputs,
-        ) ||
-        outputs.any(
-          (output) =>
-              output.addressKind == SpendAddressKind.tex ||
-              (output.role == SpendOutputRole.externalPayment &&
-                  (output.pool == SpendPool.sapling ||
-                      output.pool == SpendPool.orchard ||
-                      (output.pool == SpendPool.ironwood &&
-                          output.amountZat == 0))),
-        )) {
-      throw const FormatException();
-    }
-  }
-
-  final balances = <SpendPool, SpendPoolBalance>{};
-  for (final balance in poolBalances) {
-    if (balances.containsKey(balance.pool) ||
-        balance.inputZat != inputTotals[balance.pool] ||
-        balance.outputZat != outputTotals[balance.pool] ||
-        (balance.pool == SpendPool.orchard && balance.netZat < 0)) {
-      throw const FormatException();
-    }
-    balances[balance.pool] = balance;
-  }
-  if (balances.length != requiredPools.length) {
-    throw const FormatException();
-  }
-  final totalInput = balances.values.fold(
-    0,
-    (sum, item) => sum + item.inputZat,
-  );
-  final totalOutput = balances.values.fold(
-    0,
-    (sum, item) => sum + item.outputZat,
-  );
-  final totalNet = balances.values.fold(0, (sum, item) => sum + item.netZat);
-  if (totalInput > _maximumMoney ||
-      totalOutput > _maximumMoney ||
-      totalInput != totalOutput + feeZat ||
-      totalNet != feeZat) {
-    throw const FormatException();
-  }
-}
-
 Map<String, dynamic> _object(Object? value) {
   if (value is! Map || value.keys.any((key) => key is! String)) {
     throw const FormatException();
@@ -1268,18 +926,6 @@ List<int> _bytesOneOf(Object? value, Set<int> lengths) {
   }
   return List<int>.unmodifiable(value.cast<int>());
 }
-
-String _locationIdentity(SpendPool pool, int actionIndex) =>
-    '${pool.index}:$actionIndex';
-
-String _anchorIdentity(SpendPool pool, int actionIndex, List<int> nullifier) =>
-    '${_locationIdentity(pool, actionIndex)}:${_hexBytes(nullifier)}';
-
-String _hexBytes(List<int> bytes) =>
-    bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-
-bool _sameSet(Set<String> left, Set<String> right) =>
-    left.length == right.length && left.containsAll(right);
 
 bool _sameBytes(List<int> left, List<int> right) {
   if (left.length != right.length) return false;

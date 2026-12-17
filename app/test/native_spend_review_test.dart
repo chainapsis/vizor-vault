@@ -39,11 +39,6 @@ Map<String, dynamic> _requiredInput(Map<String, dynamic> value) =>
       (input) => input['authorization'] == 'required',
     );
 
-Map<String, dynamic> _dummyInput(Map<String, dynamic> value) =>
-    (value['inputs'] as List).cast<Map<String, dynamic>>().singleWhere(
-      (input) => input['authorization'] == 'preauthorized_dummy',
-    );
-
 Map<String, dynamic> _copyFixture() =>
     jsonDecode(_fixtureSource) as Map<String, dynamic>;
 
@@ -169,16 +164,9 @@ void main() {
           }
           expect(() => decodeSource(native), _invalidReview);
         }
-        final nonIronwood = sourceFixture();
-        _requiredInput(nonIronwood)['pool'] = 'orchard';
-        _requiredInput(nonIronwood)['address_source'] = 'one_time';
-        expect(() => decodeSource(nonIronwood), _invalidReview);
         final extra = sourceFixture();
         _requiredInput(extra)['user_index'] = 1;
         expect(() => decodeSource(extra), _invalidReview);
-        final dummy = sourceFixture();
-        _dummyInput(dummy)['address_source'] = 'one_time';
-        expect(() => decodeSource(dummy), _invalidReview);
       },
     );
   }
@@ -203,21 +191,9 @@ void main() {
     expect(decoded.review.externalDebitZat, 15000);
   });
 
-  test('owned transparent output remains schema-1-only and rejects receiver or pool downgrade', () {
-    final schema2 = _ownedTransparentRoundMember()
-      ..['schema_version'] = 2
-      ..remove('transparent_inputs');
-    expect(
-      () => NativeSpendReview.decodeJson(
-        jsonEncode(schema2),
-        identity: _identity(schema2),
-      ),
-      _invalidReview,
-    );
-
+  test('owned transparent output rejects receiver or pool downgrade', () {
     for (final mutate in <void Function(Map<String, dynamic>)>[
       (output) => output['receiver_kind'] = 'orchard',
-      (output) => output['address_kind'] = 'unified',
       (output) => output['pool'] = 'sapling',
     ]) {
       final member = _ownedTransparentRoundMember();

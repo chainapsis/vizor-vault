@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35], shadows = [NetworkChannelNativeBridge::class])
 class VotingReviewAdapterContractTest {
     @Before fun selectThePublicMainnetFixtureNetwork() {
-        // Shadow only the JNI network query; the production validator still compares every member.
+        // Shadow only the JNI network query.
         NetworkChannelNativeBridge.__staticInitializer__()
         assertEquals(VaultNetwork.MAINNET, VaultNetwork.selected())
     }
@@ -86,13 +86,8 @@ class VotingReviewAdapterContractTest {
     }
 
     @Test fun actualSingleAndMultiVotingPass() = runCase("valid", true)
-    @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false)
-    @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun changedMemberCountIsRejected() = runCase("member_count", false, "producer_row_03_voting_member_ordinals")
     @Test fun changedMultiMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_voting_member_ordinals")
-    @Test fun conflictingRoundContextIsRejected() = runCase("round_context_conflict", false)
-    @Test fun conflictingSnapshotIsRejected() = runCase("snapshot_conflict", false)
-    @Test fun conflictingHotkeyIsRejected() = runCase("hotkey_conflict", false)
     @Test fun conflictingRawTotalIsRejected() = runCase("raw_total_conflict", false, "producer_row_23_voting_totals")
     @Test fun conflictingDelegatedTotalIsRejected() = runCase("delegated_total_conflict", false, "producer_row_23_voting_totals")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)

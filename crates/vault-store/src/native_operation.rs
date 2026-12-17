@@ -213,14 +213,11 @@ impl NativeSigningRoundOperation {
         self.lease.0 == *candidate
     }
 
+    /// The caller has already matched the lease before deriving `context`.
     pub(crate) fn finish_with_context(
         self,
-        candidate_lease: &[u8; 32],
         mut context: FreshVaultSigningContext,
     ) -> Result<CompletedSigningRound, SigningRoundFinishError> {
-        if self.lease.0 != *candidate_lease {
-            return Err(SigningRoundFinishError::LeaseMismatch);
-        }
         let PreparedSigningRound {
             state,
             identity,

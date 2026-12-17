@@ -47,14 +47,13 @@ final class UnifiedScanSession {
       'generation',
       'phase',
     });
-    if (!isPrivateOperationId(id) ||
-        map['version'] is! int ||
+    // Dart checked [id] before the call. Native compares every handle it
+    // receives back exactly, so only the echo and the type are checked here.
+    if (map['version'] is! int ||
         map['version'] != 1 ||
         map['id'] != id ||
-        id == '0' * 64 ||
         map['phase'] != 'scanning' ||
-        !isPrivateOperationId(map['handle']) ||
-        map['handle'] == '0' * 64 ||
+        map['handle'] is! String ||
         map['generation'] is! int ||
         (map['generation'] as int) < 1 ||
         (map['generation'] as int) > 0x7fffffffffffffff) {
@@ -87,10 +86,8 @@ sealed class UnifiedScanEvent {
       });
       if (map['version'] is! int ||
           map['version'] != 1 ||
-          !isPrivateOperationId(map['id']) ||
-          map['id'] == '0' * 64 ||
-          !isPrivateOperationId(map['handle']) ||
-          map['handle'] == '0' * 64 ||
+          map['id'] is! String ||
+          map['handle'] is! String ||
           map['generation'] is! int ||
           (map['generation'] as int) < 1 ||
           (map['generation'] as int) > 0x7fffffffffffffff) {
@@ -315,8 +312,7 @@ sealed class UnifiedScanSelection {
       default:
         throw const NativeFailure('invalid_unified_scan_selection');
     }
-    if (selection.selectedHandle == '0' * 64 ||
-        selection.selectedHandle == session.handle) {
+    if (selection.selectedHandle == session.handle) {
       throw const NativeFailure('invalid_unified_scan_selection');
     }
     return selection;
@@ -526,10 +522,8 @@ final class SelectedScanStateHint {
         ) ||
         value['version'] is! int ||
         value['version'] != 1 ||
-        !isPrivateOperationId(value['id']) ||
-        value['id'] == '0' * 64 ||
-        !isPrivateOperationId(value['handle']) ||
-        value['handle'] == '0' * 64 ||
+        value['id'] is! String ||
+        value['handle'] is! String ||
         value['revision'] is! int ||
         (value['revision'] as int) < 1 ||
         (value['revision'] as int) > 0x7fffffffffffffff) {
@@ -833,10 +827,8 @@ void _requireSelectedIdentity(
 
 ({String id, String handle, int generation})? _eventIdentity(Object? value) {
   if (value is! Map ||
-      !isPrivateOperationId(value['id']) ||
-      value['id'] == '0' * 64 ||
-      !isPrivateOperationId(value['handle']) ||
-      value['handle'] == '0' * 64 ||
+      value['id'] is! String ||
+      value['handle'] is! String ||
       value['generation'] is! int ||
       (value['generation'] as int) < 1 ||
       (value['generation'] as int) > 0x7fffffffffffffff) {

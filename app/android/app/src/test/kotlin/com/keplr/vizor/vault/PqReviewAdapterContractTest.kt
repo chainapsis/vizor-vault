@@ -40,7 +40,7 @@ class PqReviewAdapterContractTest {
             assertEquals(1, proof.getInt("review_hash_version"))
             val bindingHex = proof.getString("review_binding")
             val binding = bindingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            val native = RoundNativeFake().apply { network = 2 }
+            val native = RoundNativeFake()
             binding.copyInto(native.binding)
             val body = selected.getJSONObject("review").toString().toByteArray()
             val status = selected.getInt("status")
@@ -94,8 +94,8 @@ class PqReviewAdapterContractTest {
         fun accepts(bytes: Int, frames: Int): Boolean {
             val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
                 "max_qr_side" to null, "qr_payload_bytes" to null)
-            return validSigningRoundReview(review + ("content" to fields) +
-                ("projected_response_geometry" to geometry), source.getString("review_binding")) { "testnet" }
+            return signingRoundReviewFacts(review + ("content" to fields) +
+                ("projected_response_geometry" to geometry)) != null
         }
         val bytes = ResponseLimits.pqResponseBytes
         val frames = ResponseLimits.pqResponseFrames
@@ -107,10 +107,6 @@ class PqReviewAdapterContractTest {
     }
 
     @Test fun actualFourActionCapturesPass() = runCase("valid")
-    @Test fun wrongSchemaIsRejected() = runCase("wrong_schema")
-    @Test fun wrongBindingIsRejected() = runCase("wrong_binding")
-    @Test fun unknownContentFieldIsRejected() = runCase("unknown_content_field")
-    @Test fun wrongSingleMemberCountIsRejected() = runCase("member_count")
     @Test fun obsoleteRoleIsForwardedForDartToReject() = runCase("obsolete_role")
     @Test fun unknownOutputFieldIsForwardedForDartToReject() = runCase("unknown_output_field")
     @Test fun totalMeaningRemainsWithRust() = runCase("total_leaving_conflict")

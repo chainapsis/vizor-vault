@@ -27,7 +27,6 @@ enum NativePaymentFixtures {
     let transparentScopes: [String]
     let outputs: [String] // pool, role, address kind, amount, receiver length
     let receiverKinds: [String]
-    let display: String
   }
 
   private static let expected: [Fact] = [
@@ -37,70 +36,70 @@ enum NativePaymentFixtures {
          inputs: ["ironwood:refund:required:120000", "ironwood:one_time:required:100000", "ironwood:standard:required:110000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:65000:43", "ironwood:external_payment:unified:250000:43"],
-         receiverKinds: ["orchard", "orchard"], display: "0.00265 TAZ"),
+         receiverKinds: ["orchard", "orchard"]),
     Fact(path: "owned-external.json", network: "mainnet", geometry: [284, 1],
          amounts: [20000, 10000, 20000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: ["orchard:standard:required:0", "orchard:standard:required:100000", "ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0"],
          transparentScopes: [],
          outputs: ["orchard:owned_internal:unified:70000:43", "ironwood:owned_external_payment:unified:10000:43"],
-         receiverKinds: ["orchard", "orchard"], display: "0.0002 ZEC"),
+         receiverKinds: ["orchard", "orchard"]),
     Fact(path: "owned-transparent.json", network: "mainnet", geometry: [215, 1],
          amounts: [10000, 75000, 85000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: [],
          transparentScopes: ["ephemeral"],
          outputs: ["transparent:external_payment:tex:75000:25"],
-         receiverKinds: ["transparent"], display: "0.00085 ZEC"),
+         receiverKinds: ["transparent"]),
     Fact(path: "payments/external-ironwood.json", network: "testnet", geometry: [422, 1],
          amounts: [20000, 1980000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:external_payment:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.02 TAZ"),
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"]),
     Fact(path: "payments/owned-transparent.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 15000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:owned_external_payment:transparent:1985000:25"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.00015 TAZ"),
+         receiverKinds: ["sapling", "sapling", "transparent"]),
     Fact(path: "payments/transparent.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:25"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.02 TAZ"),
+         receiverKinds: ["sapling", "sapling", "transparent"]),
     Fact(path: "payments/transparent-script-hash.json", network: "testnet", geometry: [422, 1],
          amounts: [15000, 1985000, 2000000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43", "transparent:external_payment:transparent:1985000:23"],
-         receiverKinds: ["sapling", "sapling", "transparent"], display: "0.02 TAZ"),
+         receiverKinds: ["sapling", "sapling", "transparent"]),
     Fact(path: "plain-t-mainnet.json", network: "mainnet", geometry: [215, 1],
          amounts: [15000, 100000, 115000],
          pools: ["transparent", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0"],
          transparentScopes: ["external"],
          outputs: ["ironwood:owned_internal:unified:135000:43", "transparent:external_payment:transparent:100000:25"],
-         receiverKinds: ["orchard", "transparent"], display: "0.00115 ZEC"),
+         receiverKinds: ["orchard", "transparent"]),
     Fact(path: "sapling-consolidation.json", network: "testnet", geometry: [422, 1],
          amounts: [10000, 1990000, 10000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["sapling:owned_external_payment:sapling:1990000:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["sapling", "sapling"], display: "0.0001 TAZ"),
+         receiverKinds: ["sapling", "sapling"]),
     Fact(path: "sapling-self.json", network: "testnet", geometry: [422, 1],
          amounts: [20000, 0, 20000],
          pools: ["transparent", "sapling", "orchard", "ironwood"],
          inputs: ["ironwood:standard:preauthorized_dummy:0", "ironwood:standard:preauthorized_dummy:0", "sapling:standard:required:1000000", "sapling:standard:required:1000000"],
          transparentScopes: [],
          outputs: ["ironwood:owned_internal:unified:0:43", "ironwood:owned_internal:unified:1980000:43", "sapling:owned_external_payment:sapling:0:43", "sapling:owned_internal:sapling:0:43"],
-         receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.0002 TAZ"),
+         receiverKinds: ["orchard", "orchard", "sapling", "sapling"]),
   ]
 
   // The Rust tests that write each review; their stale checks gate these bytes.
@@ -280,7 +279,7 @@ enum NativePaymentFixtures {
       throw Failure.inventory
     }
     var positive = 0
-    var refused = 0
+    var forwarded = 0
     let matching = samples.filter { $0.fact.network == network.label }
     let opposite = samples.filter { $0.fact.network != network.label }
     for item in matching + opposite {
@@ -296,13 +295,13 @@ enum NativePaymentFixtures {
       phase = "raw parse"
       let parsed = parse(item.bytes, item.binding)
       defer { parsed?.close() }
+      guard let review = parsed else { throw Failure.projection }
+      // Rust refuses a network switch while a round is live; the adapter forwards either network.
       if item.fact.network != network.label {
-        guard parsed == nil else { throw Failure.network }
-        outcome = "refused"
-        refused += 1
+        outcome = "forwarded"
+        forwarded += 1
         continue
       }
-      guard let review = parsed else { throw Failure.projection }
       phase = "bound projection"
       guard review.binding == item.binding,
             review.operationId == item.raw["operation_id"] as? String,
@@ -310,14 +309,14 @@ enum NativePaymentFixtures {
             review.memberCount == 1,
             NSDictionary(dictionary: review.review).isEqual(to: item.raw)
       else { throw Failure.projection }
-      phase = "payment facts and PIN detail"
+      phase = "payment facts"
       try checkFacts(review, item.fact)
       phase = "derived controls"
       try controls(item, ready: ready)
       outcome = "matched"
       positive += 1
     }
-    guard positive == (network == .mainnet ? 3 : 7), refused == 10 - positive, ready()
+    guard positive == (network == .mainnet ? 3 : 7), forwarded == 10 - positive, ready()
     else {
       XCTFail("Native payment \(network.label) failed at final inventory or readiness")
       throw Failure.network
@@ -356,93 +355,31 @@ enum NativePaymentFixtures {
             "\(pool):\(role):\(address):\(amount):\(hex.utf8.count / 2)" == fact.outputs[i],
             output["receiver_kind"] as? String == fact.receiverKinds[i] else { throw Failure.projection }
     }
-    guard let detail = review.pinSigningDetail, detail.count == 2,
-          detail["kind"] as? String == "amount", detail["display"] as? String == fact.display
-    else { throw Failure.projection }
   }
 
-  // Mutations exercise the Swift projection only. The pinned raw bytes stay intact.
+  // Mutations exercise the Swift extraction only. The pinned raw bytes stay intact.
   private static func controls(_ item: Sample, ready: () -> Bool) throws {
-    func expect(_ value: Object, accepted: Bool = false, binding: [UInt8]? = nil) throws {
+    func expectRefused(_ value: Object) throws {
       guard ready(), IOSVaultNetwork.selected.label == item.fact.network else { throw Failure.network }
       let bytes = try JSONSerialization.data(withJSONObject: value)
-      let parsed = parse(bytes, binding ?? item.binding)
+      let parsed = parse(bytes, item.binding)
       defer { parsed?.close() }
-      guard (parsed != nil) == accepted else { throw Failure.control }
-      if let parsed {
-        do { try checkFacts(parsed, item.fact); throw Failure.control } catch Failure.projection {}
-      }
+      guard parsed == nil else { throw Failure.control }
     }
     let raw = item.raw
-    var wrong = item.binding
-    wrong[0] ^= 1
-    try expect(raw, binding: wrong)
-    for (key, value) in [("schema_version", 2), ("profile", "signing_round_v1"), ("member_count", 2),
-                         ("request_digest", nil)] as [(String, Any?)] {
+    for (key, value) in [("member_count", 0), ("member_count", IOSSigningRoundLimits.maximumMembers + 1),
+                         ("operation_id", nil), ("request_digest", nil)] as [(String, Any?)] {
       var changed = raw
       changed[key] = value
-      try expect(changed)
-    }
-    for key in ["manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
-                "expected_prefix_digest", "projected_prefix_digest", "final_round", "extra"] {
-      var changed = raw
-      changed[key] = NSNull()
-      try expect(changed)
+      try expectRefused(changed)
     }
     for (key, value) in [("canonical_bytes", IOSSigningRoundLimits.ordinaryResponseBytes + 1), ("fragment_count", IOSSigningRoundLimits.ordinaryResponseFrames + 1)] {
       var changed = raw
       var geometry = try XCTUnwrap(raw["projected_response_geometry"] as? Object)
       geometry[key] = value
       changed["projected_response_geometry"] = geometry
-      try expect(changed)
+      try expectRefused(changed)
     }
-    let content = try XCTUnwrap(raw["content"] as? Object)
-    let members = try XCTUnwrap(content["members"] as? [Object])
-    let first = try XCTUnwrap(members.first)
-    let member = try XCTUnwrap(first["review"] as? Object)
-    func alter(_ key: String, _ value: Any, accepted: Bool = false) throws {
-      var root = raw
-      var copy = content
-      copy[key] = value
-      root["content"] = copy
-      try expect(root, accepted: accepted)
-    }
-    func child(_ key: String, _ value: Any) throws {
-      var envelope = first
-      var copy = member
-      copy[key] = value
-      envelope["review"] = copy
-      try alter("members", [envelope])
-    }
-    var misplaced = first
-    misplaced["ordinal"] = 1
-    try alter("members", [misplaced])
-    try alter("fee_above_standard", 0)
-    try child("change_index_unusual", 1)
-    try child("network", item.fact.network == "mainnet" ? "testnet" : "mainnet")
-    let account = try XCTUnwrap(member["account_commitment"] as? String)
-    try child("account_commitment", (account.first == "0" ? "1" : "0") + String(account.dropFirst()))
-
-    guard item.fact.path == "sapling-self.json" else { return }
-    let inputs = try XCTUnwrap(member["inputs"] as? [Object])
-    let index = try XCTUnwrap(inputs.firstIndex { $0["pool"] as? String == "sapling" })
-    var badSource = inputs
-    badSource[index]["address_source"] = "unknown"
-    try child("inputs", badSource)
-    var unknown = inputs
-    unknown[index]["pool"] = "sprout"
-    try child("inputs", unknown)
-    let pools = try XCTUnwrap(content["pools"] as? [Object])
-    guard pools.count == 4 else { throw Failure.projection }
-    var altered = pools
-    altered[1]["pool"] = "sprout"
-    try alter("pools", altered)
-    try alter("pools", pools + [pools[1]])
-    // The parser caps known rows. The separate fixture oracle requires the exact set.
-    altered = pools
-    altered[2]["pool"] = "sapling"
-    try alter("pools", altered, accepted: true)
-    try alter("pools", pools.filter { $0["pool"] as? String != "sapling" }, accepted: true)
   }
 }
 
@@ -598,7 +535,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, done in done(original) },
         review: { _, _, _, done in pending = done },
-        finish: { _, _, _, _, _, _, _ in XCTFail("Rebinding must not approve") },
+        finish: { _, _, _, _, _, _ in XCTFail("Rebinding must not approve") },
         redisplay: { _, _, _, _, _ in XCTFail("Rebinding must not request metadata") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Rebinding must not request a frame") },
         cancelIntake: { _ in XCTFail("Reviewed root must use its terminal token"); return 9 },
@@ -649,10 +586,8 @@ final class SharedSpendTests: XCTestCase {
     for family in families {
       let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
       let raw = try XCTUnwrap(valid["review"] as? [String: Any])
-      if raw["network"] as? String != IOSVaultNetwork.selected.label {
-        XCTAssertNil(parseRequestReview(raw, binding: family.binding))
-        continue
-      }
+      // These rigs run on the selected network's captures.
+      if raw["network"] as? String != IOSVaultNetwork.selected.label { continue }
       let parsed = try XCTUnwrap(parseRequestReview(raw, binding: family.binding))
       onMain {
         let id = String(repeating: "ab", count: 32)
@@ -678,7 +613,7 @@ final class SharedSpendTests: XCTestCase {
             XCTAssertTrue(storage === owner)
             pending = done
           },
-          finish: { _, _, _, _, _, _, _ in XCTFail("Interrupted review reached protected signing") },
+          finish: { _, _, _, _, _, _ in XCTFail("Interrupted review reached protected signing") },
           redisplay: { _, _, _, _, _ in XCTFail("Interrupted review published metadata") },
           frame: { _, _, _, _, _, _, _ in XCTFail("Interrupted review published a frame") },
           cancelIntake: { cancelledScans.append($0); return 0 },
@@ -741,10 +676,8 @@ final class SharedSpendTests: XCTestCase {
     for family in families {
       let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
       let raw = try XCTUnwrap(valid["review"] as? [String: Any])
-      if raw["network"] as? String != IOSVaultNetwork.selected.label {
-        XCTAssertNil(parseRequestReview(raw, binding: family.binding))
-        continue
-      }
+      // These rigs run on the selected network's captures.
+      if raw["network"] as? String != IOSVaultNetwork.selected.label { continue }
       let parsed = try XCTUnwrap(parseRequestReview(raw, binding: family.binding))
       onMain {
         let id = String(repeating: "ab", count: 32)
@@ -760,7 +693,7 @@ final class SharedSpendTests: XCTestCase {
           workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true }, acknowledge: { _, done in done(originalReview) },
           review: { _, _, _, done in done(.success(parsed)) },
-          finish: { _, _, _, _, _, _, _ in protectedCalls += 1; XCTFail("Foreign authority reached protected work") },
+          finish: { _, _, _, _, _, _ in protectedCalls += 1; XCTFail("Foreign authority reached protected work") },
           redisplay: { _, _, _, _, done in done(.failure(.unavailable)) },
           frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
           cancelIntake: { cancelledScans.append($0); return 0 },
@@ -817,17 +750,15 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testActualPqAdapterMutations() throws {
-    let accepted = Set(["valid", "obsolete_role", "unknown_output_field", "total_leaving_conflict",
-      "headline_conflict", "own_role_conflict", "oversized_outputs"])
     for family in try PqReviewAdapterContract.load() {
       for item in family.cases {
         if try isRefusal(item) { continue }
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRequestReview(review, binding: family.binding)
-        XCTAssertEqual(parsed != nil, accepted.contains(id) && review["network"] as? String == IOSVaultNetwork.selected.label, "\(family.name):\(id)")
+        // Rust owns the review contract; Swift refuses only the response QR geometry.
+        XCTAssertEqual(parsed != nil, id != "oversized_geometry", "\(family.name):\(id)")
         if let parsed {
-          // Rust owns role and amount meaning; Swift forwards the bounded projection unchanged.
           XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
           XCTAssertEqual(parsed.binding, family.binding)
         }
@@ -835,35 +766,32 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testReviewContentAndGeometryRequireExactlyTheGeneratedKeys() throws {
-    func check(_ cases: [[String: Any]], binding: [UInt8], contentKeys: Set<String>) throws {
+  func testResponseGeometryRequiresExactlyTheGeneratedKeys() throws {
+    func check(_ cases: [[String: Any]], binding: [UInt8]) throws {
       let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
       let review = try XCTUnwrap(valid["review"] as? [String: Any])
       XCTAssertNotNil(parseRequestReview(review, binding: binding))
-      for (field, keys) in [
-        ("content", contentKeys),
-        ("projected_response_geometry", SigningReviewKeys.projectedResponseGeometry),
-      ] {
-        let original = try XCTUnwrap(review[field] as? [String: Any])
-        XCTAssertEqual(Set(original.keys), keys)
-        var changed = review
-        for key in keys {
-          var missing = original
-          missing.removeValue(forKey: key)
-          changed[field] = missing
-          XCTAssertNil(parseRequestReview(changed, binding: binding), "\(field).\(key)")
-        }
-        var extra = original
-        extra["unexpected"] = NSNull()
-        changed[field] = extra
-        XCTAssertNil(parseRequestReview(changed, binding: binding), field)
+      let field = "projected_response_geometry"
+      let keys = SigningReviewKeys.projectedResponseGeometry
+      let original = try XCTUnwrap(review[field] as? [String: Any])
+      XCTAssertEqual(Set(original.keys), keys)
+      var changed = review
+      for key in keys {
+        var missing = original
+        missing.removeValue(forKey: key)
+        changed[field] = missing
+        XCTAssertNil(parseRequestReview(changed, binding: binding), "\(field).\(key)")
       }
+      var extra = original
+      extra["unexpected"] = NSNull()
+      changed[field] = extra
+      XCTAssertNil(parseRequestReview(changed, binding: binding), field)
     }
     for payment in [try OrdinarySendAdapterContract.load(), try BatchReviewAdapterContract.load()] {
-      try check(payment.cases, binding: payment.binding, contentKeys: SigningReviewKeys.paymentContent)
+      try check(payment.cases, binding: payment.binding)
     }
-    for vote in try VotingReviewAdapterContract.load() {
-      try check(vote.cases, binding: vote.binding, contentKeys: SigningReviewKeys.votingContent)
+    for family in try VotingReviewAdapterContract.load() + PqReviewAdapterContract.load() {
+      try check(family.cases, binding: family.binding)
     }
   }
 
@@ -874,9 +802,8 @@ final class SharedSpendTests: XCTestCase {
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRequestReview(review, binding: family.binding)
-        // These two post-export edits are rejected upstream by producer_row_23_voting_totals.
-        let projects = ["valid", "raw_total_conflict", "delegated_total_conflict"].contains(id)
-        XCTAssertEqual(parsed != nil, projects, "\(family.name):\(id)")
+        // Rust owns the review contract; Swift refuses only the response QR geometry.
+        XCTAssertEqual(parsed != nil, id != "oversized_geometry", "\(family.name):\(id)")
         if let parsed {
           XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
           XCTAssertEqual(parsed.binding, family.binding)
@@ -893,13 +820,12 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRequestReview(review, binding: corpus.binding)
-      let accepted = ["valid", "wrong_member_schema", "request_digest_mismatch", "conflicting_fee_flag"].contains(id)
-      XCTAssertEqual(parsed != nil, accepted, id)
+      // Rust owns the review contract; Swift refuses only the response QR geometry.
+      XCTAssertEqual(parsed != nil, id != "oversized_geometry", id)
       if let parsed {
-        // Rust owns request-digest meaning; native forwards its bounded projection unchanged.
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
         XCTAssertEqual(parsed.binding, corpus.binding, id)
-        XCTAssertEqual(parsed.memberCount, 2, id)
+        XCTAssertEqual(parsed.memberCount, review["member_count"] as? Int, id)
       }
     }
   }
@@ -910,14 +836,9 @@ final class SharedSpendTests: XCTestCase {
       if try isRefusal(item) { continue }
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
-      if id == "valid" {
-        var wrongSchema = review
-        wrongSchema["schema_version"] = 3
-        XCTAssertNil(parseRequestReview(wrongSchema, binding: corpus.binding))
-      }
       let parsed = parseRequestReview(review, binding: corpus.binding)
-      let accepted = ["valid", "wrong_member_schema", "missing_ownership_claim", "conflicting_fee_flag"].contains(id)
-      XCTAssertEqual(parsed != nil, accepted, id)
+      // Rust owns the review contract; Swift refuses only the response QR geometry.
+      XCTAssertEqual(parsed != nil, id != "oversized_geometry", id)
       if let parsed {
         // Parser-only mutations do not bypass Rust's precommit projection gate.
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
@@ -1196,48 +1117,6 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
   }
 
-  func testPinDetailUsesOnlyTheFrozenNetwork() throws {
-    let fixture = currentPaymentFixture()
-    let content = try XCTUnwrap(fixture.review["content"] as? [String: Any])
-    for (network, unit) in [(IOSVaultNetwork.mainnet, "ZEC"), (.testnet, "TAZ")] {
-      let detail = IOSSigningRoundReview.pinSigningDetail(purpose: "payment", content: content, network: network)
-      XCTAssertEqual(detail?["display"] as? String, "0.0003 \(unit)")
-    }
-    var missingNetwork = fixture.review
-    missingNetwork.removeValue(forKey: "network")
-    XCTAssertNil(parseRequestReview(missingNetwork, binding: fixture.binding))
-  }
-
-  func testCredentialSummaryUsesTheVerifiedBoundTotalAndNotRecipientArithmetic() throws {
-    let fixture = currentPaymentFixture()
-    var review = fixture.review
-    var content = try XCTUnwrap(review["content"] as? [String: Any])
-    let parsed = try XCTUnwrap(parseRequestReview(review, binding: fixture.binding))
-    XCTAssertEqual(parsed.pinSigningDetail?["kind"] as? String, "amount")
-    XCTAssertEqual(parsed.pinSigningDetail?["display"] as? String, "0.0003 ZEC")
-    XCTAssertEqual(Set(parsed.pinSigningDetail?.keys.map { $0 } ?? []), ["kind", "display"])
-
-    // An internal movement displays the same Rust total, which is only the fee.
-    // Do not derive a replacement amount from its owned outputs.
-    content["total_leaving_zat"] = content["fee_zat"]
-    review["content"] = content
-    let internalMove = try XCTUnwrap(parseRequestReview(review, binding: fixture.binding))
-    XCTAssertEqual(internalMove.pinSigningDetail?["kind"] as? String, "amount")
-    XCTAssertEqual(internalMove.pinSigningDetail?["display"] as? String, "0.0002 ZEC")
-    XCTAssertEqual(Set(internalMove.pinSigningDetail?.keys.map { $0 } ?? []), ["kind", "display"])
-
-    content["total_leaving_zat"] = 0
-    review["content"] = content
-    let invalidTotal = try XCTUnwrap(parseRequestReview(review, binding: fixture.binding))
-    XCTAssertNil(invalidTotal.pinSigningDetail)
-  }
-
-  func testCredentialSummaryKeepsVoteWithoutAnAmount() throws {
-    let vote = try XCTUnwrap(parseVotingRound(votingRoundProjection()))
-    XCTAssertEqual(vote.pinSigningDetail?["kind"] as? String, "vote")
-    XCTAssertEqual(Set(vote.pinSigningDetail?.keys.map { $0 } ?? []), ["kind"])
-  }
-
   func testIndependentProducerFixtureAndDerivedResponseBounds() {
     let fixture = currentPaymentFixture()
     XCTAssertNotNil(
@@ -1354,13 +1233,7 @@ final class SharedSpendTests: XCTestCase {
   func testSyntheticPqResponseFamilyByteAndFrameBoundaries() throws {
     let family = try XCTUnwrap(PqReviewAdapterContract.load().first { $0.name == "move_in" })
     let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
-    var value = try XCTUnwrap(valid["review"] as? [String: Any])
-    // Exercise geometry on the selected network. The unmodified Testnet
-    // capture is tested separately by testActualPqAdapterMutations.
-    var content = try XCTUnwrap(value["content"] as? [String: Any])
-    content["network"] = IOSVaultNetwork.selected.label
-    value["network"] = IOSVaultNetwork.selected.label
-    value["content"] = content
+    let value = try XCTUnwrap(valid["review"] as? [String: Any])
     try assertResponseFamilyBounds(value, binding: family.binding,
       bytes: IOSSigningRoundLimits.pqResponseBytes, frames: IOSSigningRoundLimits.pqResponseFrames)
   }
@@ -1548,29 +1421,25 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(copy(511, count: 14, side: 101), .native)
   }
 
-  func testIndependentReviewRequiresExactCountLocalOrderAndContext() {
+  func testIndependentReviewRequiresCheckedCorrelationFacts() throws {
     let exact = votingRoundProjection()
     XCTAssertEqual(exact.count, 11)
-    XCTAssertNotNil(parseVotingRound(exact))
-    for bad: Any in [0, 1, 41, true, 1.5, "2", NSNull()] {
+    let parsed = try XCTUnwrap(parseVotingRound(exact))
+    let geometry = try XCTUnwrap(exact["projected_response_geometry"] as? [String: Any])
+    XCTAssertEqual(parsed.operationId, exact["operation_id"] as? String)
+    XCTAssertEqual(parsed.requestDigest, exact["request_digest"] as? String)
+    XCTAssertEqual(parsed.memberCount, 2)
+    XCTAssertEqual(parsed.canonicalBytes, geometry["canonical_bytes"] as? Int)
+    XCTAssertEqual(parsed.fragmentCount, geometry["fragment_count"] as? Int)
+    for bad: Any in [0, IOSSigningRoundLimits.maximumMembers + 1, true, 1.5, "2", NSNull()] {
       var value = exact; value["member_count"] = bad; XCTAssertNil(parseVotingRound(value))
     }
-    for key in exact.keys {
+    for key in ["operation_id", "request_digest", "member_count", "purpose", "projected_response_geometry"] {
       var value = exact; value.removeValue(forKey: key); XCTAssertNil(parseVotingRound(value), key)
     }
-    for key in ["manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
-                "expected_prefix_digest", "projected_prefix_digest", "final_round"] {
-      var value = exact; value[key] = NSNull(); XCTAssertNil(parseVotingRound(value), key)
+    for key in ["operation_id", "request_digest"] {
+      var value = exact; value[key] = 1; XCTAssertNil(parseVotingRound(value), key)
     }
-    var swapped = exact
-    var content = swapped["content"] as! [String: Any]
-    content["members"] = Array((content["members"] as! [[String: Any]]).reversed())
-    swapped["content"] = content
-    XCTAssertNil(parseVotingRound(swapped))
-    var wrongAccount = exact; wrongAccount["account_commitment"] = String(repeating: "34", count: 32)
-    XCTAssertNil(parseVotingRound(wrongAccount))
-    var wrongNetwork = exact; wrongNetwork["network"] = IOSVaultNetwork.selected == .mainnet ? "testnet" : "mainnet"
-    XCTAssertNil(parseVotingRound(wrongNetwork))
   }
 
   func testSigningRoundReviewEnforcesTheRustMemberLimit() {
@@ -1604,7 +1473,7 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         foreground: { true },
         acknowledge: { _, _ in }, review: { _, _, _, _ in },
-        finish: { _, _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
+        finish: { _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
@@ -1635,7 +1504,7 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
-          finish: { _, _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
+          finish: { _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
           frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
@@ -1668,7 +1537,7 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           now: { 100 }, foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
-          finish: { _, _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
+          finish: { _, _, _, _, admit, _ in admit(); }, redisplay: { _, _, _, _, _ in },
           frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
@@ -1711,7 +1580,7 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual((content?["hotkey_receiver"] as? String)?.count, 86)
   }
 
-  func testVotingMemberRequiresIntegerSchemaOne() throws {
+  func testVotingMemberRejectsOnlyDecimalNumberTokens() throws {
     var value = votingRoundProjection()
     mutateVotingMember(&value, index: 1) { $0["schema_version"] = "memberSchema" }
     // JSONSerialization can print 1.0 as 1. Preserve the exact wire token.
@@ -1723,68 +1592,13 @@ final class SharedSpendTests: XCTestCase {
                               binding: [UInt8](repeating: 0x12, count: 32)) != nil
       }
     }
-    XCTAssertTrue(accepts("1"))
-    for token in ["0", "2", "3", "1.0", "2.0", #""1""#, "true", "null"] {
+    // Rust owns the member schema value; the adapter keeps only the integer-token rule.
+    for token in ["0", "1", "2", #""1""#, "true", "null"] {
+      XCTAssertTrue(accepts(token), token)
+    }
+    for token in ["1.0", "2.0"] {
       XCTAssertFalse(accepts(token), token)
     }
-  }
-
-  func testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys() {
-    var extraRoot = votingRoundProjection(); extraRoot["private_context"] = []
-    XCTAssertNil(parseVotingRound(extraRoot))
-    var missingRoot = votingRoundProjection(); missingRoot.removeValue(forKey: "request_digest")
-    XCTAssertNil(parseVotingRound(missingRoot))
-
-    var extraContent = votingRoundProjection()
-    var content = extraContent["content"] as! [String: Any]
-    content["real_notes"] = []
-    extraContent["content"] = content
-    XCTAssertNil(parseVotingRound(extraContent))
-    var missingContent = votingRoundProjection()
-    content = missingContent["content"] as! [String: Any]
-    content.removeValue(forKey: "snapshot_height")
-    missingContent["content"] = content
-    XCTAssertNil(parseVotingRound(missingContent))
-
-    var extraMember = votingRoundProjection()
-    mutateVotingMember(&extraMember) { $0["pczt"] = "private" }
-    XCTAssertNil(parseVotingRound(extraMember))
-    var missingMember = votingRoundProjection()
-    mutateVotingMember(&missingMember) { $0.removeValue(forKey: "context_digest") }
-    XCTAssertNil(parseVotingRound(missingMember))
-
-    var wrongPurpose = votingRoundProjection(); wrongPurpose["purpose"] = "payment"
-    XCTAssertNil(parseVotingRound(wrongPurpose))
-  }
-
-  func testSigningRoundVotingReviewBindsMemberIdentityAndNetwork() {
-    let mutations: [(String, Int, (inout [String: Any]) -> Void)] = [
-      ("account", 1, { $0["account_commitment"] = String(repeating: "34", count: 32) }),
-      ("branch", 1, { $0["consensus_branch_id"] = 2 }),
-      ("round", 1, { $0["round_id"] = String(repeating: "34", count: 32) }),
-      ("title", 1, { $0["round_name"] = "Another round" }),
-      ("snapshot", 1, { $0["snapshot_height"] = 3_500_001 }),
-      ("address", 1, { $0["hotkey_address"] = "utest1other" }),
-      ("receiver", 1, { $0["hotkey_receiver"] = String(repeating: "14", count: 43) }),
-      ("network", 1, { $0["network"] = IOSVaultNetwork.selected == .mainnet ? "testnet" : "mainnet" }),
-    ]
-    for (name, index, mutation) in mutations {
-      var value = votingRoundProjection()
-      mutateVotingMember(&value, index: index, mutation)
-      XCTAssertNil(parseVotingRound(value), "accepted mismatched \(name)")
-    }
-
-    var shortReceiver = votingRoundProjection()
-    var shortContent = shortReceiver["content"] as! [String: Any]
-    shortContent["hotkey_receiver"] = String(repeating: "13", count: 42)
-    shortReceiver["content"] = shortContent
-    mutateVotingMember(&shortReceiver, index: 0) {
-      $0["hotkey_receiver"] = String(repeating: "13", count: 42)
-    }
-    mutateVotingMember(&shortReceiver, index: 1) {
-      $0["hotkey_receiver"] = String(repeating: "13", count: 42)
-    }
-    XCTAssertNil(parseVotingRound(shortReceiver))
   }
 
   func testSigningRoundVotingReviewLeavesArithmeticToRustAndRejectsJSONTypeDrift() {
@@ -1793,23 +1607,6 @@ final class SharedSpendTests: XCTestCase {
     content["delegated_amount_zat"] = 37_500_000
     wrongAggregate["content"] = content
     XCTAssertNotNil(parseVotingRound(wrongAggregate))
-
-    var overflow = votingRoundProjection()
-    content = overflow["content"] as! [String: Any]
-    content["raw_amount_zat"] = NSNumber(value: Int64.max)
-    overflow["content"] = content
-    XCTAssertNil(parseVotingRound(overflow))
-
-    let memberMutations: [(String, (inout [String: Any]) -> Void)] = [
-      ("boolean ballot", { $0["ballot_count"] = true }),
-      ("string snapshot", { $0["snapshot_height"] = "3500000" }),
-      ("negative amount", { $0["raw_amount_zat"] = -1 }),
-    ]
-    for (name, mutation) in memberMutations {
-      var value = votingRoundProjection()
-      mutateVotingMember(&value, mutation)
-      XCTAssertNil(parseVotingRound(value), "accepted \(name)")
-    }
 
     let wire = String(data: try! JSONSerialization.data(
       withJSONObject: votingRoundProjection(), options: .sortedKeys
@@ -1824,14 +1621,6 @@ final class SharedSpendTests: XCTestCase {
         ), binding: [UInt8](repeating: 0x12, count: 32))
       })
     }
-
-    var unsafeTitle = votingRoundProjection()
-    content = unsafeTitle["content"] as! [String: Any]
-    content["round_name"] = "Public\nsynthetic round"
-    unsafeTitle["content"] = content
-    mutateVotingMember(&unsafeTitle, index: 0) { $0["round_name"] = "Public\nsynthetic round" }
-    mutateVotingMember(&unsafeTitle, index: 1) { $0["round_name"] = "Public\nsynthetic round" }
-    XCTAssertNil(parseVotingRound(unsafeTitle))
 
     var oversizedCanonical = votingRoundProjection()
     var geometry = oversizedCanonical["projected_response_geometry"] as! [String: Any]
@@ -1980,26 +1769,6 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(member["review_hash"] as? String, (sourceMembers.first?["review"] as? [String: Any])?["review_hash"] as? String)
   }
 
-  func testRoundMembersRequireVerifiedShieldedAddressSource() {
-    func parse(_ source: Any?, remove: Bool = false, pool: String = "ironwood") -> IOSSigningRoundReview? {
-      let fixture = currentPaymentFixture()
-      var value = fixture.review
-      var content = value["content"] as! [String: Any]
-      var members = content["members"] as! [[String: Any]]
-      var member = members[0]["review"] as! [String: Any]
-      var inputs = member["inputs"] as! [[String: Any]]
-      inputs[0]["pool"] = pool
-      if remove { inputs[0].removeValue(forKey: "address_source") }
-      else { inputs[0]["address_source"] = source }
-      member["inputs"] = inputs; members[0]["review"] = member; content["members"] = members; value["content"] = content
-      return parseRequestReview(value, binding: fixture.binding)
-    }
-    for source in ["standard", "one_time", "refund"] { XCTAssertNotNil(parse(source)) }
-    XCTAssertNil(parse(nil, remove: true))
-    XCTAssertNotNil(parse("one_time", pool: "orchard"))
-    for bad: Any in [NSNull(), "unknown", "oneTime", 0, true] { XCTAssertNil(parse(bad)) }
-  }
-
   func testPaymentRoundFeeWarningExtractsBooleansWithoutRecomputingRustPolicy() {
     let fixture = currentPaymentFixture()
     func parse(_ top: Any?, _ memberFlag: Any?) -> IOSSigningRoundReview? {
@@ -2018,13 +1787,9 @@ final class SharedSpendTests: XCTestCase {
     // producer_row_09_payment_fee_warning rejects mismatched facts before prepare returns.
     for flag in [false, true] { XCTAssertNotNil(parse(flag, flag)) }
     XCTAssertNotNil(parse(false, true)); XCTAssertNotNil(parse(true, false))
-    XCTAssertNil(parse(nil, false)); XCTAssertNil(parse(false, nil))
-    for bad: Any in [NSNull(), 0, 1, "false"] {
-      XCTAssertNil(parse(bad, false)); XCTAssertNil(parse(false, bad))
-    }
   }
 
-  func testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference() {
+  func testPaymentRoundForwardsTerminalAndCandidateFlagsWithoutCandidateInference() {
     let fixture = currentPaymentFixture()
     func parse(_ top: Any?, _ candidate: Any?, terminal: Any?) -> IOSSigningRoundReview? {
       var value = fixture.review
@@ -2056,17 +1821,9 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual((consumedContent?["change_index_unusual"] as? NSNumber)?.boolValue, false)
     XCTAssertEqual((consumedMember?["change_index_unusual"] as? NSNumber)?.boolValue, false)
     XCTAssertEqual((candidate?["change_index_unusual"] as? NSNumber)?.boolValue, true)
-    XCTAssertNil(parse(nil, false, terminal: false))
-    XCTAssertNil(parse(false, nil, terminal: false))
-    XCTAssertNil(parse(false, false, terminal: nil))
-    for bad: Any in [NSNull(), 0, 1, 1.0, "false", [false]] {
-      XCTAssertNil(parse(bad, false, terminal: false))
-      XCTAssertNil(parse(false, bad, terminal: false))
-      XCTAssertNil(parse(false, false, terminal: bad))
-    }
   }
 
-  func testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview() {
+  func testPaymentRoundOpaqueZeroCountsBelongToThePreparedProducer() {
     let fixture = currentPaymentFixture()
     func parse(_ value: Any?) -> IOSSigningRoundReview? {
       var review = fixture.review
@@ -2081,86 +1838,18 @@ final class SharedSpendTests: XCTestCase {
     }
     XCTAssertNotNil(parse([] as [Any]))
     XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "ironwood", "count": 1]]))
-    XCTAssertNil(parse(nil))
-    XCTAssertNil(parse([["pool": "orchard", "count": true]]))
     // producer_row_08_payment_opaque_outputs owns pool/order/count semantics.
     XCTAssertNotNil(parse([["pool": "orchard", "count": 1], ["pool": "orchard", "count": 1]]))
     XCTAssertNotNil(parse([["pool": "ironwood", "count": 0], ["pool": "orchard", "count": 1]]))
-    XCTAssertNil(parse(Array(repeating: ["pool": "orchard", "count": 1], count: 3)))
-    var review = fixture.review
-    var content = review["content"] as! [String: Any]
-    content["opaque_zero_outputs"] = [] as [Any]
-    review["content"] = content
-    XCTAssertNil(parseRequestReview(review, binding: fixture.binding))
-    content.removeValue(forKey: "opaque_zero_outputs")
-    var members = content["members"] as! [[String: Any]]
-    members[0]["opaque_zero_outputs"] = [] as [Any]
-    content["members"] = members
-    review["content"] = content
-    XCTAssertNil(parseRequestReview(review, binding: fixture.binding))
   }
 
-  func testPqReviewRequiresEveryContentKeyAndRejectsExtraKeys() throws {
-    for family in try PqReviewAdapterContract.load() {
-      let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
-      var review = try XCTUnwrap(valid["review"] as? [String: Any])
-      var content = try XCTUnwrap(review["content"] as? [String: Any])
-      XCTAssertEqual(content.count, 14, family.name)
-      // Exercise the content guard even when the selected network differs from the capture.
-      // The original network is tested separately in testActualPqAdapterMutations.
-      review["network"] = IOSVaultNetwork.selected.label
-      content["network"] = IOSVaultNetwork.selected.label
-      func parse(_ fields: [String: Any]) -> IOSSigningRoundReview? {
-        var copy = review
-        copy["content"] = fields
-        return parseRequestReview(copy, binding: family.binding)
-      }
-      _ = try XCTUnwrap(parse(content), family.name)
-      for (key, value) in content {
-        var changed = content
-        changed.removeValue(forKey: key)
-        XCTAssertNil(parse(changed), "\(family.name) missing \(key)")
-        changed["unexpected_\(key)"] = value
-        XCTAssertNil(parse(changed), "\(family.name) renamed \(key)")
-        changed[key] = value
-        XCTAssertNil(parse(changed), "\(family.name) extra \(key)")
-      }
-    }
-  }
-
-  func testRustPqReviewsHaveOneClosedRoundAndUseTheBoundTotalForPIN() throws {
+  func testRustPqReviewsAreForwardedWithOneMember() throws {
     for family in try PqReviewAdapterContract.load() {
       let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
       let review = try XCTUnwrap(valid["review"] as? [String: Any])
-      let content = try XCTUnwrap(review["content"] as? [String: Any])
-      func changed(_ key: String, _ value: Any) -> IOSSigningRoundReview? {
-        var copy = review
-        copy[key] = value
-        return parseRequestReview(copy, binding: family.binding)
-      }
-      XCTAssertNil(changed("purpose", "payment"))
-      XCTAssertNil(changed("review_binding", String(repeating: "00", count: 32)))
-      XCTAssertNil(changed("member_count", 2))
-      for key in ["manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
-                  "expected_prefix_digest", "projected_prefix_digest", "final_round"] {
-        XCTAssertNil(changed(key, NSNull()), key)
-      }
-      for (key, value) in [
-        ("action", nil), ("members", [Any]()), ("fee_zat", true),
-        ("total_leaving_zat", 2_100_000_000_000_001),
-      ] as [(String, Any?)] {
-        var copy = content
-        copy[key] = value
-        XCTAssertNil(changed("content", copy), key)
-      }
-      let parsed = parseRequestReview(review, binding: family.binding)
-      if review["network"] as? String != IOSVaultNetwork.selected.label {
-        XCTAssertNil(parsed, "Current capture retains its real producer network")
-        continue
-      }
-      let accepted = try XCTUnwrap(parsed)
-      XCTAssertEqual(accepted.memberCount, 1)
-      XCTAssertNotNil(accepted.pinSigningDetail)
+      let accepted = try XCTUnwrap(parseRequestReview(review, binding: family.binding), family.name)
+      XCTAssertEqual(accepted.memberCount, 1, family.name)
+      XCTAssertEqual(NSDictionary(dictionary: accepted.review), NSDictionary(dictionary: review), family.name)
     }
   }
 
@@ -2178,7 +1867,7 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { 100 }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in completion(.success(held)) },
-        finish: { _, _, _, _, _, admit, completion in admit(); finishCompletion = completion },
+        finish: { _, _, _, _, admit, completion in admit(); finishCompletion = completion },
         redisplay: { _, _, _, _, completion in completion(.failure(.unavailable)) },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
@@ -2233,7 +1922,7 @@ final class SharedSpendTests: XCTestCase {
             done(result)
           },
           review: { _, _, _, done in XCTFail("Failed intake must not review"); done(.failure(.native)) },
-          finish: { _, _, _, _, _, admit, done in admit(); XCTFail("Failed intake must not authenticate/sign"); done(.failure(.native)) },
+          finish: { _, _, _, _, admit, done in admit(); XCTFail("Failed intake must not authenticate/sign"); done(.failure(.native)) },
           redisplay: { _, _, _, _, done in XCTFail("Failed intake must not redisplay"); done(.failure(.native)) },
           frame: { _, _, _, _, _, _, done in XCTFail("Failed intake must not display"); done(.failure(.native)) },
           cancelIntake: { _ in cancelled += 1; return 0 }, concealRequest: { _ in XCTFail("No review token"); return 0 },
@@ -2300,7 +1989,7 @@ final class SharedSpendTests: XCTestCase {
         now: { clock }, foreground: { foreground },
         acknowledge: { _, _ in XCTFail("no hidden acknowledgement") },
         review: { _, _, _, _ in XCTFail("no review") },
-        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("no approval") },
+        finish: { _, _, _, _, admit, _ in admit(); XCTFail("no approval") },
         redisplay: { _, _, _, _, _ in XCTFail("no response") },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
@@ -2351,7 +2040,7 @@ final class SharedSpendTests: XCTestCase {
             operationId: String(repeating: "ab", count: 32)
           )))
         },
-        finish: { _, _, _, _, _, admit, completion in admit();
+        finish: { _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(12).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -2462,7 +2151,7 @@ final class SharedSpendTests: XCTestCase {
             let review = self.roundReview(operationId: reviewOperationId)
             deliverReview = { completion(.success(review)) }
           },
-          finish: { token, binding, _, storage, _, admit, completion in
+          finish: { token, binding, storage, _, admit, completion in
             XCTAssertTrue(IOSSharedSpendBytes.sameToken(token, self.roundReviewed(12).review))
             XCTAssertEqual(IOSSharedSpendBytes.hex(binding), self.roundReview(
               operationId: String(repeating: "ab", count: 32)).bindingHex)
@@ -2611,7 +2300,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, done in
           done(.success(self.roundReview(operationId: String(repeating: "ab", count: 32))))
         },
-        finish: { _, _, _, _, _, admit, done in
+        finish: { _, _, _, _, admit, done in
           finishes += 1; admit()
           foreground = false
           done(finishes == 1 ? .failure(.cancelled) : .success(self.roundReplay(30).response))
@@ -2710,7 +2399,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, completion in
           completion(.success(self.roundReview(operationId: operationId, fragmentCount: 32)))
         },
-        finish: { _, _, _, _, _, admit, completion in protectedFinishes += 1; admit();
+        finish: { _, _, _, _, admit, completion in protectedFinishes += 1; admit();
           completion(.success(self.roundReplay(30).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -2855,7 +2544,7 @@ final class SharedSpendTests: XCTestCase {
             operationId: operationId
           )))
         },
-        finish: { _, _, _, _, _, admit, completion in admit();
+        finish: { _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(30).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -2926,7 +2615,7 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
-        finish: { _, _, _, _, _, admit, completion in admit(); finishCompletion = completion },
+        finish: { _, _, _, _, admit, completion in admit(); finishCompletion = completion },
         redisplay: { _, _, _, _, completion in
           completion(.success(self.roundFrames()))
         },
@@ -3055,11 +2744,11 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
-        finish: { token, binding, detail, _, diagnostics, admit, completion in
+        finish: { token, binding, _, diagnostics, admit, completion in
           let firstPrior = hasPrior && finishAttempts == 0
           finishAttempts += 1
           if let (vault, _) = approvalFixture, !firstPrior {
-            vault.finishSigningRound(review: token, binding: binding, pinDisplayDetail: detail,
+            vault.finishSigningRound(review: token, binding: binding,
               admitted: admit, diagnostics: diagnostics, completion: completion)
             return
           }
@@ -3239,7 +2928,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, done in done(self.roundHiddenFailure(9)) },
         review: { _, _, _, _ in XCTFail("Storage failure cannot produce a review") },
-        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("Storage failure cannot sign") },
+        finish: { _, _, _, _, admit, _ in admit(); XCTFail("Storage failure cannot sign") },
         redisplay: { _, _, _, _, _ in XCTFail("No response exists") },
         frame: { _, _, _, _, _, _, _ in XCTFail("No response frame exists") },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -3292,7 +2981,7 @@ final class SharedSpendTests: XCTestCase {
       let rounds = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
         now: { now }, foreground: { true }, acknowledge: { _, done in acknowledgement = done },
         review: { _, _, _, done in reviewCompletion = done },
-        finish: { _, _, _, _, _, admit, done in admit();
+        finish: { _, _, _, _, admit, done in admit();
           finishAttempts += 1
           let prompt = IOSCredentialPrompt(purpose: .authorize) { result in
             if case .failure(let failure) = result { drain = { done(.failure(exit == "expired" ? .expired : failure)) } }
@@ -3493,7 +3182,7 @@ final class SharedSpendTests: XCTestCase {
           reads += 1
           readCompletion = done
         },
-        finish: { _, _, _, _, _, admit, done in
+        finish: { _, _, _, _, admit, done in
           approvals += 1; admit()
           if approvals == 2 && failure == .deliveredThenApproved { heldFinish = done }
           else { done(.success(response)) }
@@ -3912,7 +3601,7 @@ final class SharedSpendTests: XCTestCase {
           reviewCalls += 1
           completion(.success(self.roundReview(operationId: operationId)))
         },
-        finish: { _, _, _, _, _, admit, completion in admit();
+        finish: { _, _, _, _, admit, completion in admit();
           finishCalls += 1
           completion(.success(response))
         },
@@ -4051,7 +3740,7 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
           foreground: { true }, acknowledge: { _, _ in XCTFail("no review") },
           review: { _, _, _, _ in XCTFail("no protected read") },
-          finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("no signature") },
+          finish: { _, _, _, _, admit, _ in admit(); XCTFail("no signature") },
           redisplay: { _, _, _, _, _ in XCTFail("no redisplay") },
           frame: { _, _, _, _, _, _, _ in XCTFail("no frame") },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -4088,7 +3777,7 @@ final class SharedSpendTests: XCTestCase {
           foreground: { true },
           acknowledge: { _, _ in XCTFail("unsupported request must not expose a review") },
           review: { _, _, _, _ in XCTFail("unsupported request must not read protected review") },
-          finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("unsupported request must not authenticate or sign") },
+          finish: { _, _, _, _, admit, _ in admit(); XCTFail("unsupported request must not authenticate or sign") },
           redisplay: { _, _, _, _, _ in XCTFail("unsupported request must not publish a response") },
           frame: { _, _, _, _, _, _, _ in XCTFail("unsupported request must not publish a frame") },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
@@ -4151,7 +3840,7 @@ final class SharedSpendTests: XCTestCase {
             operationId: String(repeating: "ab", count: 32)
           )))
         },
-        finish: { _, _, _, _, _, admit, completion in admit();
+        finish: { _, _, _, _, admit, completion in admit();
           completion(.success(self.roundReplay(42).response))
         },
         redisplay: { _, _, _, _, completion in
@@ -4244,7 +3933,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
         review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
-        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("Partial scanning must not sign") },
+        finish: { _, _, _, _, admit, _ in admit(); XCTFail("Partial scanning must not sign") },
         redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
         cancelIntake: { _ in directCancels += 1; return 2 },
@@ -4289,7 +3978,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
         review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
-        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("Partial scanning must not sign") },
+        finish: { _, _, _, _, admit, _ in admit(); XCTFail("Partial scanning must not sign") },
         redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
         cancelIntake: { _ in XCTFail("A failed drain must not retry on the caller"); return 9 },
@@ -4326,7 +4015,7 @@ final class SharedSpendTests: XCTestCase {
         now: { 100 }, foreground: { true },
         acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, _ in XCTFail("A cancelled preparation must not expose a review") },
-        finish: { _, _, _, _, _, admit, _ in admit(); XCTFail("A cancelled preparation must not sign") },
+        finish: { _, _, _, _, admit, _ in admit(); XCTFail("A cancelled preparation must not sign") },
         redisplay: { _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a frame") },
         cancelIntake: { _ in directCancels += 1; return 2 },
@@ -4396,7 +4085,7 @@ extension SharedSpendTests {
       review: { _, _, _, done in self.reads += 1
         done(.success(self.test.roundReview(operationId: String(repeating: "ab", count: 32))))
       },
-      finish: { _, _, _, _, _, admit, done in self.approvals += 1; admit()
+      finish: { _, _, _, _, admit, done in self.approvals += 1; admit()
         done(.success(self.test.roundReplay(12).response))
       },
       redisplay: { _, _, _, _, done in done(.success(self.test.roundFrames())) },

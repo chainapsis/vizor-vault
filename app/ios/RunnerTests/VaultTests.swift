@@ -1005,7 +1005,7 @@ final class VaultTests: XCTestCase {
       var failure: IOSVaultFailure?
       var admissions = 0
       coordinator.finishSigningRound(review: review, binding: [UInt8](repeating: 7, count: 32),
-        pinDisplayDetail: nil, admitted: { admissions += 1 },
+        admitted: { admissions += 1 },
         diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
           if case .failure(let value) = $0 { failure = value }
           else if case .approvalLeaseExpired = $0 { failure = .expired }
@@ -3993,10 +3993,10 @@ final class VaultTests: XCTestCase {
         foreground: { !covered },
         acknowledge: { _, _ in XCTFail("Use prepared hidden acknowledgement") },
         review: { _, _, _, _ in XCTFail("Use the read-only candidate snapshot") },
-        finish: { token, binding, detail, owner, diagnostics, admitted, done in
+        finish: { token, binding, owner, diagnostics, admitted, done in
           finishes += 1
           vault.withStorageOwner(owner) {
-            vault.finishSigningRound(review: token, binding: binding, pinDisplayDetail: detail,
+            vault.finishSigningRound(review: token, binding: binding,
               admitted: admitted, diagnostics: diagnostics) { outcome in
                 if case .success(let pair) = outcome { predecessorPair = pair }
                 done(outcome)
@@ -8441,60 +8441,19 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testPinDetailsRequireTheSelectedNetworkForEveryReviewKind() throws {
-    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: FaultVaultSessions())
-    defer {
-      if IOSVaultNetwork.selected != .mainnet { switchSelectedNetwork(coordinator, store, to: .mainnet) }
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    onMain { coordinator.didBecomeActive() }
+  func testPreparedReviewCommitsForEveryReviewKind() throws {
     let ordinary = try OrdinarySendAdapterContract.load()
     let families = [("ordinary", ordinary.cases, ordinary.binding)] +
       (try PqReviewAdapterContract.load()) + (try VotingReviewAdapterContract.load())
-    // A transparent-funded send to another wallet's Quantum-Safe address shows its
-    // total leaving, the fee included.
-    let amounts = ["ordinary": "0.0003", "send": "0.015", "move_in": "0.025",
-                   "move_out": "0.0005", "shielding": "0.0006",
-                   "transparent_send": "0.03", "transparent_mixed_send": "0.03"]
-    for selected in [IOSVaultNetwork.mainnet, .testnet] {
-      if selected == .testnet { switchSelectedNetwork(coordinator, store, to: selected) }
-      XCTAssertEqual(IOSVaultNetwork.selected, selected)
-      for (name, cases, binding) in families {
-        let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
-        let raw = try XCTUnwrap(valid["review"] as? [String: Any])
-        // Vary only network labels in the adapter projection, never the source fixture.
-        for network in ["mainnet", "testnet", "unknown"] {
-          var review = raw
-          review["network"] = network
-          var content = try XCTUnwrap(raw["content"] as? [String: Any])
-          if var members = content["members"] as? [[String: Any]] {
-            for index in members.indices {
-              var member = try XCTUnwrap(members[index]["review"] as? [String: Any])
-              member["network"] = network
-              members[index]["review"] = member
-            }
-            content["members"] = members
-          } else {
-            content["network"] = network
-          }
-          review["content"] = content
-          let bytes = try JSONSerialization.data(withJSONObject: review)
-          let parsed = bytes.withUnsafeBytes {
-            IOSSigningRoundReview(bytes: $0.bindMemory(to: UInt8.self), binding: binding)
-          }
-          let context = "\(name) on \(network), selected \(selected.label)"
-          guard network == selected.label else {
-            XCTAssertNil(parsed, context)
-            continue
-          }
-          let accepted = try XCTUnwrap(parsed, context)
-          let unit = selected == .mainnet ? "ZEC" : "TAZ"
-          let expected = amounts[name].map { ["kind": "amount", "display": "\($0) \(unit)"] } ?? ["kind": "vote"]
-          XCTAssertEqual(accepted.pinSigningDetail as? [String: String], expected, context)
-          try onMain { try assertPreparedReviewCommits(accepted, byteCount: bytes.count) }
-        }
+    for (name, cases, binding) in families {
+      let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
+      let raw = try XCTUnwrap(valid["review"] as? [String: Any])
+      let bytes = try JSONSerialization.data(withJSONObject: raw)
+      let parsed = bytes.withUnsafeBytes {
+        IOSSigningRoundReview(bytes: $0.bindMemory(to: UInt8.self), binding: binding)
       }
+      let accepted = try XCTUnwrap(parsed, name)
+      try onMain { try assertPreparedReviewCommits(accepted, byteCount: bytes.count) }
     }
   }
 
@@ -8529,7 +8488,7 @@ final class VaultTests: XCTestCase {
     let rounds = IOSSigningRoundCoordinator(
       workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
       foreground: { true }, acknowledge: { _, _ in XCTFail() }, review: { _, _, _, _ in XCTFail() },
-      finish: { _, _, _, _, _, _, _ in XCTFail() }, redisplay: { _, _, _, _, _ in XCTFail() },
+      finish: { _, _, _, _, _, _ in XCTFail() }, redisplay: { _, _, _, _, _ in XCTFail() },
       frame: { _, _, _, _, _, _, _ in XCTFail() }, cancelIntake: { _ in 0 },
       concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
       event: { _ in }, preparedHandoff: handoff)
@@ -8793,7 +8752,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(requests[0].intent, Data([6]) + Data(repeating: 0xab, count: 32))
     XCTAssertEqual(requests[1].intent, Data([6]) + Data(repeating: 0xcd, count: 32))
     for request in requests {
-      XCTAssertNil(request.displayDetail)
       XCTAssertTrue(try XCTUnwrap(request.deadline).isFinite)
     }
     XCTAssertEqual(sessions.pqAccountQrCalls, 2)

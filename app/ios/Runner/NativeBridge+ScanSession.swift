@@ -158,10 +158,10 @@ extension NativeBridge {
           self.vault.reviewSigningRound(token: token, deadline: deadline, completion: completion)
         }
       },
-      finish: { [unowned self] review, binding, pinDetail, owner, diagnostics, admitted, completion in
+      finish: { [unowned self] review, binding, owner, diagnostics, admitted, completion in
         self.vault.withStorageOwner(owner) {
           self.vault.finishSigningRound(
-            review: review, binding: binding, pinDisplayDetail: pinDetail,
+            review: review, binding: binding,
             admitted: admitted, diagnostics: diagnostics, completion: completion)
         }
       },

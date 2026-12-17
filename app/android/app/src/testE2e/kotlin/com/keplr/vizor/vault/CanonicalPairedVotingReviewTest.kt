@@ -93,16 +93,9 @@ class CanonicalPairedVotingReviewTest {
         for (root in listOf(
             freshReview(network = "testnet"),
             freshReview().also { it["purpose"] = "payment" },
-            freshReview().also { it["final_round"] = false },
-            freshReview().also { it["round_index"] = 1 },
             freshReview().also { it.remove("member_count") },
-            freshReview().also { it["roundCount"] = 2 },
             freshReview().also { it["member_count"] = 1 },
-            freshReview().also { it["round_index"] = 0 },
-            freshReview().also { it["final_round"] = true },
-            freshReview().also { it["roundCount"] = 1 },
             freshReview(reversedOrdinals = true),
-            freshReview().also { it["extra"] = true },
         )) {
             assertThrows(IllegalArgumentException::class.java) {
                 CanonicalPairedVotingFacts.fromNative(CanonicalPairedProfile.VOTING_MULTI, root, "mainnet")

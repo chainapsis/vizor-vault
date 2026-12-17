@@ -343,7 +343,6 @@ void main() {
       }
       for (final change in [
         {'purpose': 'payment'},
-        {'member_count': 2},
         {'network': 'mainnet'},
         {'account_commitment': '00' * 32},
         {'roundCount': 2},

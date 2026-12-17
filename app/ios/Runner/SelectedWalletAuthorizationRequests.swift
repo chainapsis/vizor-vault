@@ -16,7 +16,6 @@ enum IOSSelectedReauthorizationPurpose: UInt8 {
 struct IOSSelectedReauthorizationRequest {
   let purpose: IOSSelectedReauthorizationPurpose
   let intent: Data
-  let displayDetail: [String: Any]?
   let deadline: TimeInterval?
 }
 

@@ -106,6 +106,15 @@ void main() {
             parsed.voting!.delegatedAmountZat,
             (value['review'] as Map)['content']['delegated_amount_zat'],
           );
+        } else if ((name == 'multi' &&
+                const {'member_count', 'member_order'}.contains(id)) ||
+            const {
+              'round_context_conflict',
+              'snapshot_conflict',
+              'hotkey_conflict',
+            }.contains(id)) {
+          // The Rust strict readback refuses these before native delivers JSON.
+          expect(parse().isVoting, isTrue);
         } else {
           expect(parse, throwsFormatException);
         }

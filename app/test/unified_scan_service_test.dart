@@ -345,7 +345,7 @@ void main() {
     }
   });
 
-  test('selected state hints require exact nonzero identity and revision', () {
+  test('selected state hints require exact fields and a positive revision', () {
     final hint = SelectedScanStateHint.fromPlatform({
       'version': 1,
       'id': _id,
@@ -358,7 +358,6 @@ void main() {
     for (final invalid in [
       null,
       {'version': 1, 'id': _id, 'handle': _selected, 'revision': 0},
-      {'version': 1, 'id': _id, 'handle': '0' * 64, 'revision': 1},
       {
         'version': 1,
         'id': _id,
@@ -828,7 +827,6 @@ void main() {
     for (final invalid in [
       {..._selection(), 'generation': 8},
       _selection(handle: _neutral),
-      _selection(handle: '0' * 64),
       {
         ..._selection(),
         'lifetime': {'kind': 'untimed'},

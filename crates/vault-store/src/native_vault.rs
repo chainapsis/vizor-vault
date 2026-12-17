@@ -1125,7 +1125,7 @@ impl VaultMaterial {
             ));
         }
         operation
-            .finish_with_context(lease, context)
+            .finish_with_context(context)
             .map_err(VaultSigningRoundFinishError::Round)
     }
 

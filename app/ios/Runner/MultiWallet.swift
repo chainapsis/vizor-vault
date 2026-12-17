@@ -567,30 +567,6 @@ final class IOSWalletPIN {
     return true
   }
 
-  func setPassword(_ value: String) -> Bool {
-    guard method == .password else { return false }
-    var candidate = Array(value.utf8)
-    defer {
-      candidate.withUnsafeMutableBytes {
-        _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
-      }
-    }
-    guard candidate.count >= Self.passwordMinimum,
-          candidate.count <= Self.passwordMaximum,
-          candidate.allSatisfy({ (0x21...0x7e).contains($0) }),
-          candidate.contains(where: { (65...90).contains($0) || (97...122).contains($0) }),
-          candidate.contains(where: { (48...57).contains($0) }),
-          candidate.contains(where: {
-            !((48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0))
-          }) else { return false }
-    erase()
-    candidate.withUnsafeBytes { source in
-      guard let base = source.baseAddress else { return }
-      bytes.pointer.update(from: base.assumingMemoryBound(to: UInt8.self), count: candidate.count)
-    }
-    length = candidate.count
-    return true
-  }
   func removeLast() {
     guard length > 0 else { return }
     length -= 1

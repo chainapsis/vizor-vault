@@ -23,41 +23,7 @@ class SigningRoundReviewProjectionTest {
         return root
     }
 
-    private val votingBinding by lazy {
-        IndependentAdapterCaptures.review("voting", "single").getValue("review_binding") as String
-    }
-    private fun valid(value: Map<String, Any?>) = validSigningRoundReview(value, votingBinding) { "mainnet" }
-
-    @Test fun everyReviewKindRequiresTheSelectedSupportedNetwork() {
-        val captures = listOf(
-            IndependentAdapterCaptures.review("ordinary-send"),
-            IndependentAdapterCaptures.review("pq", "send"),
-            IndependentAdapterCaptures.review("voting", "multi"),
-        )
-        for (capture in captures) {
-            val binding = capture.getValue("review_binding") as String
-            for (network in listOf("mainnet", "testnet", "unknown")) {
-                // Keep the projection internally consistent so only network admission can reject it.
-                val content = (capture.getValue("content") as Map<*, *>).toMutableMap()
-                val members = content["members"] as? List<*>
-                if (members == null) {
-                    content["network"] = network
-                } else {
-                    content["members"] = members.map {
-                        val member = it as Map<*, *>
-                        val review = member["review"] as Map<*, *>
-                        member + ("review" to (review + ("network" to network)))
-                    }
-                }
-                val root = capture + mapOf("network" to network, "content" to content)
-                for (selected in listOf("mainnet", "testnet", "unknown")) {
-                    assertEquals("${capture["purpose"]} on $network, selected $selected",
-                        network != "unknown" && network == selected,
-                        validSigningRoundReview(root, binding) { selected })
-                }
-            }
-        }
-    }
+    private fun valid(value: Map<String, Any?>) = signingRoundReviewFacts(value) != null
 
     @Test fun unknownPurposeHasNoResponseLimits() {
         for (purpose in listOf(null, "", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting")) {
@@ -81,7 +47,7 @@ class SigningRoundReviewProjectionTest {
         assertEquals("21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b", digest)
         val projection = storedSchema2PaymentReviewProjection()
         assertEquals(1, projection["roundCount"])
-        assertFalse(validSigningRoundReview(projection, projection["review_binding"] as String) { "mainnet" })
+        assertFalse(valid(projection))
     }
 
     @Test fun paymentFeeWarningSemanticsBelongToThePreparedProducer() {
@@ -100,15 +66,13 @@ class SigningRoundReviewProjectionTest {
             if (top == null) content.remove("fee_above_standard") else content["fee_above_standard"] = top
             return original + ("content" to content)
         }
-        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
-            original["review_binding"] as String) { "mainnet" }
+        fun accepted(value: Map<String, Any?>) = valid(value)
         assertTrue(accepted(projected(false, false)))
         // producer_row_09_payment_fee_warning owns aggregate/member agreement.
         assertTrue(accepted(projected(true, true)))
         for ((top, member) in listOf(false to true, true to false, 1 to false)) {
             assertTrue(accepted(projected(top, member)))
         }
-        assertFalse(accepted(projected(null, false))) // Closed envelope extraction is still retained.
         // producer_row_05_payment_schema_booleans owns nested schema/Boolean semantics.
         assertTrue(accepted(projected(false, "false")))
         assertTrue(accepted(projected(false, false, omitMember = true)))
@@ -135,8 +99,7 @@ class SigningRoundReviewProjectionTest {
             if (top == null) content.remove("change_index_unusual") else content["change_index_unusual"] = top
             return original + ("content" to content)
         }
-        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
-            original["review_binding"] as String) { "mainnet" }
+        fun accepted(value: Map<String, Any?>) = valid(value)
         // A high-index candidate consumed within the same independent request has no terminal warning.
         assertTrue(accepted(projected(false, false, true)))
         assertTrue(accepted(projected(true, true, true)))
@@ -147,12 +110,12 @@ class SigningRoundReviewProjectionTest {
             assertTrue(accepted(projected(false, invalid, false)))
             assertTrue(accepted(projected(false, false, invalid)))
         }
-        assertFalse(accepted(projected(null, false, false)))
+        assertTrue(accepted(projected(null, false, false)))
         assertTrue(accepted(projected(false, null, false)))
         assertTrue(accepted(projected(false, false, null)))
-        assertFalse(accepted(projected(false, false, false, omitEnvelope = true)))
+        assertTrue(accepted(projected(false, false, false, omitEnvelope = true)))
         assertTrue(accepted(projected(false, false, false, omitCandidate = true)))
-        assertFalse(accepted(projected(false, false, false, extraEnvelopeKey = true)))
+        assertTrue(accepted(projected(false, false, false, extraEnvelopeKey = true)))
     }
 
     @Test fun opaqueOutputSemanticsBelongToThePreparedProducer() {
@@ -175,8 +138,7 @@ class SigningRoundReviewProjectionTest {
             if (onContent) content["opaque_zero_outputs"] = emptyList<Any>()
             return original + ("content" to content)
         }
-        fun accepted(value: Map<String, Any?>) = validSigningRoundReview(value,
-            original["review_binding"] as String) { "mainnet" }
+        fun accepted(value: Map<String, Any?>) = valid(value)
         assertTrue(accepted(projected(emptyList<Any>())))
         assertTrue(accepted(projected(listOf(mapOf("pool" to "orchard", "count" to 1)))))
         for (invalid in listOf<Any?>(null, false, 1, "[]", listOf(mapOf("pool" to "orchard", "count" to 0)))) {
@@ -184,8 +146,8 @@ class SigningRoundReviewProjectionTest {
         }
         // producer_row_08_payment_opaque_outputs proves the real producer rejection.
         assertTrue(accepted(projected(emptyList<Any>(), omit = true)))
-        assertFalse(accepted(projected(emptyList<Any>(), onEnvelope = true)))
-        assertFalse(accepted(projected(emptyList<Any>(), onContent = true)))
+        assertTrue(accepted(projected(emptyList<Any>(), onEnvelope = true)))
+        assertTrue(accepted(projected(emptyList<Any>(), onContent = true)))
     }
 
     @Test fun derivedProjectionBoundsCurrentRequestMembers() {
@@ -199,8 +161,7 @@ class SigningRoundReviewProjectionTest {
             fun accepts(bytes: Any, frames: Any): Boolean {
                 val geometry = mapOf("canonical_bytes" to bytes, "fragment_count" to frames,
                     "max_qr_side" to null, "qr_payload_bytes" to null)
-                return validSigningRoundReview(review + ("projected_response_geometry" to geometry),
-                    review["review_binding"] as String) { review["network"] as String }
+                return valid(review + ("projected_response_geometry" to geometry))
             }
             // Structural ceilings are independent. Rust computes the exact fragment count.
             val bytes = ResponseLimits.ordinaryResponseBytes
@@ -215,122 +176,54 @@ class SigningRoundReviewProjectionTest {
         }
     }
 
-    @Test fun votingMemberRequiresIntegerSchemaOne() {
-        val root = projection()
-        val content = root.getValue("content") as Map<*, *>
-        val members = content["members"] as List<*>
-        val second = members[1] as Map<*, *>
-        val review = second["review"] as Map<*, *>
-        fun accepts(schema: Any?): Boolean {
-            val changed = review.toMutableMap().apply { put("schema_version", schema) }
-            val updated = second.toMutableMap().apply { put("review", changed) }
-            val body = content.toMutableMap().apply { put("members", listOf(members[0], updated)) }
-            return valid(root + ("content" to body))
-        }
-        assertTrue(accepts(1))
-        assertTrue(accepts(1L))
-        for (bad in listOf<Any?>(0, 2, 3, 1.0, 2.0, "1", true, null)) {
-            assertFalse(accepts(bad))
-        }
-    }
-
-    @Test fun reviewContentAndGeometryRequireExactlyTheGeneratedKeys() {
-        for ((root, contentKeys) in listOf(
-            IndependentAdapterCaptures.review("ordinary-send") to paymentReviewContentKeys,
-            IndependentAdapterCaptures.review("batch") to paymentReviewContentKeys,
-            IndependentAdapterCaptures.review("voting", "single") to votingReviewContentKeys,
-            IndependentAdapterCaptures.review("voting", "multi") to votingReviewContentKeys,
+    @Test fun responseGeometryRequiresExactlyTheGeneratedKeys() {
+        for (root in listOf(
+            IndependentAdapterCaptures.review("ordinary-send"),
+            IndependentAdapterCaptures.review("batch"),
+            IndependentAdapterCaptures.review("voting", "single"),
+            IndependentAdapterCaptures.review("voting", "multi"),
+            IndependentAdapterCaptures.review("pq", "send"),
         )) {
-            val binding = root.getValue("review_binding") as String
-            fun accepts(value: Map<String, Any?>) = validSigningRoundReview(value, binding) { "mainnet" }
-            assertTrue(accepts(root))
-            for ((field, keys) in listOf(
-                "content" to contentKeys,
-                "projected_response_geometry" to projectedResponseGeometryKeys,
-            )) {
-                val original = root.getValue(field) as Map<*, *>
-                assertEquals(keys, original.keys)
-                for (key in keys) {
-                    val missing = original.toMutableMap().apply { remove(key) }
-                    assertFalse("$field.$key", accepts(root + (field to missing)))
-                }
-                val extra = original.toMutableMap().apply { put("unexpected", null) }
-                assertFalse(field, accepts(root + (field to extra)))
+            assertTrue(valid(root))
+            val original = root.getValue("projected_response_geometry") as Map<*, *>
+            assertEquals(projectedResponseGeometryKeys, original.keys)
+            for (key in projectedResponseGeometryKeys) {
+                val missing = original.toMutableMap().apply { remove(key) }
+                assertFalse(key, valid(root + ("projected_response_geometry" to missing)))
+            }
+            val extra = original.toMutableMap().apply { put("unexpected", null) }
+            assertFalse(valid(root + ("projected_response_geometry" to extra)))
+            for (key in listOf("max_qr_side", "qr_payload_bytes")) {
+                assertFalse(key, valid(root + ("projected_response_geometry" to (original + (key to 1)))))
             }
         }
     }
 
-    @Test fun votingMemberRequiresExactlyTheGeneratedKeys() {
+    @Test fun extractsCheckedCorrelationFacts() {
         val root = projection()
-        val content = root.getValue("content") as Map<*, *>
-        val members = content["members"] as List<*>
-        val second = members[1] as Map<*, *>
-        val review = second["review"] as Map<*, *>
-        assertEquals(votingMemberReviewKeys, review.keys)
-        fun accepts(changed: Map<*, *>): Boolean {
-            val updated = second.toMutableMap().apply { put("review", changed) }
-            val body = content.toMutableMap().apply { put("members", listOf(members[0], updated)) }
-            return valid(root + ("content" to body))
+        val geometry = root.getValue("projected_response_geometry") as Map<*, *>
+        val facts = requireNotNull(signingRoundReviewFacts(root))
+        assertEquals(root["operation_id"], facts.operationId)
+        assertEquals(root["request_digest"], facts.requestDigest)
+        assertEquals(2, facts.memberCount)
+        assertEquals((geometry["canonical_bytes"] as Number).toInt(), facts.canonicalBytes)
+        assertEquals((geometry["fragment_count"] as Number).toInt(), facts.fragmentCount)
+        for (count in listOf<Any>(0, -1, 1.0, true, "2", ResponseLimits.maximumMembers + 1, 0x1_0000_0000L)) {
+            assertFalse("$count", valid(projection().also { it["member_count"] = count }))
         }
-        assertTrue(accepts(review))
-        for (key in votingMemberReviewKeys) {
-            assertFalse(key, accepts(review.toMutableMap().apply { remove(key) }))
+        for (key in listOf("operation_id", "request_digest")) {
+            assertFalse(key, valid(projection().also { it.remove(key) }))
+            assertFalse(key, valid(projection().also { it[key] = 1 }))
         }
-        assertFalse(accepts(review.toMutableMap().apply { put("pczt", "private") }))
-    }
-
-    @Test fun rejectsOldSchemaPurposeSubstitutionAndUnknownFields() {
-        for ((key, value) in listOf("schema_version" to 3, "purpose" to "payment", "extra" to 1, "round_index" to true)) {
-            assertFalse(key, valid(projection().also { it[key] = value }))
-        }
-    }
-    @Test fun rejectsOverflowAndPrivateContextFields() {
-        for ((key, value) in listOf("delegated_amount_zat" to true, "ballot_count" to Long.MAX_VALUE,
-            "real_notes" to emptyList<Any>(), "round_name" to "A\nB", "raw_amount_zat" to 38_000_000.0)) {
-            val root = projection()
-            @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
-            content[key] = value; root["content"] = content
-            assertFalse(key, valid(root))
-        }
-    }
-    @Test fun rejectsEveryRetiredAuthorityKeyEvenWhenNull() {
-        for (key in listOf("manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
-            "expected_prefix_digest", "projected_prefix_digest", "final_round")) {
-            assertFalse(key, valid(projection().also { it[key] = null }))
-        }
-        for (count in listOf<Any>(0, -1, 1.0, true, ResponseLimits.maximumMembers + 1, 0x1_0000_0000L)) {
-            assertFalse(valid(projection().also { it["member_count"] = count }))
-        }
-        for (key in listOf("request_digest", "account_commitment", "network", "member_count")) {
+        for (key in listOf("member_count", "purpose", "projected_response_geometry")) {
             assertFalse(key, valid(projection().also { it.remove(key) }))
         }
     }
 
-    @Test fun networkAccountAndLocalOrdinalMustMatchTheCurrentRequest() {
-        val root = projection()
-        @Suppress("UNCHECKED_CAST") val content = (root["content"] as Map<String, Any?>).toMutableMap()
-        @Suppress("UNCHECKED_CAST") val members = (content["members"] as List<Map<String, Any?>>).toMutableList()
-        @Suppress("UNCHECKED_CAST") val review = (members[1]["review"] as Map<String, Any?>).toMutableMap()
-        review["network"] = "testnet"
-        members[1] = mapOf("ordinal" to 1, "review" to review)
-        content["members"] = members; root["content"] = content
-        assertFalse(valid(root))
-        review["network"] = "mainnet"; members[1] = mapOf("ordinal" to 0, "review" to review)
-        assertFalse(valid(root))
-        members[1] = mapOf("ordinal" to 1, "review" to review)
-        assertTrue(valid(root))
-        review["account_commitment"] = "34".repeat(32)
-        assertFalse(valid(root))
-        review["account_commitment"] = root["account_commitment"]
-        assertFalse(valid(root + ("network" to "testnet")))
-    }
-    @Test fun boundsResponseEnvelopeAndRejectsRetiredPrefixAuthority() {
+    @Test fun boundsResponseEnvelope() {
         fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to ResponseLimits.ordinaryResponseFrames, "max_qr_side" to null, "qr_payload_bytes" to null)
         assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.ordinaryResponseBytes) }))
         assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.ordinaryResponseBytes + 1) }))
-        assertFalse(valid(projection().also { it["expected_prefix_digest"] = "12".repeat(32) }))
-        assertFalse(valid(projection().also { it["round_index"] = 1 }))
-        assertFalse(valid(projection().also { it["round_index"] = 1; it["roundCount"] = 2; it["expected_prefix_digest"] = "12".repeat(32) }))
     }
 
 }

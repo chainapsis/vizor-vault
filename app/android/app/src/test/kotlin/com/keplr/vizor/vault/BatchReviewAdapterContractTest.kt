@@ -103,11 +103,9 @@ class BatchReviewAdapterContractTest {
 
     @Test fun actualIndependentTwoMemberRequestPasses() = runCase("valid", true)
     @Test fun wrongMemberSchemaIsRejected() = runCase("wrong_member_schema", false, "producer_row_05_payment_schema_booleans")
-    @Test fun wrongBindingIsRejected() = runCase("wrong_binding", false)
     @Test fun changedMemberCountIsRejected() = runCase("member_count", false, "producer_row_03_payment_member_ordinals")
     @Test fun changedMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_payment_member_ordinals")
     @Test fun requestDigestSemanticsAreLeftWithRust() = runCase("request_digest_mismatch", true)
-    @Test fun accountCommitmentMustMatchEveryMember() = runCase("account_commitment_mismatch", false)
     @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false, "producer_row_09_payment_fee_warning")
     @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
 }

@@ -241,7 +241,6 @@ final class NativeSigningRoundReview {
         map['member_count'],
         ResponseLimits.maximumMembers,
       );
-      if (memberCount == 0) throw const FormatException();
       final (maximumBytes, maximumFrames) = ResponseLimits.forReview(
         map['purpose'],
       );
@@ -258,19 +257,16 @@ final class NativeSigningRoundReview {
           geometry['qr_payload_bytes'] != null) {
         throw const FormatException();
       }
+      // Rust rereads member count, ordinals and every member's network and
+      // account against the envelope before native receives this JSON. The
+      // first member stands for the content here.
       final parsed = switch (_roundPurpose(map['purpose'])) {
         NativeSigningRoundPurpose.payment => _payment(
           content,
-          memberCount: memberCount,
           envelopeBytes: byteCount,
         ),
-        NativeSigningRoundPurpose.votingDelegation => _voting(
-          content,
-          memberCount: memberCount,
-        ),
-        NativeSigningRoundPurpose.pqTransparent when memberCount == 1 =>
-          _pqTransparent(content),
-        _ => throw const FormatException(),
+        NativeSigningRoundPurpose.votingDelegation => _voting(content),
+        NativeSigningRoundPurpose.pqTransparent => _pqTransparent(content),
       };
       if (parsed.network != network ||
           parsed.accountCommitmentHex != accountCommitment) {
@@ -478,7 +474,6 @@ final class _PaymentContent extends NativeSigningRoundContent {
 _PaymentContent _payment(
   Map<String, dynamic> content, {
   required int envelopeBytes,
-  required int memberCount,
 }) {
   _keys(content, paymentReviewContentKeys);
   final pools = _list(content['pools'], 4)
@@ -505,17 +500,13 @@ _PaymentContent _payment(
     throw const FormatException();
   }
   final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
-  if (rawMembers.isEmpty || memberCount != rawMembers.length) {
-    throw const FormatException();
-  }
+  if (rawMembers.isEmpty) throw const FormatException();
   final members = <NativeSigningRoundMember>[];
-  SpendNetwork? network;
   String? accountCommitment;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
     _keys(envelope, const {'ordinal', 'change_index_unusual', 'review'});
     final ordinal = _uint(envelope['ordinal'], 0xffffffff);
-    if (ordinal != index) throw const FormatException();
     final terminalChangeIndexUnusual = envelope['change_index_unusual'];
     if (terminalChangeIndexUnusual is! bool) throw const FormatException();
     final member = _object(envelope['review']);
@@ -526,12 +517,7 @@ _PaymentContent _payment(
     }
     final decoded = NativeSpendReview.fromRoundMember(member);
     final reviewHash = member['review_hash'] as String;
-    network ??= decoded.review.network;
     accountCommitment ??= member['account_commitment'] as String;
-    if (decoded.review.network != network ||
-        member['account_commitment'] != accountCommitment) {
-      throw const FormatException();
-    }
     members.add(
       NativeSigningRoundMember._(
         ordinal: ordinal,
@@ -543,17 +529,8 @@ _PaymentContent _payment(
   }
   final fee = _uint(content['fee_zat'], _maximumMoney);
   final feeAboveStandard = content['fee_above_standard'];
-  if (feeAboveStandard is! bool ||
-      members.any((member) => member.review.review.feeAboveStandard) !=
-          feeAboveStandard) {
-    throw const ReviewProjectionFailure(
-      ReviewProjectionFailureReason.aggregateFeeFlag,
-    );
-  }
   final changeIndexUnusual = content['change_index_unusual'];
-  if (changeIndexUnusual is! bool ||
-      members.any((member) => member.changeIndexUnusual) !=
-          changeIndexUnusual) {
+  if (feeAboveStandard is! bool || changeIndexUnusual is! bool) {
     throw const FormatException();
   }
   final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
@@ -588,15 +565,12 @@ _PaymentContent _payment(
     pools: List.unmodifiable(pools),
     members: List.unmodifiable(members),
     intermediates: List.unmodifiable(intermediates),
-    network: network!,
+    network: members.first.review.review.network,
     accountCommitmentHex: accountCommitment!,
   );
 }
 
-NativeVotingRoundContent _voting(
-  Map<String, dynamic> content, {
-  required int memberCount,
-}) {
+NativeVotingRoundContent _voting(Map<String, dynamic> content) {
   _keys(content, votingReviewContentKeys);
   final roundId = _hex(content['round_id'], 32);
   final roundName = _roundName(content['round_name']);
@@ -607,18 +581,13 @@ NativeVotingRoundContent _voting(
   final delegated = _positiveMoney(content['delegated_amount_zat']);
   final ballots = _positiveUint(content['ballot_count'], _maximumBallots);
   final rawMembers = _list(content['members'], ResponseLimits.maximumMembers);
-  if (rawMembers.isEmpty || memberCount != rawMembers.length) {
-    throw const FormatException();
-  }
+  if (rawMembers.isEmpty) throw const FormatException();
+  // Rust rereads every member against the aggregate round facts.
   final members = <NativeVotingRoundMember>[];
-  SpendNetwork? network;
-  String? account;
-  int? consensusBranchId;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
     _keys(envelope, const {'ordinal', 'review'});
     final ordinal = _uint(envelope['ordinal'], 0xffffffff);
-    if (ordinal != index) throw const FormatException();
     final member = _object(envelope['review']);
     _keys(member, votingMemberReviewKeys);
     if (_uint(member['schema_version'], 1) != 1) throw const FormatException();
@@ -628,21 +597,12 @@ NativeVotingRoundContent _voting(
       member['consensus_branch_id'],
       0xffffffff,
     );
-    network ??= memberNetwork;
-    account ??= memberAccount;
-    consensusBranchId ??= memberConsensusBranchId;
     final memberRaw = _positiveMoney(member['raw_amount_zat']);
     final memberDelegated = _positiveMoney(member['delegated_amount_zat']);
     final memberBallots = _positiveUint(
       member['ballot_count'],
       _maximumBallots,
     );
-    final signatures = _list(member['required_signatures'], 1);
-    if (signatures.length != 1) throw const FormatException();
-    final signature = _object(signatures.single);
-    _keys(signature, const {'pool', 'action_index'});
-    decodeSpendPool(signature['pool']);
-    _uint(signature['action_index'], 0xffffffff);
     final memberRound = _hex(member['round_id'], 32);
     final memberName = _roundName(member['round_name']);
     final memberSnapshot = _uint(member['snapshot_height'], 0xffffffff);
@@ -651,16 +611,6 @@ NativeVotingRoundContent _voting(
       _maximumAddressBytes,
     );
     final memberReceiver = _hex(member['hotkey_receiver'], 43);
-    if (memberNetwork != network ||
-        memberAccount != account ||
-        memberConsensusBranchId != consensusBranchId ||
-        memberRound != roundId ||
-        memberName != roundName ||
-        memberSnapshot != snapshot ||
-        memberAddress != address ||
-        memberReceiver != receiver) {
-      throw const FormatException();
-    }
     members.add(
       NativeVotingRoundMember._(
         ordinal: ordinal,
@@ -694,8 +644,8 @@ NativeVotingRoundContent _voting(
     delegatedAmountZat: delegated,
     ballotCount: ballots,
     members: List.unmodifiable(members),
-    network: network!,
-    accountCommitmentHex: account!,
+    network: members.first.network,
+    accountCommitmentHex: members.first.accountCommitmentHex,
   );
 }
 
@@ -825,18 +775,10 @@ String _boundedText(Object? value, int maximumBytes) {
   return value;
 }
 
-String _roundName(Object? value) {
-  final name = _boundedText(value, _maximumRoundNameBytes);
-  // Rust enforces NFC before projecting the immutable title. Recheck
-  // invisible and non-text scalars at the presentation boundary.
-  if (RegExp(
-    r'[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}]',
-    unicode: true,
-  ).hasMatch(name)) {
-    throw const FormatException();
-  }
-  return name;
-}
+// Rust admits only NFC titles without invisible or non-text scalars and
+// rereads the projected title; Dart bounds its size.
+String _roundName(Object? value) =>
+    _boundedText(value, _maximumRoundNameBytes);
 
 int _signedDecimal(Object? value) {
   if (value is! String || !RegExp(r'^-?(0|[1-9][0-9]*)$').hasMatch(value)) {

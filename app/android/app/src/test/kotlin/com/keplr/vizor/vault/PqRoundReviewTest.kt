@@ -28,7 +28,7 @@ class PqRoundReviewTest {
         for (name in listOf("payment", "move_in", "move_out", "shielding")) {
             val source = cases.getJSONObject(name)
             assertEquals(2, source.getInt("schema_version"))
-            assertFalse(name, validSigningRoundReview(fields(source), source.getString("review_binding")) { "testnet" })
+            assertNull(name, signingRoundReviewFacts(fields(source)))
         }
     }
 
@@ -44,10 +44,9 @@ class PqRoundReviewTest {
                 .single { it.getString("id") == "valid" }.getJSONObject("review")
             val review = fields(source)
             val content = fields(source.getJSONObject("content"))
-            fun accepted(change: Pair<String, Any?>) =
-                validSigningRoundReview(review + change, source.getString("review_binding")) { "testnet" }
             assertEquals(name, "pq_transparent", review["purpose"])
-            assertTrue(name, accepted("content" to content))
+            assertEquals(name, 1, review["member_count"])
+            assertNotNull(name, signingRoundReviewFacts(review + ("content" to content)))
             assertEquals(name, 14, content.size)
             if (name.startsWith("transparent_")) {
                 // Transparent coins paying another wallet are a send that leaves with its fee.
@@ -61,20 +60,6 @@ class PqRoundReviewTest {
                 assertEquals(name, (content["headline_zat"] as Number).toLong() + (content["fee_zat"] as Number).toLong(),
                     (content["total_leaving_zat"] as Number).toLong())
             }
-            for ((key, value) in content) {
-                val missing = content - key
-                val extra = "unexpected_$key" to value
-                assertFalse("$name missing $key", accepted("content" to missing))
-                assertFalse("$name extra $key", accepted("content" to (content + extra)))
-                assertFalse("$name renamed $key", accepted("content" to (missing + extra)))
-            }
-            assertFalse(accepted("purpose" to "payment"))
-            assertFalse(accepted("member_count" to 2))
-            assertFalse(accepted("end_ordinal" to 2))
-            assertFalse(accepted("end_ordinal" to null))
-            assertFalse(accepted("content" to content - "action"))
-            assertFalse(accepted("content" to content + ("members" to emptyList<Any>())))
-            assertFalse(accepted("review_binding" to "00".repeat(32)))
         }
     }
 }

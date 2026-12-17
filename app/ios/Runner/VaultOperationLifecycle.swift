@@ -49,20 +49,18 @@ extension IOSVaultCoordinator {
     deadline: TimeInterval?
   ) -> IOSSelectedReauthorizationRequest? {
     func request(
-      _ purpose: IOSSelectedReauthorizationPurpose, _ token: VaultNativeToken,
-      detail: [String: Any]? = nil
+      _ purpose: IOSSelectedReauthorizationPurpose, _ token: VaultNativeToken
     ) -> IOSSelectedReauthorizationRequest? {
       guard withUnsafeBytes(of: token, { $0.contains { $0 != 0 } }) else { return nil }
       return IOSSelectedReauthorizationRequest(
-        purpose: purpose, intent: purpose.intent(token: token),
-        displayDetail: detail, deadline: deadline)
+        purpose: purpose, intent: purpose.intent(token: token), deadline: deadline)
     }
     let purpose: IOSSelectedReauthorizationPurpose
     let selected: IOSSelectedReauthorizationRequest?
     switch intent {
     case .signingRoundFinish(let owner):
       purpose = .signingRoundFinish
-      selected = owner.withToken { request(purpose, $0, detail: owner.pinDisplayDetail) } ?? nil
+      selected = owner.withToken { request(purpose, $0) } ?? nil
     case .phrase(let owner):
       purpose = .phrase
       selected = owner.withHandle { request(purpose, $0) } ?? nil
@@ -73,7 +71,7 @@ extension IOSVaultCoordinator {
     }
     return selected
       ?? IOSSelectedReauthorizationRequest(
-        purpose: purpose, intent: Data(), displayDetail: nil, deadline: deadline)
+        purpose: purpose, intent: Data(), deadline: deadline)
   }
 
   /// Returns whether this exact phrase read or display is still owned.

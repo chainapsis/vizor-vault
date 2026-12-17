@@ -112,7 +112,8 @@ file names below omit `.kt`.
   `BiometricConfigurationFlow` coordinates enrollment changes and
   `BiometricConfigurationAttempt` tracks each attempt.
 - `SigningRoundAdapter` uses `SigningRoundNative` for native calls and
-  `SigningRoundReview` for review validation.
+  `SigningRoundReview` to read the review identifiers and the response geometry
+  it bounds.
 - `AndroidVaultStore` in `VaultStore` coordinates protected creation and reads.
   `VaultKeys` handles Android Keystore access, `VaultEnvelope` defines the encrypted
   record and `VaultBlobFiles` handles ciphertext files. `VaultPendingCreation`

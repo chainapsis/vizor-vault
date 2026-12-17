@@ -168,8 +168,8 @@ void main() {
     }
   });
 
-  test('payment aggregate requires the exact any-member boolean', () {
-    for (final bad in [null, 0, 1, 'false', true]) {
+  test('payment aggregate requires a boolean fee flag', () {
+    for (final bad in [null, 0, 1, 'false']) {
       final source = _feeRound('nu7-standard');
       (source['content'] as Map)['fee_above_standard'] = bad;
       expect(() => _round(source), throwsFormatException);
@@ -177,9 +177,6 @@ void main() {
     final missing = _feeRound('nu7-standard');
     (missing['content'] as Map).remove('fee_above_standard');
     expect(() => _round(missing), throwsFormatException);
-    final masked = _feeRound('nu7-high');
-    (masked['content'] as Map)['fee_above_standard'] = false;
-    expect(() => _round(masked), throwsFormatException);
   });
 
   test(
@@ -202,9 +199,6 @@ void main() {
       parsed = _round(source);
       expect(parsed.members.single.changeIndexUnusual, isTrue);
       expect(parsed.changeIndexUnusual, isTrue);
-
-      member['change_index_unusual'] = false;
-      expect(() => _round(source), throwsFormatException);
 
       for (final bad in [null, 0, 1, 'false', <Object>[]]) {
         final invalid = _feeRound('nu7-standard');
@@ -239,15 +233,8 @@ void main() {
     }
   });
 
-  test('actual NU7 reviews still reject unknown and ill-typed branches', () {
-    for (final branch in [
-      null,
-      0,
-      -1,
-      0xffffffff,
-      0x77190ad9.toDouble(),
-      true,
-    ]) {
+  test('actual NU7 reviews still reject ill-typed branches', () {
+    for (final branch in [null, -1, 0x77190ad9.toDouble(), true]) {
       final direct = _source('nu7-standard', 'spend-review.json');
       direct['consensus_branch_id'] = branch;
       expect(() => _spend(direct), throwsFormatException);

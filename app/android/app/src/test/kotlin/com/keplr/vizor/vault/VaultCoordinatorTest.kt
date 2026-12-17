@@ -2799,7 +2799,7 @@ class VaultCoordinatorTest {
                     searchLimit = if (mask == 2 && !wrong) 256 else 0,
                 )
                 VaultAddressVerification.validate(packet, address, 2)
-                ByteBuffer.wrap(packet).putInt(4, if (wrong || mask == 8) 1 else 8)
+                ByteBuffer.wrap(packet).putInt(12, 1)
                 assertThrows(VaultFailure::class.java) { VaultAddressVerification.validate(packet, address, 2) }
             }
         }

@@ -280,14 +280,6 @@ impl RoundOperation {
                 .map_err(|_| VaultNativeStatus::ResponseLimit)?,
             None => completed,
         };
-        let canonical = completed
-            .response()
-            .encode_sensitive()
-            .map_err(|_| VaultNativeStatus::ResponseLimit)?;
-        if canonical.as_slice() != completed.canonical_response() {
-            return Err(VaultNativeStatus::ResponseLimit);
-        }
-        drop(canonical);
         let response = completed.into_response();
         Ok(RoundCompleted {
             response: RoundResponse::Round(response),

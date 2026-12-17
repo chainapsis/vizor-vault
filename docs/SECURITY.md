@@ -1237,6 +1237,12 @@ both specify integer schema version 1.
 Standalone payment reviews ([`_standaloneSchemaVersion`](../app/lib/core/review/spend_review.dart))
 use schema 2.
 
+Rust is the only validator of review content: it rereads the projected JSON
+against the typed facts before native receives it. Kotlin and Swift read only
+the identifiers, member count and projected response geometry they bind and
+bound. Flutter decodes shape and bounds for display without recomputing
+totals, topology or flags; the generated [review display
+fixtures](../fixtures/README.md) pin the presented values to the Rust review.
 Regenerate the shared review and response samples using the
 [adapter fixture instructions](../fixtures/README.md#adapter-contracts).
 The required Rust checks compare the same bytes used by Kotlin, Swift and Dart.
@@ -1533,7 +1539,9 @@ same selected base or hidden identity. No lookup, key generation or derivation
 is needed. Missing or different addresses, mixed receivers and metadata retain
 their existing verdicts. Apply the same cancellation and publication checks.
 Dart cannot select purpose or replace the frozen candidate. Recheck owner
-and viewing generation after verification. Only a fully supported owned address is verified;
+and viewing generation after verification. Rust alone derives the verdict and
+component states; native checks the packet framing, network, receiver kind and
+exact address echo before Flutter displays the result. Only a fully supported owned address is verified;
 a bounded transparent miss is inconclusive. Address verification neither
 authorizes spending nor authenticates Vizor or the QR source. Revoke, hide and
 ACK the exact presentation on every terminal path; unknown cancellation faults
