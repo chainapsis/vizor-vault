@@ -52,12 +52,12 @@
     },
     {
       "feature": "Send funded by Sapling notes",
-      "software": "works", "keystone": "partial", "ledger": "not supported",
+      "software": "works", "keystone": "not supported", "ledger": "not supported",
       "capability": "ordinarySend",
       "rows": ["ordinary-sapling-shielded-ua", "ordinary-sapling-transparent", "ordinary-sapling-tex", "ordinary-sapling-own-ironwood", "ordinary-sapling-own-sapling", "ordinary-sapling-own-transparent"],
       "refused": ["ordinary-sapling-quantum-safe", "ordinary-sapling-own-quantum-safe", "ordinary-sapling-own-orchard"],
       "vault": "works",
-      "notes": "Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route was not checked. Ledger refuses any Sapling spend or output"
+      "notes": "Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route passes Sapling spends to Keystone, and whether the device signs them was not checked. Ledger refuses any Sapling spend or output"
     },
     {
       "feature": "Sapling balance to another wallet's Sapling address",
@@ -180,12 +180,12 @@
       "notes": "One transaction with several card outputs"
     },
     {
-      "feature": "Several external recipients in one payment",
+      "feature": "Several independent payments in one signing round",
       "software": "not supported", "keystone": "not supported", "ledger": "not supported",
       "capability": null,
       "rows": ["batch-orchard-shielded-ua"],
       "vault": "not supported",
-      "notes": "Product decision: one external recipient per payment. Wallet parses multi-recipient ZIP 321 requests but pays none of them"
+      "notes": "Product decision: one external recipient per payment. Wallet parses multi-recipient ZIP 321 requests but pays none of them. A Gift Card batch is one transaction"
     },
     {
       "feature": "Ironwood migration, immediate",
