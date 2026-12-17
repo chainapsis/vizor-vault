@@ -15,6 +15,7 @@
           "input_kind": "pq_transparent",
           "input_zat": 1500000,
           "kept_zat": 1450000,
+          "linked_tex": null,
           "network": "testnet",
           "outputs": [
             {
@@ -59,6 +60,11 @@
           "input_kind": "pq_transparent",
           "input_zat": 1500000,
           "kept_zat": 0,
+          "linked_tex": {
+            "intermediate_zat": 1450000,
+            "payment_fee_zat": 10000,
+            "transfer_fee_zat": 50000
+          },
           "network": "testnet",
           "outputs": [
             {

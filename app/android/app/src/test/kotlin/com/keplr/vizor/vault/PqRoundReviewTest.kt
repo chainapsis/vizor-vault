@@ -47,7 +47,7 @@ class PqRoundReviewTest {
             assertEquals(name, "pq_transparent", review["purpose"])
             assertEquals(name, 1, review["member_count"])
             assertNotNull(name, signingRoundReviewFacts(review + ("content" to content)))
-            assertEquals(name, 14, content.size)
+            assertEquals(name, 15, content.size)
             if (name.startsWith("transparent_")) {
                 // Transparent coins paying another wallet are a send that leaves with its fee.
                 assertEquals(name, "send", content["action"])

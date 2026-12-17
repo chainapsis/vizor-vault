@@ -251,6 +251,32 @@ impl Drop for PqReviewOutput {
     }
 }
 
+/// The two fees of a linked TEX payment, from the verified transactions. B spends
+/// all of A's intermediate output: B's payment plus its fee equals that output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PqLinkedTexFees {
+    intermediate: u64,
+    transfer_fee: u64,
+    payment_fee: u64,
+}
+
+impl PqLinkedTexFees {
+    /// A's intermediate output, which B spends in full.
+    pub const fn intermediate(&self) -> u64 {
+        self.intermediate
+    }
+
+    /// A's fee, for the Bonsai transfer to the intermediate.
+    pub const fn transfer_fee(&self) -> u64 {
+        self.transfer_fee
+    }
+
+    /// B's fee, for the payment to the TEX address.
+    pub const fn payment_fee(&self) -> u64 {
+        self.payment_fee
+    }
+}
+
 /// Everything the user approves. Amounts are in zatoshis.
 pub struct PqReview {
     spend: PqSpend,
@@ -259,6 +285,7 @@ pub struct PqReview {
     fee: u64,
     fee_above_standard: bool,
     intermediate: Option<SigningRoundVerifiedIntermediate>,
+    linked_tex: Option<PqLinkedTexFees>,
     expiry_height: u32,
     hash: ReviewHash,
 }
@@ -273,6 +300,13 @@ impl std::fmt::Debug for PqReview {
 impl PqReview {
     pub const fn intermediate(&self) -> Option<SigningRoundVerifiedIntermediate> {
         self.intermediate
+    }
+
+    /// Both fees of a linked TEX payment; `None` for every other action. Its
+    /// outputs are A's intermediate first, then A's own-key payments, then B's
+    /// TEX payment last.
+    pub const fn linked_tex(&self) -> Option<PqLinkedTexFees> {
+        self.linked_tex
     }
 
     pub const fn spend(&self) -> PqSpend {
@@ -595,6 +629,7 @@ fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked,
         outputs,
         fee,
         intermediate: None,
+        linked_tex: None,
         fee_above_standard: fee
             > conventional_fee(
                 &pczt,

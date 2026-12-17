@@ -49,7 +49,16 @@ struct PqContent<'a> {
     change_index_unusual: bool,
     total_leaving_zat: u64,
     kept_zat: u64,
+    linked_tex: Option<PqLinkedTexJson>,
     outputs: Vec<PqOutputJson<'a>>,
+}
+
+/// Both fees of a linked TEX payment, so no reader derives one from the other.
+#[derive(Serialize)]
+struct PqLinkedTexJson {
+    intermediate_zat: u64,
+    transfer_fee_zat: u64,
+    payment_fee_zat: u64,
 }
 
 #[derive(Serialize)]
@@ -100,6 +109,11 @@ pub(crate) fn encode_pq_transparent_review_json(
             change_index_unusual: review.change_index_unusual(),
             total_leaving_zat,
             kept_zat: review.kept_value(),
+            linked_tex: review.linked_tex().map(|fees| PqLinkedTexJson {
+                intermediate_zat: fees.intermediate(),
+                transfer_fee_zat: fees.transfer_fee(),
+                payment_fee_zat: fees.payment_fee(),
+            }),
             outputs: review
                 .outputs()
                 .iter()
@@ -188,8 +202,27 @@ struct StrictPqContent {
     change_index_unusual: bool,
     total_leaving_zat: u64,
     kept_zat: u64,
+    // Present as null when absent: a missing key is not an absent record.
+    #[serde(deserialize_with = "Option::deserialize")]
+    linked_tex: Option<StrictPqLinkedTex>,
     outputs: Vec<StrictPqOutput>,
 }
+}
+
+closed_json_object! {
+struct StrictPqLinkedTex {
+    intermediate_zat: u64,
+    transfer_fee_zat: u64,
+    payment_fee_zat: u64,
+}
+}
+
+impl Drop for StrictPqLinkedTex {
+    fn drop(&mut self) {
+        self.intermediate_zat.zeroize();
+        self.transfer_fee_zat.zeroize();
+        self.payment_fee_zat.zeroize();
+    }
 }
 
 impl Drop for StrictPqContent {
@@ -266,6 +299,15 @@ fn strict_pq_readback(
         || content.change_index_unusual != expected.change_index_unusual
         || content.total_leaving_zat != expected.total_leaving_zat
         || content.kept_zat != expected.kept_zat
+        || match (&content.linked_tex, &expected.linked_tex) {
+            (None, None) => false,
+            (Some(actual), Some(expected)) => {
+                actual.intermediate_zat != expected.intermediate_zat
+                    || actual.transfer_fee_zat != expected.transfer_fee_zat
+                    || actual.payment_fee_zat != expected.payment_fee_zat
+            }
+            _ => true,
+        }
         || content.outputs.len() != expected.outputs.len()
         || content
             .outputs

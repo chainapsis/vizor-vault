@@ -10,6 +10,7 @@ const pqReviewContentKeys = <String>{
   'input_kind',
   'input_zat',
   'kept_zat',
+  'linked_tex',
   'network',
   'outputs',
   'recipient_count',

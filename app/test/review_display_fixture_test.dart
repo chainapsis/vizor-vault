@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/review_memo.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 
 import 'support/independent_native_review_fixtures.dart';
 
@@ -14,6 +15,7 @@ import 'support/independent_native_review_fixtures.dart';
 // topology or arithmetic, so this test ties every presented value to Rust.
 const _root = '../fixtures/review-display';
 const _referencedPrefix = 'independent-native-reviews/';
+const _linkedTexPrefix = 'pq/';
 
 String _snake(String name) => name.replaceAllMapped(
   RegExp('[A-Z]'),
@@ -74,6 +76,27 @@ Map<String, Object?> _presented(NativeSigningRoundReview review) => {
   ],
 };
 
+/// What the TEX route shows, read from Rust's typed fees and output order.
+Map<String, Object?> _linkedTex(NativePqTransparentContent review) {
+  final route = TexPaymentRoute.bonsai(review);
+  return {
+    'temporary_address': route.temporaryAddress,
+    'temporary_zat': route.temporaryZat,
+    'recipient_address': route.recipientAddress,
+    'recipient_zat': route.recipientZat,
+    'transfer_fee_zat': route.transferFeeZat,
+    'payment_fee_zat': route.paymentFeeZat,
+    'network_fee_zat': route.networkFeeZat,
+    'fee_above_standard': review.feeAboveStandard,
+    'total_leaving_zat': route.totalLeavingZat,
+    'own_payments': [
+      for (final output
+          in review.outputs.skip(1).take(review.outputs.length - 2))
+        {'address': output.address, 'amount_zat': output.amountZat},
+    ],
+  };
+}
+
 void main() {
   final files =
       Directory(_root)
@@ -83,8 +106,15 @@ void main() {
           .toList()
         ..sort();
 
+  final linkedTex = [
+    for (final path in files)
+      if (path.startsWith(_linkedTexPrefix)) path,
+  ];
+  files.removeWhere(linkedTex.contains);
+
   test('review display corpus covers referenced and warning rounds', () {
     expect(files, isNotEmpty);
+    expect(linkedTex, ['pq/linked-tex-fee-limit.json', 'pq/linked-tex.json']);
     final referenced = <String>{};
     var intermediates = 0;
     var unusualChangeIndexes = 0;
@@ -118,9 +148,9 @@ void main() {
 
   for (final path in files) {
     test('decoded review presents the Rust review values: $path', () {
-      final file =
-          jsonDecode(File('$_root/$path').readAsStringSync())
-              as Map<String, dynamic>;
+      final file = jsonDecode(
+        File('$_root/$path').readAsStringSync(),
+      ) as Map<String, dynamic>;
       final reviewPath = file['review_path'] as String?;
       final Map<String, dynamic> source;
       if (reviewPath != null) {
@@ -137,6 +167,21 @@ void main() {
         expectedBinding: source['review_binding'] as String,
       );
       expect(_presented(review), file['display']);
+    });
+  }
+
+  for (final path in linkedTex) {
+    test('a linked TEX route presents the Rust review values: $path', () {
+      final file = jsonDecode(
+        File('$_root/$path').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final source = file['review'] as Map<String, dynamic>;
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      ).pqTransparent!;
+      expect(review.linkedTex, isTrue);
+      expect(_linkedTex(review), file['display']);
     });
   }
 }
