@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
 import 'pq_review_keys.dart';
+import 'signing_review_keys.dart';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
@@ -216,19 +217,7 @@ final class NativeSigningRoundReview {
   }) {
     try {
       final map = _object(value);
-      _keys(map, const {
-        'schema_version',
-        'profile',
-        'purpose',
-        'operation_id',
-        'request_digest',
-        'network',
-        'account_commitment',
-        'member_count',
-        'review_binding',
-        'projected_response_geometry',
-        'content',
-      });
+      _keys(map, signingReviewEnvelopeKeys);
       // A member cannot exceed the encoded envelope that contains it.
       final byteCount = JsonUtf8Encoder().convert(map).length;
       if (byteCount > ResponseLimits.maximumReviewBytes ||
@@ -642,27 +631,7 @@ NativeVotingRoundContent _voting(
     final ordinal = _uint(envelope['ordinal'], 0xffffffff);
     if (ordinal != index) throw const FormatException();
     final member = _object(envelope['review']);
-    _keys(member, const {
-      'schema_version',
-      'request_id',
-      'request_digest',
-      'review_hash',
-      'network',
-      'account_commitment',
-      'consensus_branch_id',
-      'round_id',
-      'round_name',
-      'snapshot_height',
-      'raw_amount_zat',
-      'delegated_amount_zat',
-      'ballot_count',
-      'hotkey_address',
-      'hotkey_receiver',
-      'effect_hash',
-      'shielded_sighash',
-      'context_digest',
-      'required_signatures',
-    });
+    _keys(member, votingMemberReviewKeys);
     if (_uint(member['schema_version'], 1) != 1) throw const FormatException();
     final memberNetwork = _network(member['network']);
     final memberAccount = _hex(member['account_commitment'], 32);

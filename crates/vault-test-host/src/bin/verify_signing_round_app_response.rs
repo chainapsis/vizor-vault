@@ -4,7 +4,9 @@ use std::{env, fs::File, io::Read, path::Path, process::ExitCode, time::Duration
 
 use anyhow::{Context, Result, bail, ensure};
 use vault_protocol::{
-    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
+    MAX_UR_FRAGMENT_BYTES,
+    signing_limits::ORDINARY_RESPONSE,
     signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
 use vault_test_host::signing_round_verification_fixture::{
@@ -12,7 +14,9 @@ use vault_test_host::signing_round_verification_fixture::{
 };
 
 /// The frames JSON may hold at most the cumulative UR bytes plus quoting and separators.
-const MAX_FRAMES_JSON_BYTES: usize = MAX_CUMULATIVE_UR_BYTES + MAX_INGEST_ATTEMPTS * 4 + 2;
+const MAX_FRAMES_JSON_BYTES: usize = MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
+    + MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS * 4
+    + 2;
 
 fn main() -> ExitCode {
     match run() {
@@ -71,7 +75,7 @@ fn read_frames(path: &Path) -> Result<Vec<String>> {
 /// Applies the app intake bounds before any frame reaches the reassembler.
 fn check_frame_bounds(frames: &[String]) -> Result<()> {
     ensure!(
-        frames.len() <= MAX_FRAGMENT_COUNT as usize,
+        frames.len() <= ORDINARY_RESPONSE.frames,
         "decoded response has too many frames"
     );
     let mut cumulative = 0usize;
@@ -84,7 +88,7 @@ fn check_frame_bounds(frames: &[String]) -> Result<()> {
             .checked_add(frame.len())
             .context("decoded frame byte count overflow")?;
         ensure!(
-            cumulative <= MAX_CUMULATIVE_UR_BYTES,
+            cumulative <= MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
             "decoded frame bytes exceed the cumulative limit"
         );
     }

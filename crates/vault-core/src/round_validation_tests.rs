@@ -12,7 +12,7 @@ use crate::retained_round_test_facts as retained;
 mod support;
 
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).unwrap()
+    SigningRoundLimits::for_signing_request().unwrap()
 }
 fn payment() -> (SigningAccountContext, SigningRoundRequest) {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
@@ -150,11 +150,13 @@ fn both_facades_keep_exact_review_and_recomputation_rechecks_identity_order_and_
     )
     .unwrap();
     assert!(recompute_candidate_review(&unrelated, &refs, &limits()).is_err());
+    use vault_protocol::signing_limits::{ACCOUNTED_REVIEW_BYTES, FACTS, MEMBERS, SIGNATURES};
     assert!(
         recompute_candidate_review(
             &req,
             &refs,
-            &SigningRoundLimits::new(40, 1, 96, 8 * 1024 * 1024, 40).unwrap()
+            &SigningRoundLimits::new(MEMBERS, 1, SIGNATURES, ACCOUNTED_REVIEW_BYTES, MEMBERS)
+                .unwrap()
         )
         .is_err()
     );
@@ -162,7 +164,7 @@ fn both_facades_keep_exact_review_and_recomputation_rechecks_identity_order_and_
         recompute_candidate_review(
             &req,
             &refs,
-            &SigningRoundLimits::new(40, 4096, 96, 1, 40).unwrap()
+            &SigningRoundLimits::new(MEMBERS, FACTS, SIGNATURES, 1, MEMBERS).unwrap()
         )
         .is_err()
     );

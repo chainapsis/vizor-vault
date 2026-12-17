@@ -17,7 +17,8 @@ fn public_mainnet_pairing() -> AccountExport {
 }
 
 fn response_frames(response: &SigningRoundResponse) -> Vec<String> {
-    let mut encoder = UrFragmentEncoder::for_signing_round_response(response, 400).unwrap();
+    let mut encoder =
+        UrFragmentEncoder::for_signing_round_response(response, RESPONSE_FRAGMENT_BYTES).unwrap();
     (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
         .collect()
@@ -80,7 +81,9 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
         oracle["reviewBinding"],
         hex::encode(prepared.review().binding().as_bytes())
     );
-    let projection = prepared.response_projection(FRAGMENT_DATA_BYTES).unwrap();
+    let projection = prepared
+        .response_projection(RESPONSE_FRAGMENT_BYTES)
+        .unwrap();
     assert_eq!(
         oracle["projectedResponse"]["canonicalBytes"],
         projection.canonical_bytes()
@@ -183,11 +186,11 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
     assert_eq!(exact.metadata.actual_signatures, 96);
     assert_eq!(exact.metadata.request_bytes, 67_468);
     assert_eq!(exact.metadata.combined_pczt_bytes, 64_296);
-    assert!(exact.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
-    assert!(exact.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
-    let error = build_shape(
+    assert!(exact.metadata.combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES);
+    assert!(exact.metadata.request_bytes <= MAX_SIGNING_ENVELOPE_BYTES);
+    let larger = build_shape(
         &source.pairing,
-        "source-part-over-budget",
+        "source-part-larger",
         TARGET_MEMBERS + 1,
         (0..TARGET_MEMBERS + 1)
             .map(|index| if index < 16 { 3 } else { 2 })
@@ -196,12 +199,11 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
         TARGET_SIGNATURES + 2,
         None,
     )
-    .err()
-    .expect("41/98 Testnet shape must exceed the unchanged request budget");
-    assert_eq!(
-        format!("{error:#}"),
-        "combined PCZT bytes exceed protocol limit"
-    );
+    .unwrap();
+    assert_eq!(larger.metadata.actual_members, 41);
+    assert_eq!(larger.metadata.actual_signatures, 98);
+    assert!(larger.metadata.combined_pczt_bytes > MAX_PCZT_BYTES);
+    assert!(larger.metadata.combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES);
 }
 
 #[test]
@@ -211,11 +213,11 @@ fn exact_shapes_use_ufvk_only_and_verify_actual_signatures() {
     assert_eq!(generated.target.metadata.actual_members, 40);
     assert_eq!(generated.target.metadata.actual_signatures, 96);
     assert!(generated.target.metadata.exact_requested_shape);
-    assert!(generated.target.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
-    assert!(generated.target.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
+    assert!(generated.target.metadata.combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES);
+    assert!(generated.target.metadata.request_bytes <= MAX_SIGNING_ENVELOPE_BYTES);
     assert_eq!(
         generated.target.metadata.response_projected_primary_frames,
-        18
+        12
     );
     assert_eq!(generated.comparative.metadata.actual_members, 8);
     assert_eq!(generated.comparative.metadata.actual_signatures, 24);

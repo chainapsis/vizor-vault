@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use vault_protocol::{
-    Error, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_DATA_BYTES, MAX_SEQUENCE_NUMBER,
+    Error, MAX_FRAGMENT_DATA_BYTES, MAX_SEQUENCE_NUMBER, MAX_SIGNING_ENVELOPE_BYTES,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
     MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS as MAX_INGEST_ATTEMPTS,
     MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS as MAX_UNIQUE_FRAGMENTS, Message, ReceiveStatus,
@@ -323,7 +323,7 @@ fn main() -> Result<()> {
     let output = args.next().context("missing report path")?;
     let scenarios = args.next();
     ensure!(args.next().is_none(), "unexpected extra argument");
-    let bytes = read_bounded(Path::new(&input), MAX_ENVELOPE_BYTES)?;
+    let bytes = read_bounded(Path::new(&input), MAX_SIGNING_ENVELOPE_BYTES)?;
     let message =
         Message::decode_for_ur_type(ur_type.as_str(), &bytes).context("decode canonical input")?;
     ensure!(message.encode()? == bytes, "input must be canonical");

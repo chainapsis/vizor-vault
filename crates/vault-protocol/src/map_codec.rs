@@ -218,8 +218,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::RoundRequest => {
             let network = NetworkId::try_from(small(&f, 3)?)?;
             let account = AccountCommitment(fixed(&f, 4)?);
-            let limits = signing_limits();
-            let items = array_values(f.require(9)?, limits.members)?;
+            let items = array_values(f.require(9)?, signing_limits::MEMBERS)?;
             let mut children = Vec::new();
             children
                 .try_reserve_exact(items.len())
@@ -230,7 +229,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 let pczt = bytes(&item, 3)?;
                 validate_pczt(pczt)?;
                 total = total.checked_add(pczt.len()).ok_or(Error::ResourceLimit)?;
-                if total > limits.total_pczt {
+                if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
                     return Err(Error::ResourceLimit);
                 }
                 let request = SigningRequest::new(
@@ -254,13 +253,12 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         }
         UrMessageType::RoundResponse => {
             let account = AccountCommitment(fixed(&f, 4)?);
-            let limits = signing_limits();
-            let items = array_values(f.require(10)?, limits.members)?;
+            let items = array_values(f.require(10)?, signing_limits::MEMBERS)?;
             let mut total = 0usize;
             for raw in &items {
                 let count = signature_count(raw, MAX_ACTION_SIGNATURES)?;
                 total = total.checked_add(count).ok_or(Error::ResourceLimit)?;
-                if total > limits.signatures {
+                if total > signing_limits::SIGNATURES {
                     return Err(Error::ActionSignatureCount(total));
                 }
             }

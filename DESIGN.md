@@ -1528,8 +1528,11 @@ design and keep their recovery presentation.
   shrinking to the space left by its heading when needed. The same Account
   help/player row follows it. **Scan not working?** selects only the first
   existing coarser density and reveals playback for multipart responses.
-  Keep response pacing and the complete native frame-count metadata. Below
-  the row, use the viewing warning when applicable. Otherwise retain **Screen
+  Keep response pacing and the complete native frame-count metadata.
+  Response [player limits](docs/QR_TRANSPORT.md#native-signed-response-qr-conversion)
+  follow the family: up to 96 primary parts for an ordinary round and 219
+  for post-quantum. Repair slots do not increase the displayed
+  part count. Below the row, use the viewing warning when applicable. Otherwise retain **Screen
   stays awake. Scan this with Vizor Wallet to finish this request.** Signed
   labels use the existing positive ink in both themes.
   Size the plate from the body height left after the rendered heading,

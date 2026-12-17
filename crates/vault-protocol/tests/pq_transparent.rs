@@ -11,6 +11,7 @@ use vault_protocol::{
         PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentReassembler, PqTransparentReceiveStatus,
         PqTransparentRequest, PqTransparentResponse,
     },
+    signing_limits::{PQ_ENVELOPE_BYTES, PQ_RESPONSE, RESPONSE_FRAGMENT_BYTES},
     signing_round::SigningRoundRequestReassembler,
     ur_message_type,
 };
@@ -369,10 +370,7 @@ fn sizes_and_counts_are_bounded() {
         Err(Error::ResourceLimit)
     );
     assert!(matches!(
-        PqTransparentRequest::decode(&vec![
-            0;
-            vault_protocol::signing_limits::PQ_ENVELOPE_BYTES + 1
-        ]),
+        PqTransparentRequest::decode(&vec![0; PQ_ENVELOPE_BYTES + 1]),
         Err(Error::EnvelopeTooLarge(_))
     ));
 }
@@ -735,10 +733,10 @@ fn assert_balanced_tail(encoder: &UrFragmentEncoder, budget: usize) -> usize {
 fn the_repair_tail_balances_low_degree_repair_frames_between_primary_frames() {
     let response = response();
     // One signature as displayed: 14 frames, one primary frame in every two, and the budget
-    // that 256 unique fragments leave beside the cycles of 14, 40 and 79 frames.
+    // left after reserving two passes through the cycles of 14, 40 and 79 frames.
     let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
     assert_eq!(encoder.fragment_count(), 14);
-    let budget = 256 - 14 - 40 - 79;
+    let budget = vault_protocol::signing_response_repair_budget(14, &[40, 79]).unwrap();
     assert!(assert_balanced_tail(&encoder, budget) > budget);
 
     // Twenty frames, one primary frame in every three; then with every sequence number
@@ -788,9 +786,9 @@ fn linked_pair_shares_the_pczt_budget_and_the_envelope() {
         Err(Error::PcztTooLarge(_))
     ));
     let full = vec![0; MAX_PQ_FUNDING_BYTES];
-    let rest = vec![0; 128 * 1024 - 2 * full.len() - alone.encode().unwrap().len() - 9];
+    let rest = vec![0; PQ_ENVELOPE_BYTES - 2 * full.len() - alone.encode().unwrap().len() - 9];
     let fits = linked_request(&parent, &[&full, &full, &rest], &[1]).unwrap();
-    assert_eq!(fits.encode().unwrap().len(), 128 * 1024);
+    assert_eq!(fits.encode().unwrap().len(), PQ_ENVELOPE_BYTES);
     let mut extra = rest;
     extra.push(0);
     assert!(matches!(
@@ -809,11 +807,19 @@ fn one_linked_response_signs_both_and_binds_only_a_linked_request() {
     };
     // B's signature adds 71 bytes to A's response: 7,961 for one Bonsai input and
     // 125,216 for the most, within the post-quantum envelope.
-    for (inputs, bytes) in [(1, 7_890), (MAX_PQ_INPUTS as u32, 125_145)] {
+    for (inputs, bytes, frames) in [(1, 7_890, 14), (MAX_PQ_INPUTS as u32, 125_145, 209)] {
+        let standalone = PqTransparentResponse::new(&request(), pq(inputs)).unwrap();
+        assert_eq!(standalone.encode().unwrap().len(), bytes);
         let response =
             PqTransparentResponse::for_linked_tex(&linked, pq(inputs), child_signature()).unwrap();
         let encoded = response.encode().unwrap();
         assert_eq!(encoded.len(), bytes + 71);
+        assert!(encoded.len() <= PQ_RESPONSE.bytes);
+        let encoder =
+            UrFragmentEncoder::for_pq_transparent_response(&response, RESPONSE_FRAGMENT_BYTES)
+                .unwrap();
+        assert_eq!(encoder.fragment_count(), frames);
+        assert!(frames <= PQ_RESPONSE.frames);
         assert_eq!(PqTransparentResponse::decode(&encoded).unwrap(), response);
         response.verify_binding(&linked).unwrap();
         assert_eq!(

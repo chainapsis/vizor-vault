@@ -35,7 +35,7 @@ def _encode(value):
 
 def ordinary_lengths(children, extra=None):
     # Permit one-past controls, but bound fixture allocations independently.
-    if (len(children) > 1684 or sum(c.size for c in children) > 64 * 65536
+    if (len(children) > 257 or sum(c.size for c in children) > 64 * 65536
             or sum(len(c.actions) for c in children) > 4096):
         raise ValueError("fixture size")
     members, signatures = [], []
@@ -95,7 +95,7 @@ def exhaustive(children, narrow, eligible):
     for start in range(n):
         for end in range(start + 1, n + 1):
             request, response = ordinary_lengths(children[start:end])
-            if (request <= (76800 if narrow else 131072) and response <= 131072
+            if (request <= (76800 if narrow else 131072) and response <= 57570
                     and eligible(start, end)):
                 allowed.add((start, end))
     best = None

@@ -135,8 +135,7 @@ fn zero_real_spend_randomizer_is_refused_even_when_rk_matches() {
     let result = identity.prepare_signing_request(
         SpendPolicy::provisional(NetworkId::Testnet),
         round,
-        vault_core::signing_round_verification::SigningRoundLimits::new(40, 5120, 96, 2787347, 40)
-            .unwrap(),
+        vault_core::signing_round_verification::SigningRoundLimits::for_signing_request().unwrap(),
     );
     assert!(matches!(
         result,

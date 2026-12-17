@@ -149,12 +149,11 @@ class Ordinary(unittest.TestCase):
             self.compare([model.Child(length)])
 
     def test_structural_children(self):
-        for n, size, narrow, fits in (
-                (987, 76783, True, True), (988, 76861, True, False),
-                (1683, 131071, False, True), (1684, 131149, False, False)):
+        for n, size in ((64, 4980), (65, 5057)):
             members = [model.Child(1)] * n
             self.assertEqual(self.compare(members)[0], size)
-            self.assertEqual(model.ordinary_fits(members, narrow), fits)
+            for narrow in (False, True):
+                self.assertEqual(model.ordinary_fits(members, narrow), n <= 64)
 
     def test_pczt_aggregate_and_info(self):
         for narrow, first, second, limit in (
@@ -174,22 +173,32 @@ class Ordinary(unittest.TestCase):
                 plan([model.Child(length)])
 
     def test_signature_boundaries(self):
-        for n in (64, 96, 97, 1110, 1111, 1896, 1897):
+        for n in (64, 96, 97, 817, 818):
             members = vectors.packed_signatures(n)
             response = self.compare(members)[1]
-            self.assertEqual(model.ordinary_fits(members, True), n <= 1896)
-            if n in (1110, 1111, 1896, 1897):
-                self.assertEqual(response, {1110: 76770, 1111: 76839,
-                                            1896: 131030, 1897: 131099}[n])
-            if n == 1896:
-                self.assertEqual(plan(members, True), (30,))
-        for delta in (42, 43):
-            members = list(vectors.packed_signatures(1896))
-            actions = members[0].actions
-            members[0] = model.Child(1, tuple((p, i + 24 * (j >= 64 - delta))
-                                             for j, (p, i) in enumerate(actions)))
-            self.assertEqual(self.compare(members)[1], 131030 + delta)
-            self.assertEqual(model.ordinary_fits(members), delta == 42)
+            self.assertEqual(model.ordinary_fits(members, True), n <= 817)
+            if n in (817, 818):
+                self.assertEqual(response, {817: 56544, 818: 56613}[n])
+            if n == 817:
+                self.assertEqual(plan(members, True), (13,))
+
+    def test_widest_response_fills_the_ordinary_ceiling(self):
+        # Two-byte indices below 64, 32 two-byte counts and both Sapling keys.
+        counts = [24] * 32 + [1] * 32
+        rest = model.SIGNATURES - sum(counts)
+        for i in reversed(range(64)):
+            add = min(rest, (64 if i < 32 else 23) - counts[i])
+            counts[i] += add
+            rest -= add
+        members = [model.Child(1, tuple(((2, 3)[j // 40], 24 + j % 40) for j in range(c)),
+                               (0, 1) if c > 1 else (0,)) for c in counts]
+        self.assertEqual(self.compare(members)[1], model.ORDINARY_RESPONSE)
+        self.assertEqual(qr.ceil_div(model.ORDINARY_RESPONSE, qr.WIDE), 96)
+        self.assertTrue(model.ordinary_fits(members))
+        # The protocol admits any u32 index; a wider encoding forces a split.
+        members[0] = model.Child(1, tuple((p, i + 65536) for p, i in members[0].actions),
+                                 members[0].scopes)
+        self.assertFalse(model.ordinary_fits(members))
 
     def test_scopes_and_coordinates(self):
         for scopes, addition in (((), 0), ((0,), 70), ((1,), 70), ((0, 1), 138)):
@@ -219,10 +228,10 @@ class Ordinary(unittest.TestCase):
             self.assertFalse(model.resources_fit(**dict(caps, **{key: caps[key] + 1})))
 
     def test_response_forces_split_independent_of_operation(self):
-        children = vectors.packed_signatures(1897)
-        self.assertEqual(plan(children, True), (29, 30))
-        self.assertEqual(plan(children, False), (29, 30))
-        self.assertEqual(plan(vectors.packed_signatures(4096), True), (29, 58, 64))
+        children = vectors.packed_signatures(818)
+        self.assertEqual(plan(children, True), (12, 13))
+        self.assertEqual(plan(children, False), (12, 13))
+        self.assertEqual(plan(vectors.packed_signatures(4096), True), (12, 24, 36, 48, 60, 64))
         self.assertEqual(plan([model.Child(65536)] * 64), tuple(range(1, 65)))
         self.assertEqual(plan([model.Child(1)] * 64), (64,))
         with self.assertRaisesRegex(ValueError, "oracle count"):

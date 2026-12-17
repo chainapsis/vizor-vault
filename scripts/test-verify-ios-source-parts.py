@@ -96,13 +96,13 @@ def evidence(manifest, review):
                 "renderEvents": 1, "runtimeEvents": 0, "approveCalls": 0,
                 "finishCalls": 0, "generatedResponses": 0}
     deltas = {"protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
-              "renderEvents": 0, "runtimeEvents": 267, "approveCalls": 0,
+              "renderEvents": 0, "runtimeEvents": 343, "approveCalls": 0,
               "finishCalls": 0, "generatedResponses": 0}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     captures, owners, intakes, handoffs, exits = [], [], [], [], []
-    for index, (case, count) in enumerate((("at-source-limit", 180),
-                                         ("over-source-limit", 181), ("recovery-request", 83))):
+    for index, (case, count) in enumerate((("at-source-limit", 256),
+                                         ("over-source-limit", 257), ("recovery-request", 83))):
         accepted = index != 1
         handle, identifier = selected[index], identifiers[index]
         reads = baseline["protectedReads"]
@@ -435,7 +435,7 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
             request = (fixture / "request.cbor").read_bytes()
             self.assertEqual(len(request), 66025)
             self.assertEqual(hashlib.sha256(request).hexdigest(), expected["requestSha256"])
-            for record, count in zip(expected["cases"], (180, 181, 83)):
+            for record, count in zip(expected["cases"], (256, 257, 83)):
                 raw = (fixture / record["frames"]).read_bytes()
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), record["framesSha256"])
                 carrier = json.loads(raw)
@@ -550,7 +550,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_prefix_replay_wrong_fixture_and_missing_cleanup_are_rejected(self):
         self.assert_mutation_rejected(lambda value: value["captures"][0]["responses"].insert(
-            0, progress(value["captures"][0]["handle"], 1, 180)))
+            0, progress(value["captures"][0]["handle"], 1, 256)))
         for field, invalid in (("firstFragmentReinjected", True), ("selectedTailFirstOrdinal", 1),
                                ("rootReleased", False), ("captureFactsClosed", False),
                                ("stopConfirmed", False)):

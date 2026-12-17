@@ -31,12 +31,12 @@ def review_owner(case, handle, identifier, review):
     binding["handle"] = handle
     return {
         "case": case, "phase": "recovery", "handle": handle, "id": identifier,
-        "eventCount": 106, "phaseCounts": {"scanProgress": 103, "scanReady": 1, "review": 1, "revoked": 1},
-        "firstProgress": event_progress(1, 104), "lastProgress": event_progress(103, 104),
+        "eventCount": 107, "phaseCounts": {"scanProgress": 104, "scanReady": 1, "review": 1, "revoked": 1},
+        "firstProgress": event_progress(1, 105), "lastProgress": event_progress(104, 105),
         "scanReady": {"handle": handle},
         "review": {"review": copy.deepcopy(review), "binding": binding},
-        "error": None, "revoked": {}, "nativeCompletions": 104, "cameraEmissions": 104,
-        "firstResponse": response_progress(handle, 1, 104),
+        "error": None, "revoked": {}, "nativeCompletions": 105, "cameraEmissions": 105,
+        "firstResponse": response_progress(handle, 1, 105),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
         "terminalResponse": None, "terminal": True,
     }
@@ -97,12 +97,10 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-intake-budgets-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        shutil.copytree(ROOT / "fixtures/intake-budget-boundary", cls.fixture)
-        cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
-        cls.current = Path(cls.generated.name) / "current"
         subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
-                        "intake-budget-fixtures", cls.current], cwd=ROOT, check=True,
+                        "intake-budget-fixtures", cls.fixture], cwd=ROOT, check=True,
                        capture_output=True, text=True, timeout=300)
+        cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)
 
     @classmethod
     def tearDownClass(cls):
@@ -112,23 +110,23 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
         LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
 
     def test_current_generator_keeps_exact_identity_and_budget_accounting(self):
-        raw = (self.current / "manifest.json").read_bytes()
+        raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "df21901b672332889bd49b4d4fd20a2e225fec97662c9cecd81fdd8a14f89781")
+                         "6c9770da964f4883c366f5f245b8ff8ee8c932a6f13754b8531bdc309e20e798")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedError"] for case in manifest["failureCases"]],
                          ["IngestAttemptLimit", "CumulativeByteLimit", "UniqueFragmentLimit",
                           "UrFragmentTooLarge(4097)"])
-        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 2097152,
-            "decodedAsciiBytes": 4096, "ingestAttempts": 2048, "uniqueFragments": 512})
-        request = (self.current / "request.cbor").read_bytes()
+        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 1572864,
+            "decodedAsciiBytes": 4096, "ingestAttempts": 1024, "uniqueFragments": 512})
+        request = (self.fixture / "request.cbor").read_bytes()
         self.assertEqual((len(request), hashlib.sha256(request).hexdigest()),
                          (manifest["requestBytes"], manifest["requestSha256"]))
-        review = (self.current / "expected-review.json").read_bytes()
+        review = (self.fixture / "expected-review.json").read_bytes()
         self.assertEqual(hashlib.sha256(review).hexdigest(), manifest["expectedReviewSha256"])
         for record in [*manifest["failureCases"], manifest["recovery"]]:
-            frames = (self.current / record["frames"]).read_bytes()
+            frames = (self.fixture / record["frames"]).read_bytes()
             self.assertEqual(hashlib.sha256(frames).hexdigest(), record["framesSha256"])
 
     def test_adapter_uses_bounded_aggregates_outside_global_capture_arrays(self):

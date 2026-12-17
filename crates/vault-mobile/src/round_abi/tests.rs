@@ -5,9 +5,9 @@ use vault_protocol::signing_limits;
 
 #[test]
 fn closed_round_factory_uses_compiled_policy_and_finite_current_caps() {
-    assert_eq!(signing_limits::MEMBERS, 40);
+    assert_eq!(signing_limits::MEMBERS, 64);
     assert_eq!(signing_limits::FACTS, 5_120);
-    assert_eq!(signing_limits::SIGNATURES, 96);
+    assert_eq!(signing_limits::SIGNATURES, 817);
     assert_eq!(closed_round_limits().unwrap().max_review_bytes(), 2_787_347);
     assert_eq!(signing_limits::MAX_PLAN_ORIGINALS, 64);
 

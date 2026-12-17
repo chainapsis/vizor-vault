@@ -20,14 +20,14 @@ verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-n
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
 ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "9bcd727f7eb48edca5971a279bd08c741c1fb2b14ee50ca5104c93e507810e46"
+MANIFEST_SHA256 = "f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c"
 REQUEST_SHA256 = "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
-REVIEW_ORACLE_SHA256 = "8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea"
+REVIEW_ORACLE_SHA256 = "662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d"
 ACCOUNT_EXPORT_SHA256 = "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf"
 ACCOUNT_COMMITMENT = "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af"
 CASES = {
-    "at-source-limit": (180, 368, "review", False),
-    "over-source-limit": (181, 366, "transport_limit", True),
+    "at-source-limit": (256, 258, "review", False),
+    "over-source-limit": (257, 257, "transport_limit", True),
     "recovery-request": (83, 800, "review", False),
 }
 EVIDENCE_ORDER = ["at_source_limit", "over_source_limit", "recovery_request"]
@@ -96,7 +96,7 @@ def verify_fixture(root):
             digest(read_regular(ACCOUNT_EXPORT, 2048)) != ACCOUNT_EXPORT_SHA256 or \
             manifest["accountCommitment"] != ACCOUNT_COMMITMENT or \
             manifest["memberCount"] != 39 or manifest["requiredSignatures"] != 94 or \
-            manifest["sourcePartLimit"] != 180 or manifest["requestBytes"] != 66025 or \
+            manifest["sourcePartLimit"] != 256 or manifest["requestBytes"] != 66025 or \
             manifest["sameCanonicalRequestForEveryCarrier"] is not True:
         raise RuntimeError("Source-part fixture manifest has the wrong contract")
     types = manifest["urTypes"]
@@ -208,8 +208,8 @@ def verify_evidence(value):
     if not isinstance(cases, list) or [item.get("id") for item in cases] != EVIDENCE_ORDER:
         raise RuntimeError("Android source-part evidence cases are missing or reordered")
     expectations = {
-        "at_source_limit": (180, 180, True),
-        "over_source_limit": (181, 1, False),
+        "at_source_limit": (256, 256, True),
+        "over_source_limit": (257, 1, False),
         "recovery_request": (83, 83, True),
     }
     owner_handles = set()

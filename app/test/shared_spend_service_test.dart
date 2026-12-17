@@ -406,8 +406,7 @@ void main() {
       'reviewId': _handle,
       'binding': _handle,
     });
-    // 12 frames with cycles of 20 and 40 leave 184 of a receiver's 256 unique
-    // fragments, and a repair tail shows at most two slots for each.
+    // The three cycles use 72 of the 512 playback slots.
     final limit = <String, Object?>{
       'version': 1,
       'id': _id,
@@ -415,10 +414,10 @@ void main() {
       'displayId': _display,
       'frameCount': 12,
       'coarserFrameCounts': [20, 40],
-      'repairFrameCount': 368,
+      'repairFrameCount': 440,
     };
     mockCredentialMethods(messenger, channel, (_) async => limit);
-    expect((await service.finish(_id, binding)).repairFrameCount, 368);
+    expect((await service.finish(_id, binding)).repairFrameCount, 440);
     for (final (key, bad) in <(String, Object?)>[
       ('coarserFrameCounts', [12]),
       ('coarserFrameCounts', [40, 20]),
@@ -427,7 +426,7 @@ void main() {
       ('coarserFrameCounts', [127, 128]),
       ('coarserFrameCounts', ['20']),
       ('repairFrameCount', -1),
-      ('repairFrameCount', 369),
+      ('repairFrameCount', 441),
       ('repairFrameCount', '0'),
     ]) {
       mockCredentialMethods(
@@ -682,6 +681,16 @@ void main() {
     );
     expect(revoked, isA<SharedSpendRevoked>());
     expect(revoked.id, _id);
+    expect(
+      (revoked as SharedSpendRevoked).cause,
+      SharedSpendRevocationCause.other,
+    );
+    for (final cause in SharedSpendRevocationCause.values) {
+      final event = SharedSpendEvent.fromNative(
+        _event('revoked', {'cause': cause.name}),
+      );
+      expect((event as SharedSpendRevoked).cause, cause);
+    }
 
     final validError = SharedSpendEvent.fromNative(
       _event('error', {'code': 'expired'}),
@@ -749,6 +758,9 @@ void main() {
         'extra': false,
       }),
       _event('revoked', {'code': 'cancelled'}),
+      _event('revoked', {'cause': null}),
+      _event('revoked', {'cause': 'unknown'}),
+      _event('revoked', {'cause': 'capture', 'extra': true}),
       _event('error', {'code': 'provider_message'}),
       _event('error', {'code': 'expired', 'detail': _review['outputs']}),
     ]) {

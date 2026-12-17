@@ -3,12 +3,18 @@
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 
 V = runpy.run_path(str(Path(__file__).with_name('verify-android-intake-budgets.py')))
-FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/intake-budget-boundary'
-MANIFEST, FILES = V['verify_fixture'](FIXTURE)
+ROOT = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory() as generated:
+    FIXTURE = Path(generated) / "fixture"
+    subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                    "intake-budget-fixtures", FIXTURE], cwd=ROOT, check=True,
+                   capture_output=True, text=True, timeout=300)
+    MANIFEST, FILES = V['verify_fixture'](FIXTURE)
 RECOVERY = json.loads(FILES[MANIFEST['recovery']['frames']])
 RECOVERY_BYTES = sum(len(RECOVERY['fragments'][index].encode('ascii')) for index in RECOVERY['schedule'])
 
@@ -16,13 +22,13 @@ def evidence():
     cases=[]
     for index,spec in enumerate(MANIFEST['failureCases']):
         for recovery in (False,True):
-            count=104 if recovery else spec['deliveredAttempts']
+            count=105 if recovery else spec['deliveredAttempts']
             cases.append({
                 'id':spec['id']+('-recovery' if recovery else ''),
                 'ownerHandle':f'{index*2+int(recovery)+1:064x}',
-                'nativeResponses':count,'acceptedAttempts':104 if recovery else spec['acceptedAttempts'],
+                'nativeResponses':count,'acceptedAttempts':105 if recovery else spec['acceptedAttempts'],
                 'acceptedCumulativeBytes':RECOVERY_BYTES if recovery else spec['acceptedCumulativeBytes'],
-                'uniqueBeforeTerminal':103 if recovery else spec['uniqueBeforeRejection'],
+                'uniqueBeforeTerminal':104 if recovery else spec['uniqueBeforeRejection'],
                 'nativeTerminal':'preflightComplete' if recovery else 'resource_limit',
                 'nativeResponsesValidated':True,
                 'nativeLengthProbe':not recovery and spec['id']=='decoded-ascii-limit',

@@ -371,8 +371,10 @@ Android serializes explicit Back with entry into the final Rust signing call.
 Back before entry cancels the attempt. Once admitted, both observers wait for
 the same finish receipt. Native privacy and lifetime interruption still apply.
 On iOS a capture or terminating screenshot sends one operation-scoped
-`sharedSpendEvent` with phase `revoked` and empty result before the signing
-owner can be retired by its parent.
+`sharedSpendEvent` with phase `revoked` before the signing owner can be retired
+by its parent. Its result contains only `cause`, either `capture` for recording
+or mirroring, or `other` for a terminating screenshot. Android sends an empty
+revocation result.
 Explicit Setup Back cancels only the credential child: native uses its existing
 `returnToSetupChoice` security cleanup, erases the candidate, retains the valid
 setup/restoration parent and returns cancelled with the exact lockChoice snapshot

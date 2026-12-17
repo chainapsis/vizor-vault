@@ -19,20 +19,20 @@ PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = '9bcd727f7eb48edca5971a279bd08c741c1fb2b14ee50ca5104c93e507810e46'
-REVIEW_ORACLE_SHA256 = '8a72b40669a703beeeb95b779a0eca8310caadc9531290d0bf0f49af0dd544ea'
+MANIFEST_SHA256 = 'f84a71b82dcf7e15c494c26e06137027c1191c94defaa9a5301569d30ed8cd6c'
+REVIEW_ORACLE_SHA256 = '662738cefd4689f7c52424e5b3d1cb1239fe12075cecb7cd859984d5e9b79d2d'
 CASES = (('at-source-limit',
-  180,
-  368,
-  146543,
-  '77f90b3478dbbafdf23a1ef77a63b91fc5f6e37609cdcc1b3f1e53223e590d50',
+  256,
+  258,
+  153113,
+  'da3be7ba22ce1e0ff99471c5c2b200468a266c80c4bb7faee2ec304a824e0b08',
   'review',
   False),
  ('over-source-limit',
-  181,
-  366,
-  146633,
-  'b81a8d4d2927bf1fc8e00c99e54be21c5d8664d8a09bde1b12312892358c93ca',
+  257,
+  257,
+  153199,
+  '062d40548b92461fcd2ddb4044ed5991d2052645f8e1423948f5b31bdec3ee16',
   'transport_limit',
   True),
  ('recovery-request',
@@ -100,7 +100,7 @@ def validate_fixture_root(root):
     ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
-            or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
+            or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 256
             or manifest.get("requestBytes") != 66025
             or manifest.get("requestSha256") != "3d6fa7bb526c0d76a5315378ad6a19dad006836c47b9a4d2ca2dcbd89a689263"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
@@ -297,7 +297,7 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Source-part counters do not preserve baseline deltas")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 267, **actions,
+        "renderEvents": 0, "runtimeEvents": 343, **actions,
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected source-part custody or terminal counts")
     if any(baseline[key] != 0 or totals[key] != 0 for key in actions):
@@ -318,7 +318,7 @@ def verify_evidence(evidence, manifest, expected_review):
     captures = evidence["captures"]
     if not isinstance(captures, list) or len(captures) != 2:
         raise RuntimeError("Expected only two selected source-part captures")
-    for capture, index, count in ((captures[0], 0, 180), (captures[1], 2, 83)):
+    for capture, index, count in ((captures[0], 0, 256), (captures[1], 2, 83)):
         if not isinstance(capture, dict) or set(capture) != {"handle", "responses"} \
                 or capture.get("handle") != handles[index]:
             raise RuntimeError("Source-part recovery reused a native owner")
@@ -333,7 +333,7 @@ def verify_evidence(evidence, manifest, expected_review):
 
     owner_keys = {"case", "handle", "id", "eventCount", "phaseCounts", "firstProgress", "lastProgress",
                   "scanReady", "review", "error", "terminalReply", "terminal"}
-    for index, (case, count) in enumerate((("at-source-limit", 180), ("over-source-limit", 181),
+    for index, (case, count) in enumerate((("at-source-limit", 256), ("over-source-limit", 257),
                                          ("recovery-request", 83))):
         accepted = index != 1
         owner, intake, record, home = owners[index], intakes[index], handoffs[index], exits[index]
@@ -659,8 +659,8 @@ def main():
         "nativeEvidenceSha256": sha256(copied.read_bytes()),
         "syntheticOnly": ["Keychain custody", "authentication", "camera sensor stop"],
         "verified": [
-            "180-source-part carrier retained its unified capture and selected tail, then its verified review terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
-            "181-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
+            "256-source-part carrier retained its unified capture and selected tail, then its verified review terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
+            "257-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
             "fresh 83-source-part owner reached the same verified review and terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
         ],
     }
@@ -672,7 +672,7 @@ def main():
         os.replace(temporary, output / "report.json")
     finally:
         temporary.unlink(missing_ok=True)
-    print("iOS 180/181/83 source-part boundary recovery passed.")
+    print("iOS 256/257/83 source-part boundary recovery passed.")
     print(f"Evidence: {output / 'report.json'}")
 
 

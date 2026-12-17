@@ -309,8 +309,11 @@ NativeSigningRoundReview _reviewProjection(Object? value, String binding) {
   }
 }
 
+enum SharedSpendRevocationCause { capture, other }
+
 final class SharedSpendRevoked extends SharedSpendEvent {
-  const SharedSpendRevoked._(super.id);
+  const SharedSpendRevoked._(super.id, this.cause);
+  final SharedSpendRevocationCause cause;
 }
 
 final class SharedSpendError extends SharedSpendEvent {
@@ -800,8 +803,16 @@ SharedSpendError _error(String id, Object? value) {
 }
 
 SharedSpendRevoked _revoked(String id, Object? value) {
-  _exactMap(value, const <String>{});
-  return SharedSpendRevoked._(id);
+  // Android revokes without a cause. iOS distinguishes active capture.
+  if (value is Map && value.isEmpty) {
+    return SharedSpendRevoked._(id, SharedSpendRevocationCause.other);
+  }
+  final result = _exactMap(value, const {'cause'});
+  return SharedSpendRevoked._(id, switch (result['cause']) {
+    'capture' => SharedSpendRevocationCause.capture,
+    'other' => SharedSpendRevocationCause.other,
+    _ => throw const FormatException(),
+  });
 }
 
 SharedSpendResponse _response(
@@ -854,10 +865,7 @@ SharedSpendResponse _response(
     throw const FormatException();
   }
   final originals = coarser.fold(frameCount, (a, b) => a + b);
-  final unique = frameCount <= ResponseLimits.compactResponseFrames
-      ? ResponseLimits.compactResponseUniqueFragments
-      : ResponseLimits.responseUniqueFragments;
-  final budget = unique - originals;
+  final budget = ResponseLimits.responseUniqueFragments - originals;
   if (repair is! int ||
       repair < 0 ||
       repair > ResponseLimits.repairSlotsPerFragment * budget ||

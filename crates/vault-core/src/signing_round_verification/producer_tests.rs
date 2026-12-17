@@ -17,7 +17,7 @@ use vault_protocol::{
 mod response_facts;
 use crate::retained_round_test_facts as retained;
 fn limits() -> SigningRoundLimits {
-    SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 40).unwrap()
+    SigningRoundLimits::for_signing_request().unwrap()
 }
 fn account(path: &Path) -> SigningAccountContext {
     let Message::AccountExport(e) = Message::decode_for_ur_type(

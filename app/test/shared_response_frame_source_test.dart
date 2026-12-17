@@ -83,7 +83,7 @@ void main() {
           'frameCount': 2,
           'coarserFrameCounts': coarse ? [4, 8] : <int>[],
           // Two slots for each unique fragment the cycles leave a receiver.
-          'repairFrameCount': coarse ? 484 : 508,
+          'repairFrameCount': coarse ? 498 : 510,
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {
@@ -135,11 +135,10 @@ void main() {
   test(
     'the first cycle continues after every cycle and only it has repair frames',
     () async {
-      // Two frames, then the repair tail that the cycles leave of one
-      // receiver's 256 unique fragments.
+      // Two frames, optional coarser cycles and the tail share 512 slots.
       for (final (hasCoarser, repairFrames, tailSlot) in [
-        (false, 508, 2),
-        (true, 484, 14),
+        (false, 510, 2),
+        (true, 498, 14),
       ]) {
         coarse = hasCoarser;
         requestedSlots.clear();

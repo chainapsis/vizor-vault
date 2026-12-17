@@ -162,18 +162,18 @@ fn response_slots_span_three_bounded_cycles() {
             Some((size, count, count - 1))
         );
     }
-    // Then the primary playback continues: one primary frame in every three, with 42
+    // Then the primary playback continues: one primary frame in every three, with 198
     // repair frames between them.
-    assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 42);
-    for index in 0..63 {
+    assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 198);
+    for index in 0..297 {
         assert_eq!(
             signing_round_response_slot(bytes, 214 + index),
             Some((600, 22, 22 + index))
         );
     }
-    assert_eq!(signing_round_response_slot(bytes, 277), None);
+    assert_eq!(signing_round_response_slot(bytes, 511), None);
     // Past it the 100-byte cycle would exceed the fragment cap and is left out. The
-    // 24,000-byte response has two cycles, then 114 slots of repair tail.
+    // 24,000-byte response has two cycles, then 348 slots of repair tail.
     let bytes = 24_000;
     for (start, size, count) in [(0, 600, 40), (40, 200, 120)] {
         assert_eq!(
@@ -185,33 +185,13 @@ fn response_slots_span_three_bounded_cycles() {
             Some((size, count, count - 1))
         );
     }
-    assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 96);
+    assert_eq!(ResponseSchedule::new(bytes).unwrap().repair_budget(), 290);
     assert_eq!(signing_round_response_slot(bytes, 160), Some((600, 40, 40)));
     assert_eq!(
-        signing_round_response_slot(bytes, 273),
-        Some((600, 40, 153))
+        signing_round_response_slot(bytes, 507),
+        Some((600, 40, 387))
     );
-    assert_eq!(signing_round_response_slot(bytes, 274), None);
-    // A receiver admits every unique frame of any response in one scan.
-    for bytes in 1usize..=24_000 {
-        let primary = bytes.div_ceil(SPEND_RESPONSE_FRAGMENT_BYTES);
-        let schedule = ResponseSchedule::new(bytes).unwrap();
-        let cycles: usize = primary + schedule.coarser_frame_counts().sum::<usize>();
-        let tail = schedule.repair_frame_count();
-        // Preserve the qualified schedule, including repeats, at every
-        // currently admitted byte length.
-        let previous_budget = 256 - cycles;
-        assert_eq!(
-            tail,
-            vault_protocol::repair_tail_len(primary, previous_budget)
-        );
-        if primary > 1 {
-            assert_eq!(schedule.repair_budget(), previous_budget);
-        }
-        let repairs = tail - tail / vault_protocol::repair_interval(primary);
-        assert!(cycles + repairs <= vault_protocol::MAX_UNIQUE_FRAGMENTS);
-    }
-
+    assert_eq!(signing_round_response_slot(bytes, 508), None);
     // A single frame needs none. Its coarser cycles have 3 and 6 frames.
     assert_eq!(signing_round_response_slot(600, 0), Some((600, 1, 0)));
     assert_eq!(signing_round_response_slot(600, 9), Some((100, 6, 5)));
@@ -341,11 +321,11 @@ fn response_metadata_carries_the_slot_schedule() {
 
 /// The schedules that native code and Dart test their slot lookups against. Each shape is a
 /// response Rust shows: one frame; an ordinary round of 13 frames with both coarser cycles
-/// and of 22 frames, its byte limit; and post-quantum responses of one, two, three and sixteen
+/// and the largest three-cycle response, the post-quantum byte limit, and post-quantum responses of one, two, three and sixteen
 /// signatures. A slot not listed shows the count of the listed slot before it.
 #[test]
 fn the_schedule_fixture_is_what_rust_shows() {
-    let shapes = [600, 7_266, 12_800, 7_890, 15_707, 23_524, 125_145];
+    let shapes = [600, 7_266, 12_800, 131_072, 7_890, 15_707, 23_524, 125_145];
     let cases: Vec<_> = shapes
         .into_iter()
         .map(|bytes| {
@@ -416,7 +396,11 @@ fn primary_playback(
     let count = geometry.fragment_count;
     let tail_start = repair_slot(geometry.canonical_bytes);
     let tail = encoder
-        .repair_tail(vault_protocol::MAX_UNIQUE_FRAGMENTS - tail_start)
+        .repair_tail(
+            ResponseSchedule::new(geometry.canonical_bytes)
+                .unwrap()
+                .repair_budget(),
+        )
         .unwrap();
     let slots = (0..count).chain(tail_start..tail_start + tail.len());
     let sequences = (1..=count as u32).chain(tail.iter().copied());
@@ -459,8 +443,8 @@ fn primary_playback_continues_into_scheduled_repair_frames() {
     let count = geometry.fragment_count;
     assert_eq!(count, 14);
     // One primary frame in every two, starting again from the first, and repair frames
-    // in between. Their unique fragments, with the cycles, fill one receiver's limit.
-    assert_eq!(playback.len(), count + 246);
+    // in between. Complete groups fit in the remaining 379 slots.
+    assert_eq!(playback.len(), count + 378);
     assert_eq!(header(&playback[count]), (1, count));
     assert_eq!(header(&playback[count + 2]), (2, count));
     let mut repairs: Vec<usize> = playback[count..]
@@ -469,15 +453,15 @@ fn primary_playback_continues_into_scheduled_repair_frames() {
         .inspect(|(_, header_count)| assert_eq!(*header_count, count))
         .filter_map(|(sequence, _)| (sequence > count).then_some(sequence))
         .collect();
-    assert_eq!(repairs.len(), 123);
+    assert_eq!(repairs.len(), 189);
     assert!(header(&playback[count + 1]).0 > count);
     repairs.sort_unstable();
     repairs.dedup();
-    assert_eq!(repairs.len(), 123);
+    assert_eq!(repairs.len(), 189);
     assert!(repairs.iter().all(|sequence| *sequence <= 1024));
     assert_eq!(
-        repair_slot(geometry.canonical_bytes) + repairs.len(),
-        vault_protocol::MAX_UNIQUE_FRAGMENTS
+        repair_slot(geometry.canonical_bytes) + 2 * repairs.len(),
+        vault_protocol::MAX_SIGNING_RESPONSE_SLOTS - 1
     );
 }
 
@@ -669,10 +653,28 @@ fn one_pq_signature_fits_the_response_display() {
             signing_round_response_slot(geometry.canonical_bytes, 133),
             Some((600, 14, 14))
         );
-        let last = pq_transparent_response_frame(&response, geometry, 378).unwrap();
+        let last = pq_transparent_response_frame(&response, geometry, 510).unwrap();
         assert!(last.side <= geometry.max_side);
-        assert!(pq_transparent_response_frame(&response, geometry, 379).is_err());
+        assert!(pq_transparent_response_frame(&response, geometry, 511).is_err());
     }
+}
+
+#[test]
+fn maximum_ordinary_response_plays_through_the_last_repair_slot() {
+    let response =
+        signing_round_capacity_fixture(SigningRoundCapacityShape::MaximumResponse).response;
+    let geometry = signing_round_response_geometry(&response).unwrap();
+    assert_eq!(geometry.canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT.bytes);
+    assert_eq!(geometry.fragment_count, 96);
+    assert!(geometry.max_side <= MAX_SIDE);
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes).unwrap();
+    assert_eq!(schedule.coarser_frame_counts().count(), 0);
+    assert_eq!(schedule.repair_frame_count(), 406);
+    for slot in [0, 95, 96, 501] {
+        let frame = signing_round_response_frame(&response, geometry, slot).unwrap();
+        assert!(frame.side <= geometry.max_side);
+    }
+    assert!(signing_round_response_frame(&response, geometry, 502).is_err());
 }
 
 #[test]

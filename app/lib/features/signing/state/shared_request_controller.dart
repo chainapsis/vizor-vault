@@ -166,6 +166,9 @@ final class SharedRequestController extends ChangeNotifier {
     _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
   }
 
+  static const captureMessage = ControllerMessage(
+    ControllerMessageCode.requestCaptureActive,
+  );
   static const expiredMessage = ControllerMessage(
     ControllerMessageCode.requestExpired,
   );
@@ -808,7 +811,9 @@ final class SharedRequestController extends ChangeNotifier {
           // A concealed response has no review or scan to cancel. Ordinary
           // close would leave that owner available after native retirement.
           terminal: phase == RequestPhase.idle && current.retention.holdsOwner,
-          message: current.revokedWhileSigning
+          message: event.cause == SharedSpendRevocationCause.capture
+              ? captureMessage
+              : current.revokedWhileSigning
               ? const ControllerMessage(ControllerMessageCode.signingStopped)
               : const ControllerMessage(ControllerMessageCode.requestClosed),
         ),
@@ -1402,7 +1407,9 @@ final class SharedRequestController extends ChangeNotifier {
     _responseSource = null;
     uniqueFragments = 0;
     expectedFragments = 0;
-    this.message = _hasUnconfirmedResponse
+    // Keep the capture explanation on this route. The separate unconfirmed
+    // response notice still advises checking the wallet before signing again.
+    this.message = _hasUnconfirmedResponse && message != captureMessage
         ? unconfirmedResponseMessageForCurrent
         : message;
 
@@ -1521,7 +1528,7 @@ final class SharedRequestController extends ChangeNotifier {
         : RequestPhase.idle;
     if (_cleanupFault) {
       message = cleanupMessage;
-    } else if (_hasUnconfirmedResponse) {
+    } else if (_hasUnconfirmedResponse && message != captureMessage) {
       message = unconfirmedResponseMessageForCurrent;
     } else if (_custodyFault != null) {
       message = walletAccessMessage;
@@ -1630,6 +1637,8 @@ final class SharedRequestController extends ChangeNotifier {
         ? cleanupMessage
         : _custodyFault != null
         ? walletAccessMessage
+        : message == captureMessage
+        ? captureMessage
         : current.revokedWhileSigning
         ? _failureMessage(failure, signing: true)
         : const ControllerMessage(ControllerMessageCode.requestClosed);

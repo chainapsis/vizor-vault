@@ -33,7 +33,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         })
         self.assertEqual(len(files["request.cbor"]), 66025)
         self.assertEqual(json.loads(files["expected-review-oracle.json"])["profile"], "signing_request")
-        for case, count in zip(manifest["cases"], (180, 181, 83)):
+        for case, count in zip(manifest["cases"], (256, 257, 83)):
             carrier = json.loads(files[case["frames"]])
             self.assertEqual(carrier["urType"], manifest["urTypes"]["roundRequest"])
             self.assertEqual(len(carrier["frames"]), count)
@@ -54,8 +54,8 @@ class AndroidSourcePartTests(unittest.TestCase):
     def evidence(self):
         cases = []
         for index, (identifier, parts, delivered, accepted) in enumerate((
-            ("at_source_limit", 180, 180, True),
-            ("over_source_limit", 181, 1, False),
+            ("at_source_limit", 256, 256, True),
+            ("over_source_limit", 257, 1, False),
             ("recovery_request", 83, 83, True),
         )):
             cases.append({
@@ -103,7 +103,7 @@ class AndroidSourcePartTests(unittest.TestCase):
             lambda value: value.__setitem__("requestSha256", "0" * 64),
             lambda value: value.__setitem__("reviewOracleSha256", "0" * 64),
             lambda value: value["cases"][2].update(sourceParts=88, deliveredFrames=88),
-            lambda value: value["cases"][1].__setitem__("deliveredFrames", 181),
+            lambda value: value["cases"][1].__setitem__("deliveredFrames", 257),
             lambda value: value["cases"][1].__setitem__("resourceLimitError", False),
             lambda value: value["cases"][1].__setitem__("resourceLimitCopy", False),
             lambda value: value["cases"][1].__setitem__("reviewProtectedReads", 1),

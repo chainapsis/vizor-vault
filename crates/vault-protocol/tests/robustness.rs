@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use vault_protocol::{
-    AccountCommitment, AccountExport, ActionSignature, Error, MAX_ENVELOPE_BYTES,
-    MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, ReceiveStatus,
-    RequestId, SeedFingerprint, SigningRequest, UrFragmentEncoder, UrMessageType, UrReassembler,
+    AccountCommitment, AccountExport, ActionSignature, Error, MAX_SIGNING_ENVELOPE_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId,
+    ReceiveStatus, RequestId, SeedFingerprint, SigningRequest, UrFragmentEncoder, UrMessageType,
+    UrReassembler,
 };
 
 fn child(payload: Vec<u8>) -> SigningRequest {
@@ -41,7 +42,7 @@ fn response() -> Message {
     )
 }
 
-fn standard_response() -> Message {
+fn round_response() -> Message {
     round_messages::response(
         &request(vec![13; 300]),
         (0..64)
@@ -128,7 +129,7 @@ proptest! {
         let kind = UrMessageType::ALL[kind];
         if let Ok(decoded) = Message::decode_for_ur_type(kind.as_str(), &bytes) {
             let canonical = decoded.encode().unwrap();
-            prop_assert!(canonical.len() <= MAX_ENVELOPE_BYTES);
+            prop_assert!(canonical.len() <= MAX_SIGNING_ENVELOPE_BYTES);
             prop_assert_eq!(Message::decode_for_ur_type(kind.as_str(), &canonical).unwrap(), decoded);
             if top_keys_are_known(kind, &bytes) { prop_assert_eq!(canonical, bytes); }
         }
@@ -254,11 +255,11 @@ proptest! {
 
 #[test]
 fn duplicate_ingest_budget_is_finite_and_resets_after_refusal() {
-    let message = standard_response();
+    let message = round_response();
     let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
     let frame = encoder.next_fragment().unwrap();
     let mut receiver = UrReassembler::new_untimed();
-    for _ in 0..MAX_INGEST_ATTEMPTS {
+    for _ in 0..MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS {
         assert!(receiver.receive(&frame, Duration::ZERO).is_ok());
     }
     assert_eq!(
@@ -466,20 +467,16 @@ fn public_round(payload: Vec<u8>) -> Message {
 }
 
 #[test]
-fn actual_fountain_frames_reach_both_unique_fragment_budgets_without_completing() {
+fn actual_fountain_frames_reach_the_signing_unique_fragment_budget_without_completing() {
     for round in [false, true] {
         let message = if round {
             public_round(vec![9; 45_000])
         } else {
-            standard_response()
+            round_response()
         };
         let body = message.encode().unwrap();
         let mut encoder = ur::Encoder::new(&body, 400, message.ur_type()).unwrap();
-        let limit = if round {
-            vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS
-        } else {
-            vault_protocol::MAX_UNIQUE_FRAGMENTS
-        };
+        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS;
         let mut receiver = UrReassembler::new_untimed();
         let mut admitted = 0;
         let mut refused = false;
@@ -509,21 +506,17 @@ fn actual_fountain_frames_reach_both_unique_fragment_budgets_without_completing(
 }
 
 #[test]
-fn duplicate_frames_charge_both_cumulative_text_budgets() {
+fn duplicate_frames_charge_the_signing_cumulative_text_budget() {
     for round in [false, true] {
         let message = if round {
             public_round(vec![9; 20_000])
         } else {
-            standard_response()
+            round_response()
         };
         let mut encoder =
             UrFragmentEncoder::new(&message, vault_protocol::MAX_FRAGMENT_DATA_BYTES).unwrap();
         let frame = encoder.next_fragment().unwrap();
-        let limit = if round {
-            vault_protocol::MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
-        } else {
-            vault_protocol::MAX_CUMULATIVE_UR_BYTES
-        };
+        let limit = vault_protocol::MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES;
         let mut receiver = UrReassembler::new_untimed();
         for _ in 0..limit / frame.len() {
             assert!(receiver.receive(&frame, Duration::ZERO).is_ok());

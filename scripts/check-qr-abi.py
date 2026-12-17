@@ -84,7 +84,7 @@ def check_round_frame(value):
 def main():
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "artifacts/qr-fixture/frames.json"
     frames = json.loads(source.read_text())["frames"]
-    assert 1 < len(frames) <= 180
+    assert 1 < len(frames) <= mobile_abi.LIMITS["requestSourceParts"]
     assert all(isinstance(frame, str) and frame.startswith("ur:vv-round-request/")
                and len(frame.encode("ascii")) <= 4096 for frame in frames)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
@@ -125,7 +125,7 @@ def main():
                 result = feed(begun.scan, fragment)
                 check_round_frame(result)
 
-                assert 0 < result.unique_fragments <= result.expected_fragments <= 180
+                assert 0 < result.unique_fragments <= result.expected_fragments <= mobile_abi.LIMITS["requestSourceParts"]
             assert result.status == 0 and result.frame_state == 3
             stopped = library.vault_round_camera_stopped(begun.scan)
             assert stopped.status == 0

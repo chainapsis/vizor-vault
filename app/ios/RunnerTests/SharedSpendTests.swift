@@ -1343,9 +1343,9 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundIndexedCFrameChecksASCIIShapeAndDisposesOnce() {
-    // A 12,800-byte round: 22 frames, cycles of 64 and 128, then 63 slots of repair tail.
+    // A 12,800-byte round: 22 frames, cycles of 64 and 128, then 297 slots of repair tail.
     let metadata=parseRoundFrames(roundFrameEnvelope(frameCount:22,maxSide:117,canonicalBytes:12_800,
-      coarserFrameCounts:[64,128],repairFrameCount:63))!.identity
+      coarserFrameCounts:[64,128],repairFrameCount:297))!.identity
     func check(
       _ index:Int, mutate:(inout VaultRoundFrameResult)->Void = {_ in},
       expect:IOSVaultFailure?=nil
@@ -1378,8 +1378,8 @@ final class SharedSpendTests: XCTestCase {
     check(214,mutate:{$0.frame_count=128},expect:.native)
     // The primary playback's repair tail comes last.
     check(214)
-    check(276)
-    check(277,expect:.native)
+    check(510)
+    check(511,expect:.native)
     check(0,mutate:{$0.index=1},expect:.native)
     check(0,mutate:{$0.frame_count=21},expect:.native)
     check(0,mutate:{$0.side=113},expect:.native)
@@ -1450,18 +1450,17 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundScheduleOutsideTheTransportLimitsIsRefused() {
-    // 12 frames with cycles of 20 and 40 leave 184 of a receiver's 256 unique fragments,
-    // and a repair tail shows at most two slots for each.
+    // The three cycles use 72 of the 512 playback slots.
     var limit = roundFrameEnvelope(frameCount: 12, maxSide: 117, canonicalBytes: 4000)
     limit["coarserFrameCounts"] = [20, 40]
-    limit["repairFrameCount"] = 368
-    XCTAssertEqual(parseRoundFrames(limit)?.identity.repairFrameCount, 368)
+    limit["repairFrameCount"] = 440
+    XCTAssertEqual(parseRoundFrames(limit)?.identity.repairFrameCount, 440)
     for (key, bad) in [
       ("coarserFrameCounts", [12] as Any), ("coarserFrameCounts", [40, 20]), ("coarserFrameCounts", [20, 129]),
       ("coarserFrameCounts", [20, 40, 80]), ("coarserFrameCounts", [20, "40"] as [Any]),
       // Cycles that leave no unique fragments, so no repair tail fits at all.
       ("coarserFrameCounts", [127, 128]),
-      ("coarserFrameCounts", NSNull()), ("repairFrameCount", -1), ("repairFrameCount", 369),
+      ("coarserFrameCounts", NSNull()), ("repairFrameCount", -1), ("repairFrameCount", 441),
       ("repairFrameCount", NSNull()), ("repairFrameCount", 1.5),
     ] {
       var value = limit
@@ -1482,7 +1481,7 @@ final class SharedSpendTests: XCTestCase {
 
   func testSigningRoundRepairFramesAreBoundedByThePrimarySide() {
     let metadata = parseRoundFrames(roundFrameEnvelope(frameCount: 14, maxSide: 101, canonicalBytes: 7_890,
-      coarserFrameCounts: [40, 79], repairFrameCount: 246))!.identity
+      coarserFrameCounts: [40, 79], repairFrameCount: 378))!.identity
     func copy(_ index: Int, count: Int, side: Int) -> IOSVaultFailure? {
       let length = side * side
       let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: length)
@@ -1497,13 +1496,13 @@ final class SharedSpendTests: XCTestCase {
       if case .success(let frame) = result { frame.close(); return nil }
       return result.failure
     }
-    for index in [0, 133, 150, 378] {
+    for index in [0, 133, 150, 510] {
       XCTAssertNil(copy(index, count: 14, side: 101), "slot \(index)")
       XCTAssertEqual(copy(index, count: 14, side: 105), .native, "slot \(index)")
     }
     XCTAssertNil(copy(14, count: 40, side: 117))
     XCTAssertNil(copy(54, count: 79, side: 117))
-    XCTAssertEqual(copy(379, count: 14, side: 101), .native)
+    XCTAssertEqual(copy(511, count: 14, side: 101), .native)
   }
 
   func testIndependentReviewRequiresExactCountLocalOrderAndContext() {
@@ -1531,7 +1530,7 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseVotingRound(wrongNetwork))
   }
 
-  func testSigningRoundReviewEnforcesRustFortyMemberLimit() {
+  func testSigningRoundReviewEnforcesTheRustMemberLimit() {
     func projection(memberCount: Int) -> [String: Any] {
       var value = votingRoundProjection()
       var content = value["content"] as! [String: Any]
@@ -1658,7 +1657,7 @@ final class SharedSpendTests: XCTestCase {
     var value = votingRoundProjection()
     var geometry = value["projected_response_geometry"] as! [String: Any]
     geometry["canonical_bytes"] = IOSSigningRoundLimits.ordinaryResponseBytes
-    geometry["fragment_count"] = 22
+    geometry["fragment_count"] = IOSSigningRoundLimits.ordinaryResponseFrames
     value["projected_response_geometry"] = geometry
     let parsed = parseVotingRound(value)
     XCTAssertEqual(parsed?.review["purpose"] as? String, "voting_delegation")
@@ -2991,7 +2990,8 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertEqual(events.first?["version"] as? Int, 1)
         XCTAssertEqual(events.first?["kind"] as? String, "sharedSpend")
         XCTAssertEqual(events.first?["phase"] as? String, "revoked")
-        XCTAssertEqual((events.first?["result"] as? [String: Any])?.count, 0)
+        XCTAssertEqual(events.first?["result"] as? [String: String],
+                       ["cause": screenshot ? "other" : "capture"])
         XCTAssertFalse(coordinator.hasOwner)
         XCTAssertEqual(terminalCount, 1)
         XCTAssertEqual(finishAttempts, 0)

@@ -81,10 +81,10 @@ fn response_limits_fixture_matches_rust() {
             "maximumFrames": ordinary.frames.max(pq.frames),
             "maximumMembers": vault_protocol::MAX_SIGNING_ROUND_MEMBERS,
             "maximumSide": MAX_SIDE,
-            "maximumEnvelopeBytes": policy::PQ_ENVELOPE_BYTES.max(vault_protocol::MAX_SIGNING_ENVELOPE_BYTES),
+            "maximumEnvelopeBytes": vault_protocol::MAX_SIGNING_ENVELOPE_BYTES,
             "maximumMetadataBytes": MAX_RESPONSE_METADATA_BYTES,
             "maximumReviewBytes": crate::MAX_OUTPUT_BYTES,
-            "requestSourceParts": policy::PQ_SOURCE_PARTS.max(vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS),
+            "requestSourceParts": vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
             "requestUniqueFragments": vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
             "maximumPlaybackFrames": MAX_PLAYBACK_FRAMES,
             "maximumResponseSlots": vault_protocol::MAX_SIGNING_RESPONSE_SLOTS,
@@ -92,8 +92,6 @@ fn response_limits_fixture_matches_rust() {
             "maximumCoarserCycles": COARSER_PIECE_BYTES.len(),
             "maximumFirstOfPair": first_of_pair,
             "maximumSequenceNumber": vault_protocol::MAX_SEQUENCE_NUMBER,
-            "compactResponseFrames": policy::COMPACT_RESPONSE_FRAMES,
-            "compactResponseUniqueFragments": policy::COMPACT_RESPONSE_UNIQUE,
             "responseUniqueFragments": vault_protocol::MAX_SIGNING_RESPONSE_UNIQUE_FRAGMENTS,
             "repairSlotsPerFragment": slots_per_fragment,
         }
@@ -112,8 +110,7 @@ fn response_limits_fixture_matches_rust() {
     let platform: BTreeMap<String, u64> =
         serde_json::from_value(fixture["platform"].clone()).unwrap();
     // Only classified reviews use this table. Keep unclassified response
-    // metadata on its separate structural ceilings. Reference constants by
-    // family even when the qualified limits coincide.
+    // metadata on its separate structural ceilings. Unknown purposes fail closed.
     let mut kotlin = String::from(
         "\n    internal fun forReview(purpose: String?): Pair<Long, Long>? = when (purpose) {\n",
     );

@@ -238,12 +238,6 @@ final class IOSSigningRoundReviewBuffer {
 /// Strict public review and the exact 32-byte approval binding returned by the
 /// canonical signing-round ABI.
 final class IOSSigningRoundReview {
-  private static let fields: Set<String> = [
-    "schema_version", "profile", "purpose", "operation_id", "request_digest", "network",
-    "account_commitment", "member_count", "review_binding", "projected_response_geometry", "content",
-  ]
-
-
   let review: [String: Any]
   private(set) var binding: [UInt8]
   let operationId: String
@@ -254,7 +248,7 @@ final class IOSSigningRoundReview {
     guard binding.count == 32, !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumReviewBytes,
           Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
-          let review = object as? [String: Any], Set(review.keys) == Self.fields,
+          let review = object as? [String: Any], Set(review.keys) == SigningReviewKeys.envelope,
           Self.integer(review["schema_version"]) == 1,
           review["profile"] as? String == "signing_request",
           Self.digest(review["operation_id"]), Self.digest(review["request_digest"]),
@@ -428,10 +422,9 @@ final class IOSSigningRoundReview {
           let address = content["hotkey_address"] as? String, !address.isEmpty, address.utf8.count <= IOSSigningRoundLimits.maximumRoundAddressBytes,
           let receiver = content["hotkey_receiver"] as? String, receiver.count == 86, receiver.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
           boundedVotingAmounts(content) else { return false }
-    let memberFields: Set<String> = ["schema_version", "request_id", "request_digest", "review_hash", "network", "account_commitment", "consensus_branch_id", "round_id", "round_name", "snapshot_height", "raw_amount_zat", "delegated_amount_zat", "ballot_count", "hotkey_address", "hotkey_receiver", "effect_hash", "shielded_sighash", "context_digest", "required_signatures"]
     var branch: Int?
     for envelope in members {
-      guard let member = envelope["review"] as? [String: Any], Set(member.keys) == memberFields,
+      guard let member = envelope["review"] as? [String: Any], Set(member.keys) == SigningReviewKeys.votingMember,
             integer(member["schema_version"]) == 1, member["network"] as? String == IOSVaultNetwork.selected.label,
             ["request_id", "request_digest", "review_hash", "account_commitment", "round_id", "effect_hash", "shielded_sighash", "context_digest"].allSatisfy({ digest(member[$0]) }),
             let memberBranch = uint(member["consensus_branch_id"], maximum: 0xffff_ffff),
@@ -542,9 +535,7 @@ final class IOSSigningRoundMetadata {
           let repair = Self.integer(value["repairFrameCount"]),
           // Bound the repair tail by the unique fragments left after all cycles.
           case let originals = count + coarser.reduce(0, +),
-          case let unique = count <= IOSSigningRoundLimits.compactResponseFrames
-            ? IOSSigningRoundLimits.compactResponseUniqueFragments : IOSSigningRoundLimits.responseUniqueFragments,
-          case let budget = unique - originals,
+          case let budget = IOSSigningRoundLimits.responseUniqueFragments - originals,
           budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget,
           repair <= IOSSigningRoundLimits.maximumResponseSlots - originals
     else { return nil }

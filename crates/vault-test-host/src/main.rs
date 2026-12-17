@@ -595,7 +595,7 @@ fn read_mobile_response(path: PathBuf) -> Result<Vec<u8>> {
     // Fixed public fixtures: this CLI never accepts a production account/key.
     let mut bytes = Vec::new();
     fs::File::open(path)?
-        .take(vault_protocol::MAX_ENVELOPE_BYTES as u64 + 1)
+        .take(vault_protocol::MAX_SIGNING_ENVELOPE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
 }

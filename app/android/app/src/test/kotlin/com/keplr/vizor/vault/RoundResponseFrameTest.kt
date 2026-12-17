@@ -8,7 +8,7 @@ import org.junit.Test
 class RoundResponseFrameTest {
     private val operation = "44".repeat(32)
     private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), 4, 4000, 12, 117,
-        listOf(20, 40), 368)
+        listOf(20, 40), 440)
     private fun packet(index: Int = 0, count: Int = 12, side: Int = 21) =
         ByteBuffer.allocate(16 + side * side).putInt(0).putInt(index).putInt(count).putInt(side)
             .put(ByteArray(side * side) { 0x30 }).array()
@@ -20,7 +20,7 @@ class RoundResponseFrameTest {
         "operationId" to operation, "requestDigest" to metadata.requestDigest,
         "aggregateReviewHash" to metadata.aggregateReviewHash,
         "itemCount" to 4, "canonicalBytes" to 4000, "frameCount" to 12, "maxSide" to 117,
-        "coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 368)
+        "coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 440)
 
     @Test fun metadataIsExactAndKeepsTheResponseFrameLimit() {
         val facts = facts()
@@ -28,31 +28,31 @@ class RoundResponseFrameTest {
         for (key in facts.keys) rejected { RoundResponseMetadata.parse(facts - key, operation) }
         for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 220,
             "canonicalBytes" to 0, "canonicalBytes" to 128 * 1024 + 1, "maxSide" to 22, "maxSide" to 121,
-            "maxSide" to null, "itemCount" to 41, "requestDigest" to "private", "roundIndex" to 1)) {
+            "maxSide" to null, "itemCount" to ResponseLimits.maximumMembers + 1, "requestDigest" to "private", "roundIndex" to 1)) {
             rejected { RoundResponseMetadata.parse(facts + (key to value), operation) }
         }
         rejected { RoundResponseMetadata.parse(facts, "55".repeat(32)) }
     }
 
-    @Test fun roundMetadataAcceptsLargePqResponses() {
+    @Test fun roundMetadataAcceptsTheUnifiedMaximum() {
         // No coarser cycle or repair tail, which every frame count admits.
         val unscheduled = facts() + mapOf("coarserFrameCounts" to emptyList<Int>(), "repairFrameCount" to 0)
         for (count in listOf(1, 12, 13, 32, 40, 209, 219)) {
-            val parsed = RoundResponseMetadata.parse(unscheduled + mapOf("frameCount" to count, "itemCount" to 40), operation)
+            val parsed = RoundResponseMetadata.parse(unscheduled + mapOf("frameCount" to count, "itemCount" to ResponseLimits.maximumMembers), operation)
             assertEquals(count, parsed.frameCount)
-            assertEquals(40, parsed.itemCount)
+            assertEquals(ResponseLimits.maximumMembers, parsed.itemCount)
             assertTrue(signingRoundResponseFrameCountAllowed(count))
         }
         for (count in listOf(-1, 0, 220)) {
             assertFalse(signingRoundResponseFrameCountAllowed(count))
             rejected { RoundResponseMetadata.parse(unscheduled + ("frameCount" to count), operation) }
         }
-        rejected { RoundResponseMetadata.parse(unscheduled + ("itemCount" to 41), operation) }
+        rejected { RoundResponseMetadata.parse(unscheduled + ("itemCount" to ResponseLimits.maximumMembers + 1), operation) }
     }
 
     @Test fun fortyFrameIndexAndCountRemainExactAtTheSideLimit() {
         val full = metadata.copy(itemCount = 40, canonicalBytes = 24_000, frameCount = 40,
-            coarserFrameCounts = listOf(120), repairFrameCount = 114)
+            coarserFrameCounts = listOf(120), repairFrameCount = 348)
         val frame = parseRoundResponseFrame(packet(index = 39, count = 40, side = 117), 39, full)
         assertEquals(39, frame.index)
         assertEquals(40, frame.count)
@@ -68,15 +68,14 @@ class RoundResponseFrameTest {
     }
 
     @Test fun aScheduleOutsideTheTransportLimitsIsRefused() {
-        // 12 frames with cycles of 20 and 40 leave 184 of a receiver's 256 unique fragments,
-        // and a repair tail shows at most two slots for each.
-        val limit = facts() + mapOf("coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 368)
-        assertEquals(368, RoundResponseMetadata.parse(limit, operation).repairFrameCount)
+        // The three cycles use 72 of the 512 playback slots.
+        val limit = facts() + mapOf("coarserFrameCounts" to listOf(20, 40), "repairFrameCount" to 440)
+        assertEquals(440, RoundResponseMetadata.parse(limit, operation).repairFrameCount)
         for ((key, value) in listOf("coarserFrameCounts" to listOf(12), "coarserFrameCounts" to listOf(40, 20),
             "coarserFrameCounts" to listOf(20, 129), "coarserFrameCounts" to listOf(20, 40, 80),
             "coarserFrameCounts" to listOf(127, 128),
             "coarserFrameCounts" to listOf(20, "40"), "coarserFrameCounts" to null,
-            "repairFrameCount" to -1, "repairFrameCount" to 369, "repairFrameCount" to null)) {
+            "repairFrameCount" to -1, "repairFrameCount" to 441, "repairFrameCount" to null)) {
             rejected { RoundResponseMetadata.parse(limit + (key to value), operation) }
         }
         // Only a pair has the tighter first-cycle limit. Large responses use one cycle.
@@ -90,10 +89,10 @@ class RoundResponseFrameTest {
     }
 
     @Test fun coarseSlotsUseTheirOwnCycleCount() {
-        // A 12,800-byte round: 22 frames, cycles of 64 and 128, then 63 slots of repair tail.
+        // A 12,800-byte round: 22 frames, cycles of 64 and 128, then 297 slots of repair tail.
         val full = metadata.copy(canonicalBytes = 12_800, frameCount = 22,
-            coarserFrameCounts = listOf(64, 128), repairFrameCount = 63)
-        for ((index, count) in listOf(22 to 64, 85 to 64, 86 to 128, 213 to 128, 214 to 22, 276 to 22)) {
+            coarserFrameCounts = listOf(64, 128), repairFrameCount = 297)
+        for ((index, count) in listOf(22 to 64, 85 to 64, 86 to 128, 213 to 128, 214 to 22, 510 to 22)) {
             val frame = parseRoundResponseFrame(packet(index = index, count = count),
                 index, full)
             assertEquals(index, frame.index)
@@ -105,22 +104,22 @@ class RoundResponseFrameTest {
             22, full) }
         rejected { parseRoundResponseFrame(packet(index = 214, count = 128),
             214, full) }
-        rejected { parseRoundResponseFrame(packet(index = 277, count = 22),
-            277, full) }
+        rejected { parseRoundResponseFrame(packet(index = 511, count = 22),
+            511, full) }
     }
 
     @Test fun repairFramesAreBoundedByThePrimarySideAndCoarseFramesByTheLimit() {
         val one = metadata.copy(canonicalBytes = 7_890, frameCount = 14, maxSide = 101,
-            coarserFrameCounts = listOf(40, 79), repairFrameCount = 246)
+            coarserFrameCounts = listOf(40, 79), repairFrameCount = 378)
         fun parse(index: Int, count: Int, side: Int) = parseRoundResponseFrame(
             packet(index = index, count = count, side = side), index, one)
-        for ((index, count) in listOf(0 to 14, 133 to 14, 150 to 14, 378 to 14)) {
+        for ((index, count) in listOf(0 to 14, 133 to 14, 150 to 14, 510 to 14)) {
             parse(index, count, 101).close()
             rejected { parse(index, count, 105) }
         }
         parse(14, 40, 117).close()
         parse(54, 79, 117).close()
-        rejected { parse(379, 14, 101) }
+        rejected { parse(511, 14, 101) }
     }
 
     @Test fun firstMiddleAndLastFramesAreMutableExclusiveCopies() {

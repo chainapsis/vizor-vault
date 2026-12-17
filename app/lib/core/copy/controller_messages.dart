@@ -16,6 +16,7 @@ enum ControllerMessageCode {
   cameraAccessReturnAndRetry,
   protectedVaultAccessFailed,
   requestClosed,
+  requestCaptureActive,
   requestExpired,
   requestCleanupUnconfirmed,
   requestOpenFailed,

@@ -1339,9 +1339,9 @@ fn producer_row_15_exact_384_byte_multibyte_title_reaches_real_prepare_hidden() 
             .iter()
             .map(|c| c.request().pczt().len())
             .sum::<usize>()
-            <= vault_protocol::MAX_PCZT_BYTES
+            <= vault_protocol::MAX_SIGNING_TOTAL_PCZT_BYTES
     );
-    assert!(request.encode().unwrap().len() <= vault_protocol::MAX_ENVELOPE_BYTES);
+    assert!(request.encode().unwrap().len() <= vault_protocol::MAX_SIGNING_ENVELOPE_BYTES);
     let activity = test_activity::counts();
     let scan = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),

@@ -72,16 +72,23 @@ fn canonical_capacity_responses_cover_current_action_index_widths() {
     // Retiring map entries 5/9 (35 bytes each) and 6 (2 bytes for
     // index zero) removes exactly 72 bytes from these public shapes.
     for (shape, canonical_bytes, fragments) in [
-        (SigningRoundCapacityShape::LowIndices, 6_810, 18),
-        (SigningRoundCapacityShape::HighIndices, 6_906, 18),
-        (SigningRoundCapacityShape::WiderIndices, 7_194, 18),
+        (SigningRoundCapacityShape::LowIndices, 6_810, 12),
+        (SigningRoundCapacityShape::HighIndices, 6_906, 12),
+        (SigningRoundCapacityShape::WiderIndices, 7_194, 12),
+        (SigningRoundCapacityShape::MaximumResponse, 57_570, 96),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
-        assert_eq!(fixture.response.encode().unwrap().len(), canonical_bytes);
         assert_eq!(
-            UrFragmentEncoder::for_signing_round_response(&fixture.response, 400)
-                .unwrap()
-                .fragment_count(),
+            fixture.response.encode_sensitive().unwrap().len(),
+            canonical_bytes
+        );
+        assert_eq!(
+            UrFragmentEncoder::for_signing_round_response(
+                &fixture.response,
+                vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES
+            )
+            .unwrap()
+            .fragment_count(),
             fragments
         );
     }
@@ -189,7 +196,9 @@ fn verify_case(case_name: &str) -> CaseResult {
             serde_json::from_slice(&read(case.join(format!("rounds/{round:03}-review.json"))))
                 .unwrap();
         let prepared = prepare_request(&context, policy, request.clone(), limits).unwrap();
-        let projected = prepared.response_projection(400).unwrap();
+        let projected = prepared
+            .response_projection(vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES)
+            .unwrap();
         assert_eq!(
             prepared.review().fee_zat(),
             review_facts["feeZat"].as_u64().unwrap()
@@ -236,7 +245,7 @@ fn verify_case(case_name: &str) -> CaseResult {
             projected.fragment_count(),
             vault_protocol::UrFragmentEncoder::for_signing_round_response(
                 &SigningRoundResponse::decode(response).unwrap(),
-                400
+                vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES
             )
             .unwrap()
             .fragment_count()
