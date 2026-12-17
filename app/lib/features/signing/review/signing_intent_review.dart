@@ -145,17 +145,22 @@ class SigningIntentReview extends StatelessWidget {
       if (review != null) ..._primaryOutputs(review!),
     ];
     // Owned internal change outside the recipients and verified intermediates.
+    // A shielded Sapling move already shows its owned outputs as recipients.
     final internalChange = outputs.isEmpty
         ? 0
         : <SpendOutput>[
-            if (round?.isPayment == true)
-              for (final member in round!.members)
-                ...member.review.review.internalOutputs.where(
-                  (output) =>
-                      !round.isIntermediateOutput(member.ordinal, output),
-                ),
-            ...?review?.internalOutputs,
-          ].fold<int>(0, (total, output) => total + output.amountZat);
+                if (round?.isPayment == true)
+                  for (final member in round!.members)
+                    ...member.review.review.internalOutputs.where(
+                      (output) =>
+                          !round.isIntermediateOutput(member.ordinal, output),
+                    ),
+                ...?review?.internalOutputs,
+              ]
+              .where(
+                (output) => !outputs.any((shown) => identical(shown, output)),
+              )
+              .fold<int>(0, (total, output) => total + output.amountZat);
     // Exclude only intermediates identified by the frozen native round. Final
     // owned destinations stay visible; dependencies remain in the details.
     if (outputs.isEmpty && round?.isPayment == true) {
