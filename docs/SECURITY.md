@@ -192,7 +192,9 @@ an Android window-focus loss without `onPause`, and show only the torch state
 native reports after return.
 
 Nothing continues automatically. Approval needs a fresh gesture after the
-cover is released. Every original monotonic deadline, including the 120-second
+cover is released. A setup step's action that arrives under transient cover,
+including an Android window-focus loss without `onPause`, is refused with
+`vault_inactive` before the setup parent changes and needs a fresh tap. Every original monotonic deadline, including the 120-second
 protected-action cap and request lifetimes, is rechecked on return and never
 renewed. Actual background (Android `onStop`, iOS `didEnterBackground`)
 erases response matrices and keeps the cover in place. Only the
