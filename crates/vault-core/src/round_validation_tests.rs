@@ -224,3 +224,74 @@ fn mixed_purpose_is_rejected_in_either_order() {
         );
     }
 }
+
+/// The Companion producer's Immediate migration shapes, each as one
+/// independent request on the current round path. `request.cbor` beside each
+/// signer PCZT is that request. The producer's account is the raw zero seed,
+/// which no native vault can hold. Rewrite the envelopes with
+/// VAULT_WRITE_ADAPTER_CONTRACTS=1.
+#[test]
+fn immediate_migration_producer_shapes_are_admitted_as_independent_requests() {
+    use crate::spend::{OutputRole, ReviewPool};
+    use vault_protocol::NetworkId;
+
+    let export = crate::public_test_contexts::export(NetworkId::Testnet, "payment");
+    let account = SigningAccountContext::from_account_export(&export).unwrap();
+    for (id, inputs) in [(0x61u8, 1usize), (0x62, 16), (0x63, 17)] {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/producer-contract")
+            .join(format!("immediate-migration-{inputs}-inputs"));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(directory.join("manifest.json")).unwrap())
+                .unwrap();
+        let request = SigningRoundRequest::new(
+            LogicalOperationId::new([id; 32]),
+            export.network,
+            export.account_commitment,
+            vec![SigningRoundRequestChild::new(
+                0,
+                SigningRequest::new(
+                    RequestId::new([id; 32]),
+                    export.network,
+                    export.account_commitment,
+                    std::fs::read(directory.join("signer.pczt")).unwrap(),
+                )
+                .unwrap(),
+            )],
+        )
+        .unwrap();
+        let envelope = request.encode().unwrap();
+        if std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1") {
+            std::fs::write(directory.join("request.cbor"), &envelope).unwrap();
+        }
+        assert_eq!(
+            std::fs::read(directory.join("request.cbor")).unwrap(),
+            envelope,
+            "stale envelope for {inputs} inputs"
+        );
+
+        let prepared = crate::signing_round_verification::prepare_request(
+            &account,
+            SpendPolicy::provisional(export.network),
+            SigningRoundRequest::decode(&envelope).unwrap(),
+            limits(),
+        )
+        .unwrap();
+        let mut reviews = prepared.member_reviews();
+        let review = reviews.next().unwrap().1.payment().unwrap();
+        assert!(reviews.next().is_none());
+        assert_eq!(review.required_signatures.len(), inputs);
+        assert_eq!(review.external_payment_zat, 0);
+        assert_eq!(review.fee_zat, manifest["details"]["fee_zat"]);
+        let paid: Vec<_> = review
+            .outputs
+            .iter()
+            .filter(|output| output.amount_zat > 0)
+            .collect();
+        // One Ironwood output of the account's own, and no change.
+        assert_eq!(paid.len(), 1);
+        assert_eq!(paid[0].pool, ReviewPool::Ironwood);
+        assert_eq!(paid[0].role, OutputRole::OwnedInternal);
+        assert_eq!(paid[0].amount_zat, manifest["details"]["migrated_zat"]);
+    }
+}

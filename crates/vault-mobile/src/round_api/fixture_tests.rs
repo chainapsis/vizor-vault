@@ -153,6 +153,8 @@ pub(super) enum RetainedRoundCase {
     MaximumNoChange,
     OrdinaryTransparentInput,
     EphemeralRefundShielding,
+    ShieldExternal,
+    ShieldInternal,
     LinkedTransparentParent,
     LinkedShieldedParent,
 }
@@ -303,8 +305,14 @@ pub(super) fn retained_round_fixture(case: RetainedRoundCase) -> RetainedRoundFi
                 pool(PoolId::Ironwood, 0, 135_000, 0, -135_000),
             ],
         ),
-        RetainedRoundCase::EphemeralRefundShielding => retained_transparent_single(
-            "shield-ephemeral",
+        RetainedRoundCase::EphemeralRefundShielding
+        | RetainedRoundCase::ShieldExternal
+        | RetainedRoundCase::ShieldInternal => retained_transparent_single(
+            match case {
+                RetainedRoundCase::ShieldExternal => "shield-external",
+                RetainedRoundCase::ShieldInternal => "shield-internal",
+                _ => "shield-ephemeral",
+            },
             15_000,
             15_000,
             [
@@ -339,6 +347,10 @@ fn retained_transparent_single(
         }
         ("shield-ephemeral", NetworkId::Testnet) => "shield-ephemeral-testnet",
         ("shield-ephemeral", NetworkId::Mainnet) => "shield-ephemeral-mainnet",
+        ("shield-external", NetworkId::Testnet) => "shield-external-testnet",
+        ("shield-external", NetworkId::Mainnet) => "shield-external-mainnet",
+        ("shield-internal", NetworkId::Testnet) => "shield-internal-testnet",
+        ("shield-internal", NetworkId::Mainnet) => "shield-internal-mainnet",
         _ => panic!("unsupported retained transparent fixture"),
     };
     let root = fixture_root().join("transparent-operations").join(label);

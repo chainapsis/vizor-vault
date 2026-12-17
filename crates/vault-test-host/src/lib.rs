@@ -71,6 +71,7 @@ pub mod sapling_pairing;
 pub mod sapling_recovery;
 pub mod sapling_rejection_fixture;
 pub mod sapling_signing_measurement;
+pub mod sapling_tex_fixture;
 pub mod shared_spend_fixture;
 pub mod signed_fixture;
 pub mod signing_round_verification_fixture;
