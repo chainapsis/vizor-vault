@@ -27,6 +27,9 @@ Applies under crates/; inherit the [root instructions](../AGENTS.md).
   identity drop; retain sticky accounting faults and exact closing-marker
   matching through retirement escalation. Handle poison through the existing
   fail-closed cleanup contract.
+- Set Zakura and Zcash crate versions only in the root
+  [workspace manifest](../Cargo.toml); the comment on its
+  `[workspace.dependencies]` table says how to bump them.
 - Keep signer and host-prover feature graphs separate. An all-features workspace
   build does not validate that boundary. Use this worktree's target directory.
 - Documentation-only work needs link, scope and diff checks, not native rebuilds.

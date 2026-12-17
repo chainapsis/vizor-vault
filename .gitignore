@@ -38,6 +38,7 @@ pr-captures/
 !/docs/QR_TRANSPORT.md
 !/docs/DESIGN_TEST_BACKLOG.md
 !/docs/WALLET_PARITY.md
+!/docs/wallet-parity.json
 
 # Dependency lockfiles are versioned once their build systems exist.
 
