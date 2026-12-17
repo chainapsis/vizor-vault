@@ -2990,7 +2990,8 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertEqual(events.first?["version"] as? Int, 1)
         XCTAssertEqual(events.first?["kind"] as? String, "sharedSpend")
         XCTAssertEqual(events.first?["phase"] as? String, "revoked")
-        XCTAssertEqual((events.first?["result"] as? [String: Any])?.count, 0)
+        XCTAssertEqual(events.first?["result"] as? [String: String],
+                       ["cause": screenshot ? "other" : "capture"])
         XCTAssertFalse(coordinator.hasOwner)
         XCTAssertEqual(terminalCount, 1)
         XCTAssertEqual(finishAttempts, 0)

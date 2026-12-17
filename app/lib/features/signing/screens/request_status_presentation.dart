@@ -18,6 +18,11 @@ String? _requestStatusMessage(SharedRequestController controller) {
       message == SharedRequestController.requestNetworkMismatchMessage) {
     return controllerMessageText(message);
   }
+  if (message == SharedRequestController.captureMessage) {
+    return controller.hasUnconfirmedResponse
+        ? ScreenCopy.signedResponseUnavailable
+        : null;
+  }
   if (message.code == ControllerMessageCode.requestClosed) {
     return ScreenCopy.requestClosedNextStep;
   }
@@ -104,6 +109,12 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
   }
 
+  if (message == SharedRequestController.captureMessage) {
+    return (
+      icon: VaultGlyph.shieldAlert,
+      title: controllerMessageText(message),
+    );
+  }
   if (controller.hasUnconfirmedResponse) {
     return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
   }
