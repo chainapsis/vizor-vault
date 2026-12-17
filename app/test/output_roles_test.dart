@@ -182,6 +182,32 @@ void main() {
     );
   }
 
+  testWidgets(
+    'Quantum-Safe outputs, including a claimed own one, are recipients',
+    (tester) async {
+      final review = spendReviewFixture('quantum-safe');
+      expect(review.payments.map((output) => output.role), [
+        SpendOutputRole.externalPayment,
+        SpendOutputRole.claimedOwnPayment,
+      ]);
+      await details(tester, review);
+      final group = find.byWidgetPredicate(
+        (w) => w is ReviewSheetSection && w.title == ScreenCopy.outputs,
+      );
+      // The claimed own key is not proven yet, so nothing reads as returned.
+      expect(
+        find.descendant(of: group, matching: find.text(ScreenCopy.backToYou)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: group, matching: find.text(ScreenCopy.change)),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.quantumSafeAddress), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('ordinary with no internal output has no invented change row', (
     tester,
   ) async {

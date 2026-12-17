@@ -40,6 +40,14 @@ enum SpendOutputRole {
   claimedOwnPayment,
 }
 
+extension SpendOutputRolePayee on SpendOutputRole {
+  /// A recipient payment: external, or a Quantum-Safe payment claimed as this
+  /// vault's, which only signing proves and which still counts as leaving.
+  bool get paysRecipient =>
+      this == SpendOutputRole.externalPayment ||
+      this == SpendOutputRole.claimedOwnPayment;
+}
+
 enum SpendAddressKind { unified, sapling, transparent, tex, quantumSafe }
 
 enum SpendReceiverKind { transparent, sapling, orchard, quantumSafe }
@@ -402,9 +410,7 @@ final class SpendReview {
         resourceUsage: resourceUsage,
         payments: List<SpendOutput>.unmodifiable(
           frozenOutputs.where(
-            (output) =>
-                output.role == SpendOutputRole.externalPayment ||
-                output.role == SpendOutputRole.ownedExternalPayment,
+            (output) => output.role != SpendOutputRole.ownedInternal,
           ),
         ),
         internalOutputs: List<SpendOutput>.unmodifiable(

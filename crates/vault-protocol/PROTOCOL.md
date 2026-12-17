@@ -958,6 +958,8 @@ parser runs, and the parsed fields must re-encode to the exact request bytes.
   logical actions are that fee over the 5,000-zatoshi marginal fee. Each
   spend signature signs its own action digest. A response is verified by
   applying each signature to the original version 3 request.
+- A version 3 member outside this shape is `InvalidInput` (`1`), not a newer
+  encoding; a spend of another key's note is `BindingMismatch` (`3`).
 
 ## Release maintenance
 

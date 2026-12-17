@@ -36,38 +36,32 @@ pub(crate) fn is_v3(bytes: &[u8]) -> bool {
     bytes.len() >= 8 && &bytes[..4] == b"PCZT" && bytes[4..8] == PCZT_VERSION_3
 }
 
-/// The allocation-bounded structural pass that must precede the upstream parser.
-pub(crate) fn preflight(
+/// The allocation-bounded structural pass that must precede the upstream parser,
+/// before the network is known: either network's coin type. A shape this pass
+/// refuses is invalid input, not a newer encoding.
+pub(crate) fn preflight_any_network(
     bytes: &[u8],
-    network: NetworkId,
     max_bytes: usize,
 ) -> Result<SupportedBranchId, crate::Error> {
     if bytes.len() > max_bytes {
         return Err(crate::Error::PcztTooLarge);
     }
-    bonsai::round_payment(
-        bytes,
-        crate::coin_type(network),
-        PROVISIONAL_MAX_ACTIONS_PER_POOL,
-    )
+    let walk = |network| {
+        bonsai::round_payment(
+            bytes,
+            crate::coin_type(network),
+            PROVISIONAL_MAX_ACTIONS_PER_POOL,
+        )
+    };
+    match walk(NetworkId::Mainnet) {
+        Err(PqError::WrongNetwork) => walk(NetworkId::Testnet),
+        result => result,
+    }
     .map(|preflight| SupportedBranchId(preflight.consensus_branch_id))
     .map_err(|error| match error {
         PqError::ResourceLimit => crate::Error::CollectionTooLarge,
-        PqError::WrongNetwork => crate::Error::Parse("PCZT network".to_owned()),
-        PqError::Unsupported => crate::Error::UnsupportedPcztEncoding,
         _ => crate::Error::Preflight("version 3 PCZT".to_owned()),
     })
-}
-
-/// The same pass before the network is known: either network's coin type.
-pub(crate) fn preflight_any_network(
-    bytes: &[u8],
-    max_bytes: usize,
-) -> Result<SupportedBranchId, crate::Error> {
-    match preflight(bytes, NetworkId::Mainnet, max_bytes) {
-        Err(crate::Error::Parse(_)) => preflight(bytes, NetworkId::Testnet, max_bytes),
-        result => result,
-    }
 }
 
 /// The consensus branch a version 3 PCZT declares, before any other check.
@@ -125,8 +119,20 @@ pub(super) fn analyze<R: SpendRequestView>(
     if policy.consensus_branch != crate::SupportedConsensusBranch::Nu8 {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
-    let SupportedBranchId(branch) = preflight(bytes, policy.network, policy.max_signer_pczt_bytes)
-        .map_err(spend_preflight_error)?;
+    if bytes.len() > policy.max_signer_pczt_bytes {
+        return Err(SpendError::ResourceBytes("version 3 PCZT".to_owned()));
+    }
+    let branch = bonsai::round_payment(
+        bytes,
+        crate::coin_type(policy.network),
+        policy.max_actions_per_pool,
+    )
+    .map_err(|error| match error {
+        PqError::ResourceLimit => SpendError::ResourceCollections,
+        PqError::WrongNetwork => SpendError::NetworkMismatch,
+        _ => SpendError::Parse("version 3 PCZT".to_owned()),
+    })?
+    .consensus_branch_id;
     if branch != u32::from(policy.consensus_branch) {
         return Err(SpendError::UnsupportedConsensusBranch);
     }

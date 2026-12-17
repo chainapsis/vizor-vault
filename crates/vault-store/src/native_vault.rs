@@ -287,17 +287,16 @@ impl FreshVaultSigningContext {
     pub(crate) fn prove_pq_own_keys(
         &self,
         claims: &[vault_core::bonsai::PqOwnKeyClaim],
-    ) -> Result<(), VaultError> {
+    ) -> Result<(), vault_core::bonsai::PqError> {
         if claims.is_empty() {
             return Ok(());
         }
-        let seed = self.seed.as_ref().ok_or(VaultError::SigningFailed)?;
-        let account = self
-            .identity
-            .pq_account()
-            .map_err(|_| VaultError::DerivationFailed)?;
+        let seed = self
+            .seed
+            .as_ref()
+            .ok_or(vault_core::bonsai::PqError::Signing)?;
+        let account = self.identity.pq_account()?;
         vault_core::bonsai::prove_own_keys(seed.as_slice(), &account, claims)
-            .map_err(|_| VaultError::DerivationFailed)
     }
 
     pub(crate) fn prepare_signing_keys(

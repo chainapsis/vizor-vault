@@ -305,7 +305,10 @@ impl NativeSigningRoundOperation {
         }
         context
             .prove_pq_own_keys(&pq_claims)
-            .map_err(|_| SigningRoundFinishError::PqKeyNotOwned)?;
+            .map_err(|error| match error {
+                vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
+                _ => SigningRoundFinishError::Signing,
+            })?;
         let signing_keys = context
             .prepare_signing_keys(transparent_children, sapling_scopes)
             .map_err(|_| SigningRoundFinishError::Revalidation)?;

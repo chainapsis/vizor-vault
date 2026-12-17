@@ -354,6 +354,14 @@ fn newer_pczt_encoding_asks_for_an_update_before_review() {
 /// An Ironwood note of the selected account pays a Quantum-Safe output and returns
 /// Ironwood change, as one version 7 round member.
 fn quantum_safe_round(own_key: bool, false_claim: bool) -> SigningRoundRequest {
+    quantum_safe_round_spending(own_key, false_claim, true)
+}
+
+fn quantum_safe_round_spending(
+    own_key: bool,
+    false_claim: bool,
+    own_note: bool,
+) -> SigningRoundRequest {
     use vault_test_host::pq_wallet::{EXPIRY_HEIGHT, Output, Payment, PqWallet, Receiver};
     let network = crate::selected_network();
     let wallet = PqWallet::public_on(network, "").unwrap();
@@ -395,7 +403,11 @@ fn quantum_safe_round(own_key: bool, false_claim: bool) -> SigningRoundRequest {
         note: Some(2_000_000),
         expiry_height: EXPIRY_HEIGHT,
     };
-    let unsigned = wallet.build_spending_own_note(&payment).unwrap();
+    let unsigned = if own_note {
+        wallet.build_spending_own_note(&payment).unwrap()
+    } else {
+        wallet.build(&payment).unwrap()
+    };
     let account = crate::round_api::pq_tests::account_for(network, None);
     final_one_child_round(
         SigningRequest::new(RequestId::new([0x73; 32]), network, account, unsigned.pczt).unwrap(),
@@ -442,4 +454,37 @@ fn quantum_safe_round_members_sign_only_after_the_seed_proves_each_claim() {
             let _ = terminal_cancel(begun.terminal_cancel());
         }
     }
+}
+
+#[test]
+fn version_3_members_outside_the_quantum_safe_shape_are_invalid_input() {
+    // A version 2 body labelled version 3 is not a newer encoding to update for.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let mut bytes = fresh_pczt().to_vec();
+        bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
+        let request = final_one_child_round(child(selection.account_commitment, 0x7a, bytes));
+        let scan = product_begin();
+        intake_tests::feed(&scan, &request);
+        let hidden = camera_stopped(&scan).unwrap().hidden;
+        assert!(matches!(
+            acknowledge_hidden(&hidden),
+            Err(VaultNativeStatus::InvalidInput)
+        ));
+        let again = product_begin();
+        cancel_intake(&again).unwrap();
+    }
+    // A version 7 payment that spends another key's Ironwood note is refused
+    // before review.
+    let _guard = crate::lock_process_owner_for_test();
+    let network = vault_protocol::NetworkId::Testnet;
+    let _selection = crate::round_api::pq_tests::install_on(network);
+    let refused = prepare_request(
+        quantum_safe_round_spending(false, false, false),
+        vault_core::spend::SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu8),
+        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 64).unwrap(),
+    )
+    .err();
+    assert_eq!(refused, Some(VaultNativeStatus::BindingMismatch));
 }
