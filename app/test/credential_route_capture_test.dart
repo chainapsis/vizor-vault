@@ -202,6 +202,12 @@ void main() {
           keyboard: 0.0,
         ),
         (
+          name: '320-200-wide',
+          size: const Size(320, 740),
+          scale: 2.0,
+          keyboard: 0.0,
+        ),
+        (
           name: '375-keyboard',
           size: const Size(375, 812),
           scale: 1.0,
@@ -224,6 +230,10 @@ void main() {
         ]) {
           if (variant != 'none' && layout.name != '393') continue;
           for (final scenario in _scenarios) {
+            if (layout.name == '320-200-wide' &&
+                scenario.name != 'removal-pin') {
+              continue;
+            }
             if (layout.name == 'duo' && scenario.method != 'password') continue;
             if (variant != 'none') {
               final allowed = switch (variant) {
@@ -307,6 +317,9 @@ void main() {
                       );
                   await pref.load();
                 }
+                final vaultName = layout.name == '320-200-wide'
+                    ? 'W' * 20
+                    : 'Public fixture vault';
                 final controller = CredentialRouteController(
                   native,
                   passwordKeyboard: keyboard ? () => pref : null,
@@ -327,8 +340,7 @@ void main() {
                           'signing',
                         ].contains(scenario.flow)
                         ? null
-                        // Use the full 20-character limit even on narrow prompts.
-                        : CredentialVaultLabel('Public fixture vault', 1),
+                        : CredentialVaultLabel(vaultName, 1),
                   ),
                 );
                 addTearDown(() async {
@@ -389,6 +401,13 @@ void main() {
                   );
                 }
                 await _paint(tester);
+                if (flow == CredentialFlow.removal) {
+                  expect(vaultName.characters.length, 20);
+                  expect(
+                    find.text('This removes $vaultName from this phone.'),
+                    findsOneWidget,
+                  );
+                }
                 if (flow == CredentialFlow.networkSwitch) {
                   expect(
                     find.text('To turn on Testnet for Public fixture vault.'),
