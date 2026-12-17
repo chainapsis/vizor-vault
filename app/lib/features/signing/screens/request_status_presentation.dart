@@ -195,7 +195,12 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {
-    return (icon: VaultGlyph.blocked, title: ScreenCopy.paymentCannotBeSigned);
+    // After an approval attempt the refusal page is skipped; keep its heading.
+    // These titles do not depend on the platform.
+    return (
+      icon: VaultGlyph.blocked,
+      title: requestRefusalPresentation(message, ios: false)!.title,
+    );
   }
   return (icon: VaultGlyph.info, title: ScreenCopy.requestUnavailable);
 }
