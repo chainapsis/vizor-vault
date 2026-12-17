@@ -14,10 +14,7 @@ import '../../signing/native/signing_round_client.dart';
 enum UnifiedScanPurpose { any, address }
 
 final _stableUnifiedFailureCodes = {
-  ...VaultNativeStatus.values
-      .where((status) => status != VaultNativeStatus.pqTransparentNotOwned)
-      .map((status) => status.refusalName)
-      .whereType<String>(),
+  ...vaultUnifiedScanRefusalNames,
   'context_changed',
   'inactive',
   'busy',

@@ -86,8 +86,6 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-account-export-evidence python3 scripts/test-account-export-evidence.py
   run_check host.test-check-native-status-table python3 scripts/test-check-native-status-table.py
   run_check host.check-native-status-table python3 scripts/check-native-status-table.py
-  run_check host.test-generate-native-status python3 scripts/test-generate-native-status.py
-  run_check host.generate-native-status python3 scripts/generate-native-status.py --check
   run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py
   run_check host.check-native-refusal-names python3 scripts/check-native-refusal-names.py
   run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py

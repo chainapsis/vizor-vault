@@ -9,6 +9,7 @@ import 'retirement_diagnostic.dart';
 /// verify/commit/revoke never decode error envelopes.
 const credentialAdmissionCodes = {
   ...biometricPolicyChangeCodes,
+  ...vaultCredentialAdmissionRefusalCodes,
   'vault_native_status',
   'vault_busy',
   'vault_inactive',
@@ -19,7 +20,6 @@ const credentialAdmissionCodes = {
   'vault_storage',
   'vault_custody_missing',
   'vault_custody_corrupt',
-  'vault_network_mismatch',
   'invalid_argument',
   'invalid_vault_inventory',
   'vault_native',
@@ -33,24 +33,7 @@ const credentialAdmissionCodes = {
   'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
   'vault_recovery_interrupted',
-  'vault_invalid_input',
-  'vault_binding_mismatch',
-  'vault_signing_failed',
   'vault_camera_permission',
-  'vault_resource_limit',
-  'vault_unsupported_request',
-  'vault_unsupported_version',
-  'vault_round_continuation_unavailable',
-  'vault_unsupported_address',
-  'vault_external_sapling_recipient',
-  'vault_orchard_inflow',
-  'vault_sapling_new_funds',
-  'vault_one_time_address_verification_disabled',
-  'vault_consensus_branch_expiry',
-  'vault_expiry_out_of_range',
-  'unsupported_request',
-  'unsupported_version',
-  'one_time_address_verification_disabled',
 };
 
 // Only fixed codes, numeric status carriers and bounded diagnostics are decoded.

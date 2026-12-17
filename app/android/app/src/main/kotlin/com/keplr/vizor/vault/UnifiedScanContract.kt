@@ -68,31 +68,6 @@ internal data class UnifiedScanCommand(
     }
 }
 
-internal fun unifiedFailure(status: Int): VaultFailureCode = when (status) {
-    1 -> VaultFailureCode.INVALID_INPUT
-    3 -> VaultFailureCode.BINDING_MISMATCH
-    8 -> VaultFailureCode.SIGNING_FAILED
-    2, 6 -> VaultFailureCode.CANCELLED
-    4 -> VaultFailureCode.BUSY
-    5 -> VaultFailureCode.EXPIRED
-    7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-    9 -> VaultFailureCode.STORAGE
-    11 -> VaultFailureCode.NETWORK_MISMATCH
-    13 -> VaultFailureCode.RESOURCE_LIMIT
-    19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-    27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-    28 -> VaultFailureCode.ORCHARD_INFLOW
-    29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-    30 -> VaultFailureCode.MIXED_PURPOSE
-    20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-    31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-    21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-    22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-    23 -> VaultFailureCode.UNSUPPORTED_VERSION
-    26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
-    else -> VaultFailureCode.NATIVE
-}
-
 internal fun consumeUnifiedLease(packet: ByteArray?): NativeLease {
     if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
     if (packet.size != 36 || ByteBuffer.wrap(packet).int !in (0..23).filter { it != 12 } + (26..31)) {

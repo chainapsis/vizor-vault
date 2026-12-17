@@ -27,6 +27,7 @@ enum IOSVaultFailure: Error, Equatable {
     }
   }
   var channelCode: String {
+    if let code = rustRefusalChannelCode { return code }
     switch self {
     case .rustStatus: return "vault_native_status"
     case .custodyMissing: return "vault_custody_missing"
@@ -36,45 +37,17 @@ enum IOSVaultFailure: Error, Equatable {
     case .biometricPolicyChangedBiometrics: return "vault_biometric_policy_changed_biometrics"
     case .custodyCorrupt: return "vault_custody_corrupt"
     case .alreadyExists: return "vault_already_exists"
-    case .resourceLimit: return "vault_resource_limit"
-    case .unsupportedRequest: return "vault_unsupported_request"
-    case .unsupportedVersion: return "vault_unsupported_version"
-    case .roundContinuationUnavailable: return "vault_round_continuation_unavailable"
-    case .unsupportedAddress: return "vault_unsupported_address"
-    case .externalSaplingRecipient: return "vault_external_sapling_recipient"
-    case .orchardInflow: return "vault_orchard_inflow"
-    case .saplingNewFunds: return "vault_sapling_new_funds"
-    case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
-    case .expiryOutOfRange: return "vault_expiry_out_of_range"
-    case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
-    case .pqTransparentNotOwned: return "vault_pq_transparent_not_owned"
-    case .networkMismatch: return "vault_network_mismatch"
     case .recoveryInterrupted: return "vault_recovery_interrupted"
     case .phraseInterrupted: return "vault_phrase_interrupted"
     case .screenCaptureActive: return "vault_screen_capture_active"
     case .recoveryScreenshotExposure: return "vault_recovery_screenshot_exposure"
     case .screenshotTaken: return "vault_screenshot_taken"
-    case .invalidInput: return "vault_invalid_input"
-    case .bindingMismatch: return "vault_binding_mismatch"
-    case .mixedPurpose: return "vault_mixed_purpose"
-    case .signingFailed: return "vault_signing_failed"
     case .backupMismatch: return "vault_backup_mismatch"
     case .backupExhausted: return "vault_backup_exhausted"
     case .passphraseMismatch: return "vault_passphrase_mismatch"
     default: return "vault_\(self)"
     }
   }
-
-  /// Typed request refusals only; custody and cleanup status policies stay at their call sites.
-  // BEGIN generated request refusals (scripts/generate-native-status.py)
-  static func requestRefusal(_ status: UInt32) -> Self? {
-    switch status {
-    case 1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33:
-      return .rustStatus(status)
-    default: return nil
-    }
-  }
-  // END generated request refusals
 
   var nativeStatus: UInt32? {
     if case .rustStatus(let status) = self { return status }
