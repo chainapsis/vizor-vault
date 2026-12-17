@@ -28,6 +28,7 @@
       "voting": "one round of voting delegation members"
     },
     "output_pool": "the pool of the paid output: ironwood, orchard, sapling, transparent or quantum_safe; null for a voting delegation, whose review names no output pool",
+    "known_gap": "a row where Wallet and Vault disagree; wallet_creates is whether Wallet builds the row's request as Vault reviews it, so a request Vault reviews as another kind does not count",
     "total_rule": {
       "payment_external_plus_fee": "total leaving is the external output value of every pool plus the fee",
       "pq_input_less_kept": "total leaving is the input value less proven returns; the headline is the sum of headline outputs",
@@ -65,7 +66,7 @@
       "shape": "Sapling notes to an external Ironwood receiver on NU7",
       "networks": ["testnet"], "sample": "sapling_payment:external-ironwood",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": null
+      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
     },
     {
       "id": "ordinary-sapling-transparent",
@@ -73,7 +74,7 @@
       "shape": "Sapling notes to an external P2PKH address on NU7",
       "networks": ["testnet"], "sample": "sapling_payment:transparent",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": null
+      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
     },
     {
       "id": "ordinary-sapling-own-transparent",
@@ -81,7 +82,7 @@
       "shape": "Sapling notes to the account's own P2PKH address on NU7",
       "networks": ["testnet"], "sample": "sapling_payment:owned-transparent",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": null
+      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
     },
     {
       "id": "ordinary-sapling-own-ironwood",
@@ -89,7 +90,7 @@
       "shape": "Sapling notes to the account's own Ironwood address",
       "networks": ["testnet"], "sample": "sapling_self_only:ironwood",
       "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
-      "known_gap": null
+      "known_gap": {"wallet_creates": false, "reason": "Wallet pads its Sapling bundle with a zero-value output to an address the account does not own; its own Vault check refuses that padding (binding mismatch, 3) before showing the request"}
     },
     {
       "id": "ordinary-sapling-own-sapling",
@@ -169,7 +170,7 @@
       "shape": "Quantum-Safe coin to the account's own first Quantum-Safe key",
       "networks": ["mainnet", "testnet"], "sample": "pq:own_quantum_safe",
       "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": null
+      "known_gap": {"wallet_creates": false, "reason": "Wallet builds a payment to its own Quantum-Safe address without a key origin, which Vault reviews as a payment to another wallet"}
     },
     {
       "id": "ordinary-quantum-safe-own-transparent",
@@ -177,7 +178,7 @@
       "shape": "Move-out: Quantum-Safe coin to the account's own P2PKH address with its path",
       "networks": ["mainnet", "testnet"], "sample": "pq:move_out",
       "vault": {"processes": true, "review": "pq_transparent:move_out", "total_rule": "pq_input_less_kept", "refusal": null},
-      "known_gap": null
+      "known_gap": {"wallet_creates": false, "reason": "Wallet builds a payment to its own transparent address without a derivation path, which Vault reviews as a send, not a move-out"}
     },
     {
       "id": "ordinary-quantum-safe-own-shielded",
