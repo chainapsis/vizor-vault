@@ -155,7 +155,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
             (!_primaryFocus.hasFocus &&
                 _focusedPasswordField == _confirmationField));
     final field = second ? _confirmation : _password;
-    if (field.editPassword(code)) _passwordChanged();
+    if (!field.editPassword(code)) return;
+    _passwordChanged();
+    unawaited(HapticFeedback.selectionClick());
   }
 
   bool get _checking =>

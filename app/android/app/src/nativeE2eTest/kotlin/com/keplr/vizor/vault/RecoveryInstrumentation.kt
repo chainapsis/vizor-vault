@@ -107,6 +107,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var nativeAccessibilityPath = false
     private var phrasePagesPath = false
     private var sensitiveAccessibilityBaseline = false
+    private var credentialKeys: String? = null
     private var recoveryEmptyKeyboardOnly = false
     private var nativeAccessibilityTheme = "dark"
     private var nativeAccessibilityScale = 2f
@@ -240,6 +241,10 @@ class RecoveryInstrumentation : Instrumentation() {
         sensitiveAccessibilityBaseline = lane == "sensitive-accessibility-baseline"
         recoveryEmptyKeyboardOnly = arguments?.getString("recoveryEmptyKeyboardOnly") == "true"
         check(!recoveryEmptyKeyboardOnly || sensitiveAccessibilityBaseline)
+        credentialKeys = arguments?.getString("credentialKeys")?.also {
+            check(sensitiveAccessibilityBaseline && !recoveryEmptyKeyboardOnly)
+            check(it in setOf("pin", "shuffled", "password"))
+        }
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
         check(nativeAccessibilityTheme in setOf("dark", "light", "system-dark", "system-light"))
         check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
@@ -6929,6 +6934,29 @@ class RecoveryInstrumentation : Instrumentation() {
     // component capture helpers or retain node/event values in this lane.
     private fun runSensitiveAccessibilityBaseline(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
+        val keys = credentialKeys
+        if (keys == null) {
+            probeSensitiveSurfaces(report, null)
+            finish(Activity.RESULT_OK, report)
+            return
+        }
+        val preferences = targetContext.getSharedPreferences("vizor_app_appearance", 0)
+        val previous = preferences.all
+        try {
+            check(preferences.edit().putBoolean("pin_shuffle", keys == "shuffled")
+                .putBoolean("password_keyboard", keys == "password").commit())
+            probeSensitiveSurfaces(report, keys)
+        } finally {
+            val restore = preferences.edit()
+            for (key in listOf("pin_shuffle", "password_keyboard")) {
+                if (key in previous) restore.putBoolean(key, previous[key] as Boolean) else restore.remove(key)
+            }
+            check(restore.commit())
+        }
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun probeSensitiveSurfaces(report: Bundle, keys: String?) {
         val automation = getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val prefixEvents = java.util.concurrent.atomic.AtomicInteger()
         val observedEvents = java.util.concurrent.atomic.AtomicInteger()
@@ -6967,9 +6995,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("syntheticOnly", true).put("sdk", android.os.Build.VERSION.SDK_INT)
             .put("rawValuesRetained", false).put("filledInputScreenshotsTaken", false)
             .put("scope", "real Flutter recovery purpose and indexed review; tool/non-tool services plus UiAutomation")
-        var firstFailure: Throwable? = null
-        try {
-            waitForIdleSync()
+        fun verifyRecovery() {
             launchFlutterRestoration(activity)
             val input = RecoveryInputUi(this, activity)
             stage = "AX empty Flutter recovery input"
@@ -7057,19 +7083,37 @@ class RecoveryInstrumentation : Instrumentation() {
             evidence.put("prefixBearingEventsObserved", prefixEvents.get())
                 .put("eventsObserved", observedEvents.get())
             }
+        }
+        var firstFailure: Throwable? = null
+        try {
+            waitForIdleSync()
+            if (keys == null) {
+                verifyRecovery()
+            } else {
+                evidence.put("scope", "Flutter credential key touches").put("credentialKeys", keys)
+                verifyCredentialKeys(keys, nonce, evidence)
+            }
             val services = JSONObject()
             for (name in listOf("SensitiveAxToolService", "SensitiveAxNonToolService")) {
                 val file = java.io.File(targetContext.filesDir, "$name.json")
+                val canInspect = name == "SensitiveAxToolService" || android.os.Build.VERSION.SDK_INT < 34
+                // API 34 may filter even the initial window event. Require the
+                // nonce-bound synchronous samples instead for that service.
                 await { runCatching {
                     val value = JSONObject(file.readText())
-                    value.getString("runNonce") == nonce && value.getInt("eventsExamined") > 0
+                    value.getString("runNonce") == nonce &&
+                        (value.getInt("eventsExamined") > 0 || (keys != null && !canInspect))
                 }.getOrDefault(false) }
                 val value = JSONObject(file.readText())
                 check(value.getBoolean("connected") && value.getString("runNonce") == nonce)
                 check(value.getBoolean("isAccessibilityTool") == (name == "SensitiveAxToolService"))
                 check(!value.getBoolean("rawNodeDetected") && !value.getBoolean("rawEventDetected") &&
                     !value.getBoolean("rawExtraDetected"))
-                if (!recoveryEmptyKeyboardOnly && (name == "SensitiveAxToolService" || android.os.Build.VERSION.SDK_INT < 34)) {
+                if (keys != null) {
+                    check(value.getInt("keySamples") == 1 + 2 * evidence.getInt("taps"))
+                    if (canInspect) check(value.getInt("keyNodes") > 0 && value.getInt("keyEvents") > 0)
+                    check(!value.getBoolean("keySourceDetected") && !value.getBoolean("keyActionDetected"))
+                } else if (!recoveryEmptyKeyboardOnly && canInspect) {
                     check(value.getInt("ordinalNodes") > 0 && value.getInt("taggedProbeEvents") >= 2)
                 }
                 services.put(name, value)
@@ -7094,7 +7138,76 @@ class RecoveryInstrumentation : Instrumentation() {
             if (firstFailure == null) cleanup.getOrThrow()
             else cleanup.exceptionOrNull()?.let { firstFailure?.addSuppressed(it) }
         }
-        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun verifyCredentialKeys(keys: String, nonce: String, evidence: JSONObject) {
+        stage = "AX credential preparation"
+        clickFlutter(FlutterControlId.SETUP_RESTORE)
+        continueFlutterPreparation(FlutterControlId.SETUP_RESTORE)
+        clickFlutter(FlutterControlId.SETUP_RESTORE)
+        val password = keys == "password"
+        stage = "AX credential setup"
+        SetupLockUi(this).select(password = password)
+        val ui = CredentialUi(this)
+        ui.awaitPrompt(if (password) "Set a password" else "Set a PIN")
+        await { if (password) ui.isPassword() else ui.isPin() }
+        if (!password) check(ui.hasLabel("PIN keypad, digits shuffled.") == (keys == "shuffled"))
+        uiAutomation.waitForIdle(300, 5_000)
+        val observers = mainValue { SensitiveAxService.observers(nonce) }
+        check(observers.size == 2)
+        fun sample(heldRole: String? = null) = mainNow {
+            check(SensitiveAxService.observers(nonce) == observers)
+            observers.forEach { it.sampleKeys(heldRole) }
+        }
+        var taps = 0
+        sample()
+        fun tap(id: String) {
+            stage = "AX credential tap ${taps + 1}"
+            val role = "vault.credential." + (if (password) "keyboard." else "pin.") + id
+            await { ui.node(role)?.let { it.isEnabled && it.isClickable } == true }
+            val bounds = android.graphics.Rect()
+            checkNotNull(ui.node(role)).getBoundsInScreen(bounds)
+            check(!bounds.isEmpty)
+            val downTime = SystemClock.uptimeMillis()
+            fun inject(action: Int) {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                    bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                try { check(uiAutomation.injectInputEvent(event, true)) }
+                finally { event.recycle() }
+            }
+            // ACTION_CLICK would test AX activation, not a user's screen tap.
+            inject(MotionEvent.ACTION_DOWN)
+            try {
+                SystemClock.sleep(80)
+                sample(role)
+            } finally { inject(MotionEvent.ACTION_UP) }
+            uiAutomation.waitForIdle(200, 5_000)
+            sample()
+            taps++
+        }
+        if (password) {
+            check(!ui.submitEnabled())
+            tap("shift")
+            for (letter in "Qwerty") tap("key.${letter.code}")
+            tap("page.1")
+            tap("key.55")
+            tap("page.2")
+            tap("key.34")
+            await { ui.submitEnabled() }
+            tap("delete")
+            await { !ui.submitEnabled() }
+        } else {
+            check(ui.node("vault.credential.pin.delete") == null)
+            for (digit in listOf(7, 3, 9)) {
+                tap("key.$digit")
+                await { ui.node("vault.credential.pin.delete") != null }
+                tap("delete")
+                await { ui.node("vault.credential.pin.delete") == null }
+            }
+        }
+        stage = "AX credential service results"
+        evidence.put("taps", taps).put("editTransitionsVerified", true)
     }
 
     private fun awaitSetupTerminal(activity: E2EMainActivity, phase: String) {

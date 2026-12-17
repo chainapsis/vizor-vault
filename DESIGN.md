@@ -1090,8 +1090,13 @@ five-column panel, pin Shift or Return to letters, the three page buttons and
 Delete in one bottom row. Scroll all characters together. ABC and 123 each use
 six rows, and #+= uses four. Center the last six characters as four then two. Show a
 persistent 4-point scroll indicator only when the list overflows.
-Use ordinary press colors without key travel or character pop-ups. Place the
-keyboard under the form or in the companion pane on a fitting wide window.
+Keep all key colors and glyphs unchanged while held, including Shift, page
+controls and Delete. Do not move keys or show character pop-ups. Preserve
+focus and selected states. On release, update the mask and request one short
+selection haptic only for an accepted insertion or deletion. Cancelled
+touches, rejected edits and layout changes are silent.
+Place the keyboard under the form or in the companion pane on a fitting
+wide window.
 Keep input and focus in the same form across rotation and hinge changes.
 The panel has no independent credential buffer or submission authority.
 
