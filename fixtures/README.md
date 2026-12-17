@@ -82,10 +82,14 @@ VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib adapte
   f91210c288b7e591a1abfd7f8ed6015f7363f03e, SDK
   ad963341be56f5e72ad98d3d042067ab03c08153. The original INDEX.json SHA-256 is
   12dafa3e3a387a9b4ba05fdf3b6e67da483592f6c163e5af689c2fd19c81d79a.
+  The three immediate-migration cases have since replaced their former
+  envelopes with a current `request.cbor` built from the retained
+  `signer.pczt`; VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p
+  vault-core --lib immediate_migration_producer rewrites it.
   Its index binds payload and source/lock hashes. Fresh OsRng execution does
   not reproduce these bytes.
   Sapling-output proof/extraction was deferred when parameters were unavailable.
-  The old envelopes measure the producer, not an admitted wire format; apply
+  The remaining old envelopes measure the producer, not an admitted wire format; apply
   current [validation and pool policy](../crates/vault-protocol/PROTOCOL.md#admission-refusal-and-response-handling)
   without truncating or silently repartitioning oversized captures.
 - native-vault-producer is Companion

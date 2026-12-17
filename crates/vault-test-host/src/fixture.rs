@@ -940,6 +940,255 @@ pub fn build_multiple_recipient_vault_nu8_fixture_for_seed_and_network(
     )
 }
 
+/// What funds a [`build_vault_nu7_payment_signer_pczt`] payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaymentFunding {
+    /// One Ironwood note; the payment returns Ironwood change.
+    IronwoodNote,
+    /// One P2PKH coin at the account's first external key.
+    TransparentCoin,
+}
+
+/// Who a [`build_vault_nu7_payment_signer_pczt`] payment pays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaymentRecipient {
+    ExternalTransparent,
+    /// The account's second external P2PKH address, with its derivation path.
+    OwnTransparent,
+    ExternalIronwood,
+}
+
+/// Builds the signer view of a canonical-account NU7 payment. It is not proved.
+/// A transparent coin keeps Ironwood change when it pays another wallet and has
+/// none when it pays the account's own address.
+pub fn build_vault_nu7_payment_signer_pczt(
+    network: vault_protocol::NetworkId,
+    funding: PaymentFunding,
+    recipient: PaymentRecipient,
+) -> Result<Vec<u8>> {
+    const INPUT: u64 = 1_000_000;
+    const PAID: u64 = 100_000;
+    let params = synthetic_schedule(network);
+    let coin_type = params.network_type().coin_type();
+    let target_height = synthetic_nu7_target_height(network)?;
+    let account = zip32::AccountId::ZERO;
+    let sender_sk =
+        orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_VAULT_SEED, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic sender key"))?;
+    let sender_fvk = orchard::keys::FullViewingKey::from(&sender_sk);
+    let transparent_key =
+        transparent::keys::AccountPrivKey::from_seed(&params, &SYNTHETIC_VAULT_SEED, account)
+            .map_err(|error| anyhow::anyhow!("derive synthetic transparent key: {error:?}"))?
+            .to_account_pubkey();
+    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED)
+        .context("synthetic seed fingerprint")?
+        .to_bytes();
+    let own_key = |index: u32| -> Result<_> {
+        let public_key = transparent_key
+            .derive_address_pubkey(
+                transparent::keys::TransparentKeyScope::EXTERNAL,
+                transparent::keys::NonHardenedChildIndex::from_index(index)
+                    .context("external address index")?,
+            )
+            .map_err(|error| anyhow::anyhow!("derive synthetic address key: {error:?}"))?;
+        let derivation = transparent::pczt::Bip32Derivation::parse(
+            fingerprint,
+            vec![44 | 1 << 31, coin_type | 1 << 31, 1 << 31, 0, index],
+        )
+        .map_err(|error| anyhow::anyhow!("synthetic derivation path: {error:?}"))?;
+        Ok((public_key, derivation))
+    };
+    let mut rng = StdRng::from_seed([0x7a; 32]);
+    let note = match funding {
+        PaymentFunding::IronwoodNote => {
+            let version = orchard::bundle::BundleVersion::ironwood_v3();
+            let mut builder = orchard::builder::Builder::new(
+                orchard::builder::BundleType::DEFAULT,
+                version,
+                version.default_flags(),
+                orchard::Anchor::empty_tree(),
+            )
+            .expect("the pinned Ironwood bundle configuration is valid");
+            builder
+                .add_output(
+                    None,
+                    sender_fvk.address_at(0u32, orchard::keys::Scope::External),
+                    orchard::value::NoteValue::from_raw(INPUT),
+                    Memo::Empty.encode().into_bytes(),
+                )
+                .context("build synthetic funding note")?;
+            let (bundle, metadata) = builder
+                .build::<i64>(&mut rng)?
+                .context("synthetic funding bundle is non-empty")?;
+            let action = &bundle.actions()[metadata.output_action_index(0).unwrap()];
+            let domain = orchard::note_encryption::IronwoodDomain::for_action(action);
+            let ivk = sender_fvk.to_ivk(orchard::keys::Scope::External);
+            let (note, _, _) = try_note_decryption(&domain, &ivk.prepare(), action)
+                .context("decrypt synthetic funding note")?;
+            let cmx: orchard::note::ExtractedNoteCommitment = note.commitment().into();
+            let leaf = MerkleHashOrchard::from_cmx(&cmx);
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            tree.append(leaf, Retention::Marked)?;
+            tree.checkpoint(target_height - 1)?;
+            let path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)?
+                .context("synthetic witness exists")?;
+            Some((note, path.root(leaf).into(), path.into()))
+        }
+        PaymentFunding::TransparentCoin => None,
+    };
+    let pays_own_transparent = recipient == PaymentRecipient::OwnTransparent;
+    // A coin that stays in the account's transparent addresses has no shielded part.
+    let has_change = note.is_some() || !pays_own_transparent;
+    let has_ironwood = has_change || recipient == PaymentRecipient::ExternalIronwood;
+    let mut builder = Builder::new(
+        params,
+        target_height.into(),
+        BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor: note
+                .as_ref()
+                .map(|(_, anchor, _)| *anchor)
+                .or_else(|| has_ironwood.then(orchard::Anchor::empty_tree)),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        },
+    );
+    // ZIP 317 for each shape: two Ironwood actions plus one transparent action,
+    // or the grace minimum for a transparent-only payment.
+    let fee = if has_ironwood { 15_000 } else { 10_000 };
+    let paid = if has_change { PAID } else { INPUT - fee };
+    match note {
+        Some((note, _, path)) => builder
+            .add_ironwood_spend::<zip317::FeeError>(sender_fvk.clone(), note, path)
+            .map_err(|error| anyhow::anyhow!("add synthetic Ironwood spend: {error:?}"))?,
+        None => {
+            let (public_key, _) = own_key(0)?;
+            let script =
+                transparent::address::TransparentAddress::from_pubkey(&public_key).script();
+            builder
+                .add_transparent_p2pkh_input(
+                    public_key,
+                    transparent::bundle::OutPoint::new([0x5c; 32], 0),
+                    transparent::bundle::TxOut::new(Zatoshis::const_from_u64(INPUT), script.into()),
+                )
+                .map_err(|error| anyhow::anyhow!("add synthetic coin: {error}"))?;
+        }
+    }
+    let (own_output_key, own_output_derivation) = own_key(1)?;
+    let transparent_recipient = match recipient {
+        PaymentRecipient::ExternalTransparent => Some(
+            transparent::address::TransparentAddress::PublicKeyHash([7; 20]),
+        ),
+        PaymentRecipient::OwnTransparent => Some(
+            transparent::address::TransparentAddress::from_pubkey(&own_output_key),
+        ),
+        PaymentRecipient::ExternalIronwood => None,
+    };
+    let shielded_recipient = orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
+            .map_err(|_| anyhow::anyhow!("derive synthetic recipient key"))?,
+    )
+    .address_at(0u32, orchard::keys::Scope::External);
+    match &transparent_recipient {
+        Some(address) => builder
+            .add_transparent_output(address, Zatoshis::const_from_u64(paid))
+            .map_err(|error| anyhow::anyhow!("add transparent output: {error:?}"))?,
+        None => builder
+            .add_ironwood_output::<zip317::FeeError>(
+                Some(sender_fvk.to_ovk(orchard::keys::Scope::External)),
+                shielded_recipient,
+                Zatoshis::const_from_u64(paid),
+                MemoBytes::empty(),
+            )
+            .map_err(|error| anyhow::anyhow!("add external Ironwood output: {error:?}"))?,
+    }
+    if has_change {
+        builder
+            .add_ironwood_output::<zip317::FeeError>(
+                Some(sender_fvk.to_ovk(orchard::keys::Scope::Internal)),
+                sender_fvk.address_at(1u32, orchard::keys::Scope::Internal),
+                Zatoshis::const_from_u64(INPUT - paid - fee),
+                MemoBytes::empty(),
+            )
+            .map_err(|error| anyhow::anyhow!("add Ironwood change output: {error:?}"))?;
+    }
+    let PcztResult {
+        pczt_parts,
+        ironwood_meta,
+        ..
+    } = builder
+        .build_for_pczt(&mut rng, &zip317::FeeRule::standard())
+        .map_err(|error| anyhow::anyhow!("build synthetic payment PCZT: {error:?}"))?;
+    let created = Creator::build_from_parts(pczt_parts).context("create payment PCZT")?;
+    let mut pczt = IoFinalizer::new(created)
+        .finalize_io()
+        .map_err(|error| anyhow::anyhow!("finalize payment IO: {error:?}"))?;
+    if funding == PaymentFunding::TransparentCoin || transparent_recipient.is_some() {
+        let (input_key, input_derivation) = own_key(0)?;
+        let mut input_derivation = Some(input_derivation);
+        let mut output_derivation = pays_own_transparent.then_some(own_output_derivation);
+        pczt = Updater::new(pczt)
+            .update_transparent_with(|mut bundle| {
+                if funding == PaymentFunding::TransparentCoin {
+                    bundle.update_input_with(0, |mut input| {
+                        if let Some(derivation) = input_derivation.take() {
+                            input.set_bip32_derivation(input_key.serialize(), derivation);
+                        }
+                        Ok(())
+                    })?;
+                }
+                if let Some(address) = &transparent_recipient {
+                    bundle.update_output_with(0, |mut output| {
+                        if let Some(derivation) = output_derivation.take() {
+                            output.set_bip32_derivation(own_output_key.serialize(), derivation);
+                        }
+                        output.set_user_address(
+                            zcash_keys::address::Address::Transparent(*address).encode(&params),
+                        );
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })
+            .map_err(|error| anyhow::anyhow!("attach transparent metadata: {error:?}"))?
+            .finish();
+    }
+    if recipient == PaymentRecipient::ExternalIronwood {
+        let index = ironwood_meta
+            .output_action_index(0)
+            .context("external Ironwood output action index")?;
+        let address = zcash_keys::address::UnifiedAddress::from_receivers(
+            Some(shielded_recipient),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("an Orchard receiver forms a unified address")
+        .encode(&params);
+        pczt = Updater::new(pczt)
+            .update_ironwood_with(|mut updater| {
+                updater.update_action_with(index, |mut action| {
+                    action.set_output_user_address(address.clone());
+                    Ok(())
+                })
+            })
+            .map_err(|error| anyhow::anyhow!("attach recipient address: {error:?}"))?
+            .finish();
+    }
+    zcash_client_backend::data_api::wallet::redact_pczt_for_signer(
+        &pczt,
+        zcash_client_backend::data_api::wallet::SignerView::Compact,
+    )
+    .serialize()
+    .map_err(|error| anyhow::anyhow!("serialize payment signer PCZT: {error:?}"))
+}
+
 pub fn build_multiple_recipient_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,

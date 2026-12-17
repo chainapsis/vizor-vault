@@ -779,6 +779,87 @@ impl PqWallet {
         Ok(unsigned)
     }
 
+    /// A version 7 payment funded by a Sapling note of this account, with Ironwood
+    /// change, as its IO-finalized PCZT version 3. No signer admits it.
+    pub fn build_sapling_funded(&self, paid: &Output) -> Result<Vec<u8>> {
+        const INPUT: u64 = 2_000_000;
+        let network = self.network;
+        let key = zcash_keys::keys::sapling::spending_key(
+            self.seed(),
+            network.coin_type(),
+            AccountId::ZERO,
+        )
+        .to_diversifiable_full_viewing_key();
+        let note = sapling::Note::from_parts(
+            key.default_address().1,
+            sapling::value::NoteValue::from_raw(INPUT),
+            sapling::Rseed::AfterZip212([0x52; 32]),
+        );
+        let node = sapling::Node::from_bytes([0; 32]).into_option();
+        let path = sapling::MerklePath::from_parts(
+            vec![node.context("node")?; 32],
+            incrementalmerkletree::Position::from(0),
+        )
+        .map_err(|()| anyhow!("Sapling path"))?;
+        let anchor = path.root(sapling::Node::from_cmu(&note.cmu())).into();
+        let change = self.shield()?.outputs[0].to;
+        let paid_value = paid.value.context("paid value")?;
+        let add = |remainder: u64| -> Result<Builder<Schedule, ()>> {
+            let mut builder = Builder::new(
+                Schedule(network),
+                TARGET_HEIGHT.into(),
+                BuildConfig::Standard {
+                    sapling_anchor: Some(anchor),
+                    orchard_anchor: None,
+                    ironwood_anchor: Some(Anchor::empty_tree()),
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding: BundlePadding::DEFAULT,
+                },
+            )
+            .with_expiry_height(EXPIRY_HEIGHT.into());
+            builder
+                .add_sapling_spend::<Infallible>(key.fvk().clone(), note.clone(), path.clone())
+                .map_err(|e| anyhow!("{e:?}"))?;
+            let memo = MemoBytes::empty();
+            add_output(&mut builder, paid.to, zatoshis(paid_value)?, &memo)?;
+            add_output(&mut builder, change, zatoshis(remainder)?, &memo)?;
+            Ok(builder)
+        };
+        let fee = u64::from(
+            add(1)?
+                .get_fee(&FeeRule::standard())
+                .map_err(|e| anyhow!("{e:?}"))?,
+        );
+        let remainder = INPUT
+            .checked_sub(paid_value + fee)
+            .context("payment exceeds its input")?;
+        let mut parts = add(remainder)?
+            .build_for_pczt(rand::rng(), &FeeRule::standard())
+            .map_err(|e| anyhow!("{e:?}"))?
+            .pczt_parts;
+        if let (Some(section), Some(origin)) = (parts.pq_transparent.as_mut(), paid.origin) {
+            for built in section.outputs_mut() {
+                built
+                    .set_key_origin(&origin.public_key, origin.into())
+                    .map_err(|e| anyhow!("{e:?}"))?;
+            }
+        }
+        let parse = |bytes: &[u8]| {
+            Pczt::parse(bytes, &Schedule(network), TARGET_HEIGHT.into())
+                .map_err(|e| anyhow!("{e:?}"))
+        };
+        let mut pczt = parse(&envelope(parts)?.serialize())?;
+        pczt.finalize_io().map_err(|e| anyhow!("{e:?}"))?;
+        let bytes = pczt.serialize();
+        // The refusal must rest on a finalized request with a real Sapling spend.
+        let finalized = parse(&bytes)?;
+        ensure!(finalized.global().tx_modifiable() == 0, "IO finalization");
+        finalized
+            .sapling_sighash(0)
+            .map_err(|e| anyhow!("Sapling spend: {e:?}"))?;
+        Ok(bytes)
+    }
+
     /// What upstream's own signer makes of the ordinary coins: its signatures, and
     /// the transaction it accepts them in.
     pub fn sign_coins_itself(&self, unsigned: &Unsigned) -> Result<(Vec<[u8; 64]>, Vec<u8>)> {
