@@ -13,6 +13,25 @@ final class RecoveryInputDraft extends ChangeNotifier {
     _prefix.addListener(_prefixChanged);
   }
 
+  /// Returns a refused submission to a complete draft and erases [payload].
+  /// The indices move; no additional retained copy is made.
+  factory RecoveryInputDraft.restore(RecoveryWordsPayload payload) {
+    final draft = RecoveryInputDraft();
+    try {
+      payload.borrow((bytes) {
+        for (var i = 0; i < 24; i++) {
+          draft._indices[i] = bytes[i * 2] << 8 | bytes[i * 2 + 1];
+        }
+      });
+    } finally {
+      payload.dispose();
+    }
+    draft
+      .._count = 24
+      .._prefix.retire();
+    return draft;
+  }
+
   final _indices = Uint16List(24);
   var _prefix = VaultPasswordController.recoveryWord();
   var _count = 0;

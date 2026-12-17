@@ -37,6 +37,10 @@ enum RecoveryInputSubmit { accepted, invalidWords }
 
 abstract interface class RecoveryInputClient {
   Future<CredentialToken> begin(RecoveryInputBinding binding);
+
+  /// Borrows [token] and [payload] for one synchronous encode. The caller keeps
+  /// both until the reply, then erases them or, after a transient-cover
+  /// `vault_inactive` refusal, returns them to the same input owner.
   Future<RecoveryInputSubmit> submit(
     RecoveryInputBinding binding,
     CredentialToken token,
@@ -128,11 +132,9 @@ final class PlatformRecoveryInputClient implements RecoveryInputClient {
     CredentialToken token,
     RecoveryWordsPayload payload,
   ) async {
-    Uint8List? capability;
-    final ByteData packet;
-    try {
-      capability = token.take();
-      packet = payload.encodeOnce(
+    // The codec copies both values into the packet, which the exchange wipes.
+    final packet = token.borrow(
+      (capability) => payload.borrow(
         (indices) => _codec.encodeMethodCall(
           MethodCall('recoveryInput.submit', {
             ...binding.fields,
@@ -140,11 +142,8 @@ final class PlatformRecoveryInputClient implements RecoveryInputClient {
             'indices': indices,
           }),
         ),
-      );
-    } finally {
-      payload.dispose();
-      capability?.fillRange(0, capability.length, 0);
-    }
+      ),
+    );
     return _exchange(packet, binding, (value) {
       if (!credentialKeys(value, {...binding.fields.keys, 'status'})) {
         throw const NativeFailure('vault_storage');

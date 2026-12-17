@@ -508,7 +508,13 @@ indices; Start over creates an empty Dart owner and a fresh capability.
 
 Word 24 closes the keyboard on the same input page. Continue erases the Dart
 draft before awaiting native and keeps constant, inert page paint until the
-existing setup termination exchange settles. The existing app-wide privacy
+existing setup termination exchange settles. The submitted indices and
+capability stay in their Dart owners until native replies, then are erased.
+Native refuses a request that arrives under transient cover with
+`vault_inactive` before its token check; that refusal moves the indices back
+into a complete draft with the same capability, and Continue needs a fresh tap
+after the cover lifts. A refused first admission issued no capability and
+retries with a new operation after return. The existing app-wide privacy
 cover gates admission. Transient OS cover conceals the exact restore-input
 owner without replacing its draft/capability or changing its deadline. Actual
 background, screen-off, Lock, capture, cancellation, expiry or owner replacement

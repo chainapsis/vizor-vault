@@ -51,11 +51,9 @@ class InputActor implements RecoveryInputClient {
     RecoveryWordsPayload payload,
   ) {
     submissions++;
-    token.take().fillRange(0, 32, 0);
-    payload.encodeOnce((bytes) {
-      adopted.addAll(bytes);
-      return ByteData(0);
-    });
+    // The client borrows both; the screen owns and erases them after the reply.
+    token.borrow((bytes) => bytes.length);
+    payload.borrow(adopted.addAll);
     return submitReply.future;
   }
 
