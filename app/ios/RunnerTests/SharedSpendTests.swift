@@ -103,6 +103,20 @@ enum NativePaymentFixtures {
          receiverKinds: ["orchard", "orchard", "sapling", "sapling"], display: "0.0002 TAZ"),
   ]
 
+  // The Rust tests that write each review; their stale checks gate these bytes.
+  private static let producers: [String: String] = [
+    "mixed.json": "one_time_mixed_round_projects_sources_and_verifies_the_native_response",
+    "owned-external.json": "mainnet_owned_external_payment_projects_native_review",
+    "owned-transparent.json": "independent_native_reviews::tex_payment_review_matches_live_owner",
+    "payments/external-ironwood.json": "sapling_payments_project_native_destination_and_debit",
+    "payments/owned-transparent.json": "sapling_payments_project_native_destination_and_debit",
+    "payments/transparent-script-hash.json": "sapling_payments_project_native_destination_and_debit",
+    "payments/transparent.json": "sapling_payments_project_native_destination_and_debit",
+    "plain-t-mainnet.json": "mainnet_plain_transparent_external_payment_projects_native_review",
+    "sapling-consolidation.json": "sapling_consolidation_projects_owned_nonzero_outputs",
+    "sapling-self.json": "self_only_sapling_round_projects_strict_native_review_before_approval",
+  ].mapValues { "vault_mobile::round_api::tests::" + $0 }
+
   private struct Sample {
     let fact: Fact
     let bytes: Data
@@ -158,7 +172,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "025c5e6d30ef5d0f41ad85a6dcccd9479d709a4bd218632b2d92df2c6e77f8d9"
+          hash(data) == "faf0cf3e22c7f9dbc872d2dc43da4ae856f62d2841586bc27616dfd61795dd5e"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
@@ -167,10 +181,8 @@ enum NativePaymentFixtures {
   private static func verifyRows(_ manifest: Object, paths: Set<String>, files: [String: Data],
                                  reportOn: IOSVaultNetwork? = nil) throws -> [Sample] {
     guard manifest["synthetic_only"] as? Bool == true,
-          let pins = manifest["pins"] as? Object,
-          let producers = pins["producers"] as? [String: Object],
-          producers["nine"]?["commit"] as? String == "39754aae4e96870d71bda8a01030d327f2dbb48c",
-          producers["plain"]?["commit"] as? String == "6c37a8fb6b590a992730d558866078931c4782e5",
+          manifest["regeneration"] as? String
+            == "VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib round_api::tests",
           let rows = manifest["reviews"] as? [Object], rows.count == 10,
           Set(rows.compactMap { $0["path"] as? String }) == paths
     else { throw Failure.inventory }
@@ -194,7 +206,7 @@ enum NativePaymentFixtures {
   private static func sample(_ fact: Fact, _ data: Data, _ row: Object) throws -> Sample {
     let raw = try object(data)
     guard row["network"] as? String == fact.network,
-          row["producer"] as? String == (fact.path == "plain-t-mainnet.json" ? "plain" : "nine"),
+          row["producer"] as? String == producers[fact.path],
           row["purpose"] as? String == "payment", row["profile"] as? String == "signing_request",
           row["schema_version"] as? Int == 1, raw["schema_version"] as? Int == 1,
           raw["member_count"] as? Int == 1,
