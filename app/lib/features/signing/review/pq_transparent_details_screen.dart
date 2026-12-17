@@ -11,6 +11,8 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart' show formatBlockHeight;
 import '../../../core/review/spend_review.dart' show SpendNetwork;
+import '../../../core/design/widgets/note.dart';
+import 'tex_payment_route.dart';
 import 'pq_output_kind.dart';
 import 'review_details_components.dart' show ReviewSigningAccountValue;
 
@@ -39,6 +41,9 @@ class PqTransparentDetailsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final outputs = review.linkedTex
+        ? review.outputs.where((o) => o.role == PqOutputRole.ownAddressPayment)
+        : review.outputs;
     final page = StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
@@ -61,11 +66,14 @@ class PqTransparentDetailsScreen extends StatelessWidget {
           ],
         ),
         sectionGap,
+        if (review.linkedTex) ...[TexPaymentRoute.bonsai(review), sectionGap],
         Section(
           label: ScreenCopy.inputs,
           children: [
             DetailRow(
-              label: review.inputKind == PqInputKind.transparent
+              label: review.linkedTex
+                  ? ScreenCopy.quantumSafeFunds
+                  : review.inputKind == PqInputKind.transparent
                   ? 'Inputs · ${ScreenCopy.transparent}'
                   : 'Inputs · ${ScreenCopy.quantumSafeFunds}',
               value: review.network.amount(review.inputZat),
@@ -73,48 +81,39 @@ class PqTransparentDetailsScreen extends StatelessWidget {
           ],
         ),
         sectionGap,
-        Section(
-          label: review.linkedTex
-              ? ScreenCopy.paymentRoute
-              : ScreenCopy.outputs,
-          children: [
-            for (final output in review.outputs)
-              DetailRow(
-                label: _label(output),
-                value: review.network.amount(output.amountZat),
-                below: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      review.linkedTex && output.headline
-                          ? ScreenCopy.texAddress
-                          : pqOutputKindLabel(output.kind),
-                      style: context.type.callout,
-                    ),
-                    const SizedBox(height: 4),
-                    AddressBlock(output.address),
-                  ],
+        if (outputs.isNotEmpty || !review.linkedTex) ...[
+          Section(
+            label: ScreenCopy.outputs,
+            children: [
+              for (final output in outputs)
+                DetailRow(
+                  label: _label(output),
+                  value: review.network.amount(output.amountZat),
+                  below: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        pqOutputKindLabel(output.kind),
+                        style: context.type.callout,
+                      ),
+                      const SizedBox(height: 4),
+                      AddressBlock(output.address),
+                    ],
+                  ),
                 ),
-              ),
-            if (review.linkedTex) ...[
-              DetailRow(
-                label: ScreenCopy.texFundingFee,
-                value: review.network.amount(
-                  review.feeZat - review.texPaymentFeeZat,
+              if (!review.linkedTex)
+                DetailRow(
+                  label: 'Fee',
+                  value: review.network.amount(review.feeZat),
                 ),
-              ),
-              DetailRow(
-                label: ScreenCopy.texPaymentFee,
-                value: review.network.amount(review.texPaymentFeeZat),
-              ),
             ],
-            DetailRow(
-              label: review.linkedTex ? ScreenCopy.combinedFee : 'Fee',
-              value: review.network.amount(review.feeZat),
-            ),
-          ],
-        ),
-        sectionGap,
+          ),
+          sectionGap,
+        ],
+        if (review.linkedTex) ...[
+          const Note(ScreenCopy.quantumSafeFundsPaymentNote),
+          sectionGap,
+        ],
         Section(
           label: ScreenCopy.expiry,
           children: [
