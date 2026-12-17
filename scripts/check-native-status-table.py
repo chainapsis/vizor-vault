@@ -3,7 +3,9 @@
 
 Rust's VaultNativeStatus owns the numbers, and no two statuses share one. The C
 header must repeat every one of them exactly, so a new or renumbered status cannot
-reach native code undeclared. Kotlin `when` tables (`N -> VaultFailureCode.X`)
+reach native code undeclared. Generated tables list every Rust status as an
+explicit row (crates/vault-mobile/src/native_api/status_table.rs enforces that).
+The remaining hand-written Kotlin `when` tables (`N -> VaultFailureCode.X`)
 and Swift `switch status` tables (`case N: return .x`) may fold a status into a
 broader failure, as 14 and 15 fold into Unavailable. But a table must not list a
 number twice, and it must not map a status that has a failure of its own to the

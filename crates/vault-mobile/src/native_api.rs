@@ -76,10 +76,9 @@ pub enum VaultNativeStatus {
 }
 
 impl VaultNativeStatus {
-    /// The generated Dart presentation name for a request refusal. Platform
-    /// adapters retain numeric statuses and their native action policies.
-    /// scripts/generate-native-status.py owns the generated enum; the refusal
-    /// contract check also verifies the native numeric action groups.
+    /// The request refusal cause key: one spelling for every platform layer and
+    /// the key Dart copy uses. `native_api/status_table.rs` generates each
+    /// platform's status table, including every call site's fold, from this enum.
     pub const fn refusal_name(self) -> Option<&'static str> {
         Some(match self {
             Self::InvalidInput => "invalid_input",
@@ -193,6 +192,9 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
 }
 
 #[cfg(test)]
+mod status_table;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -244,41 +246,9 @@ mod tests {
     }
 
     fn status_from_u32(value: u32) -> Option<VaultNativeStatus> {
-        use VaultNativeStatus::*;
-        [
-            Ok,
-            InvalidInput,
-            InvalidHandle,
-            BindingMismatch,
-            Pending,
-            Expired,
-            InvalidLease,
-            Unavailable,
-            SigningFailed,
-            Internal,
-            ResponseLimit,
-            NetworkMismatch,
-            ResourceLimit,
-            ViewingUnavailable,
-            ViewingStale,
-            PassphraseMismatch,
-            UnsupportedSapling,
-            ConsensusBranchExpiry,
-            OneTimeAddressVerificationDisabled,
-            UnsupportedRequest,
-            UnsupportedVersion,
-            BackupMismatch,
-            BackupExhausted,
-            RoundContinuationUnavailable,
-            ExternalSaplingRecipient,
-            OrchardInflow,
-            SaplingNewFunds,
-            MixedPurpose,
-            ExpiryOutOfRange,
-            PqTransparentNotOwned,
-        ]
-        .into_iter()
-        .find(|status| *status as u32 == value)
+        super::status_table::ALL
+            .into_iter()
+            .find(|status| *status as u32 == value)
     }
 
     #[test]

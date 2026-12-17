@@ -29,29 +29,8 @@ internal interface VaultNativeSessions {
 }
 
 internal class VaultBeginRejection(status: Int) : Exception("native_begin_rejected") {
-    val code = when (status) {
-        11 -> VaultFailureCode.NETWORK_MISMATCH
-        13 -> VaultFailureCode.RESOURCE_LIMIT
-        19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-        27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-        28 -> VaultFailureCode.ORCHARD_INFLOW
-        29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-        30 -> VaultFailureCode.MIXED_PURPOSE
-        20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-        31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-        21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-        1 -> VaultFailureCode.INVALID_INPUT
-        2 -> VaultFailureCode.NATIVE
-        3 -> VaultFailureCode.BINDING_MISMATCH
-        8 -> VaultFailureCode.SIGNING_FAILED
-        4 -> VaultFailureCode.BUSY
-        5 -> VaultFailureCode.EXPIRED
-        7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-        22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-        23 -> VaultFailureCode.UNSUPPORTED_VERSION
-        26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
-        else -> throw IllegalArgumentException("Unknown native begin status")
-    }
+    val code = vaultBeginRejectionFailure(status)
+        ?: throw IllegalArgumentException("Unknown native begin status")
 }
 
 internal class ActivityVaultNativeSessions(private val activity: Activity) : VaultNativeSessions {
@@ -101,26 +80,6 @@ internal data class NativeLease(val lease: ByteArray) : AutoCloseable {
 internal fun consumeNativeLeasePacket(packet: ByteArray): NativeLease =
     NativeLease(consumeNativeBeginPacket(packet))
 
-private fun displayFailure(status: Int): VaultFailureCode = when (status) {
-    11 -> VaultFailureCode.NETWORK_MISMATCH
-    13 -> VaultFailureCode.RESOURCE_LIMIT
-    19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-    27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-    28 -> VaultFailureCode.ORCHARD_INFLOW
-    29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-    20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-    31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-    21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-    1 -> VaultFailureCode.INVALID_INPUT
-    3 -> VaultFailureCode.BINDING_MISMATCH
-    8 -> VaultFailureCode.SIGNING_FAILED
-    9 -> VaultFailureCode.STORAGE
-    5 -> VaultFailureCode.EXPIRED
-    22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-    23 -> VaultFailureCode.UNSUPPORTED_VERSION
-    else -> VaultFailureCode.NATIVE
-}
-
 /** Account renderer metadata is unbound; exact export ownership is retained by its caller. */
 internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
     try {
@@ -129,7 +88,7 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
         val status = fields.int
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(displayFailure(status))
+            throw VaultFailure(vaultAccountDisplayFailure(status))
         }
         return AccountReveal.validateOwnedDisplay(packet.copyOfRange(4, packet.size))
     } finally { packet.fill(0) }
@@ -177,12 +136,7 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
         val status = ByteBuffer.wrap(packet).int
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(when (status) {
-                4 -> VaultFailureCode.BUSY
-                7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-                26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
-                else -> displayFailure(status)
-            })
+            throw VaultFailure(vaultProductPacketFailure(status))
         }
         if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
         return packet.copyOfRange(4, packet.size)

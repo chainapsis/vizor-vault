@@ -2,26 +2,8 @@ package com.keplr.vizor.vault
 
 import java.lang.ref.WeakReference
 
-/** This numeric group controls refusal rollback and the post-admission event. */
-// BEGIN generated request refusals (scripts/generate-native-status.py)
-internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33)
-// END generated request refusals
-
-/** Local failures still select their existing post-admission delivery path. */
-private val localRequestRefusals = setOf(
-    VaultFailureCode.INVALID_INPUT, VaultFailureCode.BINDING_MISMATCH,
-    VaultFailureCode.SIGNING_FAILED, VaultFailureCode.NETWORK_MISMATCH,
-    VaultFailureCode.RESOURCE_LIMIT, VaultFailureCode.UNSUPPORTED_ADDRESS,
-    VaultFailureCode.CONSENSUS_BRANCH_EXPIRY, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
-    VaultFailureCode.UNSUPPORTED_REQUEST, VaultFailureCode.UNSUPPORTED_VERSION,
-    VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
-    VaultFailureCode.ORCHARD_INFLOW, VaultFailureCode.SAPLING_NEW_FUNDS,
-    VaultFailureCode.MIXED_PURPOSE, VaultFailureCode.EXPIRY_OUT_OF_RANGE,
-    VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
-)
-
 internal fun VaultFailure.signingRefusal(id: String): Map<String, Any?>? {
-    val refusal = nativeStatus?.toInt()?.let { it in vaultRequestRefusalStatuses } ?: (code in localRequestRefusals)
+    val refusal = nativeStatus?.toInt()?.let { it in vaultRequestRefusalStatuses } ?: (code in vaultRequestRefusalFailures)
     if (!refusal) return null
     val result = signingErrorResult().toMutableMap()
     diagnostic?.let { result["diagnostic"] = it.wire() }

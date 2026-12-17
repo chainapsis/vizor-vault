@@ -39,12 +39,9 @@ internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Inte
     addCategory(Intent.CATEGORY_LAUNCHER)
 }
 
-internal fun androidVaultChannelCode(code: VaultFailureCode): String = when (code) {
+internal fun androidVaultChannelCode(code: VaultFailureCode): String = vaultRefusalChannelCode(code) ?: when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
-    VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
-    VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
-    VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
     else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
 }
 

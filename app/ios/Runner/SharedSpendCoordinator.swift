@@ -626,11 +626,8 @@ final class IOSSigningRoundCoordinator {
     ["version": 1, "kind": "sharedSpend", "id": current.id, "phase": phase, "result": result]
   }
   private func errorCode(_ failure: IOSVaultFailure) -> String {
+    if let cause = failure.rustRefusalCause { return cause }
     switch failure {
-    case .invalidInput: return "invalid_input"
-    case .bindingMismatch: return "binding_mismatch"
-    case .mixedPurpose: return "mixed_purpose"
-    case .signingFailed: return "signing_failed"
     case .inactive: return "inactive"
     case .busy: return "busy"
     case .cancelled: return "cancelled"
@@ -642,19 +639,6 @@ final class IOSSigningRoundCoordinator {
     case .biometricPolicyChangedOpticID: return "biometric_policy_changed_optic_id"
     case .biometricPolicyChangedBiometrics: return "biometric_policy_changed_biometrics"
     case .storage: return "storage"
-    case .resourceLimit: return "resource_limit"
-    case .unsupportedAddress: return "unsupported_address"
-    case .externalSaplingRecipient: return "external_sapling_recipient"
-    case .orchardInflow: return "orchard_inflow"
-    case .saplingNewFunds: return "sapling_new_funds"
-    case .unsupportedRequest: return "unsupported_request"
-    case .unsupportedVersion: return "unsupported_version"
-    case .roundContinuationUnavailable: return "round_continuation_unavailable"
-    case .networkMismatch: return "network_mismatch"
-    case .consensusBranchExpiry: return "consensus_branch_expiry"
-    case .expiryOutOfRange: return "expiry_out_of_range"
-    case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
-    case .pqTransparentNotOwned: return "pq_transparent_not_owned"
     default: return "native"
     }
   }

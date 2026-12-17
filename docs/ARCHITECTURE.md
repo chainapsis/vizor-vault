@@ -825,14 +825,20 @@ signing setting are removed; raw status 32 is unknown. See the
 [viewing lifetime contract](SECURITY.md#one-custody-record-and-derived-networks).
 
 [Rust native statuses](../crates/vault-mobile/src/native_api.rs) define request
-refusal membership through `refusal_name`. Run
-`python3 scripts/generate-native-status.py` after a reviewed status change,
-then run it with `--check` and run `python3 scripts/check-native-refusal-names.py`.
-The generator owns the Dart enum and the marked Kotlin and Swift numeric
-groups. Review changes to the independent expected sets explicitly.
-Stage-specific rollback, viewing invalidation, local errors and display
-remain with their callers. Status 33 is a signing refusal and stays outside
-the unified scan failure vocabulary.
+refusal membership and the one cause key per refusal through `refusal_name`.
+[`status_table.rs`](../crates/vault-mobile/src/native_api/status_table.rs)
+generates `VaultNativeStatusTable.kt`, `VaultNativeStatusTable.swift` and
+`vault_native_status.dart`: each status's category, general-purpose channel
+code and refusal cause, and every call site's status-to-failure table with one
+explicit row per Rust status, including folds. Its exhaustive matches stop a new
+status from compiling until each site classifies it. After a reviewed status
+change run `VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test -p vault-mobile --lib
+native_status_table`; the same test fails on a missing row or a stale file.
+`scripts/check-native-refusal-names.py` keeps the Dart refusal-name sets derived
+from the generated table, and copy stays in Dart. Stage-specific rollback,
+viewing invalidation, local errors and display remain with their callers.
+Status 33 is a signing refusal and stays outside the unified scan failure
+vocabulary.
 
 On both networks, Connect preserves both Quantum-Safe keys and Shielded-only choices
 for base and hidden accounts. `revealQuantumSafeAccount` freshly authorizes

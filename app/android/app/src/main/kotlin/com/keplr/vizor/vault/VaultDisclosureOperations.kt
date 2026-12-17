@@ -325,26 +325,7 @@ internal sealed class VaultDisclosureOperations(
             16 -> completion(Result.success(AndroidPassphraseSubmitResult.MISMATCH))
             4 -> completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
             else -> {
-                val failure = VaultFailure(when (status) {
-                    11 -> VaultFailureCode.NETWORK_MISMATCH
-                    13 -> VaultFailureCode.RESOURCE_LIMIT
-                    19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-                    27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-                    28 -> VaultFailureCode.ORCHARD_INFLOW
-                    29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-                    20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                    31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE
-                    21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-                    22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-                    23 -> VaultFailureCode.UNSUPPORTED_VERSION
-                    1 -> VaultFailureCode.INVALID_INPUT
-                    3 -> VaultFailureCode.BINDING_MISMATCH
-                    8 -> VaultFailureCode.SIGNING_FAILED
-                    9 -> VaultFailureCode.STORAGE
-                    5 -> VaultFailureCode.EXPIRED
-                    7, 14, 15 -> VaultFailureCode.UNAVAILABLE
-                    else -> VaultFailureCode.NATIVE
-                })
+                val failure = VaultFailure(vaultPassphraseSubmitFailure(status))
                 completion(Result.failure(failure))
                 closePassphraseInput(parent, failure)
             }
