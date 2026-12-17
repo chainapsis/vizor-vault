@@ -1455,6 +1455,25 @@ showed a false input value, and with it a false fee. It cannot be mined: each si
 commits to the value and script of every ordinary coin spent and to the fee, so the
 network refuses it for the real coins.
 
+#### Shielded payment to a Quantum-Safe address
+
+An ordinary [`vv-round-request`](../crates/vault-protocol/PROTOCOL.md#quantum-safe-outputs-version-7)
+member may be a version 7 transaction that spends the selected account's
+Ironwood notes and pays Quantum-Safe outputs. It keeps the ordinary credential,
+lease, fresh protected read, revalidation and response rules, and the ordinary
+review schema. `vv-pq-request` still refuses every shielded spend; this path
+does not widen it.
+
+Review verifies every Ironwood spend, output and dummy as for an ordinary
+member and shows each Quantum-Safe output with its full address and amount. An
+output whose key origin names this account's receiving key (key 0) is the
+host's claim and is labeled as such. It counts as leaving in the total, like an
+own-address post-quantum payment, and the review notes that signing checks it.
+After authorization and before any member of the round signs, Vault derives
+each claimed key from the seed; one false claim refuses the whole round with
+`PqTransparentNotOwned` (`33`). A claim whose origin names a key the output does
+not pay is refused at review.
+
 ### Receive-address verification
 
 Reserve a separate one-use owner before capture. Use the bounded recognizer and

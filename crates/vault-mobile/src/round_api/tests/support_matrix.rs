@@ -12,7 +12,7 @@ use crate::round_api::pq_tests::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use vault_test_host::pq_wallet::{Output, PqWallet, Receiver, Unsigned};
+use vault_test_host::pq_wallet::{EXPIRY_HEIGHT, Output, Payment, PqWallet, Receiver, Unsigned};
 
 const MATRIX: &str = "../../fixtures/support-matrix/v1.json";
 
@@ -268,6 +268,57 @@ fn pq(case: &str, network: NetworkId) -> Outcome {
     }
 }
 
+/// Version 7 ordinary rounds: an Ironwood note of the account pays a Quantum-Safe
+/// address, with Ironwood change.
+fn round_v7(case: &str, network: NetworkId) -> Outcome {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_on(network);
+    let wallet = PqWallet::public_on(network, "").unwrap();
+    let account = account_for(network, None);
+    let paid = match case {
+        "external_quantum_safe" => Output {
+            to: Receiver::PqTransparent(
+                PqWallet::public_on(network, "other")
+                    .unwrap()
+                    .commitment(0)
+                    .unwrap(),
+            ),
+            value: Some(300_000),
+            origin: None,
+        },
+        "own_quantum_safe" => Output {
+            to: Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+            value: Some(300_000),
+            origin: Some(wallet.origin(0).unwrap()),
+        },
+        other => panic!("unknown version 7 sample {other}"),
+    };
+    let payment = Payment {
+        inputs: vec![],
+        coins: vec![],
+        outputs: vec![
+            paid,
+            // Change to the account's first internal Ironwood address.
+            Output {
+                to: wallet.shield().unwrap().outputs[0].to,
+                value: None,
+                origin: None,
+            },
+        ],
+        paths: vec![],
+        memo: vec![],
+        note: Some(2_000_000),
+        expiry_height: EXPIRY_HEIGHT,
+    };
+    let unsigned = wallet.build_spending_own_note(&payment).unwrap();
+    let request =
+        SigningRequest::new(RequestId::new([0x72; 32]), network, account, unsigned.pczt).unwrap();
+    run_round(
+        fixture_tests::final_one_child_round(request),
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8),
+    )
+}
+
 /// Batch and voting rows use the live producers of their adapter-contract
 /// samples, which also pin those samples to the live owner.
 fn adapter(case: &str, network: NetworkId) -> Outcome {
@@ -325,6 +376,7 @@ fn run(sample: &str, network: NetworkId) -> Outcome {
             assert_eq!(case, "4", "unknown multiple-recipient sample");
             multiple_recipients(network)
         }
+        "round_v7" => round_v7(case, network),
         "adapter" => adapter(case, network),
         other => panic!("unknown sample family {other}"),
     }
@@ -373,11 +425,18 @@ fn member_recipient(member: &Value, linked: bool) -> (&'static str, &'static str
         .iter()
         .filter(|output| zat(&output["amount_zat"]) > 0)
         .collect();
+    // A Quantum-Safe output is a transparent-pool output with its own receiver.
     let with_role = |role: &str| -> BTreeSet<&str> {
         outputs
             .iter()
             .filter(|output| output["role"] == role)
-            .map(|output| output["pool"].as_str().unwrap())
+            .map(|output| {
+                if output["receiver_kind"] == "quantum_safe" {
+                    "quantum_safe"
+                } else {
+                    output["pool"].as_str().unwrap()
+                }
+            })
             .collect()
     };
     let pool = |name: &str| -> &'static str {
@@ -386,6 +445,7 @@ fn member_recipient(member: &Value, linked: bool) -> (&'static str, &'static str
             "sapling" => "sapling",
             "orchard" => "orchard",
             "ironwood" => "ironwood",
+            "quantum_safe" => "quantum_safe",
             other => panic!("unknown pool {other}"),
         }
     };
@@ -395,10 +455,15 @@ fn member_recipient(member: &Value, linked: bool) -> (&'static str, &'static str
         let recipient = match paid {
             "transparent" if linked => "tex",
             "transparent" => "transparent",
+            "quantum_safe" => "quantum_safe",
             "orchard" | "ironwood" => "shielded_ua",
             other => panic!("external {other} payment is outside the matrix"),
         };
         return (recipient, paid);
+    }
+    let claimed = with_role("claimed_own_payment");
+    if !claimed.is_empty() {
+        return ("own_quantum_safe", pool(one(claimed, "claimed own pool")));
     }
     let owned = with_role("owned_external_payment");
     let owned = if owned.is_empty() {

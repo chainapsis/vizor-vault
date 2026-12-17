@@ -57,6 +57,109 @@ pub(super) fn tex_child(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, P
     parse(bytes, coin_type, true)
 }
 
+/// What an ordinary signing-round member's version 3 PCZT declares before upstream
+/// parses it.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) struct RoundPreflight {
+    pub(crate) consensus_branch_id: u32,
+}
+
+/// Walks an ordinary round member: Ironwood spends paying post-quantum outputs. It
+/// admits no ordinary or post-quantum coin, no ordinary output and no Sapling or
+/// Orchard bundle, and bounds every collection the reviewed fields carry.
+pub(crate) fn round_payment(
+    bytes: &[u8],
+    coin_type: u32,
+    max_actions: usize,
+) -> Result<RoundPreflight, PqError> {
+    let mut r = Reader { bytes };
+    if r.take(4)? != b"PCZT" {
+        return Err(PqError::Malformed);
+    }
+    if r.take(4)? != PCZT_VERSION.to_le_bytes() {
+        return Err(PqError::Unsupported);
+    }
+    r.varint()?; // tx_version
+    r.varint()?; // version_group_id
+    let consensus_branch_id = u32::try_from(r.varint()?).map_err(|_| PqError::Unsupported)?;
+    if r.option()? && r.varint()? != 0 {
+        return Err(PqError::Unsupported); // fallback_lock_time
+    }
+    r.varint()?; // expiry_height
+    r.varint()?; // fee
+    if r.varint()? != 0 {
+        return Err(PqError::Unsupported); // zip233_amount
+    }
+    if r.varint()? != u64::from(coin_type) {
+        return Err(PqError::WrongNetwork);
+    }
+    if r.byte()? != 0 {
+        return Err(PqError::Unsupported); // tx_modifiable
+    }
+    r.absent_collection()?; // proprietary
+
+    // The transparent bundle carries only post-quantum outputs.
+    if !r.option()? {
+        return Err(PqError::Unsupported);
+    }
+    r.absent_collection()?; // legacy inputs
+    r.absent_collection()?; // legacy outputs
+    r.absent_collection()?; // post-quantum inputs
+    let pq_outputs = r.count(MAX_OUTPUTS)?;
+    if pq_outputs == 0 {
+        return Err(PqError::Unsupported);
+    }
+    for _ in 0..pq_outputs {
+        r.varint()?; // value
+        r.take(2)?; // format, scheme
+        r.take(32)?; // commitment
+        if r.option()? && r.blob(SINGLE_KEY_BODY_BYTES)? != SINGLE_KEY_BODY_BYTES {
+            return Err(PqError::Unsupported); // body
+        }
+        for _ in 0..r.count(MAX_OUTPUT_KEY_ORIGINS)? {
+            r.take(PQ_PUBLIC_KEY_BYTES)?;
+            r.key_origin()?;
+        }
+        if r.option()? {
+            r.blob(crate::MAX_REVIEW_ADDRESS_BYTES)?; // user_address
+        }
+        r.absent_collection()?; // proprietary
+    }
+
+    r.absent_option()?; // sapling
+    r.absent_option()?; // orchard
+    r.required()?; // ironwood
+    let actions = r.count(max_actions)?;
+    if actions == 0 {
+        return Err(PqError::Unsupported);
+    }
+    for _ in 0..actions {
+        r.round_action()?;
+    }
+    if r.byte()? != IRONWOOD_FLAGS {
+        return Err(PqError::Unsupported);
+    }
+    r.varint()?; // value_sum magnitude
+    r.option()?; // value_sum sign
+    r.required_array::<32>()?; // anchor
+    if r.varint()? != NOTE_VERSION_3 {
+        return Err(PqError::Unsupported);
+    }
+    if r.option()? {
+        // The remaining request bytes bound an attached proof.
+        r.blob(usize::MAX)?;
+    }
+    if r.option()? {
+        r.array::<32>()?; // bsk
+    }
+    if !r.bytes.is_empty() {
+        return Err(PqError::Malformed);
+    }
+    Ok(RoundPreflight {
+        consensus_branch_id,
+    })
+}
+
 fn parse(bytes: &[u8], coin_type: u32, tex: bool) -> Result<Preflight<'_>, PqError> {
     let mut r = Reader { bytes };
     if r.take(4)? != b"PCZT" {
@@ -398,6 +501,78 @@ impl<'a> Reader<'a> {
             ephemeral_key,
             enc_ciphertext,
         })
+    }
+
+    fn optional_array<const N: usize>(&mut self) -> Result<(), PqError> {
+        if self.option()? {
+            self.array::<N>()?;
+        }
+        Ok(())
+    }
+
+    fn optional_varint(&mut self) -> Result<(), PqError> {
+        if self.option()? {
+            self.varint()?;
+        }
+        Ok(())
+    }
+
+    /// Skips an optional ZIP 32 derivation: a seed fingerprint and a bounded path.
+    fn optional_zip32_derivation(&mut self) -> Result<(), PqError> {
+        if self.option()? {
+            self.take(32)?; // seed_fingerprint
+            for _ in 0..self.count(MAX_KEY_ORIGIN_PATH)? {
+                u32::try_from(self.varint()?).map_err(|_| PqError::Malformed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Skips one Ironwood action of an ordinary payment. Spends may be unsigned
+    /// with their disclosed note, or signed padding without it.
+    fn round_action(&mut self) -> Result<(), PqError> {
+        self.array::<32>()?; // cv_net
+
+        // Spend.
+        self.array::<32>()?; // nullifier
+        self.array::<32>()?; // rk
+        self.optional_array::<64>()?; // spend_auth_sig
+        self.optional_array::<ORCHARD_ADDRESS_BYTES>()?; // recipient
+        self.optional_varint()?; // value
+        self.optional_array::<32>()?; // rho
+        self.optional_array::<32>()?; // rseed
+        self.optional_array::<ORCHARD_VIEWING_KEY_BYTES>()?; // fvk
+        if self.option()? {
+            self.varint()?; // witness position
+            self.take(WITNESS_BYTES)?;
+        }
+        self.optional_array::<32>()?; // alpha
+        self.optional_zip32_derivation()?;
+        self.absent_option()?; // dummy_sk, which upstream tells signers to refuse
+        self.absent_collection()?; // proprietary
+
+        // Output.
+        self.array::<32>()?; // cmx
+        self.array::<32>()?; // ephemeral_key
+        if self.varint()? != ENC_CIPHERTEXT_SIZE as u64 {
+            return Err(PqError::Unsupported);
+        }
+        self.take(ENC_CIPHERTEXT_SIZE)?;
+        if self.varint()? != OUT_CIPHERTEXT_SIZE as u64 {
+            return Err(PqError::Unsupported);
+        }
+        self.take(OUT_CIPHERTEXT_SIZE)?;
+        self.optional_array::<ORCHARD_ADDRESS_BYTES>()?; // recipient
+        self.optional_varint()?; // value
+        self.optional_array::<32>()?; // rseed
+        self.optional_array::<32>()?; // ock
+        self.optional_zip32_derivation()?;
+        if self.option()? {
+            self.blob(crate::MAX_REVIEW_ADDRESS_BYTES)?; // user_address
+        }
+        self.absent_collection()?; // proprietary
+
+        self.optional_array::<32>() // rcv
     }
 
     /// Skips a key origin. Whether the account can derive the key is decided later.

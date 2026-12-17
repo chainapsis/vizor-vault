@@ -48,7 +48,7 @@ enum CollectionReviewKind {
     if (spend.paymentDestinations.length > 1 &&
         spend.paymentDestinations.every(
           (output) =>
-              output.role == SpendOutputRole.externalPayment ||
+              output.role.paysRecipient ||
               (spend.hasSaplingSpends && output.pool == SpendPool.transparent),
         )) {
       return payments;
@@ -87,7 +87,7 @@ class PaymentCollectionReview extends StatelessWidget {
     final spend = member.review.review;
     final payments = spend.paymentDestinations.toList();
     final external = payments
-        .where((output) => output.role == SpendOutputRole.externalPayment)
+        .where((output) => output.role.paysRecipient)
         .toList();
     final move = external.isEmpty;
     // Change is not a payment. For a pure move, show the owned destinations

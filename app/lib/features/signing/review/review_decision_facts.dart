@@ -26,14 +26,14 @@ List<Widget> reviewOutputRows(
     (entry) => shownInRoute?.call(entry.$2) != true,
   )) ...[
     if (output.amountZat > 0 ||
-        output.role == SpendOutputRole.externalPayment ||
+        output.role.paysRecipient ||
         (output.memo?.kind == ReviewMemoKind.text &&
             (output.memo?.decodedText?.isNotEmpty ?? false)) ||
         output.memo?.kind == ReviewMemoKind.arbitrary)
       DetailRow(
         label: isIntermediate?.call(output) == true
             ? 'To a later transaction'
-            : output.role == SpendOutputRole.externalPayment
+            : output.role.paysRecipient
             ? 'To ${compactReviewAddress(output.address)}'
             : move || output.role == SpendOutputRole.ownedExternalPayment
             ? 'To this vault'

@@ -694,8 +694,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final fidelitySinglePayment =
           singleSendRoundDetails &&
           singleRoundReview!.paymentDestinations.length == 1 &&
-          (singleRoundReview.paymentDestinations.single.role ==
-                  SpendOutputRole.externalPayment ||
+          (singleRoundReview.paymentDestinations.single.role.paysRecipient ||
               (singleRoundReview.hasSaplingSpends &&
                   singleRoundReview.paymentDestinations.single.pool ==
                       SpendPool.transparent));
