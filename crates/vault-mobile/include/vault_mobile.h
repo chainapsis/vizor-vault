@@ -245,6 +245,7 @@ enum {
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
 #define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
+#define VAULT_LIMIT_WALLET_ROOT_RECORD_BYTES 103u
 #define VAULT_LIMIT_VAULT_PAYLOAD_BYTES 80u
 #define VAULT_LIMIT_SECURITY_LOG_BYTES 211u
 #define VAULT_LIMIT_SECURITY_LOG_MAX_DAY 2932896u
@@ -256,6 +257,26 @@ enum {
 #define VAULT_LIMIT_PASSWORD_MAX_BYTES 64u
 #define VAULT_LIMIT_PASSPHRASE_BYTES 256u
 #define VAULT_LIMIT_UR_FRAGMENT_BYTES 4096u
+#define VAULT_WALLET_COMMAND_COMMIT 33u
+#define VAULT_WALLET_COMMAND_OBSERVE 34u
+#define VAULT_WALLET_COMMAND_ROOT_RECORD 35u
+#define VAULT_WALLET_COMMAND_READ_ROOT_RECORD 36u
+#define VAULT_WALLET_ORPHAN_ABSENT 0u
+#define VAULT_WALLET_ORPHAN_PREPARE_ONLY 1u
+#define VAULT_WALLET_ORPHAN_ROOT_ONLY 2u
+#define VAULT_WALLET_ORPHAN_DOCUMENT_ONLY 3u
+#define VAULT_WALLET_ORPHAN_BOTH 4u
+#define VAULT_WALLET_ORPHAN_CUSTODY_MISSING 5u
+#define VAULT_WALLET_ORPHAN_INTERRUPTED_SETUP 6u
+#define VAULT_WALLET_ORPHAN_CORRUPT 7u
+#define VAULT_WALLET_ORPHAN_UNAVAILABLE 8u
+#define VAULT_WALLET_ORPHAN_UNCERTAIN 9u
+#define VAULT_WALLET_OBSERVE_ROOT_RECORD 1u
+#define VAULT_WALLET_OBSERVE_DOCUMENT 2u
+#define VAULT_WALLET_OBSERVE_COUNTER 4u
+#define VAULT_WALLET_OBSERVE_JOURNAL_PENDING 8u
+#define VAULT_WALLET_OBSERVE_JOURNAL_FINISHED 16u
+#define VAULT_WALLET_OBSERVE_UNCERTAIN 32u
 /* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
@@ -460,10 +481,11 @@ typedef struct VaultNativeFinishResult {
 } VaultNativeFinishResult;
 
 /* Direct-native multi-wallet custody only. Eight u32-BE-length-prefixed fields:
- * root, document, counter, credential, material, boot[16]+milliseconds[8], token[32], kind.
- * No field/result may enter Flutter/JSON/logs. Return packet: outcome u32 BE,
- * wait u64 BE, token[32], then counter/document/extra as u32-BE-length fields.
- * Commands: 0 root,1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
+ * every command's documented fields, all others empty. No field/result may enter
+ * Flutter/JSON/logs. Return packet: outcome u32 BE, wait u64 BE, token[32], then
+ * counter/document/extra as u32-BE-length fields.
+ * Commands: 0 root (optional root fact field 7 byte; refuses existing root),
+ * 1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
  * 8 validate root/document,9 reserved (production rejects it),10 cancel exact authority,
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
@@ -472,16 +494,21 @@ typedef struct VaultNativeFinishResult {
  * 22 selected credential identity,33 commit staged owner,34 observe custody files
  * with root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7,
  * 36 read the validated 103-byte wrapped root record into extra.
- * Commands 2,4,10,12 and 33 carry no document or counter field: Rust reads the
- * wallet files under the installed vault area. Reserve persists and reads back the counter
- * under GATE before returning a token. Commit writes the counter, rechecks its lock
- * and selection fences, writes the changed document, and keeps the durable receipt
- * for ACK. Commit and cancel extra is one explicit settlement byte: 0 unchanged,
- * 1 committed-changed, 2 uncertain, 3 unknown handle. A cancel of an unknown
- * handle answers unknown (never proof of unchanged), while the last retired
- * handle remembers its real result. Cancel terminal answers use outcome ok with
- * that result byte; pending drains answer pending.
- * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
+ * Commands 2,3,4,5,7,10,12,14,16,26 and 33 carry no document or counter field
+ * (fields 2 and 3 must be empty): Rust reads the wallet files under the installed
+ * vault area. Non-empty document/counter fields answer invalid input. Reserve persists
+ * and reads back the counter under GATE before returning a token. Probe fields:
+ * root,empty,empty,credential,material,clock,token,empty. Commit writes the counter,
+ * rechecks its lock and selection fences, writes the changed document, and keeps
+ * the durable receipt for ACK. Commit and cancel extra is one explicit settlement
+ * byte: 0 unchanged, 1 committed-changed, 2 uncertain, 3 unknown handle. A cancel
+ * of an unknown handle answers unknown (never proof of unchanged), while the last
+ * retired handle remembers its real result. Cancel takes only token field 6 and
+ * answers ok with that result byte; pending drains answer pending.
+ * Command 8 takes root field 0 and clock field 5, fields 2/3 empty; it validates
+ * the stored document and counter in one storage hold, refuses/pends while an entry
+ * is busy or staged, skips counter discard and latch clear when no document exists,
+ * and clears uncertainty only after authenticated validation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
  * Command 34 root fact field 7: 0 absent,1 opaque Keychain root present,
@@ -496,8 +523,9 @@ typedef struct VaultNativeFinishResult {
  * Kind [6,1] uses the same charged check before recovery starts. The exact
  * native setup owner holds the checked slot key until command 14, cancel or
  * Lock. Command 14 begins a fresh bounded staging deadline.
- * Command 14: root,document,counter,answers6-or-empty,draft-token32,empty,
+ * Command 14: root,empty,empty,answers6-or-empty,draft-token32,empty,
  * checked-addition-token32,origin(1 created or 2 restored)+YYYY-MM[7] (exactly 8 bytes).
+ * Rust reads the document and counter from installed vault files.
  * Creation uses14, not a consuming material export before durable write.
  * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy),
  * followed by the selected session epoch (8-byte little-endian; total 149).
@@ -520,11 +548,6 @@ typedef struct VaultNativeFinishResult {
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
  * Native owner persists reservation before probe and both staged files before ACK.
  * Existing document/counter bytes must be supplied from post-fsync readback. */
-/* Command 10 field 1 may contain exact original-document readback evidence.
- * Native may supply it ONLY while the same action owner and file single-writer
- * fence prove the custody document is unchanged. Rust compares it to the exact
- * pre-candidate document. It settles no counter/refund. Empty/mismatching evidence
- * preserves conservative Lock+storage for a possibly persisted change/removal. */
 VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
 
 /* Exact originating request handle, never an authentication lease. */

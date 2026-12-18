@@ -46,7 +46,7 @@ pub(super) fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError>
     );
     if f.iter()
         .enumerate()
-        .any(|(i, value)| ![1, 6].contains(&i) && !value.is_empty())
+        .any(|(i, value)| i != 6 && !value.is_empty())
     {
         return Err(MultiWalletError::InvalidInput);
     }
@@ -68,7 +68,15 @@ pub(super) fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError>
         if crate::vault_api::has_draft(Instant::now()) {
             return Err(MultiWalletError::AttemptInProgress);
         }
-        let capacity = match VaultDocument::capacity_reached_hint(f[1]) {
+        let document = match crate::storage::with_wallet(|files| files.document_required()) {
+            Ok(document) => document,
+            Err(_) => {
+                selection::renew_addition_setup(attempt, false)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                return Err(MultiWalletError::InvalidDocument);
+            }
+        };
+        let capacity = match VaultDocument::capacity_reached_hint(&document) {
             Ok(full) => !full,
             Err(_) => {
                 selection::renew_addition_setup(attempt, false)
@@ -120,7 +128,6 @@ pub(super) fn finish_addition(
     let result = (|| {
         if auth.deadline.is_some_and(|deadline| deadline <= Instant::now())
             || (auth.deadline.is_none() && draft.is_none())
-            || auth.document != f[1]
             || (!f[2].is_empty() && auth.counter != f[2])
             || !selection::setup_is_current(&auth.ticket)
         {
@@ -140,7 +147,7 @@ pub(super) fn finish_addition(
             return Err(MultiWalletError::StaleSelection);
         }
         let root = RootRecord::from_protected_record(f[0])?;
-        let mut document = VaultDocument::open(&root, f[1])?;
+        let mut document = VaultDocument::open(&root, &disk_document)?;
         let material =
             vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
                 .map_err(|_| MultiWalletError::InvalidDocument)?
@@ -165,7 +172,7 @@ pub(super) fn finish_addition(
             Prepared {
                 remaining_delay_ms: 0,
                 cleared_failures: 0,
-                original_document: f[1].to_vec(),
+                original_document: disk_document,
                 original_counter: auth.original_counter,
                 counter_written: auth.counter_written,
                 document: bytes,

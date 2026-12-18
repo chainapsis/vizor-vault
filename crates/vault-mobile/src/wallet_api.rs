@@ -24,6 +24,11 @@ thread_local! {
 }
 
 const MAX_PACKET: usize = 4096;
+pub(crate) const VAULT_WALLET_COMMAND_COMMIT: u32 = 33;
+pub(crate) const VAULT_WALLET_COMMAND_OBSERVE: u32 = 34;
+pub(crate) const VAULT_WALLET_COMMAND_ROOT_RECORD: u32 = 35;
+pub(crate) const VAULT_WALLET_COMMAND_READ_ROOT_RECORD: u32 = 36;
+
 pub(crate) const OK: u32 = 0;
 pub(crate) const MISMATCH: u32 = 1;
 pub(crate) const DUPLICATE: u32 = 2;
@@ -960,7 +965,40 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
         }
         0 => {
+            if f[..7].iter().any(|field| !field.is_empty())
+                || f[7].len() > 1
+                || (f[7].len() == 1
+                    && crate::storage::wallet_files::RootFact::from_code(f[7][0]).is_none())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let root_fact = if f[7].is_empty() {
+                crate::storage::wallet_files::RootFact::Absent
+            } else {
+                crate::storage::wallet_files::RootFact::from_code(f[7][0])
+                    .ok_or(MultiWalletError::InvalidInput)?
+            };
             let _exclusive = storage_writer_exclusion()?;
+            crate::storage::with_wallet(|files| {
+                if !matches!(
+                    root_fact,
+                    crate::storage::wallet_files::RootFact::Absent
+                ) {
+                    return Err(crate::storage::wallet_files::storage_error());
+                }
+                if files.reconcile_empty().is_err() {
+                    if files.document()?.is_some()
+                        || files.root_record()?.is_some()
+                        || files.counter()?.is_some()
+                    {
+                        return Err(crate::storage::wallet_files::storage_error());
+                    }
+                    files.clear_prepare_only(false)?;
+                    files.reconcile_empty()?;
+                }
+                Ok(())
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
             let root = RootRecord::generate()?;
             let store_id = root.store_id();
             crate::storage::with_wallet(|files| files.prepare_root(&store_id))
@@ -1039,9 +1077,17 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         4 => settlement::acknowledge(f),
         33 => settlement::commit(f),
         5 => {
+            if f.iter()
+                .enumerate()
+                .any(|(i, field)| ![0, 4, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
-            let doc = VaultDocument::open(&root, f[1])?;
+            let document_bytes = crate::storage::with_wallet(|files| files.document_required())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let doc = VaultDocument::open(&root, &document_bytes)?;
             let (read, granted) = if f[6].is_empty() {
                 let auth = {
                     let mut gate = gate()?;
@@ -1112,13 +1158,23 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             ))
         }
         7 => {
-            let hint = VaultDocument::startup_hint(f[1])?;
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let document = crate::storage::with_wallet(|files| files.document_required())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let hint = VaultDocument::startup_hint(&document)?;
             let occupied =
                 u8::from(hint.screen() == vault_store::multi_wallet::StartupScreen::Passcode);
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[occupied]))
         }
         16 => {
-            let full = u8::from(VaultDocument::capacity_reached_hint(f[1])?);
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let document = crate::storage::with_wallet(|files| files.document_required())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let full = u8::from(VaultDocument::capacity_reached_hint(&document)?);
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[full]))
         }
         #[cfg(test)]
@@ -1126,6 +1182,15 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         #[cfg(not(test))]
         9 => Err(MultiWalletError::InvalidInput),
         14 => {
+            if !f[1].is_empty()
+                || !f[2].is_empty()
+                || !f[5].is_empty()
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 3, 4, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             // The original draft snapshot and its account derivation are secret work
             // too. Keep Lock/drain blocked until this entire operation-local copy drops.
             let _worker = Worker::begin();

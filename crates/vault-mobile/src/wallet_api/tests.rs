@@ -144,7 +144,58 @@ fn call(command: u32, f: [&[u8]; 8]) -> Reply {
             raw_call(8, [f[0], &[], &[], &[], &[], f[5], &[], &[]])
         }
         10 => raw_call(10, [&[], &[], &[], &[], &[], &[], f[6], &[]]),
+        5 => {
+            if !(f[1].is_empty() && f[2].is_empty()) {
+                crate::storage::with_wallet(|files| {
+                    if !f[1].is_empty() {
+                        files.set_test_file("wallets.bin", f[1])?;
+                    }
+                    if !f[2].is_empty() {
+                        files.set_test_file("attempts.bin", f[2])?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+            raw_call(5, [f[0], &[], &[], f[3], f[4], f[5], f[6], f[7]])
+        }
+        7 => {
+            if !f[1].is_empty() {
+                crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", f[1]))
+                    .unwrap();
+            }
+            raw_call(7, [&[], &[], &[], &[], &[], &[], &[], &[]])
+        }
         12 => raw_call(12, [f[0], &[], &[], &[], f[4], f[5], f[6], f[7]]),
+        14 => {
+            if !(f[1].is_empty() && f[2].is_empty()) {
+                crate::storage::with_wallet(|files| {
+                    if !f[1].is_empty() {
+                        files.set_test_file("wallets.bin", f[1])?;
+                    }
+                    if !f[2].is_empty() {
+                        files.set_test_file("attempts.bin", f[2])?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+            raw_call(14, [f[0], &[], &[], f[3], f[4], f[5], f[6], f[7]])
+        }
+        16 => {
+            if !f[1].is_empty() {
+                crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", f[1]))
+                    .unwrap();
+            }
+            raw_call(16, [&[], &[], &[], &[], &[], &[], &[], &[]])
+        }
+        26 => {
+            if !f[1].is_empty() {
+                crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", f[1]))
+                    .unwrap();
+            }
+            raw_call(26, [&[], &[], &[], &[], &[], &[], f[6], &[]])
+        }
         _ => raw_call(command, f),
     }
 }
