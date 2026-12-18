@@ -84,6 +84,7 @@ struct AdditionAuthorization {
     document: Vec<u8>,
     counter: Vec<u8>,
     original_counter: Option<Vec<u8>>,
+    counter_written: bool,
     deadline: Option<Instant>,
 }
 struct ReadAuthorization {
@@ -206,6 +207,7 @@ struct Prepared {
     cleared_failures: u8,
     original_document: Vec<u8>,
     original_counter: Option<Vec<u8>>,
+    counter_written: bool,
     document: Vec<u8>,
     counter: Vec<u8>,
     publication: Publication,
@@ -798,6 +800,14 @@ fn expire_pending_for(
     Ok(())
 }
 
+fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
+    let gate = gate()?;
+    if gate.busy || gate.entry.is_some() {
+        return Err(MultiWalletError::AttemptInProgress);
+    }
+    Ok(gate)
+}
+
 fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError> {
     if bytes.len() != 8 {
         return Err(MultiWalletError::InvalidDocument);
@@ -899,6 +909,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
         }
         0 => {
+            let _exclusive = storage_writer_exclusion()?;
             let root = RootRecord::generate()?;
             let store_id = root.store_id();
             crate::storage::with_wallet(|files| files.prepare_root(&store_id))
@@ -913,6 +924,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             ))
         }
         1 => {
+            let _exclusive = storage_writer_exclusion()?;
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::empty(&root)?.seal(&root)?;
             let store_id = root.store_id();
@@ -950,6 +962,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Err(MultiWalletError::InvalidInput);
             }
             let store_id: [u8; 16] = f[7].try_into().expect("fixed store id");
+            let _exclusive = storage_writer_exclusion()?;
             crate::storage::with_wallet(|files| files.write_root_record(f[0], &store_id))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
@@ -1162,6 +1175,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         cleared_failures: 0,
                         original_document: stored_document,
                         original_counter: stored_counter,
+                        counter_written: false,
                         document: bytes,
                         counter,
                         publication: Publication::Changed(
@@ -1193,6 +1207,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Err(MultiWalletError::InvalidInput);
             }
             let root = RootRecord::from_protected_record(f[0])?;
+            let _exclusive = storage_writer_exclusion()?;
             let document = crate::storage::with_wallet(|files| files.document())
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             let occupied = if let Some(document) = document.as_deref() {

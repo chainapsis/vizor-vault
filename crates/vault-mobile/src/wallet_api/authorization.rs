@@ -357,6 +357,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             cleared_failures,
             original_document,
             original_counter,
+            counter_written: commits_counter_early,
             document: staged,
             counter,
             publication,

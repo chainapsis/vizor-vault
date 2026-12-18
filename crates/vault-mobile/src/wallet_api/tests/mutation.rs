@@ -1120,3 +1120,248 @@ fn commit_refuses_changed_document_or_counter_on_disk() {
     }
     call(6, [&[]; 8]);
 }
+
+#[test]
+fn commit_retry_covers_counter_and_document_faults_for_rename_missing_counter() {
+    use crate::storage::files::{FaultStage, arm_fault, arm_fault_after};
+    let _serial = crate::global_c_abi_test_guard();
+    for mode in 0..3 {
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        crate::storage::with_wallet(|files| files.set_test_file("attempts.bin", &[])).unwrap();
+        let staged = raw_call(
+            12,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                b"Retry rename",
+                &clock(),
+                &session,
+                &[2],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        match mode {
+            0 => arm_fault(FaultStage::BeforeRename, || {
+                Err(std::io::Error::other("injected counter failure"))
+            }),
+            1 => arm_fault(FaultStage::AfterRename, || {
+                Err(std::io::Error::other("injected counter sync failure"))
+            }),
+            _ => arm_fault_after(FaultStage::BeforeRename, 1, || {
+                Err(std::io::Error::other("injected document failure"))
+            }),
+        }
+        let failed = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+        assert_eq!(failed.code, STORAGE, "mode {mode}");
+        assert_eq!(failed.extra.as_slice(), &[UNCHANGED], "mode {mode}");
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document())
+                .unwrap()
+                .as_deref(),
+            Some(added.doc.as_slice()),
+            "mode {mode}"
+        );
+        if mode == 0 {
+            assert_eq!(
+                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                None,
+                "failure before the counter rename leaves the missing counter missing"
+            );
+        } else {
+            assert_eq!(
+                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                Some(staged.counter.clone()),
+                "mode {mode}"
+            );
+        }
+        let retried = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+        assert_eq!(retried.code, OK, "mode {mode}");
+        assert_eq!(
+            retried.extra.as_slice(),
+            &[COMMITTED_CHANGED],
+            "mode {mode}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            Some(staged.doc.clone()),
+            "mode {mode}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            Some(staged.counter.clone()),
+            "mode {mode}"
+        );
+    }
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn commit_retry_covers_counter_and_document_faults_for_passcode_change() {
+    use crate::storage::files::{FaultStage, arm_fault, arm_fault_after};
+    let _serial = crate::global_c_abi_test_guard();
+    for mode in 0..3 {
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
+        assert_eq!(auth.code, OK);
+        let now = clock();
+        let reserved = call(
+            2,
+            [&root, &old.doc, &old.counter, &[], &[], &now, &auth.token, &[4]],
+        );
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                &root,
+                &old.doc,
+                &reserved.counter,
+                b"123456",
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let before_commit = crate::storage::with_wallet(|files| files.counter()).unwrap();
+        match mode {
+            0 => arm_fault(FaultStage::BeforeRename, || {
+                Err(std::io::Error::other("injected counter failure"))
+            }),
+            1 => arm_fault(FaultStage::AfterRename, || {
+                Err(std::io::Error::other("injected counter sync failure"))
+            }),
+            _ => arm_fault_after(FaultStage::BeforeRename, 1, || {
+                Err(std::io::Error::other("injected document failure"))
+            }),
+        }
+        let failed = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+        assert_eq!(failed.code, STORAGE, "mode {mode}");
+        assert_eq!(failed.extra.as_slice(), &[UNCHANGED], "mode {mode}");
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            Some(old.doc.clone()),
+            "mode {mode}"
+        );
+        if mode == 0 {
+            assert_eq!(
+                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                before_commit,
+                "mode 0"
+            );
+        } else {
+            assert_eq!(
+                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                Some(prepared.counter.clone()),
+                "mode {mode}"
+            );
+        }
+        let retried = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+        assert_eq!(retried.code, OK, "mode {mode}");
+        assert_eq!(
+            retried.extra.as_slice(),
+            &[COMMITTED_CHANGED],
+            "mode {mode}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            Some(prepared.doc.clone()),
+            "mode {mode}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            Some(prepared.counter.clone()),
+            "mode {mode}"
+        );
+    }
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn commit_retry_covers_counter_faults_for_wrong_pin() {
+    use crate::storage::files::{FaultStage, arm_fault};
+    let _serial = crate::global_c_abi_test_guard();
+    for mode in 0..2 {
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let now = clock();
+        let reserved = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[1]],
+        );
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                &root,
+                &added.doc,
+                &reserved.counter,
+                b"999999",
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let before_commit = crate::storage::with_wallet(|files| files.counter()).unwrap();
+        match mode {
+            0 => arm_fault(FaultStage::BeforeRename, || {
+                Err(std::io::Error::other("injected counter failure"))
+            }),
+            _ => arm_fault(FaultStage::AfterRename, || {
+                Err(std::io::Error::other("injected counter sync failure"))
+            }),
+        }
+        let failed = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+        assert_eq!(failed.code, STORAGE, "mode {mode}");
+        assert_eq!(failed.extra.as_slice(), &[UNCHANGED], "mode {mode}");
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            Some(added.doc.clone()),
+            "mode {mode}"
+        );
+        if mode == 0 {
+            assert_eq!(
+                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                before_commit,
+                "mode 0"
+            );
+        } else {
+            assert_eq!(
+                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                Some(prepared.counter.clone()),
+                "mode 1"
+            );
+        }
+        let retried = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+        assert_eq!(retried.code, OK, "mode {mode}");
+        assert_eq!(retried.extra.as_slice(), &[UNCHANGED], "mode {mode}");
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            Some(added.doc.clone()),
+            "mode {mode}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            Some(prepared.counter.clone()),
+            "mode {mode}"
+        );
+    }
+    call(6, [&[]; 8]);
+}

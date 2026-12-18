@@ -94,6 +94,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 } else {
                     prepared.original_counter
                 };
+                let counter_written = prepared.counter_written || prepared.receipt.is_some();
                 let token = token()?;
                 let mut gate = gate()?;
                 if gate.epoch != epoch || !gate.busy {
@@ -115,6 +116,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         document: prepared.document,
                         counter: prepared.counter,
                         original_counter,
+                        counter_written,
                         deadline: match lifetime {
                             AdditionLifetime::Immediate => Some(Instant::now() + SESSION_TIMEOUT),
                             AdditionLifetime::RecoveryOwner => None,
@@ -296,15 +298,46 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let counter = prepared.counter.clone();
     let document = prepared.document.clone();
     let changes_document = document != prepared.original_document;
-    let originals_current = crate::storage::with_wallet(|files| {
-        Ok(
-            files.document()?.as_deref() == Some(prepared.original_document.as_slice())
-                && files.counter()? == prepared.original_counter,
-        )
+    let mut held = gate()?;
+    if held.epoch != epoch || !held.busy {
+        drop(held);
+        drop(prepared);
+        clear_claim(epoch);
+        let _ = selection::lock();
+        return Ok(settlement_response(
+            STALE,
+            SettlementResult::Uncertain,
+        ));
+    }
+    enum CounterStep {
+        Written,
+        Mismatch,
+        ReadFailed,
+        WriteFailed,
+    }
+    let step = crate::storage::with_wallet::<CounterStep>(|files| {
+        let document_current = files.document()?.as_deref()
+            == Some(prepared.original_document.as_slice());
+        let disk_counter = files.counter()?;
+        let counter_current = disk_counter == prepared.original_counter
+            || (prepared.counter_written
+                && disk_counter == Some(prepared.counter.clone()));
+        if !document_current || !counter_current {
+            return Ok(CounterStep::Mismatch);
+        }
+        prepared.counter_written = true;
+        match files.persist_counter(&counter) {
+            Ok(()) => Ok(CounterStep::Written),
+            Err(_) => Ok(CounterStep::WriteFailed),
+        }
     });
-    match originals_current {
-        Ok(true) => {}
-        Ok(false) => {
+    let step = match step {
+        Ok(step) => step,
+        Err(_) => CounterStep::ReadFailed,
+    };
+    match step {
+        CounterStep::Mismatch => {
+            drop(held);
             drop(prepared);
             clear_claim(epoch);
             let _ = selection::lock();
@@ -313,34 +346,35 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 SettlementResult::Uncertain,
             ));
         }
-        Err(_) => {
+        CounterStep::ReadFailed => {
+            drop(held);
             publish(epoch, handle, Entry::Prepared(prepared))?;
             return Ok(settlement_response(
                 STORAGE,
                 SettlementResult::Uncertain,
             ));
         }
+        CounterStep::WriteFailed => {
+            drop(held);
+            // Counter replacement is not a document mutation. Return the same
+            // staged owner so native may retry or produce the unchanged proof.
+            publish(epoch, handle, Entry::Prepared(prepared))?;
+            return Ok(settlement_response(
+                STORAGE,
+                SettlementResult::Unchanged,
+            ));
+        }
+        CounterStep::Written => {}
     }
-    if crate::storage::with_wallet(|files| files.persist_counter(&counter)).is_err() {
-        // Counter replacement is not a document mutation. Return the same
-        // staged owner so native may retry or produce the unchanged proof.
-        publish(epoch, handle, Entry::Prepared(prepared))?;
-        return Ok(settlement_response(
-            STORAGE,
-            SettlementResult::Unchanged,
-        ));
-    }
-    // Between the durable counter and the optional document write, recheck
-    // Rust's own lock fence and the received selected-session epoch. Storage
-    // leaf locks are never held while taking these owner locks.
-    let lock_current = gate()
-        .map(|gate| gate.epoch == epoch && gate.busy)
-        .unwrap_or(false);
+    // The gate guard remains held across the counter/document boundary, so no
+    // reservation, validate, root journal, counter discard or Lock can write or
+    // invalidate the fence between the two durable files.
     let session_current = match prepared.session_fence {
         Some(expected) => selection::session().ok() == Some(expected),
         None => true,
     };
-    if !lock_current || !session_current {
+    if !session_current || held.epoch != epoch || !held.busy {
+        drop(held);
         drop(prepared);
         clear_claim(epoch);
         let _ = selection::lock();
@@ -357,6 +391,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         match outcome {
             Ok((true, _)) => {}
             Ok((false, false)) => {
+                drop(held);
                 publish(epoch, handle, Entry::Prepared(prepared))?;
                 return Ok(settlement_response(
                     STORAGE,
@@ -364,6 +399,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 ));
             }
             _ => {
+                drop(held);
                 drop(prepared);
                 clear_claim(epoch);
                 let _ = selection::lock();
@@ -374,6 +410,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
         }
     }
+    drop(held);
     prepared.receipt = Some(Receipt { counter, document });
     let result = if changes_document {
         SettlementResult::CommittedChanged

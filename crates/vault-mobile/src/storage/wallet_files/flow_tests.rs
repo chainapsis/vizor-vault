@@ -462,6 +462,44 @@ fn lock_retiring_a_durable_commit_makes_cancel_uncertain() {
 }
 
 #[test]
+fn commit_retry_after_document_failure_accepts_its_staged_counter_once() {
+    for counter_fault_after_rename in [false, true] {
+        let _guard = crate::global_c_abi_test_guard();
+        let f = Fixture::new();
+        let (root, empty) = bootstrap(&f);
+        let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+        let before_commit = f.read("attempts.bin").unwrap();
+        if counter_fault_after_rename {
+            arm_fault(FaultStage::AfterRename, || {
+                Err(io::Error::other("injected counter sync failure"))
+            });
+        } else {
+            arm_fault_after(FaultStage::BeforeRename, 1, || {
+                Err(io::Error::other("injected document failure"))
+            });
+        }
+        let failed = commit(&staged.token);
+        assert_eq!(failed.code, crate::wallet_api::STORAGE);
+        assert_eq!(settlement(&failed), crate::wallet_api::UNCHANGED);
+        assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
+        if counter_fault_after_rename {
+            assert_eq!(f.read("attempts.bin"), Some(staged.counter.clone()));
+        } else {
+            assert_eq!(f.read("attempts.bin"), Some(before_commit.clone()));
+        }
+        let retried = commit(&staged.token);
+        assert_eq!(retried.code, crate::wallet_api::OK);
+        assert_eq!(
+            settlement(&retried),
+            crate::wallet_api::COMMITTED_CHANGED
+        );
+        assert_eq!(f.read("wallets.bin"), Some(staged.doc.clone()));
+        assert_eq!(f.read("attempts.bin"), Some(staged.counter.clone()));
+        assert_eq!(ack(&staged.token).code, crate::wallet_api::OK);
+    }
+}
+
+#[test]
 fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
     for stage in [
         FaultStage::BeforeWrite,
