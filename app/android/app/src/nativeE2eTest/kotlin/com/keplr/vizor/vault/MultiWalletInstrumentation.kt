@@ -161,7 +161,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 clock = 0
                 val before = checkNotNull(privacy.current)
                 if (background) {
-                    selection.prepareFence().invoke()
+                    check(selection.command(SessionCommand.LOCK_FENCE).status == 0)
                     privacy.selectionTransition(selectionRetired = true)
                 }
                 val lease = checkNotNull(selection.begin())

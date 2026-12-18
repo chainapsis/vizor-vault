@@ -416,14 +416,14 @@ class MainActivityLaunchTest {
     }
 
     @Test fun concurrentUserCompletionCannotOrphanTheNextLifecycleFence() {
-        checkCompletionBetweenLifecycleStateAndFence(staleReceipt = false)
+        checkFreshFenceBeforeUserCompletionIsDelivered(staleReceipt = false)
     }
 
     @Test fun staleUserReceiptCannotOrphanTheNextLifecycleFence() {
-        checkCompletionBetweenLifecycleStateAndFence(staleReceipt = true)
+        checkFreshFenceBeforeUserCompletionIsDelivered(staleReceipt = true)
     }
 
-    private fun checkCompletionBetweenLifecycleStateAndFence(staleReceipt: Boolean) {
+    private fun checkFreshFenceBeforeUserCompletionIsDelivered(staleReceipt: Boolean) {
         val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
         ReflectionHelpers.setField(activity, "isForeground", true)
@@ -431,8 +431,6 @@ class MainActivityLaunchTest {
         val stepEntered = java.util.concurrent.CountDownLatch(1)
         val releaseStep = java.util.concurrent.CountDownLatch(1)
         val stepCompleted = java.util.concurrent.CountDownLatch(1)
-        val oldStateRead = java.util.concurrent.CountDownLatch(1)
-        val fenceStarted = java.util.concurrent.CountDownLatch(1)
         val firstStep = java.util.concurrent.atomic.AtomicBoolean(true)
         val freshFence = java.util.concurrent.atomic.AtomicBoolean(false)
         val firstTicket = java.util.concurrent.atomic.AtomicLong()
@@ -453,11 +451,6 @@ class MainActivityLaunchTest {
                     if (command == SessionCommand.LOCK_CLAIM && result.status == 0) {
                         if (claims.incrementAndGet() == 1) firstTicket.set(result.ticket)
                     }
-                    if (command == SessionCommand.STATE && result.flags and SessionCommand.LOCK_IN_FLIGHT != 0 && fenceStarted.count == 0L) {
-                        order += "old-state:${result.flags}"
-                        oldStateRead.countDown()
-                        check(stepCompleted.await(2, java.util.concurrent.TimeUnit.SECONDS))
-                    }
                     if (command == SessionCommand.LOCK_FENCE && stepCompleted.count == 0L) {
                         freshFence.set(true)
                         order += "fresh-fence:${result.flags}"
@@ -472,25 +465,19 @@ class MainActivityLaunchTest {
             override fun notImplemented() = fail("Expected Lock")
         }
         val lifecycle = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
-        val autoLock = AndroidAutoLockOwner({ 0 }, { true }, SystemVaultScheduler(), activity.sessionSelection::prepareFence) {
-            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.BACKGROUND)
-        }
+        val autoLock = testAutoLockOwner(SystemVaultScheduler(), activity.sessionSelection) { it == AutoLockEvent.BACKGROUND }
         autoLock.attach(activity) { if (activity.sessionSelection.isDraining()) lifecycle.invoke(activity) }
         autoLock.start(activity)
-        val fencer = java.util.concurrent.Executors.newSingleThreadExecutor()
         val worker = ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
         try {
             MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", io.flutter.plugin.common.MethodChannel.Result::class.java,
                 Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, reply, false)
             assertTrue(stepEntered.await(1, java.util.concurrent.TimeUnit.SECONDS))
-            val fenced = fencer.submit { fenceStarted.countDown(); autoLock.stop(activity) }
-            assertTrue(fenceStarted.await(1, java.util.concurrent.TimeUnit.SECONDS))
-            // An unserialized fence reaches STATE while the worker is held.
-            // A serialized fence waits outside STATE until that step completes.
-            oldStateRead.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            // The user Lock completed in Rust, but its main callback has not run.
             releaseStep.countDown()
-            fenced.get(2, java.util.concurrent.TimeUnit.SECONDS)
-            awaitAutoLockFenceWorker()
+            assertTrue(stepCompleted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            autoLock.stop(activity)
+            assertTrue(freshFence.get())
             worker.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             autoLock.start(activity)
@@ -504,7 +491,6 @@ class MainActivityLaunchTest {
             activity.sessionSelection.requireAdmission()
         } finally {
             releaseStep.countDown()
-            fencer.shutdownNow()
             MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }.invoke(activity)
         }
     }

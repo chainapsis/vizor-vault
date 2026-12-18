@@ -715,7 +715,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     return observers
   }
   static var backgroundWorkersDrained: Bool {
-    backgroundLockObservers.allSatisfy { $0.testBackgroundLockWorkersDrained }
+    backgroundLockObservers.allSatisfy { !$0.testBackgroundLockIsInFlight }
   }
   private static let roots = NSMapTable<UIViewController, NativeBridgeTestMessenger>(
     keyOptions: .weakMemory, valueOptions: .weakMemory)
@@ -5359,20 +5359,18 @@ final class VaultTests: XCTestCase {
     wait(for: [entered], timeout: 8)
     let locked = expectation(description: "a live bridge completes the real Rust Lock")
     var competingWon = false
-    var notificationFences: Set<ObjectIdentifier> = []
     let observers = onMainValue { NativeBridgeTestMessenger.backgroundLockObservers }
     let originalHooks = onMainValue {
       observers.map { ($0, $0.testSessionLockDidClaim, $0.testSessionLockDidStep,
-        $0.testMultiWalletBackgroundLock, $0.testDeferSessionLockStep, $0.testLifecycleLockDidFence) }
+        $0.testMultiWalletBackgroundLock, $0.testDeferSessionLockStep) }
     }
     defer {
       onMain {
-        for (observer, claimed, stepped, beforeStep, deferredStep, didFence) in originalHooks {
+        for (observer, claimed, stepped, beforeStep, deferredStep) in originalHooks {
           observer.testSessionLockDidClaim = claimed
           observer.testSessionLockDidStep = stepped
           observer.testMultiWalletBackgroundLock = beforeStep
           observer.testDeferSessionLockStep = deferredStep
-          observer.testLifecycleLockDidFence = didFence
         }
       }
     }
@@ -5397,37 +5395,20 @@ final class VaultTests: XCTestCase {
       }
       bridge.willResignActive()
       competing.testDeferSessionLockStep = { resumeStep in
-        // The third fixture already owns the real lease. Join every device
-        // notification fence before scheduling its step, without parking workers.
-        for observer in observers {
-          let identity = ObjectIdentifier(observer)
-          observer.testLifecycleLockDidFence = {
-            observationLock.lock(); defer { observationLock.unlock() }
-            notificationFences.insert(identity)
-          }
-        }
+        // The third fixture already owns the real lease. Every bridge reports
+        // the device lock, and Rust joins each report to that one request.
         NotificationCenter.default.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification,
                                         object: nil)
-        let fenced = DispatchGroup()
-        for observer in observers {
-          fenced.enter()
-          observer.testEnqueueRustWork { fenced.leave() }
-        }
-        fenced.notify(queue: .main) {
-          observationLock.lock()
-          XCTAssertTrue(notificationFences.contains(ObjectIdentifier(bridge)))
-          XCTAssertTrue(notificationFences.contains(ObjectIdentifier(competing)))
-          observationLock.unlock()
-          bridge.didEnterBackground()
-          resumeStep()
-        }
+        XCTAssertTrue(observers.allSatisfy { $0.testMultiWalletBackgroundLockIsPending })
+        bridge.didEnterBackground()
+        resumeStep()
       }
       competing.testRequestLifecycleLock()
     }
     wait(for: [locked], timeout: 8)
     let allLocksFinished = expectation(for: NSPredicate { _, _ in
       self.onMainValue { observers.allSatisfy {
-        !$0.testMultiWalletBackgroundLockIsPending && $0.testBackgroundLockWorkersDrained
+        !$0.testMultiWalletBackgroundLockIsPending && !$0.testBackgroundLockIsInFlight
       } }
     }, evaluatedWith: nil)
     wait(for: [allLocksFinished], timeout: 8)

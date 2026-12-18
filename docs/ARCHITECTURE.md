@@ -887,8 +887,11 @@ clock: iOS `CLOCK_MONOTONIC_RAW`, Android `SystemClock.elapsedRealtime`. Rust
 rechecks expiry on foreground return, native protected admission (including
 queued worker currentness on iOS) and each timer. Duplicate background callbacks
 share one epoch. Temporary inactivity does not start a grace period. A stale
-timer carries an old epoch and can neither lock nor reschedule. Native keeps
-callback coalescing, the one timer and the lock request fence.
+timer carries an old epoch and can neither lock nor reschedule. Rust also owns
+the lock request: it fences in the same step that decides to lock, asks native
+for one Lock, and admits nothing until that Lock drains and a safe foreground
+check follows. Native keeps callback coalescing, the one timer and the delivery
+of that request.
 
 The global cover, private-input retirement and hidden passphrase closure
 remain immediate during grace. The selected base vault and its

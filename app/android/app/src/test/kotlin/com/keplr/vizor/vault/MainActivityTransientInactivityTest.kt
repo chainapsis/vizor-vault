@@ -112,14 +112,10 @@ class MainActivityTransientInactivityTest {
             val queue = RoundScheduler()
             var expired = false
             val selection = f.activity.sessionSelection
-            val lock = AndroidAutoLockOwner({ 30 }, { true }, queue, selection::prepareFence,
-                lockPending = selection::isDraining) { event, _, _, _, _ ->
-                val lockNow = expired && event == AutoLockEvent.ACTIVE
-                if (lockNow) {
-                    expired = false
-                    f.work.retire(PrivateWorkRetirement.LOCK)
+            val lock = testAutoLockOwner(queue, selection) { event ->
+                (expired && event == AutoLockEvent.ACTIVE).also {
+                    if (it) { expired = false; f.work.retire(PrivateWorkRetirement.LOCK) }
                 }
-                AutoLockDecision(lockNow)
             }
             lock.attach(f.activity) { fail("Delivery must still be queued") }
             lock.start(f.activity)
@@ -131,7 +127,7 @@ class MainActivityTransientInactivityTest {
             expired = true
             lock.start(f.activity)
             f.lifecycle("onResume")
-            assertEquals(1, queue.workers.size)
+            assertEquals(1, queue.mains.size)
             assertEquals(false, f.get("isForeground"))
             assertFalse(lock.checkBeforeAdmission())
             assertTrue(privacy.held)
@@ -151,7 +147,7 @@ class MainActivityTransientInactivityTest {
                 assertTrue(refused)
                 assertEquals(0, f.native.frameCalls)
             }
-            assertEquals(1, queue.workers.size)
+            assertEquals(1, queue.mains.size)
             privacy.destroy()
         }
     }

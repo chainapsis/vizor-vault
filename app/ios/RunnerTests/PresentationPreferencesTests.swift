@@ -300,7 +300,22 @@ private final class AutoLockHarness {
     owner.didEnterBackground(delaySeconds: seconds) { self.retirements += 1 }
   }
   static func foreground() {
+    drain()
     _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
+  }
+  static var fenced: Bool {
+    vault_session_transition(UInt32(VAULT_SESSION_STATE), 0, 0).flags & UInt32(VAULT_SESSION_LOCK_PENDING) != 0
+  }
+  /// Completes the requested Lock in Rust, joining an attempt a bridge already owns.
+  static func drain() {
+    let limit = Date().addingTimeInterval(5)
+    while fenced, Date() < limit {
+      let claim = vault_session_transition(UInt32(VAULT_SESSION_LOCK_CLAIM), 0, 0)
+      guard claim.status == 0 else { RunLoop.current.run(until: Date().addingTimeInterval(0.01)); continue }
+      while vault_session_transition(UInt32(VAULT_SESSION_LOCK_STEP), 0, claim.ticket).status == VaultStatusCode.pending,
+            Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    XCTAssertFalse(fenced, "The Rust Lock did not drain")
   }
 }
 
@@ -323,10 +338,10 @@ final class AutoLockTests: XCTestCase {
         XCTAssertFalse(h.owner.admitsProtectedWork())
       }
       XCTAssertEqual(h.locks, 1)
-      XCTAssertTrue(h.owner.requiresCover)
+      XCTAssertTrue(AutoLockHarness.fenced, "Rust fences before native starts its Lock")
       h.callbacks.forEach { $0() }
       XCTAssertEqual(h.locks, 1)
-      h.owner.didLock()
+      AutoLockHarness.drain()
       h.owner.didBecomeActive()
       XCTAssertTrue(h.owner.admitsProtectedWork())
     }
@@ -361,7 +376,7 @@ final class AutoLockTests: XCTestCase {
     XCTAssertTrue(gate.foregroundActive, "Public cleanup keeps OS truth while protected work is fenced")
     XCTAssertFalse(gate.isCurrent(old))
     XCTAssertEqual(h.locks, 1)
-    h.owner.didLock()
+    AutoLockHarness.drain()
     XCTAssertNotNil(gate.ticketIfActive())
     XCTAssertFalse(gate.isCurrent(old))
   }
@@ -394,7 +409,7 @@ final class AutoLockTests: XCTestCase {
     h.protectedData = true
     h.owner.didBecomeActive()
     XCTAssertFalse(h.owner.admitsProtectedWork())
-    h.owner.didLock()
+    AutoLockHarness.drain()
     XCTAssertTrue(h.owner.admitsProtectedWork())
   }
 
@@ -402,9 +417,8 @@ final class AutoLockTests: XCTestCase {
     let h = AutoLockHarness()
     h.owner.lockImmediately()
     h.protectedData = false
-    h.owner.didLock()
+    AutoLockHarness.drain()
     XCTAssertFalse(h.owner.admitsProtectedWork())
-    XCTAssertTrue(h.owner.requiresCover)
     XCTAssertEqual(h.locks, 1)
     h.protectedData = true
     XCTAssertTrue(h.owner.admitsProtectedWork())
@@ -432,7 +446,7 @@ final class AutoLockTests: XCTestCase {
     h.owner.lockImmediately()
     h.clock = 1_000_000; old()
     XCTAssertEqual(h.locks, 1)
-    XCTAssertTrue(h.owner.requiresCover)
+    XCTAssertTrue(AutoLockHarness.fenced)
     let failClosed: [(UInt64, Int?)] = [(100_000, nil), (.max - 1, 30)]
     for (clock, delay) in failClosed {
       AutoLockHarness.foreground()

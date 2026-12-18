@@ -5,8 +5,8 @@ import UIKit
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
 /// Reports lifecycle to the shared Rust Auto-lock owner, which holds the
-/// background epoch, the deadline and the expiry decision. This adapter keeps
-/// only the native lock request and its admission fence until Lock drains.
+/// deadline, the session fence and the lock request. This adapter keeps only
+/// the one timer and starts the native Lock path when Rust asks for it.
 final class IOSAutoLockController {
   typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
   typealias Report = (_ event: UInt32, _ nowMs: UInt64, _ deviceSafe: Bool,
@@ -18,8 +18,6 @@ final class IOSAutoLockController {
   private let report: Report
   private let requestLock: () -> Void
   private var cancelTimer: (() -> Void)?
-  private var lockIssued = false
-  private var blocked = false
 
   init(now: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
        protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
@@ -35,67 +33,34 @@ final class IOSAutoLockController {
   }
   deinit { cancelTimer?() }
 
-  var requiresCover: Bool {
-    mutex.lock(); defer { mutex.unlock() }
-    return blocked || !protectedDataAvailable()
-  }
-
   /// A nil delay is an unreadable preference.
   @discardableResult
   func didEnterBackground(delaySeconds: Int?, retirePrivate: () -> Void = {}) -> Bool {
-    let delay = delaySeconds.flatMap { UInt32(exactly: $0) } ?? .max
-    let (result, notify) = send(VAULT_AUTO_LOCK_BACKGROUND, delay: delay)
-    if result.entered != 0 { retirePrivate() }
-    if notify { requestLock() }
-    return result.entered != 0
+    send(VAULT_AUTO_LOCK_BACKGROUND, delay: delaySeconds.flatMap { UInt32(exactly: $0) } ?? .max) {
+      if $0.entered != 0 { retirePrivate() }
+    }.entered != 0
   }
 
-  func didResignActive() { if send(VAULT_AUTO_LOCK_INACTIVE).1 { requestLock() } }
+  func didResignActive() { send(VAULT_AUTO_LOCK_INACTIVE) }
+  func didBecomeActive() { send(VAULT_AUTO_LOCK_ACTIVE) }
+  func admitsProtectedWork() -> Bool { send(VAULT_AUTO_LOCK_ADMISSION).admitted == 1 }
+  func lockImmediately() { send(VAULT_AUTO_LOCK_LOCK_NOW) }
 
-  func didBecomeActive() {
-    let (_, notify) = send(VAULT_AUTO_LOCK_ACTIVE) { _ in self.cancelTimer?(); self.cancelTimer = nil }
-    if notify { requestLock() }
-  }
-
-  func admitsProtectedWork() -> Bool {
-    var allowed = false
-    let (_, notify) = send(VAULT_AUTO_LOCK_ADMISSION) { result in
-      allowed = result.background == 0 && !self.blocked && self.protectedDataAvailable()
-      if allowed { self.lockIssued = false }
-    }
-    if notify { requestLock() }
-    return allowed
-  }
-
-  func lockImmediately() { if send(VAULT_AUTO_LOCK_LOCK_NOW).1 { requestLock() } }
-
-  /// Called only after the existing native lock/drain actually succeeds.
-  func didLock() {
-    mutex.lock(); blocked = false; mutex.unlock()
-  }
-
-  private func timerFired(_ epoch: UInt64) {
-    if send(VAULT_AUTO_LOCK_TIMER, epoch: epoch).1 { requestLock() }
-  }
-
-  /// Returns whether this report issued the native lock request.
+  @discardableResult
   private func send<Event: BinaryInteger>(_ event: Event, delay: UInt32 = 0, epoch: UInt64 = 0,
-                                          inside: (VaultAutoLockResult) -> Void = { _ in }) -> (VaultAutoLockResult, Bool) {
-    mutex.lock(); defer { mutex.unlock() }
+                                          beforeLock: (VaultAutoLockResult) -> Void = { _ in }) -> VaultAutoLockResult {
+    mutex.lock()
     let result = report(UInt32(event), now(), protectedDataAvailable(), delay, epoch)
-    var notify = false
-    if result.lock != 0 {
-      notify = !lockIssued
-      lockIssued = true
-      if notify { blocked = true }
-      cancelTimer?(); cancelTimer = nil
-    } else if result.timer_ms > 0 {
-      cancelTimer?()
-      let observed = result.timer_epoch
-      cancelTimer = schedule(Double(result.timer_ms) / 1_000) { [weak self] in self?.timerFired(observed) }
+    if result.lock != 0 || result.timer_ms > 0 || event == VAULT_AUTO_LOCK_ACTIVE { cancelTimer?(); cancelTimer = nil }
+    if result.timer_ms > 0 {
+      cancelTimer = schedule(Double(result.timer_ms) / 1_000) { [weak self] in
+        self?.send(VAULT_AUTO_LOCK_TIMER, epoch: result.timer_epoch)
+      }
     }
-    inside(result)
-    return (result, notify)
+    mutex.unlock()
+    beforeLock(result)
+    if result.lock != 0 { requestLock() }
+    return result
   }
 }
 

@@ -61,43 +61,29 @@ internal class SessionSelection(
     private val beforeAdmission: () -> Boolean = AndroidAutoLock::checkBeforeAdmission,
 ) {
     data class Lease(val id: Long)
-    // Process-lived request policy survives Activity recreation. This never
-    // grants admission or attests a drain; those remain Rust facts.
-    private data class LockRequest(val generation: Long, val explicitRetry: Boolean, val lease: Lease? = null)
-    private val lockRequest = AtomicReference(LockRequest(0, false))
+    // The admitted user Lock that owns retry policy. It survives Activity
+    // recreation and never grants admission or attests a drain.
+    private val explicitRetry = AtomicReference<Any?>(null)
     fun requiresExplicitLockRetry(): Boolean {
-        val request = lockRequest.get()
-        if (!request.explicitRetry) return false
-        if (!isDraining()) lockRequest.compareAndSet(request, request.copy(explicitRetry = false))
-        return lockRequest.get().explicitRetry
+        val request = explicitRetry.get() ?: return false
+        if (!isDraining()) explicitRetry.compareAndSet(request, null)
+        return explicitRetry.get() != null
     }
     fun now() = clock()
     fun command(command: Int, ticket: Long = 0): SessionTransitionResult =
         runCatching { driver.call(command, now(), ticket) }.getOrDefault(SessionTransitionResult.unavailable())
     fun state() = command(SessionCommand.STATE)
     fun isDraining() = state().lockPending
-    /** Capture request policy before queueing. Only worker steps and fences share
-     * this monitor; lifecycle callbacks and admitted explicit claims never wait
-     * for a long Rust step. Rust serializes the claims themselves. */
-    fun prepareFence(): () -> Unit {
-        val request = lockRequest.get()
-        return {
-            synchronized(this) {
-                val wasPending = isDraining()
-                // A newer admitted request may have finished before this worker
-                // ran. Reconcile its exact receipt while it is still current:
-                // installing a fresh fence invalidates that native receipt.
-                val latest = lockRequest.get()
-                val completed = if (!wasPending && latest !== request &&
-                    latest.lease?.let(::current) == true) latest else request
-                command(SessionCommand.LOCK_FENCE)
-                if (!wasPending) lockRequest.compareAndSet(completed, completed.copy(explicitRetry = false))
-            }
-        }
+    /** Rust fenced for a new lifecycle Lock, so an earlier user Lock has drained.
+     * A user Lock already claimed on this fence keeps its own retry policy. */
+    fun lifecycleLockRequested() {
+        val request = explicitRetry.get() ?: return
+        if (state().flags and (SessionCommand.LOCK_IN_FLIGHT or SessionCommand.LOCK_FAILURE) == 0)
+            explicitRetry.compareAndSet(request, null)
     }
     fun beginExplicit(joining: Lease? = null): Lease? {
         val lease = joining ?: begin() ?: return null
-        lockRequest.updateAndGet { LockRequest(it.generation + 1, true, lease) }
+        explicitRetry.set(Any())
         return lease
     }
     fun begin(): Lease? {
@@ -106,7 +92,7 @@ internal class SessionSelection(
         if (result.status != 0 || result.ticket <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
         return Lease(result.ticket)
     }
-    // Enqueue a terminal reply before a later fence can overtake its publication.
+    // Enqueue a terminal reply before a later step can overtake its publication.
     @Synchronized fun step(lease: Lease, terminal: (SessionTransitionResult) -> Unit = {}) =
         command(SessionCommand.LOCK_STEP, lease.id).also { if (it.status != VaultStatusCode.PENDING) terminal(it) }
     fun current(lease: Lease) = command(SessionCommand.LOCK_RECEIPT, lease.id).status == 0
