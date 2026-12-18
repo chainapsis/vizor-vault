@@ -327,7 +327,7 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onPause")
         f.lifecycle("onStop")
         assertFalse(entry.hasWork)
-        assertEquals("Idle cleanup uses the exact native reset once", 1, LifecycleResetTestBridge.resets)
+        assertEquals("Background admits no reset; Rust asks for it on return", 0, LifecycleResetTestBridge.resets)
         assertFalse("The idle reset must not poison process custody", AndroidVaultStorageGate.process.hasCleanupFault)
     }
 }

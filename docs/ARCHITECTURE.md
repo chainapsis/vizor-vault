@@ -906,7 +906,8 @@ process, so a Lock finishes after the last Activity is gone.
 The same result orders what leaving the foreground does. Inactivity, background,
 a device that became unsafe and a replaced or destroyed screen each return their
 effects: retire registered work, end the flows of that screen, stop the protected
-operation, release the camera and reset a session that nothing owns. Native
+operation and release the camera. Inactivity also resets a session that nothing
+owns; background admits no reset, so it waits for the return or a Lock. Native
 covers the screen and records the OS fact first, then runs them. Registered work
 that stays live keeps its operation, and an OS permission prompt keeps its own
 request. Background also closes the extra-word vault by itself, even during

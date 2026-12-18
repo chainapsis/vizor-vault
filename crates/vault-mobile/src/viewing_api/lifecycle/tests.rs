@@ -723,6 +723,12 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
         effects_at(LIFECYCLE_BACKGROUND, 1, prompt, 30) & !LIFECYCLE_EFFECT_HOLD,
         IDLE_LEAVE
     );
+    // Background admits no root, so its reset waits for the return or a Lock.
+    effects_at(LIFECYCLE_ACTIVE, 2, safe, 0);
+    assert_eq!(
+        effects_at(LIFECYCLE_BACKGROUND, 3, safe, 30) & !LIFECYCLE_EFFECT_HOLD,
+        IDLE_LEAVE
+    );
 }
 
 #[test]
