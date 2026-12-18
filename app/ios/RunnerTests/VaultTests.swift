@@ -13404,11 +13404,7 @@ final class VaultTests: XCTestCase {
     wait(for: [biometricCheck, resumed, terminal], timeout: 8)
     if interruption != nil {
       XCTAssertEqual(vault_network_state().network, 1)
-      // Background also closes any extra-word vault, and that answer may follow this reply.
-      let idle = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        self.onMainValue { !coordinator.isBusy }
-      }, object: nil)
-      wait(for: [idle], timeout: 2)
+      XCTAssertFalse(coordinator.isBusy)
       XCTAssertEqual(try store.files.snapshot().document, document)
       XCTAssertTrue(reply is FlutterError || (reply as? [String: Any])?["status"] as? String == "cancelled")
       return

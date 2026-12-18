@@ -903,6 +903,11 @@ timer changes nothing. The worker step may erase secrets, so it never runs on th
 main thread; it reads no native fact. Android keeps this driver for the whole
 process, so a Lock finishes after the last Activity is gone.
 
+A finished network switch asks the same entry before it replies. Rust answers
+once no Lock or hidden close is still draining, so the caller's next request is
+not refused as busy. It does not wait for a Lock's own answer, which may be
+waiting for the switch's cleanup.
+
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only
 the facts it alone can see: foreground safety, a native cleanup fault, a

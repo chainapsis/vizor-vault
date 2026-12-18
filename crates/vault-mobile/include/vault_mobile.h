@@ -90,6 +90,7 @@ enum {
 #define VAULT_LIFECYCLE_DRAIN 7u
 #define VAULT_LIFECYCLE_USER_LOCK 8u
 #define VAULT_LIFECYCLE_CLOSE_HIDDEN 9u
+#define VAULT_LIFECYCLE_SETTLE 10u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_PUBLISH 4u
@@ -103,6 +104,7 @@ enum {
 #define VAULT_LIFECYCLE_REPLY_INTERRUPTED 4u
 #define VAULT_LIFECYCLE_REPLY_CLOSED 5u
 #define VAULT_LIFECYCLE_REPLY_NOT_OPEN 6u
+#define VAULT_LIFECYCLE_REPLY_SETTLED 7u
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_ENTERED 2u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 4u
@@ -659,7 +661,7 @@ typedef struct VaultLifecycleResult {
   uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
   uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
   uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
-  uint64_t ticket; /* a USER_LOCK or CLOSE_HIDDEN that waits; 0 when refused */
+  uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
   uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
 } VaultLifecycleResult;
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,

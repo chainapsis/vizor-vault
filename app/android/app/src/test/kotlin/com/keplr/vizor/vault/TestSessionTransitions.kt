@@ -56,6 +56,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     private var failed = false
     private var fault = false
     private var ticket = 0L
+    private var settling = 0L
     private var drained: Boolean? = null
     private var requested = false
     private var background = false
@@ -108,11 +109,15 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
                 }
             }
             LifecycleEvent.CLOSE_HIDDEN -> LifecycleResult(ticket = ++serial, wakeMs = 1)
+            LifecycleEvent.SETTLE -> if (fenced && !failed) LifecycleResult(ticket = (++serial).also { settling = it }, wakeMs = 1)
+                else LifecycleResult(reply = LifecycleReply.SETTLED)
             LifecycleEvent.DRAIN -> {
                 if (fenced && step != false) { fenced = step == null; failed = step == null; drained = step == true }
                 LifecycleResult(wakeMs = 1)
             }
-            LifecycleEvent.WAKE -> {
+            LifecycleEvent.WAKE -> if (arg != 0L && arg == settling) {
+                if (fenced && !failed) LifecycleResult(wakeMs = 1) else LifecycleResult(reply = LifecycleReply.SETTLED)
+            } else {
                 val done = drained.also { drained = null }
                 val reply = when {
                     done == null && arg != 0L && arg != ticket -> LifecycleReply.NOT_OPEN
