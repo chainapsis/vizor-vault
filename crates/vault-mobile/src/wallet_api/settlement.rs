@@ -19,11 +19,11 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         &prepared.publication,
         Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
     );
-    let receipt = match prepared.receipt.take() {
+    let acknowledged = match prepared.receipt.as_ref() {
         Some(receipt)
             if receipt.counter == prepared.counter && receipt.document == prepared.document =>
         {
-            receipt
+            receipt.document.clone()
         }
         _ => {
             if must_lock_on_failure {
@@ -35,7 +35,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             return Err(MultiWalletError::InvalidDocument);
         }
     };
-    let acknowledged = receipt.document.as_slice();
+    let acknowledged = acknowledged.as_slice();
     let result = (|| {
         if let Publication::Opening(ticket, _, _) = &prepared.publication {
             let status = selection::poll_switch(ticket);

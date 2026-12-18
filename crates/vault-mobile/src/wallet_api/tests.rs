@@ -15,6 +15,7 @@ struct RetirementPause {
     released: bool,
 }
 static RETIREMENT_PAUSE: OnceLock<(Mutex<RetirementPause>, std::sync::Condvar)> = OnceLock::new();
+static ACK_COMMITS: OnceLock<Mutex<std::collections::HashSet<Vec<u8>>>> = OnceLock::new();
 
 pub(super) fn pause_retired_admissions_drop() {
     let (state, wake) = RETIREMENT_PAUSE.get_or_init(Default::default);
@@ -116,25 +117,20 @@ fn call(command: u32, f: [&[u8]; 8]) -> Reply {
             raw_call(3, [f[0], &[], &[], f[3], f[4], f[5], f[6], f[7]])
         }
         4 => {
-            if let Some((doc, counter)) = crate::wallet_api::test_prepared_fields(f[6])
-                && (doc != f[1] || counter != f[2])
-            {
-                crate::wallet_api::test_ack_mismatch(f[6]);
-                return Reply {
-                    code: STORAGE,
-                    wait: 0,
-                    token: vec![0; 32],
-                    counter: Vec::new(),
-                    doc: Vec::new(),
-                    extra: Zeroizing::new(Vec::new()),
-                };
+            let mut committed = ACK_COMMITS
+                .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+                .lock()
+                .unwrap();
+            if !committed.contains(f[6]) {
+                let mut commit = [&[][..]; 8];
+                commit[6] = f[6];
+                let staged = raw_call(33, commit);
+                if staged.code != 0 {
+                    return staged;
+                }
+                committed.insert(f[6].to_vec());
             }
-            let mut commit = [&[][..]; 8];
-            commit[6] = f[6];
-            let staged = raw_call(33, commit);
-            if staged.code != 0 {
-                return staged;
-            }
+            drop(committed);
             raw_call(4, [&[], &[], &[], &[], &[], &[], f[6], &[]])
         }
         8 => {

@@ -947,6 +947,74 @@ fn failed_or_cancelled_unlock_can_retry_without_another_global_lock() {
 }
 
 #[test]
+fn ack_pending_polls_keep_the_commit_receipt_until_completion() {
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    call(6, [&[]; 8]);
+    let (wrong, refused) = round(&root, &added.doc, &added.counter, b"999999", &[], 1, &[]);
+    assert_eq!(refused.code, MISMATCH);
+    let (opened, done) = round(&root, &wrong.doc, &wrong.counter, b"012345", &[], 1, &[]);
+    assert_eq!(done.code, OK);
+    let document = VaultDocument::open(
+        &RootRecord::from_protected_record(&root).unwrap(),
+        &opened.doc,
+    )
+    .unwrap();
+    let read = selection::read_selected(&document).unwrap();
+    assert_eq!(call(6, [&[]; 8]).code, PENDING);
+    let now = clock();
+    let reserved = call(
+        2,
+        [
+            &root,
+            &opened.doc,
+            &opened.counter,
+            &[],
+            &[],
+            &now,
+            &[],
+            &[1],
+        ],
+    );
+    assert_eq!(reserved.code, OK);
+    let prepared = call(
+        3,
+        [
+            &root,
+            &opened.doc,
+            &reserved.counter,
+            b"012345",
+            &[],
+            &now,
+            &reserved.token,
+            &[],
+        ],
+    );
+    assert_eq!(prepared.code, PENDING);
+    // Commit once, then poll only command 4 across both pending switches.
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(committed.code, OK);
+    assert_eq!(
+        raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+        PENDING
+    );
+    assert_eq!(
+        raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+        PENDING
+    );
+    drop(read);
+    assert_eq!(
+        raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+        OK
+    );
+    call(6, [&[]; 8]);
+}
+
+#[test]
 fn presentation_write_reads_document_and_counter_from_rust_storage() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);
