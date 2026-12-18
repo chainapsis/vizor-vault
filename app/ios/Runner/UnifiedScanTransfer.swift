@@ -317,8 +317,16 @@ extension IOSUnifiedScanCoordinator {
     }
   }
 
+  private func discardRoundScan(_ result: VaultRoundScanResult) {
+    guard Self.nonzero(result.scan) else { return }
+    _ = vault_round_cancel_intake(result.scan)
+  }
+
   private func finishRoundAdopt(_ current: Operation, _ result: VaultRoundScanResult?) {
-    guard operation === current, current.adoptRunning else { return }
+    guard operation === current, current.adoptRunning else {
+      if let result { discardRoundScan(result) }
+      return
+    }
     guard let result else { finishAdopt(current, .storage, flowFailure: true); return }
     if !Self.nonzero(result.scan) {
       let valid = VaultNativeStatusTable.unifiedPacketStatuses.contains(result.status) &&
@@ -338,19 +346,23 @@ extension IOSUnifiedScanCoordinator {
     let partial = result.status == VaultStatusCode.pending &&
       (result.frame_state == 1 || result.frame_state == 2)
     guard ready || partial else {
-      if snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
+      if snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING {
         reportWorkFailure(current, 0, reportStatus: false); finishAdopt(current, .storage)
-      } else { finishAdopt(current, .cancelled) }
+      } else { discardRoundScan(result); finishAdopt(current, .cancelled) }
       return
     }
     guard let selectedHandle = prepareRoundHandle(), let record = current.captureRecord,
           bindCapture(current, selection: .request, selectedHandle: selectedHandle, ready: ready) else {
+      discardRoundScan(result)
       reportWorkFailure(current, 0, reportStatus: false); finishAdopt(current, .storage); return
     }
     let adopt: (IOSUnifiedCaptureStop?) -> Void = { [weak self] stop in
-      guard let self, self.operation === current, current.adoptRunning else { return }
+      guard let self else { _ = vault_round_cancel_intake(result.scan); return }
+      guard self.operation === current, current.adoptRunning else {
+        self.discardRoundScan(result); return
+      }
       guard self.snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
-        self.finishAdopt(current, .cancelled); return
+        self.discardRoundScan(result); self.finishAdopt(current, .cancelled); return
       }
       switch self.adoptRound(current.id, result, current.storageOwner, selectedHandle, stop) {
       case .failure(let failure): self.finishAdopt(current, failure, flowFailure: true)
@@ -366,14 +378,18 @@ extension IOSUnifiedScanCoordinator {
     guard ready else { current.stop = nil; adopt(nil); return }
     guard let admission = current.sourceAdmission, closeCamera(admission, { [weak self] stop in
       self?.onMain {
-        guard let self else { return }
+        guard let self else { _ = vault_round_cancel_intake(result.scan); return }
         guard self.operation === current, current.adoptRunning else {
-          self.finishAdopt(current, .cancelled); return
+          self.discardRoundScan(result); return
         }
-        guard let stop else { self.finishAdopt(current, .storage, flowFailure: true); return }
+        guard let stop else {
+          self.discardRoundScan(result); self.finishAdopt(current, .storage, flowFailure: true); return
+        }
         current.stop = stop; adopt(stop)
       }
-    }) else { finishAdopt(current, .storage, flowFailure: true); return }
+    }) else {
+      discardRoundScan(result); finishAdopt(current, .storage, flowFailure: true); return
+    }
   }
 
   private func validSession(_ current: Operation, _ session: [String: Any],

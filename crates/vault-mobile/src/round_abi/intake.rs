@@ -85,7 +85,10 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
             };
             let candidate = match viewing_api::unified_flow::begin_round_adopt(ticket) {
                 Ok(candidate) => candidate,
-                Err(status) => return VaultRoundScanResult::error(status),
+                Err(status) => {
+                    viewing_api::unified_flow::round_adopt_failed(ticket, status);
+                    return VaultRoundScanResult::error(status);
+                }
             };
             let Ok(fragment) = std::str::from_utf8(candidate.as_slice()) else {
                 viewing_api::unified_flow::round_adopt_failed(

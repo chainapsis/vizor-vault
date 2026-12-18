@@ -751,6 +751,29 @@ fn camera_fence_cleanup_fault_closes_with_one_terminal_failure() {
 }
 
 #[test]
+fn round_adoption_after_retirement_is_pending_without_storage_fault() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    crate::viewing_api::private_work::reset_for_test();
+    let (ticket, _) = start(false);
+    request_candidate(ticket);
+    let retired = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_BACKGROUND,
+        5,
+        VAULT_FACT_DEVICE_SAFE,
+        30,
+    );
+    assert_eq!(
+        retired.effects & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE
+    );
+    let adopted = crate::vault_unified_scan_adopt_round(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::Pending);
+    assert_eq!(crate::vault_work_faults(), 0);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

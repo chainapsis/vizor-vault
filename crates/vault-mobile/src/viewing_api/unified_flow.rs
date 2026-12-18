@@ -1223,8 +1223,11 @@ fn set_guidance(owner: &mut ViewingOwner, ticket: u64, code: u32, detected_netwo
 /// transfer phase. The candidate bytes stay zeroizing and native keeps none.
 pub(crate) fn begin_round_adopt(ticket: u64) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let mut owner = healthy_lock()?;
-    if owner.session_control.cleanup_faulted() || !owner.private_work.live(ticket) {
+    if owner.session_control.cleanup_faulted() {
         return Err(VaultNativeStatus::Internal);
+    }
+    if !owner.private_work.live(ticket) {
+        return Err(VaultNativeStatus::Pending);
     }
     let Some(flow) = owner.unified_flows.exact(ticket) else {
         return Err(VaultNativeStatus::InvalidHandle);
