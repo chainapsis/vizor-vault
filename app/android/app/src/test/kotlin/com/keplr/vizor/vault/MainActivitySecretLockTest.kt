@@ -207,11 +207,11 @@ class MainActivitySecretLockTest {
         val request = AndroidRequestKeepAwakeController(idle)
         MainActivity::class.java.getDeclaredField("requestKeepAwake\$delegate")
             .apply { isAccessible = true }.set(f.activity, lazyOf(request))
-        val qr = QrPresentationController(AndroidWindowQrPresentationEffects(f.activity.window, idle))
+        val qr = QrPresentationController(AndroidWindowQrPresentationEffects(f.activity.window, idle)) { QrDisplay.SHOW }
         MainActivity::class.java.getDeclaredField("qrPresentation\$delegate")
             .apply { isAccessible = true }.set(f.activity, lazyOf(qr))
         assertTrue(request.begin("public-scan"))
-        assertTrue(qr.begin("public-response", false) { true })
+        assertTrue(qr.begin("public-response", QrDisplay.RESPONSE))
         assertTrue(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
         f.lock()
         assertFalse(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)

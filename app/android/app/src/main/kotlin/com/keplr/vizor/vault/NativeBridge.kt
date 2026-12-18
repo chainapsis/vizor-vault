@@ -98,6 +98,7 @@ internal object NativeBridge {
     external fun workFaults(): Int
     external fun admission(purpose: Int, facts: Int): Int
     external fun workRetained(ticket: Long, facts: Int): Int
+    external fun qrDisplay(facts: Int): Int
     external fun vaultValidate(authenticated: ByteArray): Int
     // 0 selected network, 1 invalid, 11 another network.
     external fun vaultNetworkStatus(authenticated: ByteArray): Int

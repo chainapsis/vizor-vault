@@ -680,8 +680,9 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
       }
       do {
-        guard let qrPresentation = routing.qrPresentation, try qrPresentation.begin(id: request.0, boostBrightness: request.1 && request.0 == self.routing.responseDisplayId && request.0 != self.routing.accountDisplayId,
-          authorized: { $0 == self.routing.accountDisplayId || $0 == self.routing.responseDisplayId }) else {
+        guard let qrPresentation = routing.qrPresentation, try qrPresentation.begin(id: request.0, facts: Self.facts([
+          (VAULT_QR_ACCOUNT, request.0 == routing.accountDisplayId), (VAULT_QR_RESPONSE, request.0 == routing.responseDisplayId),
+          (VAULT_QR_BOOST, request.1)])) else {
           result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
         }
         result(["version": 1, "id": request.0, "status": "active"])

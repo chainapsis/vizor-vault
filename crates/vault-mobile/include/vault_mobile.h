@@ -172,6 +172,12 @@ enum {
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
 #define VAULT_ADMISSION_BUSY 3u
+#define VAULT_QR_ACCOUNT 1u
+#define VAULT_QR_RESPONSE 2u
+#define VAULT_QR_BOOST 4u
+#define VAULT_QR_HELD 8u
+#define VAULT_QR_SHOW 1u
+#define VAULT_QR_BRIGHT 2u
 #define VAULT_RETAIN_CLOSING 1u
 #define VAULT_RETAIN_ROOT_LOST 2u
 #define VAULT_WORK_ADDRESS_SCAN 1u
@@ -278,6 +284,12 @@ uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 /* One while the registered round or scan may keep its display and continue.
  * Native names the exact work and reports only its own cleanup and root. */
 uint32_t vault_work_retained(uint64_t ticket, uint32_t facts);
+
+/* Whether an id may hold the one QR display and raise brightness. Native names
+ * what the id is now with VAULT_QR_ACCOUNT, RESPONSE, BOOST and HELD, and keeps
+ * only the lease and the brightness to restore. Answers VAULT_QR_SHOW and
+ * VAULT_QR_BRIGHT bits; zero shows nothing. */
+uint32_t vault_qr_display(uint32_t facts);
 
 /* Session state, the short admission permit and the cleanup-fault report. Lock
  * and hidden close belong to vault_lifecycle_event. ADMISSION_BEGIN grants an

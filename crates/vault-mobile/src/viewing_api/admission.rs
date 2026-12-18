@@ -135,5 +135,32 @@ pub extern "C" fn vault_work_retained(ticket: u64, facts: u32) -> u32 {
     })
 }
 
+/// The id names the account display that is current now.
+pub const VAULT_QR_ACCOUNT: u32 = 1;
+/// The id names the published signing response.
+pub const VAULT_QR_RESPONSE: u32 = 2;
+/// Flutter asked for full brightness.
+pub const VAULT_QR_BOOST: u32 = 4;
+/// Another id already holds the one QR display.
+pub const VAULT_QR_HELD: u32 = 8;
+pub const VAULT_QR_SHOW: u32 = 1;
+pub const VAULT_QR_BRIGHT: u32 = 2;
+
+/// Whether an id may hold the QR display, and whether it may raise brightness.
+/// Only a signing response is scanned across the room, so an account QR never
+/// brightens the screen. Unknown facts show nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_qr_display(facts: u32) -> u32 {
+    let has = |fact| facts & fact != 0;
+    let known = VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE | VAULT_QR_BOOST | VAULT_QR_HELD;
+    if has(!known) || has(VAULT_QR_HELD) || !has(VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE) {
+        0
+    } else if has(VAULT_QR_BOOST) && !has(VAULT_QR_ACCOUNT) {
+        VAULT_QR_SHOW | VAULT_QR_BRIGHT
+    } else {
+        VAULT_QR_SHOW
+    }
+}
+
 #[cfg(test)]
 mod tests;

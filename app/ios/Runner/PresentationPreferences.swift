@@ -526,17 +526,18 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
   }
 }
 
+/// Holds the lease and the brightness to restore. Rust decides who may show.
 final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
   private struct Lease { let id: String; let snapshot: Effects.Snapshot }
   private let effects: Effects
   private var lease: Lease?
   init(effects: Effects) { self.effects = effects }
 
-  func begin(id: String, boostBrightness: Bool, authorized: (String) -> Bool) throws -> Bool {
+  func begin(id: String, facts: UInt32) throws -> Bool {
     precondition(Thread.isMainThread)
-    if let lease { return lease.id == id && authorized(id) }
-    guard authorized(id) else { return false }
-    lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: boostBrightness))
+    let shown = vault_qr_display(facts | (lease.map { $0.id != id } == true ? VAULT_QR_HELD : 0))
+    guard shown & VAULT_QR_SHOW != 0 else { return false }
+    if lease == nil { lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: shown & VAULT_QR_BRIGHT != 0)) }
     return true
   }
   func end(id: String) -> Bool {
