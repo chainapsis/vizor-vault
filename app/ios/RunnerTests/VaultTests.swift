@@ -2710,6 +2710,8 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
+    let previousDelay = bridge.testAutoLockDelay()
+    defer { bridge.testSetAutoLockDelay(previousDelay) }
     let messenger = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
@@ -12745,9 +12747,18 @@ final class VaultTests: XCTestCase {
   }
 
   func testWordReadBackgroundDrainsWithoutWordGraceAtEveryAutoLockDelay() throws {
+    var previousDelay: Int?
+    var restoreBridge: NativeBridge?
+    defer {
+      if let previousDelay, let restoreBridge { restoreBridge.testSetAutoLockDelay(previousDelay) }
+    }
     for delay in [0, 30, 60] {
       let context = try preparedBridgePhrase()
       defer { closeBridgePhrase(context) }
+      if previousDelay == nil {
+        previousDelay = context.bridge.testAutoLockDelay()
+        restoreBridge = context.bridge
+      }
       onMain {
         context.bridge.testSetAutoLockDelay(delay)
         context.bridge.testAllScenesBackground = { true }

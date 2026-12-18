@@ -439,7 +439,8 @@ fn a_round_step_never_postpones_an_earlier_wake() {
     let _lease = approve(reviewed.review(), prepared.binding, NOW_MS).unwrap();
     send(LIFECYCLE_ACTIVE);
     send(LIFECYCLE_ROUND_END);
-    let grace = at(LIFECYCLE_BACKGROUND, NOW_MS, 30).wake_ms;
+    crate::viewing_api::set_auto_lock_delay_seconds(30);
+    let grace = at(LIFECYCLE_BACKGROUND, NOW_MS, 0).wake_ms;
     assert!((1..=30_000).contains(&grace));
     // Only the open prompt is waited for now, and native keeps one timer.
     let step = at(LIFECYCLE_DRAIN, NOW_MS, 0);
