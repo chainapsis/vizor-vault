@@ -813,6 +813,34 @@ class SigningRoundAdapterTest {
         assertEquals(mapOf("code" to "storage"), event["result"])
     }
 
+    @Test fun refusedMailboxFailureStillReportsOneStorageErrorOnClose() {
+        val f = Fixture()
+        val capture = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
+        val stop = ScanCaptureRecord(ScanCaptureSource(1, f.id, capture.handle, 1, capture), object : ScanCaptureResources {
+            override fun stop(record: ScanCaptureRecord) {}
+            override fun releasePresentation(record: ScanCaptureRecord) {}
+        }).also { it.fence {} }
+        val packet = ByteBuffer.allocate(48).putInt(0).put(f.native.scan).putInt(1).putInt(1)
+            .putInt(3).array()
+        f.native.adopted(ready = true)
+        UnifiedRoundAdoption.consume(packet).use { first ->
+            val adopted = f.coordinator.adoptUnifiedRound(f.id, first, stop, true).getOrThrow()
+            stop.close {}
+            stop.observeConcealed(stop.source); stop.observeEndpointRetired(stop.source); stop.observeUnbound(stop.source)
+            stop.observeCameraClosed(stop.source); stop.observeChannelRetired(stop.source); stop.observeCaptureUseClosed(stop.source)
+            val key = stop.selectedBinding!!
+            assertTrue(stop.selectedMailbox!!.failure(key, "error", VaultFailureCode.CANCELLED))
+            f.native.stoppedStatus = 9
+            assertFalse(f.coordinator.cameraStopped(adopted.handle))
+            f.scheduler.drain()
+            assertTrue(f.coordinator.hasCleanupFault)
+            assertFalse(f.coordinator.hasOwner)
+            val event = f.events.single()
+            assertEquals("error", event["phase"])
+            assertEquals(mapOf("code" to "storage"), event["result"])
+        }
+    }
+
     @Test fun stoppedStorageFailurePublishesOneErrorEventForItsClose() {
         val f = Fixture()
         val alias = f.coordinator.startRound(f.id).getOrThrow().handle

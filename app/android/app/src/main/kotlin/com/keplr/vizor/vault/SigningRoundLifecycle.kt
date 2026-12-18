@@ -449,15 +449,16 @@ internal sealed class SigningRoundLifecycle(
         mapOf("version" to 1, "kind" to "sharedSpend", "id" to id, "phase" to phase, "result" to result)
     private fun publishScanError(scan: Scan, error: Throwable) {
         val result = ((error as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)).signingErrorResult()
-        if (result["code"] == "storage") operation?.storageErrorReported = true
-        publishScanEvent(checkNotNull(operation), scan, "error", result)
+        val delivered = publishScanEvent(checkNotNull(operation), scan, "error", result)
+        if (delivered && result["code"] == "storage") operation?.storageErrorReported = true
     }
 
-    private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>) {
+    /** Returns whether this event was delivered to the mailbox or queued as a scan event. */
+    private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>): Boolean {
         val capture = scan.capture
         val key = scan.captureBinding
         if (capture != null && key != null) {
-            val mailbox = capture.selectedMailbox ?: fail(VaultFailureCode.STORAGE)
+            val mailbox = capture.selectedMailbox ?: return false
             val accepted = when (phase) {
                 "scanProgress" -> mailbox.progress(key, scan.unique, scan.expected)
                 "scanReady" -> mailbox.ready(key, scan.unique, scan.expected)
@@ -467,17 +468,17 @@ internal sealed class SigningRoundLifecycle(
             }
             if (!accepted) {
                 if (mailbox.hasContractFault) capture.failCleanup()
-                return
+                return false
             }
             if (phase == "error") {
                 capture.close {}
                 close(current, LifecycleEvent.ROUND_CANCEL)
             }
             // Hints are optional: a closed capture retains terminal state for the passive reader.
-            val debt = capture.admit(ScanCaptureDebt.MAIN, key.consumerEpoch) ?: return
+            val debt = capture.admit(ScanCaptureDebt.MAIN, key.consumerEpoch) ?: return true
             val delivery = SelectedScanHintDelivery(event, mailbox.hint(key), debt)
             scheduler.main(delivery::run)
-            return
+            return true
         }
         val recipient = WeakReference(this)
         val original = WeakReference(scan)
@@ -490,6 +491,7 @@ internal sealed class SigningRoundLifecycle(
             } catch (_: Throwable) { debt?.failCapture() }
             finally { debt?.close() }
         }
+        return true
     }
     @Synchronized private fun deliverScanEvent(original: WeakReference<Scan>, value: Map<String, Any?>) {
         val scan = original.get() ?: return
