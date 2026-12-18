@@ -9,6 +9,9 @@ pub extern "C" fn vault_round_redisplay(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
+            if let Err(status) = round_api::validate_now_ms(now_ms) {
+                return VaultRoundDisplayResult::error(status);
+            }
             let snapshot = match round_api::redisplay(&response.into_typed(), now_ms) {
                 Ok(value) => value,
                 Err(status) => return VaultRoundDisplayResult::error(status),

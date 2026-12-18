@@ -53,7 +53,8 @@ pub(super) struct RoundFlow {
     queued: bool,
     /// When a wait that started became worth a notice, and whether it was sent.
     notice: Option<(u64, bool)>,
-    answered: Option<(u64, u32)>,
+    /// Answers whose wake native has not collected yet, by ticket.
+    answered: std::collections::BTreeMap<u64, u32>,
 }
 
 impl RoundFlow {
@@ -75,7 +76,7 @@ impl RoundFlow {
     }
 
     fn answer(&mut self, ticket: u64, reply: u32) {
-        self.answered = Some((ticket, reply));
+        self.answered.insert(ticket, reply);
         if self.close.is_none() && self.hide.is_none() {
             self.notice = None;
         }
@@ -363,15 +364,26 @@ pub(crate) fn step() {
     let Ok(mut viewing) = viewing_api::healthy_lock() else {
         return;
     };
-    let flow = &mut viewing.round.flow;
-    flow.queued = false;
-    if let Some(close) = flow.close.as_mut()
-        && matches!(close.scope, Scope::Round) == round
-    {
-        match result {
-            Ok(released) => close.released = released,
-            Err(()) => close.failed = true,
+    let finished = {
+        let flow = &mut viewing.round.flow;
+        flow.queued = false;
+        if let Some(close) = flow.close.as_mut()
+            && matches!(close.scope, Scope::Round) == round
+        {
+            match result {
+                Ok(released) => close.released = released,
+                Err(()) => close.failed = true,
+            }
         }
+        flow.close
+            .as_ref()
+            .filter(|close| close.failed || close.released && !flow.approval)
+            .map(|close| (close.ticket, close.failed))
+    };
+    // The finished close frees the round now and keeps its answer for the wake.
+    if let Some((ticket, failed)) = finished {
+        let kept = session().is_some_and(|session| session_phase(&session) == ROUND_PHASE_RESPONSE);
+        settle_close(&mut viewing, ticket, failed, kept);
     }
 }
 
@@ -434,21 +446,9 @@ pub(crate) fn wake(
         .as_ref()
         .filter(|close| close.failed || close.released && !viewing.round.flow.approval)
         .map(|close| (close.ticket, close.failed));
-    // One answer is kept at a time, so the next one waits until this is read.
-    if viewing.round.flow.answered.is_none()
-        && let Some((ticket, failed)) = done
-    {
+    if let Some((ticket, failed)) = done {
         let kept = session().is_some_and(|session| session_phase(&session) == ROUND_PHASE_RESPONSE);
-        let reply = match (failed, kept) {
-            (true, _) => {
-                viewing_api::latch_signing_fault(viewing);
-                LIFECYCLE_REPLY_STORAGE
-            }
-            (false, true) => LIFECYCLE_REPLY_ROUND_RETAINED,
-            (false, false) => LIFECYCLE_REPLY_ROUND_CLOSED,
-        };
-        viewing.round.flow.close = None;
-        viewing.round.flow.answer(ticket, reply);
+        settle_close(viewing, ticket, failed, kept);
     }
     let flow = &mut viewing.round.flow;
     if let Some((at, told @ false)) = flow.notice.as_mut()
@@ -457,13 +457,24 @@ pub(crate) fn wake(
         *told = true;
         report.effects = LIFECYCLE_EFFECT_CLEANUP_DELAYED;
     }
-    if let Some((answered, reply)) = flow.answered
-        && answered == ticket
-    {
-        flow.answered = None;
+    if let Some(reply) = flow.answered.remove(&ticket) {
         report.reply = reply;
     }
     report
+}
+
+/// Ends the close and keeps its answer until native wakes for `ticket`.
+fn settle_close(viewing: &mut viewing_api::ViewingOwner, ticket: u64, failed: bool, kept: bool) {
+    let reply = if failed {
+        viewing_api::latch_signing_fault(viewing);
+        LIFECYCLE_REPLY_STORAGE
+    } else if kept {
+        LIFECYCLE_REPLY_ROUND_RETAINED
+    } else {
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    };
+    viewing.round.flow.close = None;
+    viewing.round.flow.answer(ticket, reply);
 }
 
 /// Whether `ticket` belongs to this owner, answered or not.
