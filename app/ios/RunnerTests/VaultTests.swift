@@ -3793,6 +3793,12 @@ final class VaultTests: XCTestCase {
         sessions.preparedRoundReviewOverride = nil
         rounds.interrupt(); vault.stop()
       }
+      if !onMainValue({ vault_round_phase() == VAULT_ROUND_PHASE_NONE }) {
+        let drained = expectation(for: NSPredicate { _, _ in
+          self.onMainValue { vault_round_phase() == VAULT_ROUND_PHASE_NONE }
+        }, evaluatedWith: nil)
+        wait(for: [drained], timeout: 8)
+      }
       awaitCleanup(vault)
       withExtendedLifetime(bridge) {}
       onMain { production = nil; bridge = nil; rounds = nil }
