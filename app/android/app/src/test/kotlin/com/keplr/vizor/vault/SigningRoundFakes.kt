@@ -46,7 +46,7 @@ internal class RoundNativeFake : SigningRoundNative {
     val events = mutableListOf<Int>()
     var holdHide = false
     private var heldHide: ((Int) -> Unit)? = null
-    fun releaseHide() { holdHide = false; heldHide?.invoke(LifecycleReply.ROUND_HIDDEN); heldHide = null }
+    fun releaseHide(reply: Int = LifecycleReply.ROUND_HIDDEN) { holdHide = false; heldHide?.invoke(reply); heldHide = null }
     private class Close(var whole: Boolean) { val replies = mutableListOf<(Int) -> Unit>() }
     private var closing: Close? = null
     private val scanning get() = current in RoundPhase.SCANNING..RoundPhase.PREPARING || current == RoundPhase.REVIEW && prepared

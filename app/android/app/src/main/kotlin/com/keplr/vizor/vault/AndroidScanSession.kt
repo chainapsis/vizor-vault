@@ -459,9 +459,13 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 val display = source?.get("displayId") as? String
                 if (!exact("displayId") || display == null || !CameraFramePolicy.isValidHandle(display)) invalid()
                 else {
-                    activity.sharedSpends.concealRound(id, display) { concealed ->
-                        if (concealed) { host.qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null }
-                        result.success(mapOf("version" to 1, "id" to id, "status" to if (concealed) "hidden" else "absent"))
+                    activity.sharedSpends.concealRound(id, display) { outcome ->
+                        // The round already stopped showing it, even when its cleanup then fails.
+                        if (outcome.getOrDefault(true)) {
+                            host.qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null
+                        }
+                        outcome.fold({ result.success(mapOf("version" to 1, "id" to id,
+                            "status" to if (it) "hidden" else "absent")) }, ::failed)
                     }
                 }
             }

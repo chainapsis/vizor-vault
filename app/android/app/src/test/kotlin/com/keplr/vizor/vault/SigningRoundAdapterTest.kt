@@ -279,7 +279,7 @@ class SigningRoundAdapterTest {
         }
         fun conceal(display: String): Boolean {
             var concealed: Boolean? = null
-            coordinator.concealRound(id, display) { concealed = it }
+            coordinator.concealRound(id, display) { concealed = it.getOrThrow() }
             scheduler.drain()
             return checkNotNull(concealed)
         }
@@ -1246,7 +1246,7 @@ class SigningRoundAdapterTest {
             assertTrue(checkNotNull(f.coordinator.roundObservationForTest()).frameRunning)
             borrowed = reply.getOrThrow().modules
             assertTrue(borrowed!!.any { it != 0.toByte() })
-            f.coordinator.concealRound(f.id, display) { hidden = it }
+            f.coordinator.concealRound(f.id, display) { hidden = it.getOrThrow() }
             assertTrue(f.coordinator.redisplayRound(f.id).isFailure)
         }
         var second: Result<RoundResponseFrame>? = null
@@ -1282,12 +1282,23 @@ class SigningRoundAdapterTest {
         assertEquals(1, f.native.approvals); assertEquals(1, f.protected.reads)
     }
 
+    @Test fun `a hide whose cleanup failed reports storage and still shows nothing`() {
+        val f = Fixture()
+        val display = f.response()["displayId"] as String
+        f.native.holdHide = true
+        var hidden: Result<Boolean>? = null
+        f.coordinator.concealRound(f.id, display) { hidden = it }
+        f.native.releaseHide(LifecycleReply.STORAGE)
+        assertEquals(VaultFailureCode.STORAGE, (hidden!!.exceptionOrNull() as VaultFailure).code)
+        assertNull(f.frame(display, 0))
+    }
+
     @Test fun `a hide is answered only when Rust answers and its delay is only a notice`() {
         val f = Fixture()
         val display = f.response()["displayId"] as String
         f.native.holdHide = true
         var hidden: Boolean? = null
-        f.coordinator.concealRound(f.id, display) { hidden = it }
+        f.coordinator.concealRound(f.id, display) { hidden = it.getOrThrow() }
         assertNull(f.frame(display, 0))
         assertNull(hidden)
         f.events.clear()

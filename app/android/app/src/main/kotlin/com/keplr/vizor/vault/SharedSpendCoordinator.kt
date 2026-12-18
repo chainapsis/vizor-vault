@@ -60,7 +60,9 @@ internal class AndroidSharedSpendCoordinator(
         if (!live(current)) return completion(failure(VaultFailureCode.INACTIVE))
         // Exact review authority confirms delivery. The scan alias has none over later work.
         current.scan?.erase(); current.scan = null
-        val lease = try { approveReview(review).also { admitted() } } catch (failure: Exception) {
+        val lease = try { approveReview(review).also {
+            try { admitted() } catch (failure: Exception) { it.fill(0); throw failure }
+        } } catch (failure: Exception) {
             return settleApproval(current, review, Result.failure(failure), false, completion)
         }
         try { sign(id, lease) { settleApproval(current, review, it, true, completion) } } finally { lease.fill(0) }
@@ -119,12 +121,15 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     /** Hides at once. The answer waits for a frame worker that still runs. */
-    fun concealRound(id: String, displayId: String, completion: (Boolean) -> Unit) {
+    fun concealRound(id: String, displayId: String, completion: (Result<Boolean>) -> Unit) {
         val hidden = synchronized(this) {
             operation?.takeIf { it.id == id }?.response?.takeIf { it.displayId == displayId }?.also { it.displayId = null } != null
         }
-        if (!hidden) return completion(false)
-        request(LifecycleEvent.ROUND_HIDE, 0) { completion(it == LifecycleReply.ROUND_HIDDEN) }
+        if (!hidden) return completion(Result.success(false))
+        request(LifecycleEvent.ROUND_HIDE, 0) {
+            completion(if (it == LifecycleReply.STORAGE) failure(VaultFailureCode.STORAGE)
+                else Result.success(it == LifecycleReply.ROUND_HIDDEN))
+        }
     }
 
     @Synchronized fun redisplayRound(id: String): Result<Map<String, Any?>> = runCatching {
