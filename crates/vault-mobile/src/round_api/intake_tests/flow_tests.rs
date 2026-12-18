@@ -429,3 +429,20 @@ fn a_lock_and_a_round_close_each_answer_their_own_ticket() {
         assert_gone();
     }
 }
+
+#[test]
+fn a_round_step_never_postpones_an_earlier_wake() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    let prepared = prepare(&begun.scan, &request);
+    let reviewed = commit(&prepared);
+    let _lease = approve(reviewed.review(), prepared.binding, NOW_MS).unwrap();
+    send(LIFECYCLE_ACTIVE);
+    send(LIFECYCLE_ROUND_END);
+    let grace = at(LIFECYCLE_BACKGROUND, NOW_MS, 30).wake_ms;
+    assert!((1..=30_000).contains(&grace));
+    // Only the open prompt is waited for now, and native keeps one timer.
+    let step = at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    assert!((1..=30_000).contains(&step.wake_ms), "{}", step.wake_ms);
+    send(LIFECYCLE_ROUND_SETTLED);
+}

@@ -370,7 +370,12 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
     if owner.session_control.queue_drain() | crate::round_api::flow::queue_step(owner) {
         result.flags |= LIFECYCLE_FLAG_DRAIN;
     }
-    result.wake_ms = owner
+    result.wake_ms = next_wake(owner, now_ms).unwrap_or(0);
+}
+
+/// The earliest of everything that waits, because native keeps one timer.
+fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
+    owner
         .session_control
         .next_wake(now_ms)
         .into_iter()
@@ -380,7 +385,6 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
-        .unwrap_or(0);
 }
 
 fn decide(
@@ -442,14 +446,11 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
     // The step may have finished something, and `WAKE` gives the answer.
     result.wake_ms = healthy_lock()
         .ok()
-        .and_then(|owner| {
-            owner
-                .session_control
-                .next_wake(now_ms)
-                .into_iter()
-                .chain(crate::round_api::flow::next_wake(&owner, now_ms))
-                .min()
+        .filter(|owner| {
+            owner.session_control.next_wake(now_ms).is_some()
+                || crate::round_api::flow::next_wake(owner, now_ms).is_some()
         })
+        .and_then(|owner| next_wake(&owner, now_ms))
         .unwrap_or(1);
     result
 }
