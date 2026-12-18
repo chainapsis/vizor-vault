@@ -26,6 +26,18 @@ pub(crate) enum OrphanState {
     PrepareOnly,
 }
 
+impl OrphanState {
+    pub(crate) const fn code(self) -> u8 {
+        match self {
+            Self::Absent => 0,
+            Self::PrepareOnly => 1,
+            Self::RootOnly => 2,
+            Self::DocumentOnly => 3,
+            Self::Both => 4,
+        }
+    }
+}
+
 fn invalid() -> io::Error {
     io::Error::from(io::ErrorKind::InvalidData)
 }
@@ -257,6 +269,23 @@ impl WalletFiles {
 
     pub(crate) fn latch_uncertainty(&mut self) {
         self.uncertain = true;
+    }
+
+    pub(crate) fn reconcile_authenticated(&mut self) {
+        self.uncertain = false;
+    }
+
+    pub(crate) fn write_root_record(
+        &mut self,
+        envelope: &[u8],
+        store_id: &[u8; 16],
+    ) -> io::Result<()> {
+        self.require_available()?;
+        if envelope.len() != ROOT_RECORD_BYTES {
+            return Err(invalid());
+        }
+        self.directory.write_atomic(ROOT_RECORD, envelope)?;
+        self.finish_root_if_present(store_id)
     }
 }
 

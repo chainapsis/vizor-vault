@@ -766,6 +766,9 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         0 => {
             let root = RootRecord::generate()?;
+            let store_id = root.store_id();
+            crate::storage::with_wallet(|files| files.prepare_root(&store_id))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(
                 OK,
                 0,
@@ -778,7 +781,44 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         1 => {
             let root = RootRecord::from_protected_record(f[0])?;
             let doc = VaultDocument::empty(&root)?.seal(&root)?;
+            let store_id = root.store_id();
+            crate::storage::with_wallet(|files| {
+                files.finish_root_if_present(&store_id)?;
+                files.create_document(&doc, &store_id)
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &doc, &[]))
+        }
+        34 => {
+            if f[7].len() != 1
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| i != 7 && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let root_present = match f[7][0] {
+                0 => false,
+                1 => true,
+                _ => return Err(MultiWalletError::InvalidInput),
+            };
+            let state = crate::storage::with_wallet(|files| files.classify(root_present))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[state.code()]))
+        }
+        35 => {
+            if f[0].len() != 103
+                || f[7].len() != 16
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let store_id: [u8; 16] = f[7].try_into().expect("fixed store id");
+            crate::storage::with_wallet(|files| files.write_root_record(f[0], &store_id))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
         }
         2 => authorization::reserve(f),
         3 => authorization::probe(f),
@@ -991,17 +1031,35 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             result
         }
         8 => {
+            if !f[1].is_empty()
+                || !f[2].is_empty()
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 5].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             let root = RootRecord::from_protected_record(f[0])?;
-            let occupied = if f[1].is_empty() {
-                false
+            let (document, counter) =
+                crate::storage::with_wallet(|files| Ok((files.document()?, files.counter()?)))
+                    .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let occupied = if let Some(document) = document.as_deref() {
+                VaultDocument::open(&root, document)?.occupied() != 0
             } else {
-                VaultDocument::open(&root, f[1])?.occupied() != 0
+                false
             };
-            if !f[2].is_empty() {
+            if let Some(counter) = counter.as_deref()
+                && !counter.is_empty()
+            {
                 // Validation never publishes the locally advanced budget. The actual
                 // reserve still returns the checkpoint that native must durably store.
-                AttemptBudget::restore(&root, Some(f[2]), occupied, clock(f[5])?)?;
+                AttemptBudget::restore(&root, Some(counter), occupied, clock(f[5])?)?;
             }
+            crate::storage::with_wallet(|files| {
+                files.reconcile_authenticated();
+                Ok(())
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
         }
         _ => Err(MultiWalletError::InvalidInput),

@@ -3,8 +3,7 @@ use crate::storage::{
     files::{FaultStage, arm_fault, arm_fault_after},
     with_wallet,
 };
-use std::{fs, io, os::unix::fs::PermissionsExt, path::PathBuf};
-use vault_store::multi_wallet::RootRecord;
+use std::{fs, io, path::PathBuf};
 use zeroize::Zeroizing;
 
 struct Fixture {
@@ -117,9 +116,8 @@ fn bootstrap(f: &Fixture) -> (Vec<u8>, Vec<u8>) {
     assert_eq!(call(6, [&[]; 8]).code, 0);
     let root = call(0, [&[]; 8]).extra.to_vec();
     let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let store_id = RootRecord::from_protected_record(&root).unwrap().store_id();
-    with_wallet(|files| files.create_document(&empty, &store_id)).unwrap();
     assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
+    assert_eq!(f.read("root.prepare"), None);
     (root, empty)
 }
 
@@ -152,14 +150,14 @@ fn reserve(root: &[u8]) -> Reply {
     )
 }
 
-fn probe(root: &[u8], doc: &[u8], reserved: &Reply) -> Reply {
+fn probe(root: &[u8], reserved: &Reply) -> Reply {
     let now = clock();
     call(
         3,
         [
             root,
-            doc,
-            &reserved.counter,
+            &[],
+            &[],
             b"012345",
             material().as_slice(),
             &now,
@@ -192,7 +190,7 @@ fn positive_token(token: &[u8]) -> bool {
 fn prepare_staged(root: &[u8], empty: &[u8]) -> (Reply, Reply, Reply, Reply) {
     let reserved = reserve(root);
     assert_eq!(reserved.code, crate::wallet_api::OK);
-    let prepared = probe(root, empty, &reserved);
+    let prepared = probe(root, &reserved);
     assert_eq!(prepared.code, crate::wallet_api::PENDING);
     assert_eq!(commit(&prepared.token).code, crate::wallet_api::OK);
     let committed = ack(&prepared.token);
@@ -227,7 +225,7 @@ fn reserve_commit_ack_success_persists_counter_and_document() {
     assert!(positive_token(&reserved.token));
     assert_eq!(reserved.counter.len(), COUNTER_BYTES);
     assert_eq!(f.read("attempts.bin"), Some(reserved.counter.clone()));
-    let prepared = probe(&root, &empty, &reserved);
+    let prepared = probe(&root, &reserved);
     assert_eq!(prepared.code, crate::wallet_api::PENDING);
     assert_eq!(prepared.doc, empty);
     assert_eq!(commit(&prepared.token).code, crate::wallet_api::OK);
@@ -324,7 +322,7 @@ fn cancel_at_reserve_probe_and_before_commit_keeps_files_unchanged() {
     // prepared owner retirable without a native proof field.
     let reserved = reserve(&root);
     assert_eq!(reserved.code, crate::wallet_api::OK);
-    let prepared = probe(&root, &empty, &reserved);
+    let prepared = probe(&root, &reserved);
     assert_eq!(prepared.code, crate::wallet_api::PENDING);
     assert_eq!(cancel(&prepared.token).code, crate::wallet_api::OK);
     assert_eq!(f.read("wallets.bin"), Some(empty));

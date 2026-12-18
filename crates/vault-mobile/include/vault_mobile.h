@@ -469,7 +469,8 @@ typedef struct VaultNativeFinishResult {
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
  * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
- * 22 selected credential identity,33 commit staged owner.
+ * 22 selected credential identity,33 commit staged owner,34 observe orphan state
+ * for root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7.
  * Commands 2,4,10 and 33 carry no document or counter field: Rust reads the wallet
  * files under the installed vault area. Reserve persists and reads back the counter
  * under GATE before returning a token. Commit writes the counter, rechecks its lock

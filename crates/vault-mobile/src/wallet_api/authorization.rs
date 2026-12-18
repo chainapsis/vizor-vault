@@ -201,6 +201,9 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
 }
 
 pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if !f[1].is_empty() || !f[2].is_empty() {
+        return Err(MultiWalletError::InvalidInput);
+    }
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Reserved(mut reserved) = entry else {
         if retire_claim(epoch, handle, entry)? {
@@ -209,14 +212,18 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         return Err(MultiWalletError::InvalidAttempt);
     };
     let result = (|| {
-        if reserved.snapshot != f[1] {
+        let (stored_document, stored_counter) =
+            crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+        if reserved.snapshot != stored_document {
             return Err(MultiWalletError::StaleSelection);
         }
+        let stored_counter = stored_counter.ok_or(MultiWalletError::InvalidAttempt)?;
         let root = RootRecord::from_protected_record(f[0])?;
-        let (mut document, committed) = VaultDocument::open_committed(&root, f[1])?;
+        let (mut document, committed) = VaultDocument::open_committed(&root, &stored_document)?;
         let mut attempt = reserved
             .budget
-            .acknowledge_reserved(reserved.reservation, f[2])?;
+            .acknowledge_reserved(reserved.reservation, &stored_counter)?;
         let pin = Passcode::from_bytes(f[3])?;
         let publication = match reserved.operation {
             Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
@@ -336,20 +343,21 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
         let session_fence = reserved.session_fence;
-        publish_prepared(
-            epoch,
-            handle,
-            Prepared {
-                remaining_delay_ms,
-                cleared_failures,
-                original_document,
-                document: staged,
-                counter,
-                publication,
-                receipt: None,
-                session_fence,
-            },
-        )
+        let prepared = Prepared {
+            remaining_delay_ms,
+            cleared_failures,
+            original_document,
+            document: staged,
+            counter,
+            publication,
+            receipt: None,
+            session_fence,
+        };
+        if prepared.publication.credential_identity().is_some() {
+            crate::storage::with_wallet(|files| files.persist_counter(&prepared.counter))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+        }
+        publish_prepared(epoch, handle, prepared)
     })();
     if result.is_err() {
         clear_claim(epoch);
