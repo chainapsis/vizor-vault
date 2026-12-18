@@ -69,17 +69,10 @@ enum {
 
 /* Commands, facts, flags and limits. Rust owns every value. */
 /* BEGIN generated constants */
-#define VAULT_SESSION_LOCK_CLAIM 2u
-#define VAULT_SESSION_LOCK_STEP 3u
-#define VAULT_SESSION_LOCK_ABANDON 4u
-#define VAULT_SESSION_LOCK_FAILED 5u
-#define VAULT_SESSION_CLOSE_REQUEST 6u
-#define VAULT_SESSION_CLOSE_STEP 7u
 #define VAULT_SESSION_STATE 8u
 #define VAULT_SESSION_ADMISSION_BEGIN 9u
 #define VAULT_SESSION_ADMISSION_END 10u
 #define VAULT_SESSION_CLEANUP_FAILED 11u
-#define VAULT_SESSION_LOCK_RECEIPT 12u
 #define VAULT_SESSION_LOCK_PENDING 1u
 #define VAULT_SESSION_LOCK_IN_FLIGHT 2u
 #define VAULT_SESSION_LOCK_FAILURE 4u
@@ -88,12 +81,31 @@ enum {
 #define VAULT_SESSION_CLEANUP_FAULT 32u
 #define VAULT_SNAPSHOT_LOCK_FAILED 1u
 #define VAULT_SNAPSHOT_ADDITION 2u
-#define VAULT_AUTO_LOCK_ACTIVE 1u
-#define VAULT_AUTO_LOCK_INACTIVE 2u
-#define VAULT_AUTO_LOCK_BACKGROUND 3u
-#define VAULT_AUTO_LOCK_LOCK_NOW 4u
-#define VAULT_AUTO_LOCK_TIMER 5u
-#define VAULT_AUTO_LOCK_ADMISSION 6u
+#define VAULT_LIFECYCLE_ACTIVE 1u
+#define VAULT_LIFECYCLE_INACTIVE 2u
+#define VAULT_LIFECYCLE_BACKGROUND 3u
+#define VAULT_LIFECYCLE_LOCK_NOW 4u
+#define VAULT_LIFECYCLE_WAKE 5u
+#define VAULT_LIFECYCLE_ADMISSION 6u
+#define VAULT_LIFECYCLE_DRAIN 7u
+#define VAULT_LIFECYCLE_USER_LOCK 8u
+#define VAULT_LIFECYCLE_CLOSE_HIDDEN 9u
+#define VAULT_LIFECYCLE_EFFECT_COVER 1u
+#define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
+#define VAULT_LIFECYCLE_EFFECT_PUBLISH 4u
+#define VAULT_LIFECYCLE_EFFECT_RESUME 8u
+#define VAULT_LIFECYCLE_EFFECT_REFRESH_COVER 16u
+#define VAULT_LIFECYCLE_EFFECT_KEEP_FRAME 32u
+#define VAULT_LIFECYCLE_EFFECT_LOCK_FAILED 64u
+#define VAULT_LIFECYCLE_REPLY_LOCKED 1u
+#define VAULT_LIFECYCLE_REPLY_BUSY 2u
+#define VAULT_LIFECYCLE_REPLY_STORAGE 3u
+#define VAULT_LIFECYCLE_REPLY_INTERRUPTED 4u
+#define VAULT_LIFECYCLE_REPLY_CLOSED 5u
+#define VAULT_LIFECYCLE_REPLY_NOT_OPEN 6u
+#define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
+#define VAULT_LIFECYCLE_FLAG_ENTERED 2u
+#define VAULT_LIFECYCLE_FLAG_DRAIN 4u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -140,6 +152,11 @@ enum {
 #define VAULT_FACT_OPERATION 8u
 #define VAULT_FACT_CAMERA_OWNER 16u
 #define VAULT_FACT_PRESENTATION 32u
+#define VAULT_FACT_ROOT_REGISTERED 64u
+#define VAULT_FACT_EXCLUSIVE 128u
+#define VAULT_FACT_UNREGISTERED 256u
+#define VAULT_FACT_UNCOVERED 512u
+#define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -250,13 +267,12 @@ uint32_t vault_admission(uint32_t purpose, uint32_t facts);
  * Native names the exact work and reports only its own cleanup and root. */
 uint32_t vault_work_retained(uint64_t ticket, uint32_t facts);
 
-/* Shared session transition commands. A ticket is an exact process-local
- * executor/close/admission id, never a display or custody authorization.
- * now_ms is sleep-inclusive monotonic time. Commands 2/6/9 grant a nonzero id;
- * successful 3/7/12 replies echo the exact input id. Control metadata remains
- * available on errors; it is not a private payload. Command 11 accepts zero
- * for an unattributed cleanup/transport failure. Lock expiry keeps a retryable
- * fence, while unknown cleanup failure is sticky. */
+/* Session state, the short admission permit and the cleanup-fault report. Lock
+ * and hidden close belong to vault_lifecycle_event. ADMISSION_BEGIN grants an
+ * exact nonzero process-local id that ADMISSION_END takes; it is never a display
+ * or custody authorization. Control metadata remains available on errors; it is
+ * not a private payload. CLEANUP_FAILED accepts zero for an unattributed
+ * failure, and that failure is sticky. */
 typedef struct VaultSessionTransitionResult {
   uint32_t status;
   uint32_t flags;
@@ -264,11 +280,8 @@ typedef struct VaultSessionTransitionResult {
   uint64_t revision;
   uint64_t generation;
   uint64_t wallet_epoch;
-  uint32_t changed;
-  uint32_t reserved;
 } VaultSessionTransitionResult;
-VaultSessionTransitionResult vault_session_transition(uint32_t event,
-    uint64_t now_ms, uint64_t ticket);
+VaultSessionTransitionResult vault_session_transition(uint32_t event, uint64_t ticket);
 
 /* Value-free presentation, not custody admission. Selection locked1/open2/
  * switching3/locking4, hidden none0/opening1/open2/closing3, fault none0/storage1,
@@ -629,23 +642,26 @@ uint32_t vault_viewing_install_cancel(VaultNativeToken install);
 uint32_t vault_viewing_invalidate(void);
 uint32_t vault_viewing_status(void);
 
-/* Process Auto-lock presence and deadline. Native reports each OS event with
- * its sleep-inclusive monotonic clock in milliseconds and enters its existing
- * Lock path when lock is 1. device_safe is 1 unless the OS reports the device
- * locked. delay_seconds is read only for background: 0, 30 or 60, any other
- * value (such as UINT32_MAX) means unreadable and locks. timer_epoch is read
- * only for a timer. Every non-Ok status reports lock, background and entered
- * as 1. */
-typedef struct VaultAutoLockResult {
+/* The one entry for OS lifecycle, Lock and hidden-close waiting. Native reports
+ * an event with the facts it sees (VAULT_FACT_*), then runs the returned effects
+ * from the lowest bit up. It keeps one timer and the replies it owes; Rust owns
+ * order, waiting, retry and every answer.
+ * now_ms is the sleep-inclusive monotonic clock. arg is the Auto-lock delay in
+ * seconds for BACKGROUND (any value but 0, 30 or 60 is unreadable), a ticket
+ * that still owes a reply or 0 for WAKE, and 1 for USER_LOCK when the public
+ * frame is already painted. Call it on the main thread, except ADMISSION, which
+ * any thread may ask, and DRAIN, which the native worker runs. Any status but 0
+ * admits nothing. */
+typedef struct VaultLifecycleResult {
   uint32_t status;
-  uint32_t lock; /* 1: start the native Lock path once for this event */
-  uint32_t admitted; /* 1: Auto-lock admits protected work now */
-  uint32_t entered; /* 1: this event began a new background epoch */
-  uint64_t timer_epoch; /* echo with VAULT_AUTO_LOCK_TIMER */
-  uint64_t timer_ms; /* 0: no timer; else one recheck after this many ms */
-} VaultAutoLockResult;
-VaultAutoLockResult vault_auto_lock_event(uint32_t event, uint64_t now_ms,
-    uint32_t device_safe, uint32_t delay_seconds, uint64_t timer_epoch);
+  uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
+  uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
+  uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
+  uint64_t ticket; /* a USER_LOCK or CLOSE_HIDDEN that waits; 0 when refused */
+  uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
+} VaultLifecycleResult;
+VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
+    uint32_t facts, uint64_t arg);
 
 /* Native-only ephemeral BIP39 passphrase viewing context. The two UTF-8
  * entries are NFKD-normalized and compared inside Rust. Prepare consumes the

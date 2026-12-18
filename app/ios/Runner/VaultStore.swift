@@ -148,10 +148,14 @@ final class IOSVaultCoordinator {
   #endif
 
   var sessionTransitions: IOSSessionTransitions {
-    IOSSessionTransitions(report: { self.sessions.sessionTransition($0, nowMs: $1, ticket: $2) }, now: now)
+    IOSSessionTransitions(report: { self.sessions.sessionTransition($0, ticket: $1) })
   }
+  /// One per coordinator; the bridge supplies its facts and effects.
+  private(set) lazy var lifecycleDriver = IOSLifecycleDriver(
+    worker: worker, now: { [now] in UInt64(now() * 1_000) },
+    report: { [sessions] in sessions.lifecycleEvent($0, nowMs: $1, facts: $2, arg: $3) })
   var isBusy: Bool {
-    lifetime.isBusy || lifecycle.hasCloseCallbackWork ||
+    lifetime.isBusy || lifecycle.closeReplies != 0 ||
       sessionTransitions.state().flags & VAULT_SESSION_CLOSE_PENDING != 0 ||
       networkActivation != nil
   }

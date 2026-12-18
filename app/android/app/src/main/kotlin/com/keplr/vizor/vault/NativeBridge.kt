@@ -14,8 +14,8 @@ internal object NativeBridge {
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
     external fun oneTimeAddressVerificationPolicySet(enabled: Int): Int
-    external fun autoLockEvent(event: Int, nowMs: Long, deviceSafe: Int, delaySeconds: Int, timerEpoch: Long): ByteArray?
-    external fun sessionTransition(event: Int, nowMs: Long, ticket: Long): ByteArray?
+    external fun lifecycleEvent(event: Int, nowMs: Long, facts: Int, arg: Long): ByteArray?
+    external fun sessionTransition(event: Int, ticket: Long): ByteArray?
     external fun sessionSnapshot(nativeFault: Int): ByteArray?
     external fun walletContextCheck(stage: Int, input: ByteBuffer, length: Int): ByteArray?
     external fun privacyTransition(event: Int, owner: Long, facts: Int,

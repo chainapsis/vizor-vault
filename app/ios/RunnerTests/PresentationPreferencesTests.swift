@@ -285,37 +285,126 @@ final class PresentationPreferencesTests: XCTestCase {
 }
 
 /// Drives the shared Rust owner. Each test starts and ends in the foreground,
-/// because every bridge in this process reports to the same owner.
+/// because every bridge in this process reports to the same owner. The worker
+/// step is left to `drain`, so a test decides when a Lock may finish.
 private final class AutoLockHarness {
   var clock: UInt64 = 100_000
   var protectedData = true
   var locks = 0
   var retirements = 0
   var callbacks: [() -> Void] = []
-  lazy var owner = IOSAutoLockController(now: { [unowned self] in clock },
-    protectedDataAvailable: { [unowned self] in protectedData },
-    schedule: { [unowned self] _, callback in callbacks.append(callback); return {} },
-    requestLock: { [unowned self] in locks += 1 })
+  let owner: IOSLifecycleDriver
+  init() {
+    var now: () -> UInt64 = { 0 }, scheduled: (@escaping () -> Void) -> Void = { _ in }
+    owner = IOSLifecycleDriver(worker: DispatchQueue(label: "auto-lock-harness"), now: { now() },
+      schedule: { _, callback in scheduled(callback); return {} },
+      report: { $0 == VAULT_LIFECYCLE_DRAIN ? VaultLifecycleResult() : vault_lifecycle_event($0, $1, $2, $3) })
+    now = { [weak self] in self?.clock ?? 0 }
+    scheduled = { [weak self] in self?.callbacks.append($0) }
+    owner.deviceSafe = { [weak self] in self?.protectedData == true }
+    owner.effect = { [weak self] in if $0 == VAULT_LIFECYCLE_EFFECT_PUBLISH { self?.locks += 1 } }
+  }
   @discardableResult func background(_ seconds: Int?) -> Bool {
-    owner.didEnterBackground(delaySeconds: seconds) { self.retirements += 1 }
+    let entered = owner.didEnterBackground(delaySeconds: seconds)
+    if entered { retirements += 1 }
+    return entered
   }
   static func foreground() {
     drain()
-    _ = vault_auto_lock_event(VAULT_AUTO_LOCK_ACTIVE, 0, 1, 0, 0)
+    _ = vault_lifecycle_event(VAULT_LIFECYCLE_ACTIVE, 0, VAULT_FACT_DEVICE_SAFE, 0)
   }
   static var fenced: Bool {
-    vault_session_transition(VAULT_SESSION_STATE, 0, 0).flags & VAULT_SESSION_LOCK_PENDING != 0
+    vault_session_transition(VAULT_SESSION_STATE, 0).flags & VAULT_SESSION_LOCK_PENDING != 0
   }
-  /// Completes the requested Lock in Rust, joining an attempt a bridge already owns.
+  /// Runs the worker steps of the requested Lock, then settles it.
   static func drain() {
     let limit = Date().addingTimeInterval(5)
     while fenced, Date() < limit {
-      let claim = vault_session_transition(VAULT_SESSION_LOCK_CLAIM, 0, 0)
-      guard claim.status == 0 else { RunLoop.current.run(until: Date().addingTimeInterval(0.01)); continue }
-      while vault_session_transition(VAULT_SESSION_LOCK_STEP, 0, claim.ticket).status == VaultStatusCode.pending,
-            Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+      _ = vault_lifecycle_event(VAULT_LIFECYCLE_DRAIN, 0, 0, 0)
+      _ = vault_lifecycle_event(VAULT_LIFECYCLE_WAKE, 0, VAULT_FACT_DEVICE_SAFE, 0)
+      if fenced { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     }
+    _ = vault_lifecycle_event(VAULT_LIFECYCLE_WAKE, 0, VAULT_FACT_DEVICE_SAFE, 0)
     XCTAssertFalse(fenced, "The Rust Lock did not drain")
+  }
+}
+
+/// The driver only relays. A scripted Rust owner decides every step here.
+final class LifecycleDriverTests: XCTestCase {
+  private var script: [UInt32: VaultLifecycleResult] = [:]
+  private var sent: [(event: UInt32, facts: UInt32, arg: UInt64)] = []
+  private var timers: [(TimeInterval, () -> Void)] = []
+  private var cancelled = 0
+
+  private func driver() -> IOSLifecycleDriver {
+    let driver = IOSLifecycleDriver(worker: .main, now: { 7 }, schedule: { [unowned self] delay, callback in
+      timers.append((delay, callback)); return { self.cancelled += 1 }
+    }, report: { [unowned self] event, now, facts, arg in
+      XCTAssertEqual(now, 7)
+      sent.append((event, facts, arg))
+      return script[event] ?? VaultLifecycleResult()
+    })
+    driver.deviceSafe = { true }
+    driver.facts = { VAULT_FACT_FOREGROUND }
+    return driver
+  }
+
+  func testEffectsRunFromTheLowestBitAndOneTimerIsReplaced() {
+    let owner = driver()
+    var effects: [UInt32] = []
+    owner.effect = { effects.append($0) }
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 127, reply: 0, flags: 0, ticket: 0, wake_ms: 1_500)
+    owner.lockImmediately(); owner.lockImmediately()
+    XCTAssertEqual(effects, [1, 2, 4, 8, 16, 32, 64, 1, 2, 4, 8, 16, 32, 64])
+    XCTAssertEqual(timers.map(\.0), [1.5, 1.5])
+    XCTAssertEqual(cancelled, 1)
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult()
+    owner.lockImmediately()
+    XCTAssertEqual(cancelled, 1, "Zero leaves the timer alone")
+  }
+
+  func testEveryWaitingCallerGetsTheOneAnswerForItsTicket() {
+    let owner = driver()
+    var replies: [String] = []
+    let waiting = VaultLifecycleResult(status: 0, effects: 0, reply: 0, flags: 0, ticket: 9, wake_ms: 10)
+    owner.answer(waiting) { replies.append("a\($0)") }
+    owner.answer(waiting) { replies.append("b\($0)") }
+    owner.answer(VaultLifecycleResult(status: 0, effects: 0, reply: 2, flags: 0, ticket: 0, wake_ms: 0)) { replies.append("c\($0)") }
+    XCTAssertEqual(replies, ["c2"], "A refusal answers at once")
+    // A reply on another event is never for a ticket, even if its argument matches.
+    script[VAULT_LIFECYCLE_BACKGROUND] = VaultLifecycleResult(status: 9, effects: 0, reply: 3, flags: 0, ticket: 0, wake_ms: 10)
+    _ = owner.didEnterBackground(delaySeconds: 9)
+    XCTAssertEqual(replies, ["c2"])
+    script[VAULT_LIFECYCLE_WAKE] = VaultLifecycleResult(status: 0, effects: 0, reply: 1, flags: 0, ticket: 0, wake_ms: 0)
+    timers.last?.1(); timers.last?.1()
+    XCTAssertEqual(replies, ["c2", "a1", "b1"])
+    XCTAssertEqual(sent.filter { $0.event == VAULT_LIFECYCLE_WAKE }.map(\.arg), [9, 0])
+  }
+
+  func testTheWorkerStepRunsOnceAndItsResultSchedulesTheNextWake() {
+    let owner = driver()
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 0, reply: 0,
+      flags: VAULT_LIFECYCLE_FLAG_DRAIN, ticket: 0, wake_ms: 0)
+    script[VAULT_LIFECYCLE_DRAIN] = VaultLifecycleResult(status: 0, effects: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 1)
+    owner.lockImmediately()
+    XCTAssertTrue(owner.draining)
+    let stepped = expectation(for: NSPredicate { _, _ in self.timers.count == 1 }, evaluatedWith: nil)
+    wait(for: [stepped], timeout: 2)
+    XCTAssertEqual(sent.map(\.event), [VAULT_LIFECYCLE_LOCK_NOW, VAULT_LIFECYCLE_DRAIN])
+    XCTAssertTrue(owner.draining, "The wake that settles the step is still due")
+    timers[0].1()
+    XCTAssertFalse(owner.draining)
+  }
+
+  func testAnAdmissionCheckOffTheMainThreadReturnsAtOnceAndAppliesItsEffectsOnMain() {
+    let owner = driver()
+    let applied = expectation(description: "effect ran on main")
+    owner.effect = { _ in XCTAssertTrue(Thread.isMainThread); applied.fulfill() }
+    script[VAULT_LIFECYCLE_ADMISSION] = VaultLifecycleResult(status: 0, effects: 1, reply: 0, flags: 0, ticket: 0, wake_ms: 0)
+    let checked = expectation(description: "worker got its answer")
+    DispatchQueue.global().async { XCTAssertFalse(owner.admitsProtectedWork()); checked.fulfill() }
+    wait(for: [checked, applied], timeout: 2)
+    XCTAssertEqual(sent.first?.facts, VAULT_FACT_DEVICE_SAFE, "Only the device fact is read off main")
   }
 }
 
@@ -342,7 +431,7 @@ final class AutoLockTests: XCTestCase {
       h.callbacks.forEach { $0() }
       XCTAssertEqual(h.locks, 1)
       AutoLockHarness.drain()
-      h.owner.didBecomeActive()
+      h.owner.send(VAULT_LIFECYCLE_ACTIVE)
       XCTAssertTrue(h.owner.admitsProtectedWork())
     }
   }
@@ -352,7 +441,7 @@ final class AutoLockTests: XCTestCase {
     h.background(30)
     let stale = h.callbacks[0]
     h.clock = 129_999
-    h.owner.didBecomeActive()
+    h.owner.send(VAULT_LIFECYCLE_ACTIVE)
     XCTAssertTrue(h.owner.admitsProtectedWork())
     XCTAssertEqual(h.retirements, 1)
     h.clock = 1_000_000
@@ -367,10 +456,10 @@ final class AutoLockTests: XCTestCase {
     gate.didBecomeActive()
     let old = try XCTUnwrap(gate.ticketIfActive())
     gate.didBecomeInactive()
-    h.owner.didResignActive()
+    h.owner.send(VAULT_LIFECYCLE_INACTIVE)
     h.background(60)
     h.clock = 10_000_000
-    h.owner.didBecomeActive()
+    h.owner.send(VAULT_LIFECYCLE_ACTIVE)
     gate.didBecomeActive()
     XCTAssertNil(gate.ticketIfActive())
     XCTAssertTrue(gate.foregroundActive, "Public cleanup keeps OS truth while protected work is fenced")
@@ -387,9 +476,9 @@ final class AutoLockTests: XCTestCase {
     gate.didBecomeActive()
     let old = try XCTUnwrap(gate.ticketIfActive())
     gate.didBecomeInactive()
-    h.owner.didResignActive()
+    h.owner.send(VAULT_LIFECYCLE_INACTIVE)
     h.clock += 3_600_000
-    h.owner.didBecomeActive()
+    h.owner.send(VAULT_LIFECYCLE_ACTIVE)
     gate.didBecomeActive()
     XCTAssertNotNil(gate.ticketIfActive())
     XCTAssertFalse(gate.isCurrent(old))
@@ -407,7 +496,7 @@ final class AutoLockTests: XCTestCase {
     h.owner.lockImmediately()
     XCTAssertEqual(h.locks, 1)
     h.protectedData = true
-    h.owner.didBecomeActive()
+    h.owner.send(VAULT_LIFECYCLE_ACTIVE)
     XCTAssertFalse(h.owner.admitsProtectedWork())
     AutoLockHarness.drain()
     XCTAssertTrue(h.owner.admitsProtectedWork())
@@ -430,11 +519,10 @@ final class AutoLockTests: XCTestCase {
     let h = AutoLockHarness()
     h.background(30)
     let old = h.callbacks[0]
-    h.clock = 110_000; h.owner.didBecomeActive()
+    h.clock = 110_000; h.owner.send(VAULT_LIFECYCLE_ACTIVE)
     h.clock = 120_000; h.background(60)
     h.clock = 130_000; old()
     XCTAssertEqual(h.locks, 0)
-    XCTAssertEqual(h.callbacks.count, 2, "A stale callback cannot schedule another timer")
     h.clock = 180_000; h.callbacks.last?()
     XCTAssertEqual(h.locks, 1)
   }
@@ -455,14 +543,13 @@ final class AutoLockTests: XCTestCase {
       XCTAssertTrue(invalid.background(delay))
       XCTAssertEqual(invalid.locks, 1)
       XCTAssertEqual(invalid.retirements, 1)
-      XCTAssertTrue(invalid.callbacks.isEmpty)
     }
   }
 
   func testFreshProcessDoesNotRestoreAnyDeadlineOrUnlockedSession() {
     let fresh = AutoLockHarness()
     fresh.clock = 1_000_000
-    fresh.owner.didBecomeActive()
+    fresh.owner.send(VAULT_LIFECYCLE_ACTIVE)
     XCTAssertEqual(fresh.locks, 0)
     XCTAssertTrue(fresh.callbacks.isEmpty)
     XCTAssertTrue(fresh.owner.admitsProtectedWork())

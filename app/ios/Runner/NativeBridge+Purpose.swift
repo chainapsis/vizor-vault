@@ -238,7 +238,7 @@ extension NativeBridge {
         if let requested { try routing.writeAutoLockDelay(requested) }
         result(["version": 1, "delaySeconds": try routing.readAutoLockDelay()])
       } catch {
-        routing.autoLock.lockImmediately()
+        routing.lifecycle.lockImmediately()
         result(Self.flutterError(code: "auto_lock_unavailable", message: "Auto-lock setting is unavailable."))
       }
       return

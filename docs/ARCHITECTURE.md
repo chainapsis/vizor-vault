@@ -142,8 +142,8 @@ Native production code is limited to these six responsibilities:
    undocumented app-wide [screenshot shield](SECURITY.md#ios-screenshot-shield)
    and routes screenshot notifications by its live state.
 4. **Lifecycle authority.** Observe actual background, device-lock and capture
-   state, report them to the shared Rust Auto-lock owner, and revoke tokens
-   when locking.
+   state, report them to the shared Rust lifecycle owner, and run the effects
+   it returns.
 5. **Flutter secret presentation.** Recovery input and indexed review,
    extra-word input, word display and backup quiz use their separate
    bounded Flutter exceptions in Security. Native owns their authority.
@@ -888,12 +888,19 @@ background and reports each lifecycle event with its sleep-inclusive monotonic
 clock: iOS `CLOCK_MONOTONIC_RAW`, Android `SystemClock.elapsedRealtime`. Rust
 rechecks expiry on foreground return, native protected admission (including
 queued worker currentness on iOS) and each timer. Duplicate background callbacks
-share one epoch. Temporary inactivity does not start a grace period. A stale
-timer carries an old epoch and can neither lock nor reschedule. Rust also owns
-the lock request: it fences in the same step that decides to lock, asks native
-for one Lock, and admits nothing until that Lock drains and a safe foreground
-check follows. Native keeps callback coalescing, the one timer and the delivery
-of that request.
+share one epoch. Temporary inactivity does not start a grace period. Rust
+fences in the same step that decides to lock, and admits nothing until that Lock
+drains and a safe foreground check follows.
+
+The same owner runs every user Lock, lifecycle Lock and hidden close through one
+entry, `vault_lifecycle_event`. Native reports the event with the facts it sees
+and runs what comes back: effects from the lowest bit up, one timer, one step on
+its worker, and the answer for a ticket it holds. Rust decides the order, what a
+user Lock may join, when to wait and look again, the deadline, each retry and
+each answer. A wake only asks Rust to look again, so an early, late or repeated
+timer changes nothing. The worker step may erase secrets, so it never runs on the
+main thread; it reads no native fact. Android keeps this driver for the whole
+process, so a Lock finishes after the last Activity is gone.
 
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only
@@ -1045,14 +1052,14 @@ locks; foreground UI and OS-resource gates still constrain publication.
 Capture records, nested storage-root uses and hidden acknowledgements retain
 their asynchronous cleanup debt. A storage-root registration ends only after
 its exact root requested closure and every accepted child use drained.
-Explicit Lock joins each captured registration's terminal cleanup receipt and
-the exact Rust executor receipt before reporting success. Repeated callers
-share that executor's reply; newly admitted live work requires a fresh Rust
-fence. Lock never waits on the registry's pending mask inside Rust's storage
-step, which would cycle against the last native worker's own cleanup.
-The native join shares the 120-second Lock budget. Expiry reports failure and
+A user Lock waits for its drain and for the end of every ticket registered when
+it was asked. Repeated callers share one answer; newly admitted live work
+requires a fresh Rust fence. The storage step itself never waits on the
+registry, which would cycle against the last native worker's own cleanup. Rust
+checks the tickets between steps.
+That wait shares the 120-second Lock budget. Expiry reports failure and
 faults undrained captured work without ending its registration or claiming that
-the resource drained. An interrupted receipt clears only its matching native
-executor reference so a later explicit retry can claim a fresh Rust executor.
+the resource drained. A newer Lock or selection interrupts only the older
+answer, and a later user request claims a fresh Rust executor.
 Credential-less completions retain a terminal transport receipt without
 requesting new private-work admission after the native purpose has settled.

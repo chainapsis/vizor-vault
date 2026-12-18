@@ -124,11 +124,6 @@ internal sealed class VaultOperationLifecycle(
     protected class PhraseDisplay(
         val intent: Intent.PhraseReveal, val packet: ByteArray, val custody: UntimedCustody,
     )
-    // An OS worker and its delivery callbacks; transition policy lives in Rust.
-    private class CloseWork(val ticket: Long) {
-        var scheduled = false
-        val callbacks = mutableListOf<(Result<Boolean>) -> Unit>()
-    }
     protected class Operation(
         val reservation: Reservation, val intent: Intent,
         var completion: ((Result<ByteArray?>) -> Unit)?,
@@ -160,7 +155,8 @@ internal sealed class VaultOperationLifecycle(
     protected var keylessWork = false
         private set
     private var keylessGeneration = 0L
-    private var closeWork: CloseWork? = null
+    // Hidden closes whose answer has not arrived yet.
+    private var closeReplies = 0
     @Volatile protected var cleanupFault = false
     @Volatile protected var cleanupsPending = 0
     protected val cleanupWaiters = mutableListOf<(Result<Unit>) -> Unit>()
@@ -170,7 +166,7 @@ internal sealed class VaultOperationLifecycle(
     val hasCleanupFault: Boolean get() = cleanupFault || sessionState().faulted
     val isBusy: Boolean get() = passphraseOwner != null || phraseDisplay != null ||
         lifetime.hasPending() || cleanupsPending != 0 || keylessWork ||
-        closeWork != null || sessionState().closePending || pendingReviewScan != null
+        closeReplies != 0 || sessionState().closePending || pendingReviewScan != null
 
     fun resume() { scheduler.requireMain(); lifetime.resume() }
     fun pause() {
@@ -194,72 +190,27 @@ internal sealed class VaultOperationLifecycle(
     }
 
     private fun sessionCommand(command: Int, ticket: Long = 0): SessionTransitionResult =
-        runCatching { sessions.sessionTransition(command, scheduler.now(), ticket) }
+        runCatching { sessions.sessionTransition(command, ticket) }
             .getOrElse {
                 cleanupFault = true
-                runCatching { sessions.sessionTransition(SessionCommand.CLEANUP_FAILED, scheduler.now(), ticket) }
+                runCatching { sessions.sessionTransition(SessionCommand.CLEANUP_FAILED, ticket) }
                 SessionTransitionResult.unavailable()
             }
 
     protected fun sessionState() = sessionCommand(SessionCommand.STATE)
 
     protected fun requestContextClose(completion: ((Result<Boolean>) -> Unit)?) {
-        closeWork?.let { work ->
-            completion?.let(work.callbacks::add)
-            return
-        }
-        val result = sessionCommand(SessionCommand.CLOSE_REQUEST)
-        if (result.status != 0 || result.ticket <= 0) {
-            completion?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-            return
-        }
-        val work = closeWork?.takeIf { it.ticket == result.ticket }
-            ?: CloseWork(result.ticket).also { closeWork = it }
-        completion?.let(work.callbacks::add)
-    }
-
-    private fun driveContextClose(work: CloseWork) {
-        if (closeWork !== work || work.scheduled) return
-        work.scheduled = true
-        fun finish(terminal: SessionTransitionResult) {
-            if (closeWork !== work) return
-            // Recheck a successful receipt after the queue hop. A stale caller
-            // must never invalidate the successor's viewing context.
-            val receipt = if (terminal.status == 0) sessionCommand(SessionCommand.CLOSE_STEP, work.ticket) else terminal
-            val result = when (receipt.status) {
-                0 -> Result.success(receipt.changed)
-                VaultStatusCode.VIEWING_STALE -> Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
-                else -> {
-                    // A standalone close has no later Lock to retire the hidden owner.
-                    cleanupFault = true
-                    sessionCommand(SessionCommand.CLEANUP_FAILED, work.ticket)
-                    runCatching { admission.transition { nativeAccess.viewingInvalidate() } }
-                    val code = if (terminal.status == VaultStatusCode.EXPIRED) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE
-                    Result.failure(VaultFailure(code))
-                }
+        closeReplies++
+        sessions.closeHidden { reply ->
+            closeReplies--
+            val failure = when {
+                reply == LifecycleReply.INTERRUPTED -> VaultFailureCode.UNAVAILABLE
+                cleanupFault || reply !in setOf(LifecycleReply.CLOSED, LifecycleReply.NOT_OPEN) -> VaultFailureCode.STORAGE
+                else -> null
             }
-            closeWork = null
-            try { work.callbacks.forEach { callback -> runCatching { callback(result) } } }
+            if (failure == VaultFailureCode.STORAGE) cleanupFault = true
+            try { completion?.invoke(failure?.let { Result.failure(VaultFailure(it)) } ?: Result.success(reply == LifecycleReply.CLOSED)) }
             finally { notifyCleanupWaiters() }
-        }
-        if (hasCleanupFault) {
-            finish(SessionTransitionResult.unavailable())
-            return
-        }
-        try {
-            scheduler.worker {
-                val terminal = runCatching {
-                    var step: SessionTransitionResult
-                    do {
-                        step = sessionCommand(SessionCommand.CLOSE_STEP, work.ticket)
-                        if (step.status == VaultStatusCode.PENDING) Thread.sleep(10)
-                    } while (step.status == VaultStatusCode.PENDING)
-                    step
-                }.getOrElse { SessionTransitionResult.unavailable() }
-                scheduler.main { finish(terminal) }
-            }
-        } catch (_: Exception) {
-            finish(SessionTransitionResult.unavailable())
         }
     }
 
@@ -718,11 +669,7 @@ internal sealed class VaultOperationLifecycle(
 
     protected fun notifyCleanupWaiters() {
         if (cleanupsPending != 0 || keylessWork) return
-        closeWork?.let { work ->
-            if (!work.scheduled) scheduler.main { driveContextClose(work) }
-            return
-        }
-        if (sessionState().closePending) return
+        if (closeReplies != 0 || sessionState().closePending) return
         if (cleanupWaiters.isEmpty()) return
         val callbacks = cleanupWaiters.toList()
         cleanupWaiters.clear()

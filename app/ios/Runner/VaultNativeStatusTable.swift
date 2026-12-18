@@ -131,7 +131,7 @@ enum VaultNativeStatusTable {
 
   static let addressClassificationErrors: Set<UInt32> = [1, 7, 9, 13]
 
-  static let sessionTransitionStatuses: Set<UInt32> = [0, 1, 2, 4, 5, 9, 15]
+  static let sessionTransitionStatuses: Set<UInt32> = [0, 1, 2, 4, 9]
 
   static let sessionContextErrors: Set<UInt32> = [1, 9, 15]
 
@@ -142,8 +142,6 @@ enum VaultNativeStatusTable {
   static let detachedStatuses: Set<UInt32> = [0, 2]
 
   static let staleRoundStatuses: Set<UInt32> = [2, 5, 15]
-
-  static let lockTerminalStatuses: Set<UInt32> = [0, 5, 15]
 
   static let exportCancelStatuses: Set<UInt32> = [0, 5, 6]
 

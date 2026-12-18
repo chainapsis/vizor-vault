@@ -76,16 +76,16 @@ of that session. Actual background follows
 [Auto-lock and background privacy](#auto-lock-and-background-privacy).
 Opening a vault never authorizes later signing or phrase display.
 
-OS and explicit Lock use `vault_session_transition`: Rust owns the admission
-fence, exact drain executor, 120-second attempt budget and completion receipt.
-Native schedules bounded drain steps and checks the exact receipt again before
-publishing completion. Abandonment or attempt expiry preserves a retryable
-fence; a late executor cannot invalidate or unlock a successor.
+OS and explicit Lock use the
+[one lifecycle entry](ARCHITECTURE.md#auto-lock-lifecycle): Rust owns the
+admission fence, exact drain executor, 120-second attempt budget, completion
+receipt and answer. Attempt expiry preserves a retryable fence; a late executor
+cannot invalidate or unlock a successor.
 
 Foreground requests received during a running lifecycle Lock are coalesced
 until it settles. An expired attempt may consume one such request to claim a
-fresh exact executor; a further expiry waits for another foreground or user
-request. Inactivity discards the queued request without releasing the fence.
+fresh exact executor; a further expiry waits for another foreground return or
+Lock request. Inactivity discards the queued request without releasing the fence.
 
 Hidden-context close requests coalesce in the same owner with one frozen budget. Lock and
 selection replacement absorb their actual retirement, preserving the exact

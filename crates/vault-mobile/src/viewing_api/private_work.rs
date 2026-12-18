@@ -72,6 +72,22 @@ impl Registry {
             .fold(0, |mask, work| mask | (1 << work.kind))
     }
 
+    pub(super) fn tickets(&self) -> Vec<u64> {
+        self.pending.iter().map(|work| work.ticket).collect()
+    }
+
+    /// Kinds of these exact tickets that still owe their cleanup.
+    pub(super) fn kinds_of(&self, tickets: &[u64]) -> u32 {
+        self.pending
+            .iter()
+            .filter(|work| tickets.contains(&work.ticket))
+            .fold(0, |mask, work| mask | (1 << work.kind))
+    }
+
+    pub(super) fn any_live(&self) -> bool {
+        self.pending.iter().any(|work| work.retirement == 0)
+    }
+
     pub(super) fn inactive(&mut self) {
         self.inactive = true;
         for work in &mut self.pending {

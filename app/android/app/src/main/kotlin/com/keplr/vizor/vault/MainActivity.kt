@@ -159,14 +159,14 @@ open class MainActivity : FlutterActivity() {
     internal var privacyTransitionDriver: PrivacyTransitionDriver = RustPrivacyTransitionDriver
     private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
         applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
-    private var autoLockOwner: AndroidAutoLockOwner? = null
+    internal var lifecycleDriver: AndroidLifecycleDriver
+        get() = boundLifecycleDriver ?: AndroidAutoLock.process(this).also { boundLifecycleDriver = it }
+        set(value) { boundLifecycleDriver = value }
+    private var boundLifecycleDriver: AndroidLifecycleDriver? = null
     private val autoLockSettings by lazy {
         AndroidAutoLockSettings({ AndroidAutoLock.read(presentationStore) },
             { AndroidAutoLock.write(presentationStore, it) }, { isForeground },
             { cancelCredentialForScreenOff(leavingForeground = false) })
-    }
-    private fun requestAutoLockImmediately() {
-        autoLockOwner?.lockImmediately() ?: lockWalletForLifecycle()
     }
     private val oneTimeVerification by lazy {
         experimentalSettings(ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION,
@@ -209,8 +209,6 @@ open class MainActivity : FlutterActivity() {
         override val setupScope: NativeScope? get() = activity.setupScope
         override val accountChannel: MethodChannel? get() = activity.accountChannel
         override val probeExecutor: java.util.concurrent.ExecutorService get() = activity.probeExecutor
-        override var sessionLockTask: SessionSelection.Lease? by activity::sessionLockTask
-        override var lifecycleLockForegroundRetryPending: Boolean by activity::lifecycleLockForegroundRetryPending
         override val requestKeepAwake: AndroidRequestKeepAwakeController get() = activity.requestKeepAwake
         override val qrPresentation: QrPresentationController get() = activity.qrPresentation
         override val privateWorkEffects: PrivateWorkEffects get() = activity.privateWorkEffects
@@ -259,21 +257,6 @@ open class MainActivity : FlutterActivity() {
     private fun publishSessionState(): Boolean =
         walletSession.publishSessionState()
 
-    private fun retryWalletLockOnForeground() =
-        walletSession.retryWalletLockOnForeground()
-
-    private fun shutdownLifecycleLockOwner() =
-        walletSession.shutdownLifecycleLockOwner()
-
-    private fun lockWalletForLifecycle() =
-        walletSession.lockWalletForLifecycle()
-
-    private fun registeredLockResources(): Boolean =
-        walletSession.registeredLockResources()
-
-    private fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) =
-        walletSession.lockWalletExplicitly(result, publicFramePainted)
-
     internal fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) =
         walletSession.switchNetwork(target, expectedSession, result)
 
@@ -286,15 +269,11 @@ open class MainActivity : FlutterActivity() {
     private fun inspectVaultWithViewing(result: MethodChannel.Result) =
         walletSession.inspectVaultWithViewing(result)
 
-    // This is a native worker resource, not selected-session authority.
-    private var sessionLockTask: SessionSelection.Lease? = null
-    // Scheduling only: retain one foreground request behind the current executor.
-    private var lifecycleLockForegroundRetryPending = false
     private fun screenIsInteractive(): Boolean =
         AndroidAutoLock.deviceSafe(this)
     private fun cancelCredentialForScreenOff(leavingForeground: Boolean = true) {
         appPrivacyCover.protectForOsTransition()
-        requestAutoLockImmediately()
+        lifecycleDriver.lockImmediately()
         if (leavingForeground || !screenIsInteractive()) isForeground = false
         cameraPermission.background()
         vaultInspectEpoch += 1
@@ -464,7 +443,7 @@ open class MainActivity : FlutterActivity() {
     /** Native work that Rust's registry cannot describe on its own. */
     internal val nativeOperationActive get() = walletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
     internal val previewPending get() = frozenPreview.hasOwner || scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
-    private fun admissionFacts(): Int {
+    internal fun admissionFacts(): Int {
         val gate = AndroidVaultStorageGate.process
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
         return bit(AdmissionFact.FOREGROUND, isForeground) or bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
@@ -536,15 +515,8 @@ open class MainActivity : FlutterActivity() {
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
-        autoLockOwner = AndroidAutoLock.process(this, sessionSelection).also { owner ->
-            owner.attach(this) {
-                // A foreground retry may already have drained this exact fence.
-                if (sessionSelection.isDraining()) lockWalletForLifecycle()
-                else accountHandler.post { resumeAfterLifecycleLock() }
-                walletFlow?.close()
-            }
-            runCatching { AndroidAutoLock.read(presentationStore) }.onFailure { owner.lockImmediately() }
-        }
+        lifecycleDriver.attach(walletSession)
+        runCatching { AndroidAutoLock.read(presentationStore) }.onFailure { lifecycleDriver.lockImmediately() }
         // The root journal is reconciled only after a fresh authenticated root read.
         // Never inspect or adopt the former single-seed namespace.
     }
@@ -741,7 +713,7 @@ open class MainActivity : FlutterActivity() {
                             appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
                     }, observeCompletion = { observeContext(securityLogObserver.wrap(call, it)) })
                     else observeContext(securityLogObserver.wrap(call, originalResult))
-                val autoLockAdmitted = autoLockOwner?.checkBeforeAdmission() ?: AndroidAutoLock.checkBeforeAdmission()
+                val autoLockAdmitted = lifecycleDriver.checkBeforeAdmission()
                 // Cancellation, concealment and cleanup must remain reachable behind the cover.
                 if (call.method in retainedDisplayActions) {
                     val refusal = if (autoLockAdmitted) admissionRefusal(Admit.OWNED) else VaultFailureCode.INACTIVE
@@ -828,14 +800,7 @@ open class MainActivity : FlutterActivity() {
                         val painted = PresentationRequest.lockWallet(call.arguments)
                         if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
-                        else if (!isForeground && !canRetryFailedLock())
-                            result.error("vault_busy", "Wallet lock is unavailable now.", null)
-                        else if (!registeredLockResources()) {
-                            val fault = custodyFault
-                            result.error(if (fault) "vault_storage" else "vault_busy",
-                                if (fault) "Wallet lock did not complete." else "Wallet lock is unavailable now.", null)
-                        }
-                        else lockWalletExplicitly(result, painted)
+                        else walletSession.lockWallet(result, painted)
                     }
                     "vaultInspect" -> {
                         if (!VaultInspectContract.accepts(call.arguments)) result.error("invalid_argument", "Invalid vault inspection request.", null)
@@ -893,7 +858,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
-        autoLockOwner?.start(this)
+        lifecycleDriver.start(walletSession)
     }
 
     override fun onResume() {
@@ -904,10 +869,12 @@ open class MainActivity : FlutterActivity() {
     private fun resumedHost() = !isDestroyed && !isFinishing &&
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
 
+    internal fun userCanLock() = resumedHost() && screenIsInteractive()
+
     // Only Rust's failed Lock can expose the public retry screen behind the
     // fence. Its frame still needs the exact privacy proof. Signing stays closed.
     private fun canRetryFailedLock(): Boolean {
-        if (!resumedHost() || !screenIsInteractive()) return false
+        if (!userCanLock()) return false
         val state = sessionSelection.state()
         return state.status == 0 && state.lockPending && state.flags and SessionCommand.LOCK_FAILURE != 0
     }
@@ -919,19 +886,15 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun resumeIfAdmitted() {
-        val admitted = autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE) != false
+        val admitted = lifecycleDriver.active()
         if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = admitted
         protectTransientOsCover()
-        if (!admitted) {
-            retryWalletLockOnForeground()
-            return
-        }
+        if (!admitted) return
         flushClearedFailures()
         homePresentationEffects?.resume()
         credentialOperations?.resume()
         recoveryOwner?.resume()
-        retryWalletLockOnForeground()
         nativeVault.resume()
         // Transient inactivity revoked keep-awake. Reacquire it only for a
         // retained scan that is still live; its original deadline is unchanged.
@@ -957,7 +920,7 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects?.pause()
         protectTransientOsCover()
         isForeground = false
-        autoLockOwner?.pause()
+        lifecycleDriver.pause()
         val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
         if (!cameraPermissionTransition) cameraPermission.background()
         retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
@@ -972,7 +935,7 @@ open class MainActivity : FlutterActivity() {
                 scope.owner.privateWork?.phase(PrivateWorkPhase.SIGNING_DISPLAY)
             }
         }
-        autoLockOwner?.stop(this)
+        lifecycleDriver.stop(walletSession)
         retirePrivateForInactivity(preserveNativeVault = false, stopped = true)
         cameraPermission.background()
         super.onStop()
@@ -981,7 +944,6 @@ open class MainActivity : FlutterActivity() {
     private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
         if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
         isForeground = false
-        lifecycleLockForegroundRetryPending = false
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
         qrPresentation.revokeAll()
@@ -1029,7 +991,6 @@ open class MainActivity : FlutterActivity() {
         }
         protectTransientOsCover()
         isForeground = false
-        lifecycleLockForegroundRetryPending = false
         cameraPermission.background()
         frozenPreview.clearAll()
         requestKeepAwake.revokeAll()
@@ -1059,8 +1020,7 @@ open class MainActivity : FlutterActivity() {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
         }
-        if (autoLockOwner == null) lockWalletForLifecycle() else autoLockOwner?.detach(this)
-        autoLockOwner = null
+        lifecycleDriver.detach(walletSession)
         walletFlow?.close()
         qrPresentation.revokeAll()
         setupSession.interruptSetupFlow()
@@ -1077,7 +1037,7 @@ open class MainActivity : FlutterActivity() {
             if (scope.committed) scope.owner.abandon() else scope.owner.close()
             if (nativeScope === scope) nativeScope = null
         }
-        shutdownLifecycleLockOwner()
+        probeExecutor.shutdownNow()
         super.onDestroy()
     }
 
