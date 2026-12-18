@@ -6,7 +6,7 @@ use vault_core::{
     round_validation::recompute_candidate_review,
     signing_account::SigningAccountContext,
     signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError},
-    spend::{OutputRole, SpendPolicy},
+    spend::{CompactSignerView, OutputRole, SpendError, SpendPolicy, SpendShape},
 };
 use vault_protocol::{
     Error, MAX_SIGNING_TOTAL_PCZT_BYTES, NetworkId, RequestId, SigningRequest, UrFragmentEncoder,
@@ -16,7 +16,10 @@ use vault_protocol::{
 };
 use vault_store::native_vault::VaultDraft;
 use vault_test_host::{
-    fixture::synthetic_nu7_target_height,
+    fixture::{
+        SYNTHETIC_SENDER_SEED, build_multiple_recipient_vault_fixture_for_seed_and_network,
+        synthetic_nu7_target_height, synthetic_nu8_target_height,
+    },
     gift_card_fixture::{GIFT_CARD_ZAT, GiftCardFunding, GiftCardGroup, build_gift_card_group},
     round_fixture,
 };
@@ -197,4 +200,130 @@ fn the_per_pool_action_limit_is_reachable_in_one_request() {
     assert_eq!(group.ironwood_actions, signing_limits::MAX_ACTIONS_PER_POOL);
     // Only 600-byte fragments carry it.
     assert!(frames(&request, MOBILE_FRAGMENT_BYTES).is_none());
+}
+
+/// What a producer knows about a group before it builds the request.
+fn producer_view(group: &GiftCardGroup, cards: usize) -> CompactSignerView {
+    CompactSignerView {
+        actions: group.orchard_actions + group.ironwood_actions,
+        paying_outputs: cards + CHANGE,
+        user_address_bytes: group.card_addresses.iter().map(String::len).sum(),
+        memos: 0,
+    }
+}
+
+fn producer_shape(group: &GiftCardGroup, notes: usize) -> SpendShape {
+    SpendShape {
+        orchard_actions: group.orchard_actions,
+        ironwood_actions: group.ironwood_actions,
+        sapling_spends: 0,
+        sapling_outputs: 0,
+        transparent_inputs: 0,
+        transparent_outputs: 0,
+        transparent_actions: 0,
+        required_signatures: notes,
+    }
+}
+
+#[test]
+fn the_compact_view_bound_holds_for_every_group_shape() {
+    for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+        for target in [
+            synthetic_nu7_target_height(network).unwrap(),
+            synthetic_nu8_target_height(network).unwrap(),
+        ] {
+            for funding in [GiftCardFunding::Orchard, GiftCardFunding::Ironwood] {
+                for (notes, cards) in [
+                    (1, 1),
+                    (2, 1),
+                    (8, 1),
+                    (1, 10),
+                    (32, 10),
+                    (1, 50),
+                    (50, 50),
+                    (1, 100),
+                    (16, 100),
+                    (49, 100),
+                    (64, 100),
+                    (1, 124),
+                ] {
+                    let note_zat =
+                        (cards as u64 * GIFT_CARD_ZAT + 2_000_000).div_ceil(notes as u64) + 100_000;
+                    let group = build_gift_card_group(
+                        network, target, funding, notes, note_zat, cards, CHANGE,
+                    )
+                    .unwrap();
+                    let bound = producer_view(&group, cards).upper_bound_bytes().unwrap();
+                    let actual = group.signer_pczt.len();
+                    assert!(
+                        actual <= bound,
+                        "{network:?} {funding:?} {notes} notes {cards} cards: {actual} > {bound}"
+                    );
+                }
+            }
+        }
+    }
+    // Text and binary memos, and a change output without a user address.
+    for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+        let fixture = build_multiple_recipient_vault_fixture_for_seed_and_network(
+            &SYNTHETIC_SENDER_SEED,
+            4,
+            network,
+        )
+        .unwrap();
+        let view = CompactSignerView {
+            actions: 5,
+            paying_outputs: 5,
+            user_address_bytes: fixture.recipient_addresses.iter().map(String::len).sum(),
+            memos: 3,
+        };
+        assert!(fixture.signer_pczt.len() <= view.upper_bound_bytes().unwrap());
+    }
+}
+
+#[test]
+fn a_producer_sees_the_same_limits_vault_enforces() {
+    let account = account();
+    let policy = SpendPolicy::provisional_exact(NETWORK, SupportedConsensusBranch::Nu7);
+    for funding in [GiftCardFunding::Orchard, GiftCardFunding::Ironwood] {
+        for cards in [50, 100] {
+            let group = group(funding, 1, cards);
+            assert_eq!(policy.check_shape(&producer_shape(&group, 1)), Ok(()));
+            let view = producer_view(&group, cards);
+            assert!(view.fits_one_request(), "{funding:?} {cards}");
+            // The bound stays within a tenth of the measured view.
+            let bound = view.upper_bound_bytes().unwrap();
+            assert!(bound * 10 <= group.signer_pczt.len() * 11, "{bound}");
+            assert!(request(&account, group.signer_pczt).is_ok());
+        }
+    }
+    // One action over the per-pool limit, and one signature over a transaction's.
+    let over_pool = group(
+        GiftCardFunding::Ironwood,
+        1,
+        signing_limits::MAX_ACTIONS_PER_POOL - CHANGE + 1,
+    );
+    assert_eq!(
+        policy.check_shape(&producer_shape(&over_pool, 1)),
+        Err(SpendError::ResourceActions)
+    );
+    let notes = vault_protocol::MAX_ACTION_SIGNATURES + 1;
+    let over_signatures = group(GiftCardFunding::Ironwood, notes, 100);
+    assert_eq!(
+        policy.check_shape(&producer_shape(&over_signatures, notes)),
+        Err(SpendError::ResourceSignatures)
+    );
+    let core = account.validate_member(
+        policy,
+        request(&account, over_signatures.signer_pczt)
+            .unwrap()
+            .children()[0]
+            .request(),
+        vault_core::spend::SpendScope::Single,
+    );
+    assert!(matches!(core, Err(SpendError::ResourceSignatures)));
+    // Many Orchard notes: the bound refuses before the request bytes would.
+    let orchard = group(GiftCardFunding::Orchard, 50, 100);
+    assert!(!producer_view(&orchard, 100).fits_one_request());
+    assert!(request(&account, orchard.signer_pczt).is_err());
 }
