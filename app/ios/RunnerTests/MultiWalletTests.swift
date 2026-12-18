@@ -3721,9 +3721,8 @@ final class MultiWalletTests: XCTestCase {
       NativeBridgeTestMessenger.resumeReadiness(for: bridge)
       bridge.testMultiWalletBackgroundLock = { backgroundAttempts += 1 }
       bridge.testSessionLockDidStep = { _ in stepped.signal() }
-      // An expired admission check can run off main. Its Lock delivery then
-      // stays queued behind this block.
-      DispatchQueue.global().sync { bridge.testRequestLifecycleLock() }
+      // Rust fences now. The Lock delivery stays queued behind this block.
+      bridge.testRequestLifecycleLock()
       XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
       messenger.call("lockVaultWallet", arguments: ["version": 1]) { reply = $0; replied.fulfill() }
       XCTAssertNil(reply, "The newer explicit request must own a real Rust executor")
@@ -3785,7 +3784,7 @@ final class MultiWalletTests: XCTestCase {
     onMain {
       bridge.testMultiWalletBackgroundLock = { backgroundAttempts += 1 }
       bridge.testMultiWalletBackgroundLockDidFinish = { finished.fulfill() }
-      DispatchQueue.global().sync { bridge.testRequestLifecycleLock() }
+      bridge.testRequestLifecycleLock()
       messenger.call("lockVaultWallet", arguments: ["version": 1]) { refused = $0 }
       XCTAssertEqual((refused as? FlutterError)?.code, "vault_busy")
       XCTAssertFalse(bridge.testBackgroundLockIsInFlight,

@@ -272,9 +272,10 @@ fn one_lock_is_requested_until_a_safe_foreground_is_admitted_again() {
         (LockNow, true, true, false, false),
         (Active, true, true, false, false),
         (Admission, true, true, false, false),
-        // It drained while the device is still unsafe.
+        // It drained while the device is still unsafe. A check asks for no
+        // second Lock, but an explicit one always does.
         (Admission, false, false, false, false),
-        (LockNow, true, false, false, false),
+        (LockNow, true, false, true, false),
         // An actual return to an unsafe device asks for one more.
         (Active, false, false, true, false),
         (Active, false, true, false, false),
@@ -413,6 +414,31 @@ fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
     let fresh = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
     assert_ne!(fresh, 0);
     assert_eq!(vault_work_end(fresh), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn a_completed_user_lock_never_hides_the_next_auto_lock_request() {
+    use super::super::session::*;
+    let _global = crate::global_c_abi_test_guard();
+    vault_auto_lock_event(AUTO_LOCK_ACTIVE, 0, 1, 0, 0);
+    let user = crate::vault_session_transition(SESSION_LOCK_CLAIM, 1, 0);
+    assert_eq!(user.status, VaultNativeStatus::Ok);
+    // Joining the user's running Lock asks native for nothing.
+    assert_eq!(
+        vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 2, 1, 0, 0).lock,
+        0
+    );
+    while crate::vault_session_transition(SESSION_LOCK_STEP, 3, user.ticket).status
+        == VaultNativeStatus::Pending
+    {}
+    assert_eq!(
+        crate::vault_session_transition(SESSION_LOCK_RECEIPT, 4, user.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    // Native clears the user Lock's retry policy on exactly this request.
+    let next = vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 5, 1, 0, 0);
+    assert_eq!((next.lock, next.admitted), (1, 0));
+    assert!(owner().lock().unwrap().session_control.lock_pending());
 }
 
 #[test]

@@ -194,10 +194,12 @@ impl AutoLock {
             }
             AutoLockEvent::Admission => !device_safe || self.expired(now_ms),
         };
-        // One Lock covers everything until the next admission. Only an actual
-        // return to an unsafe device asks again, because Android resumes its
-        // foreground work from that Lock's completion.
-        let request = lock && !lock_pending && (!self.requested || event == AutoLockEvent::Active);
+        // One Lock covers every check until the next admission. An explicit
+        // LockNow always locks, and an actual return to an unsafe device asks
+        // again because Android resumes from that Lock's completion.
+        let request = lock
+            && !lock_pending
+            && (!self.requested || matches!(event, AutoLockEvent::LockNow | AutoLockEvent::Active));
         if lock {
             self.consume_deadline();
             self.requested = true;

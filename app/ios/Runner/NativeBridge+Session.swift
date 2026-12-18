@@ -278,12 +278,20 @@ extension NativeBridge {
 
   func lockMultiWalletAfterBackground(_: SessionCall) {
     precondition(Thread.isMainThread)
-    // Rust fenced for a new lifecycle Lock, so an earlier user Lock has drained.
-    // A user Lock already claimed on this fence keeps its own retry policy.
-    if !session.sessionLockInFlight, !session.sessionLockFailed { session.sessionLockNeedsExplicitRetry = false }
-    session.privateWorkEffects.applyRetirements()
-    publishMultiWalletRetirement(session.call)
-    startMultiWalletBackgroundLockAttemptIfIdle()
+    // Rust has already fenced. Start behind work queued before this request,
+    // so its callbacks cannot make a user Lock refuse to join this one.
+    rustQueue.async {
+      DispatchQueue.main.async {
+        // The fence is new, so an earlier user Lock has drained. A user Lock
+        // already claimed on this fence keeps its own retry policy.
+        if !self.session.sessionLockInFlight, !self.session.sessionLockFailed {
+          self.session.sessionLockNeedsExplicitRetry = false
+        }
+        self.session.privateWorkEffects.applyRetirements()
+        self.publishMultiWalletRetirement(self.session.call)
+        self.startMultiWalletBackgroundLockAttemptIfIdle()
+      }
+    }
   }
 
   func retireWalletCredentialWork(_: SessionCall) {
