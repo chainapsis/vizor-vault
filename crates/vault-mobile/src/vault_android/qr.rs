@@ -182,7 +182,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundPhase<'local
     _env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jint {
-    catch_unwind(vault_round_phase).unwrap_or(crate::round_api::flow::ROUND_PHASE_CLOSING) as jint
+    catch_unwind(|| vault_round_phase()).unwrap_or(crate::round_api::flow::ROUND_PHASE_CLOSING)
+        as jint
 }
 
 #[unsafe(no_mangle)]
@@ -225,9 +226,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCameraStoppe
     scan: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
-        Ok(scan) => {
-            round_hidden_packet(&env, vault_round_camera_stopped(scan))
-        }
+        Ok(scan) => round_hidden_packet(&env, vault_round_camera_stopped(scan)),
         Err(status) => native_packet(&env, status, &[0; 32]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
