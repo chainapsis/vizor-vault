@@ -229,7 +229,11 @@ void main() {
           expectInSection(section, node.label);
         }
 
-        await expectRow(null, 'Signing with', 'Camera fixture vault');
+        await expectRow(
+          null,
+          'Signing with',
+          'Camera fixture vault\nVault ID A B C D',
+        );
         await expectRow(null, 'Network', 'Zcash testnet');
         await tester.ensureVisible(find.byType(ReviewPoolFlow));
         final poolNodes = find.bySemanticsLabel('Ironwood');

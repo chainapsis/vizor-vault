@@ -281,7 +281,7 @@ void main() {
                         asCard: true,
                         compact: false,
                       )
-                    : IntentSummaryRow(label: ScreenCopy.memo, value: memo),
+                    : ReviewMessageRow(value: memo),
                 scale: scale,
               ),
             );
@@ -355,10 +355,7 @@ void main() {
         ScreenCopy.memoDataDetails,
       ]) {
         await tester.pumpWidget(
-          host(
-            IntentSummaryRow(label: ScreenCopy.memo, value: memo),
-            scale: scale,
-          ),
+          host(ReviewMessageRow(value: memo), scale: scale),
         );
         expect(find.byType(VaultDisclosureRow), findsNothing, reason: memo);
       }

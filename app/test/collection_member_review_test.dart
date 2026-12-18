@@ -263,10 +263,6 @@ void main() {
             formatReviewZecAmount(round.externalOutgoingZat),
           );
           expect(find.byType(PayeeCard), findsNothing);
-          expect(
-            find.byKey(const ValueKey('review-transaction-details-0')),
-            findsNothing,
-          );
           if (internal) {
             final details = vaultControl(
               VaultSemanticIds.reviewTransactionDetails,

@@ -262,6 +262,7 @@ class PayeeCard extends StatelessWidget {
     this.addressIdentifier,
     this.addressKey,
     this.amount,
+    this.message,
     this.quantumSafe = false,
   });
   final String kind, address;
@@ -274,6 +275,9 @@ class PayeeCard extends StatelessWidget {
 
   /// What this address receives, where a review lists several.
   final DetailRow? amount;
+
+  /// The memo this address receives, where a review lists several.
+  final Widget? message;
 
   @override
   Widget build(BuildContext context) => Section(
@@ -294,6 +298,7 @@ class PayeeCard extends StatelessWidget {
         ),
       ),
       ?amount,
+      ?message,
     ],
   );
 }
