@@ -205,17 +205,34 @@ impl CompactSignerView {
             .is_some_and(|bytes| bytes <= vault_protocol::MAX_PCZT_BYTES)
     }
 
-    /// Whether these transactions fit one signing request, reviewed and
-    /// approved once: each within the PCZT limit, no more than the member
-    /// limit, together within the request's PCZT budget, and with the round
-    /// request's framing around them within the envelope.
-    pub fn fit_one_request(children: &[CompactSignerView]) -> bool {
+    /// Whether these transactions, each its shape and compact view, fit one
+    /// signing request, reviewed and approved once: no more than the member
+    /// limit, the round's aggregate signatures and Quantum-Safe inputs within
+    /// their limits, each PCZT within the PCZT limit, together within the
+    /// request's PCZT budget, and with the round request's framing around
+    /// them within the envelope.
+    pub fn fit_one_request(children: &[(SpendShape, CompactSignerView)]) -> bool {
         if children.is_empty() || children.len() > vault_protocol::MAX_SIGNING_ROUND_MEMBERS {
+            return false;
+        }
+        let total = |count: fn(&SpendShape) -> usize, limit: usize| {
+            children
+                .iter()
+                .try_fold(0usize, |sum, (shape, _)| sum.checked_add(count(shape)))
+                .is_some_and(|sum| sum <= limit)
+        };
+        if !total(
+            |shape| shape.required_signatures,
+            vault_protocol::MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
+        ) || !total(
+            |shape| shape.quantum_safe_inputs,
+            vault_protocol::signing_limits::MAX_PQ_INPUTS,
+        ) {
             return false;
         }
         let Some(bounds) = children
             .iter()
-            .map(|child| {
+            .map(|(_, child)| {
                 child
                     .upper_bound_bytes()
                     .filter(|&bytes| bytes <= vault_protocol::MAX_PCZT_BYTES)
@@ -241,6 +258,15 @@ impl CompactSignerView {
 mod tests {
     use super::*;
     use vault_protocol::{NetworkId, signing_limits};
+
+    /// Whether these views fit one request, with no signatures.
+    fn fits(views: &[CompactSignerView]) -> bool {
+        let children: Vec<_> = views
+            .iter()
+            .map(|view| (SpendShape::default(), *view))
+            .collect();
+        CompactSignerView::fit_one_request(&children)
+    }
 
     /// 50 recipients and four change outputs from one Ironwood note.
     fn shape() -> SpendShape {
@@ -323,10 +349,10 @@ mod tests {
         };
         assert_eq!(fifty.upper_bound_bytes(), Some(1_024 + 54 * 640 + 5_500));
         assert!(fifty.fits_signer_pczt());
-        assert!(CompactSignerView::fit_one_request(&[fifty; 2]));
+        assert!(fits(&[fifty; 2]));
         // Four such transactions exceed the request's PCZT budget.
-        assert!(!CompactSignerView::fit_one_request(&[fifty; 4]));
-        assert!(!CompactSignerView::fit_one_request(&[]));
+        assert!(!fits(&[fifty; 4]));
+        assert!(!fits(&[]));
         let hundred = CompactSignerView {
             actions: 104,
             paying_outputs: 104,
@@ -334,7 +360,7 @@ mod tests {
             ..CompactSignerView::default()
         };
         assert!(!hundred.fits_signer_pczt());
-        assert!(!CompactSignerView::fit_one_request(&[hundred]));
+        assert!(!fits(&[hundred]));
         // 64 small transactions stay within the bytes; a 65th is one too many.
         let tiny = CompactSignerView {
             actions: 1,
@@ -342,11 +368,8 @@ mod tests {
             ..CompactSignerView::default()
         };
         let members = vault_protocol::MAX_SIGNING_ROUND_MEMBERS;
-        assert!(CompactSignerView::fit_one_request(&vec![tiny; members]));
-        assert!(!CompactSignerView::fit_one_request(&vec![
-            tiny;
-            members + 1
-        ]));
+        assert!(fits(&vec![tiny; members]));
+        assert!(!fits(&vec![tiny; members + 1]));
         for invalid in [
             CompactSignerView {
                 paying_outputs: 55,
@@ -356,7 +379,7 @@ mod tests {
         ] {
             assert_eq!(invalid.upper_bound_bytes(), None);
             assert!(!invalid.fits_signer_pczt());
-            assert!(!CompactSignerView::fit_one_request(&[invalid]));
+            assert!(!fits(&[invalid]));
         }
     }
 
@@ -468,7 +491,7 @@ mod tests {
             ..CompactSignerView::default()
         };
         assert!(shielding.fits_signer_pczt());
-        assert!(CompactSignerView::fit_one_request(&[shielding; 8]));
+        assert!(fits(&[shielding; 8]));
         let overflow = CompactSignerView {
             transparent_inputs: usize::MAX,
             ..CompactSignerView::default()
@@ -495,41 +518,63 @@ mod tests {
         // envelope together.
         let largest = MAX_PCZT_BYTES - 1;
         let rest = MAX_SIGNING_TOTAL_PCZT_BYTES - largest;
-        assert!(CompactSignerView::fit_one_request(&[
-            bounded(largest),
-            bounded(rest)
-        ]));
-        assert!(!CompactSignerView::fit_one_request(&[
-            bounded(largest),
-            bounded(rest + 1)
-        ]));
+        assert!(fits(&[bounded(largest), bounded(rest)]));
+        assert!(!fits(&[bounded(largest), bounded(rest + 1)]));
         // A child at the PCZT limit takes a longer length head: the same total
         // is within the PCZT budget but not the envelope.
         let fill = MAX_SIGNING_ENVELOPE_BYTES
             - MAX_PCZT_BYTES
             - signing_round_request_framing(&[MAX_PCZT_BYTES, largest]);
         assert!(fill + MAX_PCZT_BYTES < MAX_SIGNING_TOTAL_PCZT_BYTES);
-        assert!(CompactSignerView::fit_one_request(&[
-            bounded(MAX_PCZT_BYTES),
-            bounded(fill)
-        ]));
-        assert!(!CompactSignerView::fit_one_request(&[
-            bounded(MAX_PCZT_BYTES),
-            bounded(fill + 1)
-        ]));
+        assert!(fits(&[bounded(MAX_PCZT_BYTES), bounded(fill)]));
+        assert!(!fits(&[bounded(MAX_PCZT_BYTES), bounded(fill + 1)]));
         // Sixty-four children carry framing two children do not.
         let members = vault_protocol::MAX_SIGNING_ROUND_MEMBERS;
         let each = MAX_SIGNING_TOTAL_PCZT_BYTES / members;
         let framing = signing_round_request_framing(&vec![each; members]);
         assert!(each * members + framing > MAX_SIGNING_ENVELOPE_BYTES);
-        assert!(!CompactSignerView::fit_one_request(&vec![
-            bounded(each);
-            members
-        ]));
-        let fits = (MAX_SIGNING_ENVELOPE_BYTES - framing) / members;
-        assert!(CompactSignerView::fit_one_request(&vec![
-            bounded(fits);
-            members
-        ]));
+        assert!(!fits(&vec![bounded(each); members]));
+        let largest = (MAX_SIGNING_ENVELOPE_BYTES - framing) / members;
+        assert!(fits(&vec![bounded(largest); members]));
+    }
+
+    #[test]
+    fn a_request_plan_counts_the_round_signatures_and_quantum_safe_inputs() {
+        use vault_protocol::{MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, signing_limits};
+        let view = CompactSignerView {
+            actions: 2,
+            paying_outputs: 2,
+            ..CompactSignerView::default()
+        };
+        let signing = |signatures| {
+            (
+                SpendShape {
+                    required_signatures: signatures,
+                    ..SpendShape::default()
+                },
+                view,
+            )
+        };
+        // Thirteen members of 63 signatures and one of the remainder.
+        let mut children = vec![signing(63); 12];
+        children.push(signing(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES - 63 * 12));
+        assert_eq!(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, 817);
+        assert!(CompactSignerView::fit_one_request(&children));
+        children.push(signing(1));
+        assert!(!CompactSignerView::fit_one_request(&children));
+        let coins = |inputs| {
+            (
+                SpendShape {
+                    quantum_safe_inputs: inputs,
+                    required_signatures: inputs,
+                    ..SpendShape::default()
+                },
+                view,
+            )
+        };
+        let mut children = vec![coins(1); signing_limits::MAX_PQ_INPUTS];
+        assert!(CompactSignerView::fit_one_request(&children));
+        children.push(coins(1));
+        assert!(!CompactSignerView::fit_one_request(&children));
     }
 }

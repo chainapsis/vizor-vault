@@ -7,7 +7,10 @@
 use super::fixture_tests::install_base_selection;
 use super::request_kind_budget_tests::{feed, target};
 use super::*;
-use vault_core::{SupportedConsensusBranch, spend::CompactSignerView};
+use vault_core::{
+    SupportedConsensusBranch,
+    spend::{CompactSignerView, SpendShape},
+};
 use vault_protocol::{
     RequestId, SigningRequest, UrFragmentEncoder, logical_manifest::LogicalOperationId,
     signing_limits, signing_round::SigningRoundRequestChild,
@@ -285,8 +288,18 @@ fn pack_by_bytes(address_bytes: usize) -> Vec<usize> {
             Some(recipients) if *recipients < largest => *recipients += 1,
             _ => next.push(1),
         }
-        let views: Vec<_> = next.iter().map(|&c| planned(c, address_bytes)).collect();
-        if !CompactSignerView::fit_one_request(&views) {
+        let children: Vec<_> = next
+            .iter()
+            .map(|&recipients| {
+                let shape = SpendShape {
+                    ironwood_actions: recipients + CHANGE,
+                    required_signatures: 1,
+                    ..SpendShape::default()
+                };
+                (shape, planned(recipients, address_bytes))
+            })
+            .collect();
+        if !CompactSignerView::fit_one_request(&children) {
             return plan;
         }
         plan = next;
