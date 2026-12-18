@@ -89,7 +89,10 @@ pub(crate) fn auto_lock_event(event: u32, now: u64, safe: u32, delay: u32) -> Au
 fn c_abi_rejects_unknown_input_and_fails_closed() {
     let _global = crate::global_c_abi_test_guard();
     auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
-    let refused = [auto_lock_event(0, 0, 1, 0), auto_lock_event(12, 0, 1, 0)];
+    let refused = [
+        auto_lock_event(0, 0, 1, 0),
+        auto_lock_event(u32::MAX, 0, 1, 0),
+    ];
     for (index, result) in refused.iter().enumerate() {
         assert_eq!(result.status, VaultNativeStatus::InvalidInput);
         assert_eq!(result.admitted, 0);

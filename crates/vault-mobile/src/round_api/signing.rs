@@ -828,7 +828,7 @@ pub fn approve(
     #[cfg(test)]
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
     {
-        let viewing = viewing_api::healthy_lock()?;
+        let mut viewing = viewing_api::healthy_lock()?;
         if viewing.generation != marker.5 {
             return Err(VaultNativeStatus::ViewingStale);
         }
@@ -874,6 +874,8 @@ pub fn approve(
             lease: held,
             expected_geometry,
         }));
+        drop(session);
+        flow::approval_started(&mut viewing);
     };
     let claim = phase_guard.disarm();
     drop(claim);
@@ -885,9 +887,16 @@ pub fn approve(
 }
 
 pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus> {
-    // Exact rollback is cleanup, including after the action deadline. It
-    // consumes the lease without granting a read or extending authorization.
     let viewing = viewing_api::healthy_lock()?;
+    rollback_locked(&viewing, lease)
+}
+
+/// Exact rollback is cleanup, including after the action deadline. It consumes
+/// the lease without granting a read or extending authorization.
+pub(super) fn rollback_locked(
+    viewing: &viewing_api::ViewingOwner,
+    lease: RoundLease,
+) -> Result<(), VaultNativeStatus> {
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
@@ -898,7 +907,7 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus
     let RoundSession::Active(round) = round.as_mut() else {
         return Err(VaultNativeStatus::InvalidLease);
     };
-    if !round.is_current(&viewing) {
+    if !round.is_current(viewing) {
         return Err(VaultNativeStatus::ViewingStale);
     }
     let ActiveRoundPhase::Authorizing(value) = &round.phase else {

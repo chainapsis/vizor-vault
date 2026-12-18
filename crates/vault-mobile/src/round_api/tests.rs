@@ -2109,6 +2109,7 @@ fn revoked_redisplay_drops_its_response_reference_before_worker_drain() {
 fn revoked_indexed_frame_erases_before_worker_drain_and_cannot_publish() {
     let _guard = crate::lock_process_owner_for_test();
     let (begun, response, _) = publish_base_response(true);
+    drop(redisplay(&response, NOW_MS).unwrap());
     arm_redisplay_pause();
     let worker = std::thread::spawn(move || {
         reset_worker_drain_probe();

@@ -13,6 +13,7 @@ use vault_protocol::{
 
 mod abi;
 mod fixtures;
+mod flow_tests;
 
 pub(crate) use abi::{
     abi_arm_prepare_pause, abi_arm_receive_pause, abi_arm_redisplay_pause, abi_begin_and_fragments,

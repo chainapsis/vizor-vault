@@ -493,6 +493,13 @@ pub(super) fn is_poisoned() -> bool {
 
 /// Used only by worker destructors after dropping their payload/authorization.
 /// Recovering this guard permits drain accounting, never resuming work.
+/// A signing cleanup failed. New work stays refused for this process.
+pub(super) fn latch_signing_fault(viewing: &mut ViewingOwner) {
+    viewing
+        .session_control
+        .report_work_fault(1 << private_work::VAULT_WORK_SIGNING_ROUND);
+}
+
 pub(super) fn cleanup_lock() -> std::sync::MutexGuard<'static, ViewingOwner> {
     owner()
         .lock()

@@ -29,6 +29,7 @@ fn signing_authority_ends_at_process_exit() {
             }
             "responded" => {
                 let (_, response, _) = publish_base_response(true);
+                redisplay(&response, NOW_MS).unwrap();
                 assert!(response_frame(&response, 0).is_ok());
                 channel.write_all(&response.handle.bytes).unwrap();
                 channel.write_all(&response.acknowledgement.bytes).unwrap();

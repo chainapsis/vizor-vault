@@ -202,6 +202,13 @@ pub struct VaultRoundDeliveryResult {
     pub delivery_state: u32,
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_round_phase() -> u32 {
+    catch_result(round_api::flow::phase, || {
+        round_api::flow::ROUND_PHASE_CLOSING
+    })
+}
+
 fn empty_token() -> VaultNativeToken {
     VaultNativeToken::default()
 }

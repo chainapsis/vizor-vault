@@ -40,6 +40,16 @@ pub const LIFECYCLE_SETTLE: u32 = 10;
 /// one, destroyed.
 pub const LIFECYCLE_DETACHED: u32 = 11;
 
+/// Cancels the scan of the one signing round. An earlier response stays.
+pub const LIFECYCLE_ROUND_CANCEL: u32 = 12;
+/// Ends the whole signing round.
+pub const LIFECYCLE_ROUND_END: u32 = 13;
+/// Native hid the response.
+pub const LIFECYCLE_ROUND_HIDE: u32 = 14;
+/// The credential work of an approval drained. `arg` is one when the prompt was
+/// closed or expired, so the review may stay.
+pub const LIFECYCLE_ROUND_SETTLED: u32 = 15;
+
 /// Cover private content.
 pub const LIFECYCLE_EFFECT_COVER: u32 = 1;
 /// Release the response QR, previews and keep-awake, and retire registered work.
@@ -67,6 +77,10 @@ pub const LIFECYCLE_EFFECT_KEEP_FRAME: u32 = 2048;
 pub const LIFECYCLE_EFFECT_LOCK_FAILED: u32 = 4096;
 /// The signing approval ran out of time. End its credential work as expired.
 pub const LIFECYCLE_EFFECT_EXPIRE_APPROVAL: u32 = 8192;
+/// The signing round is closing. Cancel its credential work.
+pub const LIFECYCLE_EFFECT_CANCEL_APPROVAL: u32 = 16384;
+/// A signing cleanup still waits after the protected-action cap. Tell the user.
+pub const LIFECYCLE_EFFECT_CLEANUP_DELAYED: u32 = 32768;
 
 pub const LIFECYCLE_REPLY_LOCKED: u32 = 1;
 pub const LIFECYCLE_REPLY_BUSY: u32 = 2;
@@ -76,6 +90,17 @@ pub const LIFECYCLE_REPLY_INTERRUPTED: u32 = 4;
 pub const LIFECYCLE_REPLY_CLOSED: u32 = 5;
 pub const LIFECYCLE_REPLY_NOT_OPEN: u32 = 6;
 pub const LIFECYCLE_REPLY_SETTLED: u32 = 7;
+/// Nothing of the signing round is left.
+pub const LIFECYCLE_REPLY_ROUND_CLOSED: u32 = 8;
+/// The scan ended and the earlier response stays.
+pub const LIFECYCLE_REPLY_ROUND_RETAINED: u32 = 9;
+/// There was nothing to cancel or end.
+pub const LIFECYCLE_REPLY_ROUND_ABSENT: u32 = 10;
+pub const LIFECYCLE_REPLY_ROUND_HIDDEN: u32 = 11;
+/// The same review may be approved again.
+pub const LIFECYCLE_REPLY_ROUND_REVIEW: u32 = 12;
+/// The round signed.
+pub const LIFECYCLE_REPLY_ROUND_RESPONSE: u32 = 13;
 
 /// Auto-lock admits protected work in this foreground.
 pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
@@ -175,6 +200,7 @@ pub extern "C" fn vault_lifecycle_event(
             result
         }
         LIFECYCLE_DRAIN => drain(now_ms),
+        LIFECYCLE_ROUND_CANCEL..=LIFECYCLE_ROUND_SETTLED => round(event, now_ms, arg),
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
         LIFECYCLE_SETTLE => settled(now_ms),
@@ -235,13 +261,21 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         _ => {}
     }
     let mut result = VaultLifecycleResult::new(0, flags);
-    if event == AutoLockEvent::Wake && arg != 0 {
+    let round_ticket = crate::round_api::flow::owns(arg);
+    if event == AutoLockEvent::Wake && arg != 0 && !round_ticket {
         result.reply = control.reply(arg, owner.generation);
         if result.reply != 0 {
             control.answered(arg);
         }
     }
     result.effects = effects(owner, event, facts, arg != 0, &decision);
+    if event == AutoLockEvent::Wake {
+        let round = crate::round_api::flow::wake(owner, now_ms, arg);
+        result.effects |= round.effects;
+        if round_ticket {
+            result.reply = round.reply;
+        }
+    }
     if matches!(event, AutoLockEvent::Active | AutoLockEvent::Wake)
         && crate::round_api::approval_expired(owner)
     {
@@ -319,7 +353,7 @@ fn hold(owner: &mut ViewingOwner, now_ms: u64, facts: u32, result: &mut VaultLif
 
 /// Asks for a worker step when one is due, and for the next wake.
 fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
-    if owner.session_control.queue_drain() {
+    if owner.session_control.queue_drain() | crate::round_api::flow::queue_step(owner) {
         result.flags |= LIFECYCLE_FLAG_DRAIN;
     }
     result.wake_ms = owner
@@ -329,6 +363,7 @@ fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult
         .chain(owner.auto_lock.grace_ms(now_ms))
         .chain(owner.session_control.hold_wake())
         .chain(crate::round_api::approval_wake(owner))
+        .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
         .unwrap_or(0);
 }
@@ -388,11 +423,36 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
         },
         0,
     );
+    crate::round_api::flow::step();
     // The step may have finished something, and `WAKE` gives the answer.
     result.wake_ms = healthy_lock()
         .ok()
-        .and_then(|owner| owner.session_control.next_wake(now_ms))
+        .and_then(|owner| {
+            owner
+                .session_control
+                .next_wake(now_ms)
+                .into_iter()
+                .chain(crate::round_api::flow::next_wake(&owner, now_ms))
+                .min()
+        })
         .unwrap_or(1);
+    result
+}
+
+fn round(event: u32, now_ms: u64, arg: u64) -> VaultLifecycleResult {
+    if crate::ensure_custody_healthy().is_err() {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    }
+    let Ok(mut owner) = owner().lock() else {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    };
+    let report = crate::round_api::flow::report(&mut owner, event, now_ms, arg);
+    let mut result = VaultLifecycleResult {
+        reply: report.reply,
+        ticket: report.ticket,
+        ..VaultLifecycleResult::new(report.effects, 0)
+    };
+    wait(&mut owner, now_ms, &mut result);
     result
 }
 
@@ -481,6 +541,7 @@ fn settled(now_ms: u64) -> VaultLifecycleResult {
 pub(crate) fn lifecycle_delivery_failed() {
     if let Ok(mut owner) = owner().lock() {
         owner.session_control.drain_undelivered();
+        crate::round_api::flow::step_undelivered(&mut owner);
     }
 }
 

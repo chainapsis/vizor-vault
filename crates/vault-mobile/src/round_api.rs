@@ -30,6 +30,7 @@ use vault_protocol::signing_round::SigningRoundResponse;
 
 mod carrier;
 mod clock;
+pub(crate) mod flow;
 mod intake;
 mod prepared;
 mod response;
@@ -1089,6 +1090,7 @@ pub(super) struct RoundRuntime {
     pub(super) closing: Option<ClosingRoundMarker>,
     work: RoundWorkLedger,
     clock: clock::ActionClock,
+    flow: flow::RoundFlow,
     commit_receipt: Option<RoundCommitReceipt>,
     abort_receipt: Option<RoundAbortReceipt>,
 }
@@ -1117,6 +1119,9 @@ impl RoundRuntime {
 
     pub(super) fn preserve_work_from(&mut self, retired: &mut Self) {
         self.work = std::mem::take(&mut retired.work);
+        // Native still waits for its answers, and time never moves back.
+        self.clock = std::mem::take(&mut retired.clock);
+        self.flow = std::mem::take(&mut retired.flow);
     }
 
     #[cfg(test)]
