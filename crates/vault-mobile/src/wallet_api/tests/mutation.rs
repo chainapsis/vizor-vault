@@ -1520,3 +1520,56 @@ fn validate_refuses_staged_entry_and_skips_missing_document_discard() {
     assert!(crate::storage::with_wallet(|files| Ok(files.is_uncertain())).unwrap());
     call(6, [&[]; 8]);
 }
+
+#[test]
+fn removal_ack_polls_through_pending_to_ok_without_replaying_commit() {
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let document = VaultDocument::open(
+        &RootRecord::from_protected_record(&root).unwrap(),
+        &added.doc,
+    )
+    .unwrap();
+    let read = selection::read_selected(&document).unwrap();
+    let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+    let pending = call(
+        4,
+        [
+            &[],
+            &staged.doc,
+            &staged.counter,
+            &[],
+            &[],
+            &[],
+            &staged.token,
+            &[],
+        ],
+    );
+    assert_eq!(pending.code, PENDING);
+    drop(read);
+    let done = call(
+        4,
+        [
+            &[],
+            &staged.doc,
+            &staged.counter,
+            &[],
+            &[],
+            &[],
+            &staged.token,
+            &[],
+        ],
+    );
+    assert_eq!(done.code, OK);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(staged.doc)
+    );
+    call(6, [&[]; 8]);
+}

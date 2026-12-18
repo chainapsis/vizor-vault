@@ -1027,3 +1027,109 @@ fn discard_counter_unlink_stages_keep_or_remove_fixed_name_and_reopen_delayed() 
         }
     }
 }
+
+#[test]
+fn counter_write_stage_matrix_fails_without_token_and_keeps_durable_state() {
+    for (stage, bad_readback) in [
+        (FaultStage::BeforeWrite, false),
+        (FaultStage::BeforeRename, false),
+        (FaultStage::AfterRename, false),
+        (FaultStage::BeforeDirectorySync, false),
+        (FaultStage::AfterRename, true),
+    ] {
+        let _guard = crate::global_c_abi_test_guard();
+        let mut f = Fixture::new();
+        let (root, empty) = bootstrap(&f);
+        occupy(&f, &root, &empty);
+        let existing = f.read("attempts.bin").unwrap();
+        let now = clock();
+        if bad_readback {
+            let path = f.path("attempts.bin");
+            arm_fault(FaultStage::AfterRename, move || {
+                fs::write(&path, vec![0u8; COUNTER_BYTES])
+            });
+        } else {
+            arm_fault(stage, || Err(io::Error::other("injected counter stage")));
+        }
+        let failed = call(
+            2,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                &[],
+                &now,
+                &[],
+                &[crate::wallet_api::ENTRY_UNLOCK],
+            ],
+        );
+        assert_eq!(failed.code, crate::wallet_api::STORAGE, "{stage:?}");
+        assert!(failed.token.iter().all(|byte| *byte == 0), "{stage:?}");
+        let disk = f.read("attempts.bin");
+        f.reopen();
+        let again = call(
+            2,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                &[],
+                &now,
+                &[],
+                &[crate::wallet_api::ENTRY_UNLOCK],
+            ],
+        );
+        if matches!(stage, FaultStage::BeforeWrite | FaultStage::BeforeRename)
+            && !bad_readback
+        {
+            assert_eq!(disk, Some(existing), "{stage:?}");
+            assert_ne!(again.code, crate::wallet_api::STORAGE, "{stage:?}");
+        } else if bad_readback {
+            assert_eq!(again.code, crate::wallet_api::DELAYED, "{stage:?}");
+            assert_eq!(
+                again.wait,
+                vault_store::multi_wallet::FAILURE_DECAY_MS,
+                "{stage:?}"
+            );
+            assert!(again.token.iter().all(|byte| *byte == 0), "{stage:?}");
+        } else {
+            assert_ne!(disk, Some(existing), "{stage:?}");
+            assert!(
+                matches!(again.code, crate::wallet_api::OK | crate::wallet_api::DELAYED),
+                "{stage:?}"
+            );
+        }
+    }
+    // Commit counter write faults also leave no usable token for the failed step.
+    for (stage, bad_readback) in [
+        (FaultStage::BeforeWrite, false),
+        (FaultStage::BeforeRename, false),
+        (FaultStage::AfterRename, false),
+        (FaultStage::BeforeDirectorySync, false),
+        (FaultStage::AfterRename, true),
+    ] {
+        let _guard = crate::global_c_abi_test_guard();
+        let f = Fixture::new();
+        let (root, empty) = bootstrap(&f);
+        let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+        if bad_readback {
+            let path = f.path("attempts.bin");
+            arm_fault(FaultStage::AfterRename, move || {
+                fs::write(&path, vec![0u8; COUNTER_BYTES])
+            });
+        } else {
+            arm_fault_after(stage, 0, || Err(io::Error::other("injected commit counter")));
+        }
+        let failed = commit(&staged.token);
+        assert_eq!(failed.code, crate::wallet_api::STORAGE, "{stage:?}");
+        assert!(failed.token.iter().all(|byte| *byte == 0), "{stage:?}");
+        assert_eq!(
+            settlement(&failed),
+            crate::wallet_api::UNCHANGED,
+            "{stage:?}"
+        );
+        assert_eq!(f.read("wallets.bin"), Some(empty), "{stage:?}");
+    }
+}

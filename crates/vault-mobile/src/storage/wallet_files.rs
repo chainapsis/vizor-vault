@@ -292,7 +292,7 @@ impl WalletFiles {
     /// Marks the journal finished after native durably stored the root.
     pub(crate) fn finish_root(&mut self, store_id: &[u8; 16]) -> io::Result<()> {
         self.require_available()?;
-        let previous = self.validated_journal()?.ok_or_else(storage)?;
+        let previous = self.validated_journal()?.ok_or_else(storage_error)?;
         if &previous[9..] != store_id {
             return Err(storage_error());
         }
@@ -591,7 +591,7 @@ impl WalletFiles {
         if self.document()?.is_some() || self.root_record()?.is_some() {
             return Err(storage_error());
         }
-        let journal = self.validated_journal()?.ok_or_else(storage)?;
+        let journal = self.validated_journal()?.ok_or_else(storage_error)?;
         if journal[8] != 0 || &journal[9..] != store_id {
             return Err(storage_error());
         }

@@ -37,6 +37,10 @@ impl Fixture {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     }
 
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.join(name)
+    }
+
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         fs::read(self.directory.join(name)).ok()
     }
@@ -423,4 +427,105 @@ fn two_nonstructural_read_failures_keep_a_healthy_counter() {
             .map(|value| value.to_vec()),
         Some(counter)
     );
+}
+
+#[test]
+fn root_record_write_rejects_wrong_store_id_without_root_and_finished_journal() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let record = valid_root_record();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(7))).unwrap();
+    crate::storage::with_wallet(|files| {
+        assert!(files.write_root_record(&record, &id(8)).is_err());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.bin"), None);
+    assert_eq!(
+        &f.read("root.prepare").unwrap()[..9],
+        b"VVMINIT1\x00".as_slice()
+    );
+    // An already finished journal is not a pending root-record authorization.
+    crate::storage::with_wallet(|files| files.finish_root(&id(7))).unwrap();
+    crate::storage::with_wallet(|files| {
+        assert!(files.write_root_record(&record, &id(7)).is_err());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.bin"), None);
+    assert_eq!(
+        &f.read("root.prepare").unwrap()[..9],
+        b"VVMINIT1\x01".as_slice()
+    );
+}
+
+#[test]
+fn journal_and_document_write_faults_read_back_and_latch_after_rename() {
+    use crate::storage::files::arm_fault_after;
+    let _guard = crate::global_c_abi_test_guard();
+    // Before the journal rename no uncertainty is latched and no journal exists.
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(3))).unwrap();
+    let _ = f;
+    let f = Fixture::new();
+    crate::storage::files::arm_fault(FaultStage::BeforeRename, || {
+        Err(io::Error::other("journal before rename"))
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.prepare_root(&id(3)).is_err());
+        assert!(!files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.prepare"), None);
+    // After the journal rename a failed sync latches uncertainty and the file exists.
+    let f = Fixture::new();
+    arm_fault_after(FaultStage::AfterRename, 0, || {
+        Err(io::Error::other("journal after rename"))
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.prepare_root(&id(3)).is_err());
+        assert!(files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
+    assert!(f.read("root.prepare").is_some());
+    // A journal readback mismatch also latches uncertainty.
+    let f = Fixture::new();
+    let path = f.path("root.prepare");
+    arm_fault_after(FaultStage::AfterRename, 0, move || {
+        fs::write(&path, vec![9u8; JOURNAL_BYTES])
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.prepare_root(&id(3)).is_err());
+        assert!(files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
+    // Document write fault after rename and bad readback latch uncertainty.
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(5))).unwrap();
+    crate::storage::with_wallet(|files| files.finish_root(&id(5))).unwrap();
+    arm_fault_after(FaultStage::AfterRename, 0, || {
+        Err(io::Error::other("document after rename"))
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.create_document(&Fixture::document(&id(5)), &id(5)).is_err());
+        assert!(files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(5))).unwrap();
+    crate::storage::with_wallet(|files| files.finish_root(&id(5))).unwrap();
+    let path = f.path("wallets.bin");
+    arm_fault_after(FaultStage::AfterRename, 0, move || {
+        fs::write(&path, vec![0u8; DOCUMENT_BYTES])
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.create_document(&Fixture::document(&id(5)), &id(5)).is_err());
+        assert!(files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
 }

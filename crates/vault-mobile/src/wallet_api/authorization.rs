@@ -351,7 +351,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let original_counter = if commits_counter_early {
             Some(counter.clone())
         } else {
-            stored_counter.as_ref().map(|value| value.to_vec())
+            Some(stored_counter.to_vec())
         };
         let prepared = Prepared {
             remaining_delay_ms,
