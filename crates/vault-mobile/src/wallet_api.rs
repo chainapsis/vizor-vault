@@ -325,6 +325,59 @@ fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_prepared_fields(handle: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let gate = gate().ok()?;
+    match gate.entry.as_ref()? {
+        (token, Entry::Prepared(prepared)) if token.bytes.as_slice() == handle => {
+            Some((prepared.document.clone(), prepared.counter.clone()))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_ack_mismatch(handle: &[u8]) {
+    let Ok(mut gate) = gate() else {
+        return;
+    };
+    if gate.busy
+        || !gate
+            .entry
+            .as_ref()
+            .is_some_and(|(token, _)| token.bytes.as_slice() == handle)
+    {
+        return;
+    }
+    let worker = Worker::begin();
+    let epoch = gate.epoch;
+    let (token, entry) = match gate.entry.take() {
+        Some(value) => value,
+        None => {
+            drop(worker);
+            return;
+        }
+    };
+    gate.busy = true;
+    drop(gate);
+    let must_lock = matches!(
+        &entry,
+        Entry::Prepared(Prepared {
+            publication: Publication::Changed(..)
+                | Publication::Removal(_)
+                | Publication::RemovalDraining(_),
+            ..
+        })
+    );
+    if must_lock {
+        drop(entry);
+        let _ = selection::lock();
+    } else {
+        let _ = retire_claim(epoch, token, entry);
+    }
+    drop(worker);
+}
+
 fn fill_token(bytes: &mut [u8; HANDLE_BYTES]) -> Result<(), MultiWalletError> {
     getrandom::fill(bytes).map_err(|_| MultiWalletError::Random)?;
     if *bytes == EMPTY_TOKEN {
@@ -1040,20 +1093,36 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Err(MultiWalletError::InvalidInput);
             }
             let root = RootRecord::from_protected_record(f[0])?;
-            let (document, counter) =
-                crate::storage::with_wallet(|files| Ok((files.document()?, files.counter()?)))
-                    .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let document = crate::storage::with_wallet(|files| files.document())
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
             let occupied = if let Some(document) = document.as_deref() {
                 VaultDocument::open(&root, document)?.occupied() != 0
             } else {
                 false
             };
-            if let Some(counter) = counter.as_deref()
-                && !counter.is_empty()
-            {
-                // Validation never publishes the locally advanced budget. The actual
-                // reserve still returns the checkpoint that native must durably store.
-                AttemptBudget::restore(&root, Some(counter), occupied, clock(f[5])?)?;
+            let stored_counter = crate::storage::with_wallet(|files| {
+                Ok(match files.counter() {
+                    Ok(value) => Ok(value),
+                    Err(error) => Err(error),
+                })
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
+            match stored_counter {
+                Ok(Some(counter)) if !counter.is_empty() => {
+                    // Validation never publishes the locally advanced budget. The actual
+                    // reserve still returns the checkpoint that native must durably store.
+                    if AttemptBudget::restore(&root, Some(&counter), occupied, clock(f[5])?)
+                        .is_err()
+                    {
+                        crate::storage::with_wallet(|files| files.discard_counter())
+                            .map_err(|_| MultiWalletError::InvalidDocument)?;
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    crate::storage::with_wallet(|files| files.discard_counter())
+                        .map_err(|_| MultiWalletError::InvalidDocument)?;
+                }
             }
             crate::storage::with_wallet(|files| {
                 files.reconcile_authenticated();

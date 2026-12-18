@@ -201,10 +201,8 @@ fn mismatched_unwritten_abort_proof_locks_and_reports_storage() {
     let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
     assert_eq!(done.code, OK);
     let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
-    let closed = call(
-        10,
-        [&[], &staged.doc, &[], &[], &[], &[], &staged.token, &[]],
-    );
+    crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &staged.doc)).unwrap();
+    let closed = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
     assert_eq!(closed.code, STORAGE);
     assert!(selection::begin_action().is_err());
     call(6, [&[]; 8]);
@@ -239,7 +237,10 @@ fn pre_ack_mutation_cancel_and_wrong_stage_lock_the_old_selection() {
             };
             assert_eq!(staged.code, PENDING);
             assert!(staged.doc != added.doc);
-            // Native may already have published these bytes before cancel reaches Rust.
+            // Commit may already have published these bytes before cancel or a wrong call
+            // reaches Rust; Rust derives the unchanged-document proof from its own writer.
+            crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &staged.doc))
+                .unwrap();
             let failed = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
             assert_eq!(
                 failed.code, STORAGE,

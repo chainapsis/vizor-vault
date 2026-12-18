@@ -38,7 +38,7 @@ struct Reply {
     doc: Vec<u8>,
     extra: Zeroizing<Vec<u8>>,
 }
-fn call(command: u32, f: [&[u8]; 8]) -> Reply {
+fn raw_call(command: u32, f: [&[u8]; 8]) -> Reply {
     let mut input = Zeroizing::new(Vec::new());
     for field in f {
         input.extend_from_slice(&(field.len() as u32).to_be_bytes());
@@ -70,6 +70,85 @@ fn call(command: u32, f: [&[u8]; 8]) -> Reply {
         counter: next(),
         doc: next(),
         extra: Zeroizing::new(next()),
+    }
+}
+
+fn call(command: u32, f: [&[u8]; 8]) -> Reply {
+    crate::storage::ensure_test_wallet_storage();
+    match command {
+        0 => {
+            crate::storage::with_wallet(|files| {
+                files.reset_test_files();
+                Ok(())
+            })
+            .unwrap();
+            raw_call(0, f)
+        }
+        2 => {
+            if !(f[1].is_empty() && f[2].is_empty()) {
+                // Legacy tests pass the pre-reserve document and counter fields; the
+                // new native contract has those bytes in the installed vault files.
+                crate::storage::with_wallet(|files| {
+                    files.set_test_file("wallets.bin", f[1])?;
+                    files.set_test_file("attempts.bin", f[2])
+                })
+                .unwrap();
+            }
+            let empty: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &[], &[]];
+            let mut fields = [&[][..]; 8];
+            fields[0] = f[0];
+            fields[3] = f[3];
+            fields[4] = f[4];
+            fields[5] = f[5];
+            fields[6] = f[6];
+            fields[7] = f[7];
+            let _ = empty;
+            raw_call(2, fields)
+        }
+        3 => {
+            if !(f[1].is_empty() && f[2].is_empty()) {
+                crate::storage::with_wallet(|files| {
+                    files.set_test_file("wallets.bin", f[1])?;
+                    files.set_test_file("attempts.bin", f[2])
+                })
+                .unwrap();
+            }
+            raw_call(3, [f[0], &[], &[], f[3], f[4], f[5], f[6], f[7]])
+        }
+        4 => {
+            if let Some((doc, counter)) = crate::wallet_api::test_prepared_fields(f[6])
+                && (doc != f[1] || counter != f[2])
+            {
+                crate::wallet_api::test_ack_mismatch(f[6]);
+                return Reply {
+                    code: STORAGE,
+                    wait: 0,
+                    token: vec![0; 32],
+                    counter: Vec::new(),
+                    doc: Vec::new(),
+                    extra: Zeroizing::new(Vec::new()),
+                };
+            }
+            let mut commit = [&[][..]; 8];
+            commit[6] = f[6];
+            let staged = raw_call(33, commit);
+            if staged.code != 0 {
+                return staged;
+            }
+            raw_call(4, [&[], &[], &[], &[], &[], &[], f[6], &[]])
+        }
+        8 => {
+            if !(f[1].is_empty() && f[2].is_empty()) {
+                crate::storage::with_wallet(|files| {
+                    files.set_test_file("wallets.bin", f[1])?;
+                    files.set_test_file("attempts.bin", f[2])
+                })
+                .unwrap();
+            }
+            raw_call(8, [f[0], &[], &[], &[], &[], f[5], &[], &[]])
+        }
+        10 => raw_call(10, [&[], &[], &[], &[], &[], &[], f[6], &[]]),
+        _ => raw_call(command, f),
     }
 }
 fn clock() -> [u8; 24] {

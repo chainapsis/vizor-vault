@@ -2,7 +2,7 @@
 //! installed vault directory. Every file operation is anchored to the held
 //! directory descriptor and serialized by the storage area lock.
 
-use std::{ffi::CStr, io};
+use std::{ffi::CStr, io, path::PathBuf};
 
 use super::files::Directory;
 
@@ -267,8 +267,52 @@ impl WalletFiles {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn reset_test_files(&mut self) {
+        use std::os::unix::ffi::OsStrExt;
+        let path = self.directory.path_for_test();
+        let base = PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()));
+        for name in [DOCUMENT, COUNTER, JOURNAL, ROOT_RECORD] {
+            let full = base.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            let _ = std::fs::remove_file(full);
+        }
+        self.uncertain = false;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_file(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+        let target = match name {
+            "wallets.bin" => DOCUMENT,
+            "attempts.bin" => COUNTER,
+            _ => return Err(invalid()),
+        };
+        let path = self.directory.path_for_test();
+        let full = PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()))
+            .join(std::ffi::OsStr::from_bytes(target.to_bytes()));
+        if bytes.is_empty() {
+            match std::fs::remove_file(&full) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            }
+        } else {
+            std::fs::write(&full, bytes)?;
+            std::fs::set_permissions(&full, std::fs::Permissions::from_mode(0o600))
+        }
+    }
+
     pub(crate) fn latch_uncertainty(&mut self) {
         self.uncertain = true;
+    }
+
+    pub(crate) fn discard_counter(&mut self) -> io::Result<()> {
+        if self.directory.remove_and_sync(COUNTER)? {
+            self.uncertain = false;
+            Ok(())
+        } else {
+            Err(storage())
+        }
     }
 
     pub(crate) fn reconcile_authenticated(&mut self) {

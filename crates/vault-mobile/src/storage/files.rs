@@ -248,6 +248,11 @@ impl Directory {
         Ok(value)
     }
 
+    #[cfg(test)]
+    pub(crate) fn path_for_test(&self) -> &CString {
+        &self.path
+    }
+
     pub(crate) fn require_directory(&self) -> io::Result<()> {
         let current = std::fs::symlink_metadata(Path::new(std::ffi::OsStr::from_bytes(
             self.path.as_bytes(),
