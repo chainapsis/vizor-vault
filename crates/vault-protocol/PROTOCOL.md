@@ -54,8 +54,9 @@ action, signature and review item limits of every payment member of a round,
 version 7 included, for Vault and for producers. `CompactSignerView` bounds a
 member's PCZT before it is built. `CompactSignerView::fit_one_request` plans a
 request under the same policy: it applies that check, the version 7 count and
-byte limits, and the round's member, signature, Quantum-Safe input, PCZT
-budget and framing limits. A parser
+byte limits, and the round's member, fact, signature, Quantum-Safe input, PCZT
+budget and framing limits. Review byte budgets and linked intermediates depend
+on content it does not see. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
