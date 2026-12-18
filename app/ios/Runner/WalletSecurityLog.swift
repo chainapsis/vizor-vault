@@ -288,7 +288,7 @@ enum IOSSecurityLogSource {
     let args = arguments as? [String: Any]
     switch method {
     case "autoLockSet":
-      guard let previousDelaySeconds, [0, 30, 60].contains(previousDelaySeconds),
+      guard let previousDelaySeconds, autoLockDelays.contains(previousDelaySeconds),
             let requested = IOSPresentationRequest.autoLockSet(arguments),
             IOSPresentationRequest.autoLockSet(response) == requested,
             requested != previousDelaySeconds else { return nil }

@@ -1,7 +1,12 @@
 //! The closed code sets Swift and Kotlin switch over. Each case takes its number
 //! from the Rust constant, so neither platform spells one.
 use super::{camel, lower_first};
-use crate::{export_api, viewing_api::privacy, wallet_api};
+use crate::{
+    export_api,
+    vault_files::MARKER_HEAD,
+    viewing_api::{auto_lock::AUTO_LOCK_DELAYS_SECONDS, privacy},
+    wallet_api,
+};
 use vault_protocol::{NetworkId, UrMessageType};
 use vault_store::multi_wallet::{ActivityKind, CredentialMethod};
 
@@ -130,17 +135,16 @@ fn enums() -> [Enum; 9] {
     ]
 }
 
-/// The first bytes of an expectation marker, which each platform writes itself.
-fn marker_head() -> String {
-    crate::vault_files::MARKER_HEAD
-        .map(|byte| byte.to_string())
-        .join(", ")
+fn joined<T: ToString>(values: &[T]) -> String {
+    let values: Vec<_> = values.iter().map(T::to_string).collect();
+    values.join(", ")
 }
 
 pub(super) fn kotlin() -> String {
     let mut out = format!(
-        "\ninternal val VAULT_MARKER_HEAD = byteArrayOf({})\n",
-        marker_head()
+        "\ninternal val VAULT_MARKER_HEAD = byteArrayOf({})\ninternal val AUTO_LOCK_DELAYS = setOf({})\n",
+        joined(&MARKER_HEAD),
+        joined(&AUTO_LOCK_DELAYS_SECONDS)
     );
     for set in enums() {
         let Some((class, property, kind)) = set.kotlin else {
@@ -158,7 +162,11 @@ pub(super) fn kotlin() -> String {
 }
 
 pub(super) fn swift() -> String {
-    let mut out = format!("\nlet vaultMarkerHead = Data([{}])\n", marker_head());
+    let mut out = format!(
+        "\nlet vaultMarkerHead = Data([{}])\nlet autoLockDelays = [{}]\n",
+        joined(&MARKER_HEAD),
+        joined(&AUTO_LOCK_DELAYS_SECONDS)
+    );
     for set in enums() {
         let Some((name, raw)) = set.swift else {
             continue;

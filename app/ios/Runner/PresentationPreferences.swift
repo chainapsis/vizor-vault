@@ -157,14 +157,14 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
     }
     try validateDirectory()
     guard let bytes = try read(autoLockURL, maximum: 2) else { return 30 }
-    guard bytes.count == 2, bytes[0] == 1, [0, 30, 60].contains(bytes[1]) else {
+    guard bytes.count == 2, bytes[0] == 1, autoLockDelays.contains(Int(bytes[1])) else {
       throw IOSPresentationFailure.storage
     }
     return Int(bytes[1])
   }
 
   func writeAutoLockDelay(_ seconds: Int) throws {
-    guard [0, 30, 60].contains(seconds) else { throw IOSPresentationFailure.invalid }
+    guard autoLockDelays.contains(seconds) else { throw IOSPresentationFailure.invalid }
     try write(autoLockURL, bytes: Data([1, UInt8(seconds)]))
     guard try readAutoLockDelay() == seconds else { throw IOSPresentationFailure.storage }
   }
@@ -634,7 +634,7 @@ enum IOSPresentationRequest {
           isVersionOne(source["version"]), let number = source["delaySeconds"] as? NSNumber,
           CFGetTypeID(number) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: number.objCType)),
-          [0, 30, 60].contains(number.int64Value) else { return nil }
+          autoLockDelays.contains(number.intValue) else { return nil }
     return number.intValue
   }
   static func selectedRead(_ value: Any?) -> Bool {
