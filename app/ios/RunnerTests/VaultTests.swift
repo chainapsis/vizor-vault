@@ -1019,6 +1019,19 @@ final class VaultTests: XCTestCase {
       testVault: vault, admission: admission, testPresentationSafe: { true })
   }
 
+  static func realSigningRoundBridgeFixture(
+    admission: IOSRustAdmission, storageGate: IOSVaultStorageGate
+  ) throws -> (bridge: NativeBridge, vault: IOSVaultCoordinator,
+               store: IOSMultiWalletStore, directory: URL) {
+    let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
+      sessions: FaultVaultSessions(), admission: admission, storageGate: storageGate)
+    let bridge = NativeBridge(
+      testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: vault, admission: admission, testPresentationSafe: { true },
+      testCameraAuthorized: { true }, testMultiWallet: store)
+    return (bridge, vault, store, directory)
+  }
+
   /// A signing bridge whose extra-word close reaches a scripted native close.
   /// The round and the bridge share one storage gate and one private-work table,
   /// as production does. The closure reports how many native closes began.
