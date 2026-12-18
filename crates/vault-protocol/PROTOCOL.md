@@ -47,9 +47,11 @@ post-quantum messages reject all information keys.
 
 Ordinary and post-quantum signing share a 128 KiB body limit in both
 directions. Each ordinary PCZT is at most 64 KiB.
-[`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies a payment
-member's action, signature and review item limits for Vault and for producers,
-and `CompactSignerView` bounds its compact signer PCZT before it is built.
+[`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies the
+action, signature and review item limits of every payment member of a round,
+version 7 included, for Vault and for producers. `CompactSignerView` bounds a
+member's PCZT before it is built, and `CompactSignerView::fit_one_request`
+counts the round request's framing against the envelope.
 A post-quantum request
 allows 8 KiB across both PCZTs when linked, or 8 KiB for a single PCZT. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level

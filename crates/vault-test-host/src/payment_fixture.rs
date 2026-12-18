@@ -431,14 +431,17 @@ pub fn build_payment(
                     Ok(())
                 })?;
             }
-            for position in 0..transparent_outputs {
+            for (position, address) in paid_transparent.iter().enumerate() {
                 bundle.update_output_with(position, |mut output| {
-                    if position < transparent_recipients {
-                        output.set_user_address(
-                            zcash_keys::address::Address::Transparent(paid_transparent[position])
-                                .encode(&params),
-                        );
-                    } else if let Some((key, derivation)) = own_derivation.take() {
+                    output.set_user_address(
+                        zcash_keys::address::Address::Transparent(*address).encode(&params),
+                    );
+                    Ok(())
+                })?;
+            }
+            for position in transparent_recipients..transparent_outputs {
+                bundle.update_output_with(position, |mut output| {
+                    if let Some((key, derivation)) = own_derivation.take() {
                         output.set_bip32_derivation(key.serialize(), derivation);
                         output.set_user_address(own_user_address.clone());
                     } else if let Some((key, derivation)) = ephemeral_derivation.take() {

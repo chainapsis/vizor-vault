@@ -66,12 +66,15 @@ pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = UNIFIED_TRANSPORT.i
 pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
     UNIFIED_TRANSPORT.cumulative_ur_bytes;
 pub const MAX_SIGNING_ENVELOPE_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes;
-/// All PCZTs of one signing request: what the envelope leaves after the
-/// round request around two children, the fewest that reach the budget
-/// under [`MAX_PCZT_BYTES`]. More children carry more framing; the envelope
-/// limit still applies to the whole request.
-pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize =
-    UNIFIED_TRANSPORT.envelope_bytes - round_request_framing(2, MAX_PCZT_BYTES - 1);
+/// The most PCZT bytes one signing request carries: what the envelope leaves
+/// after the round request around two children just under
+/// [`MAX_PCZT_BYTES`], the fewest children with the shortest length heads that
+/// reach it. A child of exactly [`MAX_PCZT_BYTES`] takes a longer length head
+/// and each further child more framing, so such a request meets the envelope
+/// with fewer PCZT bytes: [`signing_round_request_framing`] gives the exact
+/// framing of any request, and the envelope limit applies to the whole of it.
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes
+    - signing_round_request_framing(&[MAX_PCZT_BYTES - 1, MAX_PCZT_BYTES - 1]);
 /// Shared transport ceilings for ordinary and post-quantum responses. An ordinary
 /// response envelope is further bounded by [signing_limits::ORDINARY_RESPONSE].
 pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
@@ -149,17 +152,21 @@ const fn response_limit(bytes: usize) -> ResponseLimit {
     }
 }
 
-/// Canonical CBOR bytes of a round request around `children` children whose
-/// PCZTs are at most `largest_pczt` bytes, excluding the PCZT bytes: the
-/// operation ID, network, account and children keys, then per child its
-/// ordinal, request ID, PCZT head and request hash.
-const fn round_request_framing(children: usize, largest_pczt: usize) -> usize {
+/// The exact canonical CBOR bytes of a round request around children of
+/// these PCZT lengths, in order, excluding the PCZT bytes: the operation ID,
+/// network, account and children keys, then per child its ordinal, request
+/// ID, PCZT length head and request hash. With the PCZT lengths it gives the
+/// request's envelope length.
+pub const fn signing_round_request_framing(pczt_lengths: &[usize]) -> usize {
     const ROUND_FIELDS: usize = 1 + (1 + 2 + 32) + (1 + 1) + (1 + 2 + 32) + 1;
     const CHILD_FIELDS: usize = 1 + 1 + (1 + 2 + 32) + 1 + (1 + 2 + 32);
-    let ordinal = cbor_head_bytes(children - 1);
-    ROUND_FIELDS
-        + cbor_head_bytes(children)
-        + children * (CHILD_FIELDS + ordinal + cbor_head_bytes(largest_pczt))
+    let mut framing = ROUND_FIELDS + cbor_head_bytes(pczt_lengths.len());
+    let mut ordinal = 0;
+    while ordinal < pczt_lengths.len() {
+        framing += CHILD_FIELDS + cbor_head_bytes(ordinal) + cbor_head_bytes(pczt_lengths[ordinal]);
+        ordinal += 1;
+    }
+    framing
 }
 
 /// Canonical CBOR head length of an unsigned value.

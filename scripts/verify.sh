@@ -132,6 +132,10 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   # the frozen canonical round response, alongside the live round C ABI above
   # and the separately required native signing-UI gate.
   run_check host.test-vault-test-host-verify_signing_round_app_response cargo test --locked -p vault-test-host --bin verify_signing_round_app_response
+  # Member shapes, compact view bounds and the capacity model of every round
+  # member kind.
+  run_check host.test-vault-test-host-round_capacity cargo test --locked -p vault-test-host --test round_capacity
+  run_check host.test-signing-capacity-model python3 -B scripts/signing_capacity/test_capacity.py -v
   (
     cd app
     run_check host.pub fvm flutter pub get --enforce-lockfile
