@@ -730,8 +730,8 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRequestReview(review, binding: corpus.binding)
-      // Rust owns the review contract; Swift refuses only the response QR geometry.
-      XCTAssertEqual(parsed != nil, id != "oversized_geometry", id)
+      // Rust owns the review contract, the response QR geometry included.
+      XCTAssertNotNil(parsed, id)
       if let parsed {
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
         XCTAssertEqual(parsed.binding, corpus.binding, id)
@@ -747,8 +747,8 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRequestReview(review, binding: corpus.binding)
-      // Rust owns the review contract; Swift refuses only the response QR geometry.
-      XCTAssertEqual(parsed != nil, id != "oversized_geometry", id)
+      // Rust owns the review contract, the response QR geometry included.
+      XCTAssertNotNil(parsed, id)
       if let parsed {
         // Parser-only mutations do not bypass Rust's precommit projection gate.
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
