@@ -46,7 +46,7 @@ MINIMUM_SUITE_PASSES = {
     "SelectedScanStateTests": 1,
     "SetupFlowTests": 13,
     "SharedSpendTests": 53,
-    "UnifiedScanTests": 7,
+    "UnifiedScanTests": 14,
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,

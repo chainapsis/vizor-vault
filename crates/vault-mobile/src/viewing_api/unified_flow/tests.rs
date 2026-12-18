@@ -130,6 +130,115 @@ fn classification_guidance_dedupes_and_keeps_scanning() {
 }
 
 #[test]
+fn overlong_address_guidance_reports_network_and_notice() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let mainnet = r#"u1n36hmjyksrdwc0n4eu740ze2ftv9f5ejeefeyf7jae5jvn5es59u5gzmugrxsr5z3ul4jasctdsfn5snzn5t00xayaklnzh2r2885eq6tff802gdxd4tnj78nf46kl5t72px04tmpp3epe3gdjnuhvs0jcayleu56jhvcss8gsz9yweuz5v50wtkr6zmlr0v6psprrpvcyhmvlm0q3wwjfpzuyzjk7klfl6m6ddlsnfzr6gdjnlhg7p0p7mnmcwrm6zsj50jrwkkkmw3kgl46ancwlwqmklzquanyc45v4unt62xgsem926azpz30t05xdhwxm2leujtqpg4940ysc0p026snfj7q3vfhqxtwhmv8jhac5gvgykua5d0th83zmvvf78klzlslesy4z8feqquvj3a0fcgkp49x7dmy9nayscswp95cv8qnm27pqcaj5vf0uad9pdg39a6xzqu3t5xtruueldz7jrsc992upre2nlzrwtxz2gw3xfxezapt9vglwe2lj3nkds6g6xwjwmpr97krpfu7r8hv7vetwefkfa8w68922a9upt0r7qmdycec4d4ja0qjq7kdtr4qlc2haxdzn63hqrlyj7624v64zmp86wt04xq5tsrkuzx5h6ywlgdrmeuwkjhwa5zg999avhhnug6t5jvlkstlf65h8rxjmnw2267w4vtcn2cqdf4d4s7ty0aa0em3ry8ewygfpw53ejkuqg58kfeyjrr5g63z8lgxzjld3xcpvl0kcw2tyh77xl208xm6yqrlpzvt4cz8g75kavu3ryudnlcy7vzjwelecm2yx6nepe0e79npu7cdv0r4lszr46p3ttrvm90htvdrnepay3zkws5z3pxdyzhcrrfk86xzcx9kn8fqh4a2c5axtn4f9t8dk0hxr8tq0w2qzmja6q6m6yqumehzz5pqkqs0j7ttfq97x5x7fvmp4xnsxj7ryzje46jwy5h4jeu9t6c7pq69yu0vlvr7asmj72yvsvwgvjhs4udxee55qg08pe64wh8ndrpr6geasglkw976umjx2u0gkj888xpwxtpjamq6gp9ma46se0mumst2acvd0x2zg22jrv29zfe3y3dy79vlhthg6ms0m9auadql5v6nmgc07g3c9sg0xtg0lw44q8evu59tf9c0kncx67n2d8kww3cr63qxp2yp5eyq5e52fyj2js8nz0kd7hhw4cckgw6uqythzd8y0uflr4596x687uqs2rv2eyv9h8renj7j4tlm8wehuzapgc6r8warhwmdlxl5x08cuax4fedc0xx88nkv8u3s6ydngrrjw7ht2cm2t6zmst4lffv8ttp0cxpffmdvwm638c0f2gwyg7c0sgk7p"#;
+    let mainnet_regtest = r#"uregtest1v34tyc37j7skwuduuetemsfkp79r5mms5vv86aeenzthwca0dt8nx5592q5lfwfpl0y57zpzn8jmg3qswt06w9u9ufh7m5kggl7hesvpw4j4g4ap3dk2f2peanepx622g5my2jv88vzlzjkq4nk735c02kf7mncpk7yqmyuxnh35w6ctk5fvwxgxy654hs8ahg8dpnu4klkwzw8ahtr8dd8k9nryu8zgsylh55zfs6n7pwqlndtnwy3tw3f3sq7yk52zpa3paczv0nu4wtj2a9umd3t2mhaasq02zedfym57eju3tjw5nj2gsnjlnz5pyh90n942ze9j53v8g9fzgl9df7msgjp9lfy9dxe2ujxs9jvwkq0334pkpyjq9a6y5ggxu2l5gylrzkkzsd4lgz6z5tptdj7a9qhpq47qv4x8n6s2nr2acxy4a7hyrap3vjnvw3lrr59grcwzc9chkse6exj4lap8xqff7m3n88krseqxmnsuffdywspysmm4xc830rsuy9xw7dfpdeg3tyvxzkelwkpc3vwf7pqyfj5fqg6dk8xxjtpvdw3tnx3c0w9s508lmx8j2uu8dn2dr8xsh948r37eqkn2c5rjsm7skrlm8h3h3v7hffew3th8s8jkkv7q4f4mgx2scxmqsk78ct0ktaghaltqh88770k85ap5lufm0y6s6ht9kh8r5dc38ade5m64rcxg6ltfqlx92wfqjhn9ua7uhfzpvpe6vmdru5wyr9sxem8hct7k9eg8dnh53t005a4cmn7n6wyyv66lq26pqvsc2djkzt5zpd35n6ml3e3kujc0hm47g8qst7y0hgh77y0f9hyu92xgr8n7kxhp0cc6lmfws0dfynvthmxwgyxtu64ajkmz2zrspzmmt6w6sgkflmduyd0fh48ww6nrvsxt02rnrqsq57gfla5v6n2uaswkzexl90xzq6fnlg5ns60gvm9zzaj3l704etyerls65zmk2p6lh532k3ckjfjsk4nrtd0xvqkeusywdv00nvsngqnr02md9htp6799e2v44lzduptsf3sc6tjh46apsfqnzmjpw5hqdn7shjqfqxrj27uzcfc34katuvyvct936944f4tre25sf5dq5nltenau77m8jxjrmpu0luvja8quq6hj22f0slmkkg7shn529mjprdd6sarf3gka9v04xqsdrk40amzkfxqfnndzfuvgrl4k6rjprfyasrh07yh2v4avzrl3prvalumzm9dxqrsazs5wl2mja27ymd5uu60e2s9uldgqjxky0fqnztkzz8yw56fek0m073gq4ytwkhw8w3x3nrk27hj8pdxcqvl0enmewugt9rs4k2wz6axwetyn94jfxt"#;
+    let testnet = r#"utest1yz7ty9qa9zxn3snycjcl3c2vvq22eql2zfkqme4zcqe0660gfeljctwxccxkdf82mkt7utp6qg5fjl2mjlz6rqalfsm9se396lj32fdwd25xfcha8sjknvlj6xux7cq8a5za0xlanc8nngcv5yz7vntafu6h7gasxdeu5ah3fsg9aytvx8d7342t85cu37p0cuwmxm6tgd8mj9n24cxy8u5eahvrkx0fr7c3kavr66nv7uzvyghukmcyvzmsze6l6wfrfmvruwrjkwx9p4n8ycxnt25tkl9jn498cqwf5mk2uyugf9kqvy4xte23meh9htmh905se62nlq9z2n3c36rt5fwrwljxd83eya4xcrc34yakvdcsg76yzl4pq8hcpxyky9564kjkat88pcd74mkgc0jcjmudqpprz4hquhpul8es9mt6mwks07lcwlyvlq88nlq4ezjx8m334n93t0jrucqjsn33g2xpumgkgy3f4zssclnznyvtxtdlcpjey58tq8wz3qmt4qlg209nptw63ked65axnlvrsgyznnjj8zwfu7pp9rnzamsgsu7gphs3jhna7zf5n8nzuk9utzatj84xvt90rm4ls69zhh2emtfstzt2ytx32mste4wd3eqdecu9q3ua8r20d08u7q0zmpe6ldw93vy2lkpk3v7aetdmzf3hc725ar9aaf9xmmx5aml3j2ef4r9w8hleswp9q4gxnmh0yzjyrtnuj70syug8897rl62x5veg8zurnsnvqvkc99923g0vadpqwwz9gyggkjz8gv9mupejde7rkxfhkhnfz7g5xrym9q8pwcm9u2kmkefsj4nytzd0pa2kht85u9x3ewhhd9ftww7csgw7qrdmnvx86ttg35qgq0fsrxacyjnd3x4ekd20d5hnmt68g6tqfap048zpm44d7ah6cfpvhkv63ksafwm3lqpk8q82g2k0h7m9ydf48mtydhrvy6ax6xxalfe67jxu395ftghduaxp4x9f5vjchm0f7gk97pd3q7l0970varp8j4gqxxkedxjhez9g6tnx5em2ch6t88vek0g9mxwgjly4lh54gj7trvtj0vuzkxkccf0j7gtatvc5ju988mh44x6jsekkxj9naec9l9t3vrm3scs7gj7vmavwhu0vky0w856mp33axprdhq4xxgmhe59h98v84s7gjz750yevc24kpnkj98wlrjqqlxagtety6qezy6dy9h06x5ezjkner8jv9vyr5lqhv3h0a2qzv0p92l6fvvzgn6hdx4cqkqygsnnymt8xgafj67864xf3ln3j9p2msd55ummfpszyka4u740jcvymalyaf730l6w9wqzjsv98gkx597ky5w9a5a"#;
+    let testnet_regtest = r#"uregtest1f4vgeh7yhejphvdlrkj0t5epyg236myj54jgnhhu0nk8lczaswteu58ketpfyk3yx4dta3va027cmh37n35vhvz6859e7nxg02uqegaklvu6l58gvqmeaaz5axp447t9pfaewgq5qr29tq060c4kq9yalm2gt32l6es96p3nezv962wu93j67z25v5nkwknh0znzymnz94rhznr9utw46kzs4fjtzzg5ynk8ln55206m7xrn03p9dzz6efuntf0kvt32ga9qnm45aajdklct9t00ug5caj2r7qmdy209q0hnlvhhw2x8zj4g3yuh2a5mues6kvwv2zpmpyh6k8exmsscak6r2k4qtjgqfvphtpgs27v9g0vq7kldc0jy3lnj26wl4j5zzn3rvs77l6unwyqwln52qzwsumrnjdftfcr7pe3qfgs90hhzgvn4nvuxefs7gdjl5ysg7wu7rglw7pen5d5qu9hk8e47p9gywwpv09vcd05jcemrajmxefun6w0llparvthh6jee8as3sqhwn3j8zynpxx84jvnpxmes5ku4u7p0y74pj52q4v0txzzfzdmtxcfz04ww0tvgys7yz73590cvnnpvt76ff8uxpw73ne2lddgzd4fuzez45c684f2v6t6ygehlrj8mz05gxndqgyyhc4rj4yfuvfesv87yhzuuqfn8435lfvjlrpdwcqqfykdqmmz2s78p7kf9af0k3zfj02ccm83x0340grnykem3txr84txrj2n7vktlnxr75zsvfmg83zwpx9m6jx2wux08kysncgltpqzq6nfj0ddrnh8edu5kz4hngd423w7q7rza5ymu6p3a8rt0486ujr94sgft8hvw76mluht8yv4mef7xd6594x4lky2fsc3e0nxcj7t5p9s5efmetudh2dz9khsg3efnjwetqagpeutcqjfmhv366j3n2glmmgrk65naeexds97qgsg3h4rdxrll9wtt3xkgghqat5n548y82d9ent5l7rxnkpuhd09vu38yf8l8njqmj6yj2lalwnyc0rh6f35c2mjdcwvf7zdet95g2j7h84gmtmqsyz7908fvflx8sf64n9va2ptewnn0avglu5967fhupyzxfh2kfsfvqr0s7vqug8k07sjqfaav58txcxwwp06w6l2akuej57h3rz9xcqxwv0ysqma56mye8tvtmwltrfag7as70z3pc3n37gvsc8yjc0n5ek533xn7jx8uemrwmvlr20c3uslvwdmp780n4f2kmpump85nmffcrkszxctwf6nw02kzd0ndv2a73hmwlfjhphvlhg36nh9mzu7gu7aykpxu04uqul9685hkpgd7td93z4rlxlu023s9pw77cd"#;
+    let (same, same_code, same_network, other, other_network, regtest) =
+        if selected_network() == vault_core::NetworkId::Mainnet {
+            (
+                mainnet,
+                FLOW_CODE_ADDRESS_TOO_LONG,
+                1,
+                testnet,
+                2,
+                mainnet_regtest,
+            )
+        } else {
+            (
+                testnet,
+                FLOW_CODE_ADDRESS_TOO_LONG,
+                2,
+                mainnet,
+                1,
+                testnet_regtest,
+            )
+        };
+    let _ = same_code;
+    for (fragment_text, code, network, code_name, network_name) in [
+        (
+            same,
+            FLOW_CODE_ADDRESS_TOO_LONG,
+            same_network,
+            "address_too_long",
+            if same_network == 1 {
+                "mainnet"
+            } else {
+                "testnet"
+            },
+        ),
+        (
+            other,
+            FLOW_CODE_ADDRESS_TOO_LONG_WRONG_NETWORK,
+            other_network,
+            "address_too_long_wrong_network",
+            if other_network == 1 {
+                "mainnet"
+            } else {
+                "testnet"
+            },
+        ),
+        (
+            regtest,
+            FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK,
+            3,
+            "address_too_long_unavailable_network",
+            "regtest",
+        ),
+    ] {
+        let (ticket, started) = start(false);
+        assert_eq!(started.status, VaultNativeStatus::Ok);
+        let scanned = fragment(ticket, fragment_text);
+        assert_eq!(scanned.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+        let state = snapshot(ticket);
+        assert_eq!(state.phase, UNIFIED_PHASE_SCANNING);
+        assert_eq!(state.kind, UNIFIED_KIND_NONE);
+        assert_eq!(state.guidance, code);
+        assert_eq!(state.detected_network, network);
+        assert_eq!(fragment(ticket, fragment_text).effects, 0);
+        let notice = crate::vault_flow_notice(ticket);
+        // SAFETY: The buffer is released once below.
+        let text = unsafe { std::slice::from_raw_parts(notice.data, notice.len) };
+        let text = std::str::from_utf8(text).unwrap();
+        assert!(text.contains("\"phase\":\"unsupported\""), "{text}");
+        assert!(
+            text.contains(&format!("\"code\":\"{code_name}\"")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("\"detectedNetwork\":\"{network_name}\"")),
+            "{text}"
+        );
+        // SAFETY: The pointer came from this library and is released once here.
+        unsafe { crate::vault_mobile_free(notice) };
+        let empty = crate::vault_flow_notice(ticket);
+        assert_eq!(empty.len, 2);
+        // SAFETY: The pointer came from this library and is released once here.
+        unsafe { crate::vault_mobile_free(empty) };
+        finish_close(ticket, true, false);
+    }
+}
+
+#[test]
+fn ready_after_failure_or_revocation_is_a_noop() {
+    for (phase, code) in [
+        (FLOW_FLAG_MAILBOX_ERROR, FLOW_CODE_NATIVE),
+        (FLOW_FLAG_MAILBOX_REVOKED, FLOW_CODE_CANCELLED),
+    ] {
+        let mut mailbox = Mailbox::new(1, 2);
+        assert!(mailbox.failure(phase, code, 0));
+        let revision = mailbox.revision;
+        assert!(!mailbox.ready(2, 2));
+        assert!(!mailbox.contract_fault);
+        assert_eq!(mailbox.revision, revision);
+        assert_eq!(mailbox.flags(), phase);
+    }
+}
+
+#[test]
 fn classification_purpose_errors_and_oversized_frames_retire_without_selection() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
@@ -350,10 +459,15 @@ fn selected_ready_event_uses_final_fragment_count() {
     );
     let state = snapshot(ticket);
     let expected = state.expected_fragments;
+    assert!(
+        expected > 1,
+        "the packed progress must differ from the initial count"
+    );
     let handle = "aa".repeat(32);
     let event_json = format!(
-        "{{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanReady\",\"result\":{{\"handle\":\"{handle}\",\"uniqueFragments\":{expected},\"expectedFragments\":{expected}}}}}"
+        "{{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanReady\",\"result\":{{\"handle\":\"{handle}\"}}}}"
     );
+    let packed = (u64::from(expected) << 32) | u64::from(expected);
     // SAFETY: The owned string and handle remain readable for this call.
     let applied = unsafe {
         crate::vault_flow_selected_event(
@@ -362,7 +476,7 @@ fn selected_ready_event_uses_final_fragment_count() {
             event_json.len(),
             handle.as_ptr(),
             handle.len(),
-            u64::MAX,
+            packed,
         )
     };
     assert_eq!(applied.status, VaultNativeStatus::Ok);

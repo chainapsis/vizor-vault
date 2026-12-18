@@ -48,6 +48,8 @@ private class ScriptedUnifiedNative(
     var adoptPending = false
     var cancelPending = false
     var hidden = false
+    var replayCase: org.json.JSONObject? = null
+    var lastFragment: String? = null
     var nextGuidance = false
     var lastFlowFailure: Pair<Int, Int>? = null
     var coordinator: AndroidUnifiedScanCoordinator? = null
@@ -73,7 +75,14 @@ private class ScriptedUnifiedNative(
         return 0
     }
 
-    override fun event(event: Int, ticket: Long, facts: Int): LifecycleResult = when (event) {
+    private fun loadReplaySnapshot() {
+        val snap = checkNotNull(replayCase).getJSONObject("snapshot")
+        phase = snap.getInt("phase"); kind = snap.getInt("kind"); flags = snap.getInt("flags")
+        guidance = snap.getInt("guidance"); revision = snap.getInt("revision")
+        unique = snap.getInt("uniqueFragments"); expected = snap.getInt("expectedFragments")
+    }
+
+    private fun eventScripted(event: Int, ticket: Long, facts: Int): LifecycleResult = when (event) {
         LifecycleEvent.UNIFIED_SCAN_START -> {
             if (phase != UnifiedPhase.NONE && phase != UnifiedPhase.CLOSED) {
                 LifecycleResult(status = VaultStatusCode.PENDING)
@@ -172,7 +181,25 @@ private class ScriptedUnifiedNative(
         else -> LifecycleResult(status = VaultStatusCode.PENDING)
     }
 
+    override fun event(event: Int, ticket: Long, facts: Int): LifecycleResult {
+        val replay = replayCase
+        if (event == LifecycleEvent.UNIFIED_SCAN_START && replay != null) {
+            loadReplaySnapshot()
+            val recorded = replay.getJSONObject("event")
+            return deliver(recorded.getInt("effects"), recorded.getInt("status"))
+        }
+        return eventScripted(event, ticket, facts)
+    }
+
     override fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult {
+        val replay = replayCase
+        if (replay != null) {
+            loadReplaySnapshot()
+            lastFragment = bytes.toString(Charsets.UTF_8)
+            val recorded = replay.getJSONObject("fragmentResult")
+            return LifecycleResult(effects = recorded.getInt("effects"), status = recorded.getInt("status"),
+                reply = recorded.getInt("reply"), flags = recorded.getInt("flags"))
+        }
         if (phase != UnifiedPhase.SCANNING) return LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
         if (nextGuidance || bytes.contentEquals(byteArrayOf(0xFF.toByte()))) {
             guidance = FlowCode.UNSUPPORTED_QR
@@ -284,7 +311,8 @@ private class ScriptedUnifiedNative(
 @Config(manifest = Config.NONE, sdk = [35])
 class UnifiedScanCoordinatorTest {
     private class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
-        val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1) {
+        val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1,
+        replayCase: org.json.JSONObject? = null) {
         val revocations = mutableListOf<Boolean>()
         val selectedHints = mutableListOf<Map<String, Any?>>()
         var protections = 0
@@ -306,7 +334,7 @@ class UnifiedScanCoordinatorTest {
         var failReleaseCapture = false
         var foreground = true
         private var tickets = 0L
-        val native = ScriptedUnifiedNative(selectedAlias).also { it.ready = ready }
+        val native = ScriptedUnifiedNative(selectedAlias).also { it.ready = ready; it.replayCase = replayCase }
         val target = object : UnifiedScanTarget {
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = runCatching {
@@ -441,6 +469,31 @@ class UnifiedScanCoordinatorTest {
         assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
         assertEquals(AdmissionFact.CAPTURE_CLOSED, facts.getInt("captureClosed"))
         assertEquals(6, root.getJSONArray("cases").length())
+    }
+
+    @Test fun scanFlowFixtureReplaysEveryCaseThroughCoordinator() {
+        val root = org.json.JSONObject(File("../../../fixtures/app/scan_flow_v1.json").readText())
+        val cases = root.getJSONArray("cases")
+        assertEquals(6, cases.length())
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            val name = case.getString("name")
+            val f = Fixture(replayCase = case)
+            assertEquals(name, "scanning", f.start()["phase"])
+            val accepted = f.frame(case.getString("fragment"))
+            val recorded = case.getJSONObject("fragmentResult")
+            val effects = recorded.getInt("effects")
+            val terminal = effects and (LifecycleEffect.UNIFIED_CAMERA_FENCE or
+                LifecycleEffect.UNIFIED_CAMERA_CLOSE or LifecycleEffect.UNIFIED_RETIRE)
+            assertEquals(name, recorded.getInt("status") == 0 && terminal != 0, accepted)
+            assertEquals(name, case.getString("fragment"), f.native.lastFragment)
+            val snap = case.getJSONObject("snapshot")
+            val state = f.native.state(0)
+            assertEquals(name, snap.getInt("phase"), state and 0xff)
+            assertEquals(name, snap.getInt("kind"), (state ushr 8) and 0xff)
+            assertEquals(name, snap.getInt("flags"), state ushr 16)
+            assertEquals(name, snap.getInt("phase") == UnifiedPhase.SCANNING, f.coordinator.allowsCamera(f.alias))
+        }
     }
 
     @Test fun singlePartRequestFromFirstFrameThroughAdoptionReachesCameraStop() {
