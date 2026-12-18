@@ -3,7 +3,7 @@ package com.keplr.vizor.vault
 import java.util.Locale
 
 internal object CameraFramePolicy {
-    const val MAX_FRAGMENT_BYTES = 4096
+    const val MAX_FRAGMENT_BYTES = VaultLimits.UR_FRAGMENT_BYTES
     private val handlePattern = Regex("^[0-9a-f]{64}$")
 
     fun isValidHandle(handle: String): Boolean = handlePattern.matches(handle)

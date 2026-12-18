@@ -27,8 +27,8 @@ final class IOSSigningRoundCoordinator {
   typealias Redisplay = (VaultRoundResponseHandle, TimeInterval, IOSVaultStorageGate.Owner,
                          IOSPhraseDiagnosticTrace,
                          @escaping (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void) -> Void
-  typealias Frame = (VaultRoundResponseHandle, Int, IOSSigningRoundMetadata.Identity,
-                    IOSVaultStorageGate.Owner, IOSSigningRoundFrameFence, IOSPhraseDiagnosticTrace,
+  typealias Frame = (VaultRoundResponseHandle, Int, IOSVaultStorageGate.Owner,
+                    IOSSigningRoundFrameFence, IOSPhraseDiagnosticTrace,
                     @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) -> Void
   typealias Event = ([String: Any]) -> Void
 

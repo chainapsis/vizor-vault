@@ -68,7 +68,7 @@ class MainActivityUnifiedClosureTest {
                 binding = record.selectedBinding!!
             } else {
                 selected = "ef".repeat(32)
-                binding = record.selectRequest(record.source, selected, 1, 3, SelectedScanTransportBounds.ROUND)
+                binding = record.selectRequest(record.source, selected, 1, 3)
             }
             check(cameras.transferConsumer(physical, selected) != null)
             check(record.acknowledgeSelection(record.source, selected))

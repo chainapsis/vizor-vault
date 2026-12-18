@@ -129,8 +129,6 @@ enum VaultNativeStatusTable {
 
   static let roundInvalidatingRefusals: Set<UInt32> = [3, 11]
 
-  static let addressClassificationErrors: Set<UInt32> = [1, 7, 9, 13]
-
   static let sessionTransitionStatuses: Set<UInt32> = [0, 1, 2, 4, 5, 9, 15]
 
   static let sessionContextErrors: Set<UInt32> = [1, 9, 15]
@@ -1241,4 +1239,72 @@ extension IOSVaultFailure {
     "pq_transparent_not_owned",
     "multiple_external_recipients",
   ]
+}
+
+let vaultMarkerHead = Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2])
+
+enum VaultUrMessageType: UInt32, CaseIterable {
+  case unknown = 0
+  case account = 1
+  case signRequest = 2
+  case signResponse = 3
+  case roundRequest = 4
+  case roundResponse = 5
+  case batchRequest = 6
+  case batchResponse = 7
+  case unsupportedProtocol = 8
+}
+
+enum IOSVaultNetwork: UInt32, CaseIterable {
+  case mainnet = 1
+  case testnet = 2
+}
+
+enum IOSAccountExportKind: UInt32, CaseIterable {
+  case account = 1
+  case receiveAddress = 2
+}
+
+enum IOSWalletCredentialMethod: UInt8, CaseIterable {
+  case pin = 1
+  case password = 2
+}
+
+enum IOSSecurityEventKind: UInt8, CaseIterable {
+  case created = 1
+  case restored = 2
+  case signed = 3
+  case network = 4
+  case ignored = 5
+  case settings = 6
+  case phraseViewed = 7
+  case failedUnlock = 8
+}
+
+enum IOSWalletOutcome: UInt32, CaseIterable {
+  case ok = 0
+  case mismatch = 1
+  case duplicate = 2
+  case full = 3
+  case delayed = 4
+  case storage = 5
+  case stale = 6
+  case pending = 7
+  case invalid = 8
+}
+
+enum IOSWalletAttemptKind: UInt8, CaseIterable {
+  case unlock = 1
+  case oldPasscode = 3
+  case newPasscode = 4
+  case delete = 5
+  case add = 6
+}
+
+enum IOSSelectedReauthorizationPurpose: UInt8, CaseIterable {
+  case ordinarySign = 1
+  case sharedSpendFinish = 2
+  case signingRoundFinish = 3
+  case phrase = 4
+  case pqAccountQr = 6
 }

@@ -383,9 +383,8 @@ internal sealed class VaultOperationLifecycle(
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         when (intent.kind) {
                             AndroidAccountExportKind.ACCOUNT ->
-                                consumeNativeAccountDisplayPacket(sessions.renderAccount(raw))
-                            AndroidAccountExportKind.RECEIVE_ADDRESS ->
-                                AccountReveal.validateOwnedDisplay(raw.copyOf(), "receiveAddress")
+                                AccountReveal.consumeDisplay(sessions.renderAccount(raw), ::vaultAccountDisplayFailure)
+                            AndroidAccountExportKind.RECEIVE_ADDRESS -> raw.copyOf()
                         }
                     }
                 } finally { raw.fill(0) }

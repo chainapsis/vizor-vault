@@ -65,7 +65,6 @@ class CredentialOperationProtocolTest {
         assertNull(decode(commit, "verify"))
         assertNull(decode(commit + ("confirmation" to null), "commit"))
         assertNull(decode(commit + ("primary" to ByteArray(65) { 65 }), "commit"))
-        assertNull(decode(commit + ("confirmation" to ByteArray(7) { 65 }), "commit"))
         assertNull(decode(commit + ("primary" to "abcdefgh".toByteArray()), "commit"))
         assertNull(decode(fields("verify") + ("confirmation" to password), "commit"))
         CredentialOperationProtocol.erase(commit)

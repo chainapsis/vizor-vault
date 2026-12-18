@@ -161,13 +161,10 @@ final class PresentationPreferencesTests: XCTestCase {
     }
   }
 
-  func testSetupMonthIsLocalCanonicalAndRejectsInvalidValues() {
+  func testSetupMonthIsLocal() {
     let timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
     let date = Date(timeIntervalSince1970: 1_767_197_400)
     XCTAssertEqual(IOSVaultSetupMonth.local(date: date, timeZone: timeZone), "2026-01")
-    XCTAssertTrue(IOSVaultSetupMonth.isCanonical("2026-01"))
-    XCTAssertFalse(IOSVaultSetupMonth.isCanonical("2026-13"))
-    XCTAssertFalse(IOSVaultSetupMonth.isCanonical("＋026-01"))
   }
 
   func testCombinedProfileWriteKeepsExactSessionAndRejectsMalformedFields() {
@@ -178,7 +175,7 @@ final class PresentationPreferencesTests: XCTestCase {
     let parsed = IOSPresentationRequest.selectedWrite(codec.decode(codec.encode(request)))
     XCTAssertEqual(parsed?.0, "Local")
     XCTAssertEqual(parsed?.1.wire, "0807060504030201")
-    XCTAssertEqual(parsed?.2?.rawValue, "02")
+    XCTAssertEqual(parsed?.2, 2)
     let invalidAvatars: [Any] = [NSNull(), 2, "2", "00", "16"]
     for avatar in invalidAvatars {
       var invalid = request; invalid["avatar"] = avatar
@@ -1140,11 +1137,9 @@ final class SecurityLogTests: XCTestCase {
     store.record(extraWord, kind: .signed, current: { false })
     XCTAssertEqual(rust.hidden.count, 2)
   }
-  func testEventsOutsideTheDayOrCountRangeAreDropped() throws {
+  func testACountBeyondItsByteIsDropped() throws {
     let path = try directory(), rust = FakeSecurityLogRust()
-    store(directory: path, rust: rust, today: { -1 }).record(a, kind: .signed, current: { true })
-    store(directory: path, rust: rust, today: { IOSWalletSecurityLog.maximumDay + 1 }).record(a, kind: .signed, current: { true })
-    for count in [0, 256] { store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: count, current: { true }) }
+    for count in [-1, 256] { store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: count, current: { true }) }
     XCTAssertEqual(rust.commands, [])
     store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: 255, current: { true })
     XCTAssertEqual(rust.commands, [28])
@@ -1212,7 +1207,7 @@ final class SecurityLogTests: XCTestCase {
     if case .success = try XCTUnwrap(read(store, a)) { XCTFail("Corrupt local events must not appear empty") }
     XCTAssertEqual(try XCTUnwrap(read(store, b)).get(), [])
   }
-  func testDecodeAcceptsOnlyCurrentFormatRowsWithinRange() throws {
+  func testDecodeAcceptsOnlyWholeRows() throws {
     func row(_ kind: UInt8, _ day: Int, _ count: UInt8) -> Data {
       var bytes = Data([1, 1, kind])
       for shift in [24, 16, 8, 0] { bytes.append(UInt8(truncatingIfNeeded: day >> shift)) }
@@ -1228,8 +1223,7 @@ final class SecurityLogTests: XCTestCase {
     trailing.append(0)
     // The earlier 9-byte rows (kind and millisecond time) are not read.
     let earlier = Data([1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 100])
-    let invalid: [Data] = [Data([2, 0]), row(9, 1, 1), row(0, 1, 1), row(3, 1, 0),
-                           row(3, 2_932_897, 1), trailing, Data([1, 21]), Data([1]), earlier]
+    let invalid: [Data] = [row(9, 1, 1), row(0, 1, 1), trailing, Data([1, 21]), Data([1]), earlier]
     for bytes in invalid {
       var copy = bytes
       XCTAssertThrowsError(try IOSWalletSecurityLog.decode(&copy))

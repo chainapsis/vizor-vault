@@ -2,8 +2,7 @@ package com.keplr.vizor.vault
 
 /**
  * Correlation and response-geometry facts of one Rust signing review. Rust owns
- * the review contract and re-reads it strictly before export; Flutter decodes
- * it for display. The adapter only bounds the projected response QR here.
+ * every bound and Flutter decodes the review for display.
  */
 internal class SigningRoundReviewFacts(
     val operationId: String,
@@ -14,21 +13,12 @@ internal class SigningRoundReviewFacts(
 )
 
 internal fun signingRoundReviewFacts(root: Map<String, Any?>): SigningRoundReviewFacts? {
-    fun positive(value: Any?, max: Long): Int? = when (value) {
-        is Int -> value.toLong()
-        is Long -> value
-        else -> null
-    }?.takeIf { it in 1..max }?.toInt()
-    val operationId = root["operation_id"] as? String ?: return null
-    val requestDigest = root["request_digest"] as? String ?: return null
-    val memberCount = positive(root["member_count"], ResponseLimits.maximumMembers.toLong()) ?: return null
-    if (!ResponseLimits.supportsPurpose(root["purpose"] as? String)) return null
-    val maxBytes = ResponseLimits.maximumResponseBytes.toLong()
-    val maxFrames = ResponseLimits.maximumFrames.toLong()
     val geometry = root["projected_response_geometry"] as? Map<*, *> ?: return null
-    if (geometry.keys != projectedResponseGeometryKeys ||
-        geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return null
-    val canonicalBytes = positive(geometry["canonical_bytes"], maxBytes) ?: return null
-    val fragmentCount = positive(geometry["fragment_count"], maxFrames) ?: return null
-    return SigningRoundReviewFacts(operationId, requestDigest, memberCount, canonicalBytes, fragmentCount)
+    return SigningRoundReviewFacts(
+        root["operation_id"] as? String ?: return null,
+        root["request_digest"] as? String ?: return null,
+        root["member_count"] as? Int ?: return null,
+        geometry["canonical_bytes"] as? Int ?: return null,
+        geometry["fragment_count"] as? Int ?: return null,
+    )
 }

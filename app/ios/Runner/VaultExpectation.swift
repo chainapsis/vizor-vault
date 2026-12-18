@@ -129,7 +129,7 @@ enum IOSVaultExpectationCodec {
   /// Keep the current v3 metadata bytes unchanged: format 2, profile 3,
   /// network, and zero reserved bytes. The filesystem name is also unchanged.
   static func encode(_ network: IOSVaultNetwork) -> Data {
-    Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), 0, 0, 0, 0])
+    vaultMarkerHead + Data([3, UInt8(network.rawValue), 0, 0, 0, 0])
   }
   static func decode(_ value: Data) throws -> IOSVaultExpectationForm {
     guard value == encode(.mainnet) else { throw IOSVaultFailure.corrupt }

@@ -21,13 +21,14 @@ fn invalid() -> io::Error {
 fn same(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
+/// Every expectation marker starts with its domain and form, then has the
+/// platform's profile, the network and four zero bytes.
+pub(crate) const MARKER_HEAD: [u8; 10] = [83, 69, 65, 76, 69, 88, 80, 0, 0, 2];
 /// Exact current Android expectation form that explicit removal may retire.
 /// Removal never needs the protected record, so either current network value
 /// remains removable through the same explicit final intent.
 fn known_marker(bytes: &[u8; 16]) -> bool {
-    const DOMAIN: [u8; 9] = [83, 69, 65, 76, 69, 88, 80, 0, 0];
-    bytes[..9] == DOMAIN
-        && bytes[9] == 2
+    bytes[..10] == MARKER_HEAD
         && [1, 2].contains(&bytes[10])
         && [1, 2].contains(&bytes[11])
         && bytes[12..] == [0; 4]

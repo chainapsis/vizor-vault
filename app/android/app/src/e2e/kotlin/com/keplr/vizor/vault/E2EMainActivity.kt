@@ -403,7 +403,7 @@ internal class E2EPairingBoundaryDiagnostic {
         }
         var display: ByteArray? = null
         try {
-            display = consumeNativeAccountDisplayPacket(packet.copyOf())
+            display = AccountReveal.consumeDisplay(packet.copyOf(), ::vaultAccountDisplayFailure)
             displayDtoValid = true
         } catch (error: Throwable) {
             displayDtoValid = false

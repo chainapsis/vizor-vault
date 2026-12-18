@@ -83,8 +83,7 @@ internal class WalletPresentationChannel(
             } else {
                 val selected = read()
                 if (request != null) {
-                    val avatar = checkNotNull(VaultAvatarId.parse(request.first)).ordinal + 1
-                    save(selected.name ?: "", avatar, request.second, result, Fields.AVATAR)
+                    save(selected.name ?: "", request.first, request.second, result, Fields.AVATAR)
                 } else result.success(mapOf(
                     "version" to 2, "network" to network(), "avatar" to selected.avatarId, "session" to selected.session,
                 ))
@@ -110,9 +109,9 @@ internal class WalletPresentationChannel(
         }
     }
 
-    private fun writePresentation(name: String, session: String, result: MethodChannel.Result, avatar: VaultAvatarId?) {
+    private fun writePresentation(name: String, session: String, result: MethodChannel.Result, avatar: Int?) {
         try {
-            val index = avatar?.let { it.ordinal + 1 } ?: read().avatar
+            val index = avatar ?: read().avatar
             save(name, index, session, result, if (avatar == null) Fields.NAME else Fields.PROFILE)
         } catch (_: Exception) {
             result.error("vault_storage", "Account name could not be saved.", null)

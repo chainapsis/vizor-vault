@@ -89,29 +89,20 @@ enum IOSVaultSetupMonth {
     precondition(parts.year != nil && parts.month != nil)
     return String(format: "%04d-%02d", parts.year!, parts.month!)
   }
-  static func isCanonical(_ value: String) -> Bool {
-    let bytes = Array(value.utf8)
-    guard bytes.count == 7, bytes[4] == 45,
-          bytes.enumerated().allSatisfy({ index, byte in
-            index == 4 || (byte >= 48 && byte <= 57)
-          }),
-          let year = Int(value.prefix(4)), let month = Int(value.suffix(2)) else { return false }
-    return (1...9999).contains(year) && (1...12).contains(month)
-  }
 }
 
 /// Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content.
 enum IOSVaultAccountName {
-  static let maxUTF8Bytes = 128
+  static let maxUTF8Bytes = Int(VAULT_LIMIT_VAULT_NAME_BYTES)
   static func withinTransportBounds(_ value: String) -> String? {
     value.utf8.count <= maxUTF8Bytes ? value : nil
   }
 }
 
-enum IOSVaultAvatar: String, CaseIterable {
-  case profile01 = "01", profile02 = "02", profile03 = "03", profile04 = "04", profile05 = "05"
-  case profile06 = "06", profile07 = "07", profile08 = "08", profile09 = "09", profile10 = "10"
-  case profile11 = "11", profile12 = "12", profile13 = "13", profile14 = "14", profile15 = "15"
+/// The profile image's two-digit channel name and Rust's number for it.
+enum IOSVaultAvatar {
+  static func name(_ number: UInt8) -> String { String(format: "%02d", number) }
+  static func number(_ name: String) -> UInt8? { (1...UInt8(VAULT_LIMIT_AVATARS)).first { Self.name($0) == name } }
 }
 
 /// App-wide presentation preferences that contain no wallet identity or name.
@@ -629,7 +620,7 @@ enum IOSPresentationRequest {
           isVersionTwo(source["version"]) else { return false }
     return true
   }
-  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession, IOSVaultAvatar?)? {
+  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession, UInt8?)? {
     guard let source = value as? [String: Any],
           Set(source.keys) == ["version", "session", "name"] ||
             Set(source.keys) == ["version", "session", "name", "avatar"],
@@ -637,19 +628,19 @@ enum IOSPresentationRequest {
           let canonical = IOSVaultAccountName.withinTransportBounds(name),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
-    var avatar: IOSVaultAvatar?
+    var avatar: UInt8?
     if source.keys.contains("avatar") {
       guard let raw = source["avatar"] as? String,
-            let parsed = IOSVaultAvatar(rawValue: raw) else { return nil }
+            let parsed = IOSVaultAvatar.number(raw) else { return nil }
       avatar = parsed
     }
     return (canonical, session, avatar)
   }
-  static func selectedAvatarWrite(_ value: Any?) -> (IOSVaultAvatar, IOSWalletSelectionSession)? {
+  static func selectedAvatarWrite(_ value: Any?) -> (UInt8, IOSWalletSelectionSession)? {
     guard let source = value as? [String: Any],
           Set(source.keys) == ["version", "session", "avatar"],
           isVersionTwo(source["version"]), let raw = source["avatar"] as? String,
-          let avatar = IOSVaultAvatar(rawValue: raw),
+          let avatar = IOSVaultAvatar.number(raw),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
     return (avatar, session)

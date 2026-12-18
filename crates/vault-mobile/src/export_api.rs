@@ -5,8 +5,8 @@ use super::*;
 use vault_store::native_vault::VaultMaterial;
 
 const EXPORT_INTENT_BYTES: usize = 32;
-const ACCOUNT_EXPORT_KIND: u32 = 1;
-const RECEIVE_ADDRESS_EXPORT_KIND: u32 = 2;
+pub(crate) const ACCOUNT_EXPORT_KIND: u32 = 1;
+pub(crate) const RECEIVE_ADDRESS_EXPORT_KIND: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExportKind {

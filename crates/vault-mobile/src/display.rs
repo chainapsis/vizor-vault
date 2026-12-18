@@ -402,7 +402,7 @@ pub(crate) fn signing_round_response_display(
 /// Which frame each display slot of a response shows: the primary cycle, the coarser
 /// cycles, then the primary playback's repair tail. It follows from the canonical size
 /// alone. Rust derives it here once; the metadata carries the coarser cycle lengths and the
-/// tail length, so native code and Dart only look slots up.
+/// tail length, so Dart only looks slots up and native code passes them on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ResponseSchedule {
     primary: usize,
