@@ -139,7 +139,12 @@ pub unsafe extern "C" fn vault_storage_install(
                 Err(_) => return VaultNativeStatus::Unavailable,
             };
             match area {
-                VAULT_STORAGE_AREA_VAULT => areas.vault = Some(WalletFiles::new(directory)),
+                VAULT_STORAGE_AREA_VAULT => {
+                    let Ok(wallet) = WalletFiles::new(directory) else {
+                        return VaultNativeStatus::Unavailable;
+                    };
+                    areas.vault = Some(wallet);
+                }
                 VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log = Some(directory),
                 VAULT_STORAGE_AREA_POLICY => areas.policy = Some(directory),
                 _ => return VaultNativeStatus::InvalidInput,

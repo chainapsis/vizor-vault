@@ -93,11 +93,17 @@ pub(crate) struct WalletFiles {
 }
 
 impl WalletFiles {
-    pub(crate) fn new(directory: Directory) -> Self {
-        Self {
+    pub(crate) fn new(directory: Directory) -> io::Result<Self> {
+        directory.remove_abandoned_temporaries(&[
+            b"wallets.bin",
+            b"attempts.bin",
+            b"root.prepare",
+            b"root.bin",
+        ])?;
+        Ok(Self {
             directory,
             uncertain: false,
-        }
+        })
     }
 
     pub(crate) fn is_uncertain(&self) -> bool {

@@ -473,6 +473,49 @@ impl Directory {
         Ok(())
     }
 
+    /// Removes abandoned atomic-write temporaries for the fixed vault names at
+    /// startup so an old encrypted document cannot outlive its deletion. Only
+    /// exact `.<name>.<16 hex>.tmp` entries are unlinked, without following links.
+    pub(crate) fn remove_abandoned_temporaries(&self, bases: &[&[u8]]) -> io::Result<()> {
+        self.require_directory()?;
+        let path = Path::new(std::ffi::OsStr::from_bytes(self.path.to_bytes()));
+        let mut removed = false;
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let bytes = name.as_bytes();
+            let abandoned = bases.iter().any(|base| {
+                let prefix = 1 + base.len() + 1;
+                bytes.len() == prefix + 16 + 4
+                    && bytes.first() == Some(&b'.')
+                    && &bytes[1..1 + base.len()] == *base
+                    && bytes[1 + base.len()] == b'.'
+                    && bytes[prefix..prefix + 16]
+                        .iter()
+                        .all(u8::is_ascii_hexdigit)
+                    && bytes[prefix + 16..] == *b".tmp"
+            });
+            if !abandoned {
+                continue;
+            }
+            let name = CString::new(bytes).map_err(|_| invalid())?;
+            fault(FaultStage::BeforeUnlink)?;
+            // SAFETY: name is a live basename in the held directory.
+            if unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ENOENT) {
+                    return Err(error);
+                }
+            } else {
+                removed = true;
+            }
+        }
+        if removed {
+            self.sync_directory()?;
+        }
+        Ok(())
+    }
+
     /// Unlinks the exact fixed name without following links or accepting its
     /// type, mode or link count, then syncs the directory. Used only to discard
     /// an unusable auxiliary checkpoint so the fixed name can be recreated.
