@@ -286,6 +286,7 @@ class UnifiedScanCoordinatorTest {
         var stoppedSelected = 0; var targetCancelOrigins = mutableListOf<Boolean>()
         var targetOwned = false; var targetCancelled = 0; var targetHidden = 0
         var roundFailure: VaultFailure? = null
+        var failReleaseCapture = false
         var foreground = true
         private var tickets = 0L
         val native = ScriptedUnifiedNative(selectedAlias).also { it.ready = ready }
@@ -365,7 +366,7 @@ class UnifiedScanCoordinatorTest {
             } },
             { record, binding -> cameras.transferConsumer(record.source.admission, binding.handle) != null &&
                 record.rebindSelectedConsumer(binding) },
-            { record -> if (cameras.recordFor(record.source.admission) === record)
+            { record -> if (failReleaseCapture) false else if (cameras.recordFor(record.source.admission) === record)
                 cameras.complete(record.source.admission) else !cameras.hasOwner },
             { if (registrations == 0) alias else "4".repeat(64) },
             beginKeepAwake = keepAwake::begin,
@@ -505,6 +506,48 @@ class UnifiedScanCoordinatorTest {
         assertEquals(VaultFailureCode.RESOURCE_LIMIT, (checkNotNull(outcome).exceptionOrNull() as VaultFailure).code)
         assertEquals(FlowCode.NATIVE to 13, f.native.lastFlowFailure)
         assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun transientInactivityKeepsScanAndRestoresWakeGrant() {
+        val f = Fixture(); f.start(); assertTrue(f.awake)
+        f.foreground = false
+        assertFalse(f.coordinator.frame(checkNotNull(f.physical), byteArrayOf(1)))
+        f.keepAwake.revokeAll(); assertFalse(f.awake)
+        f.coordinator.restoreKeepAwake(); assertFalse(f.awake)
+        f.foreground = true
+        f.coordinator.restoreKeepAwake(); assertTrue(f.awake)
+        assertEquals(UnifiedPhase.SCANNING, f.native.phase)
+        assertEquals(0, f.stops)
+    }
+
+    @Test fun cameraFailureReleasesWakeBeforeItsCaptureDrains() {
+        val f = Fixture(); f.start(); assertTrue(f.awake)
+        f.coordinator.cameraFailure(f.alias, VaultFailureCode.UNAVAILABLE)
+        assertFalse(f.awake)
+        assertTrue(f.coordinator.hasOwner)
+    }
+
+    @Test fun lostSelectionReplyThenInterruptLeavesSelectedOwner() {
+        val f = Fixture(); f.start(); assertTrue(f.frame()); f.adoptNow()
+        assertTrue(f.selection().isSuccess)
+        assertTrue(f.targetOwned)
+        f.coordinator.interrupt()
+        assertEquals(0, f.targetCancelled)
+        assertTrue(f.targetOwned)
+    }
+
+    @Test fun rootReleaseFailureLatchesCleanupFaultAndFailsHiddenAck() {
+        val f = Fixture(); f.start()
+        f.coordinator.cancel(f.command("cancelUnifiedScan")) {}
+        f.scheduler.drain()
+        val capture = checkNotNull(f.capture)
+        capture.close {}; f.stopped(); f.scheduler.drain()
+        f.failReleaseCapture = true
+        var hidden: Result<Map<String, Any?>>? = null
+        f.coordinator.cancelledHidden(f.command("acknowledgeUnifiedScanCancelledHidden")) { hidden = it }
+        f.scheduler.drain()
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(checkNotNull(hidden).isFailure)
     }
 
     @Test fun cancellationRetiresThroughEffectsAndReleasesTheRootAfterHidden() {
