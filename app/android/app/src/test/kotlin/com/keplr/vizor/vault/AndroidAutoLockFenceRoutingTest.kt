@@ -65,6 +65,42 @@ class AndroidAutoLockFenceRoutingTest {
         }
     }
 
+    @Test fun aNewFenceDeliveredBeforeTheFinishedTasksCallbackStillGetsAnExecutor() {
+        WorkNativeBridge.__staticInitializer__()
+        val activity = testMainActivityController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        val claims = java.util.concurrent.atomic.AtomicInteger()
+        val driver = TestSessionDriver()
+        var newerFence = false
+        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            driver.call(command, now, ticket).let { response ->
+                if (command == SessionCommand.LOCK_CLAIM && response.status == 0) claims.incrementAndGet()
+                // Rust invalidates the completed receipt when a fresh fence begins.
+                if (command == SessionCommand.LOCK_RECEIPT && newerFence && ticket == 1L)
+                    response.copy(status = VaultStatusCode.VIEWING_STALE) else response
+            }
+        }, { 0L }, {}, { true })
+        val lifecycle = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
+        try {
+            lifecycle.invoke(activity)
+            // Rust settles on the worker while its main-thread callback stays queued.
+            ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
+                .submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+            assertFalse(activity.sessionSelection.isDraining())
+            assertNotNull(ReflectionHelpers.getField<SessionSelection.Lease?>(activity, "sessionLockTask"))
+            newerFence = true
+            activity.sessionSelection.command(SessionCommand.LOCK_FENCE)
+            lifecycle.invoke(activity)
+            assertEquals("The finished task still owns delivery", 1, claims.get())
+            repeat(2) { awaitActivityLockWorker(activity) }
+            assertEquals("The new fence needs an executor without another foreground event", 2, claims.get())
+            assertFalse(activity.sessionSelection.isDraining())
+        } finally {
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
+    }
+
     @Test fun theFirstLifecycleRustStepRunsOffTheMainThread() {
         WorkNativeBridge.__staticInitializer__()
         val activity = testMainActivityController().get()
@@ -136,10 +172,7 @@ class AndroidAutoLockFenceRoutingTest {
         val driver = selection.driver as TestSessionDriver
         val queue = RoundScheduler()
         var expire = false
-        val lock = AndroidAutoLockOwner({ 30 }, { true }, queue, selection::prepareFence,
-            lockPending = selection::isDraining) { event, _, _, _, _ ->
-            AutoLockDecision(expire && event == AutoLockEvent.ACTIVE)
-        }
+        val lock = testAutoLockOwner(queue, selection) { expire && it == AutoLockEvent.ACTIVE }
         lock.attach(activity) { ReflectionHelpers.callInstanceMethod<Void>(activity, "lockWalletForLifecycle") }
         ReflectionHelpers.setField(activity, "autoLockOwner", lock)
         fun foreground() = ReflectionHelpers.getField<Boolean>(activity, "isForeground")
@@ -149,19 +182,24 @@ class AndroidAutoLockFenceRoutingTest {
             expire = true
             lock.start(activity)
             expire = false
+            // The return claims the fence at once. Hold its drain, then expire it.
+            val expireStep = java.util.concurrent.CountDownLatch(1)
+            driver.lockStep = { false }
+            driver.pause = {
+                check(expireStep.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                driver.clock = { 120_000L }
+            }
             ReflectionHelpers.callInstanceMethod<Void>(activity, "resumeIfAdmitted")
             assertFalse(foreground())
             assertTrue(privacy.held)
             assertNotEquals("released", privacy.ready(engine, events.last()).fields()["status"])
 
-            // Expire the first executor at its deadline, after the return.
-            driver.lockStep = { false }
-            driver.pause = { driver.clock = { 120_000L } }
             queue.drain()
+            expireStep.countDown()
             awaitActivityLockWorker(activity)
             assertTrue(selection.state().flags and SessionCommand.LOCK_FAILURE != 0)
             assertFalse(foreground())
-            assertTrue(lock.blocked())
+            assertFalse(lock.checkBeforeAdmission())
             val guidance = events.last()
             assertEquals(AppPrivacyState.LOCK_UNCONFIRMED, guidance.state)
             assertEquals("released", privacy.ready(engine, guidance).fields()["status"])
@@ -179,7 +217,7 @@ class AndroidAutoLockFenceRoutingTest {
             assertEquals(mapOf("version" to 1, "status" to "locked"), reply)
             assertFalse(selection.isDraining())
             assertTrue(foreground())
-            assertFalse(lock.blocked())
+            assertTrue(lock.checkBeforeAdmission())
             assertTrue(privacy.held)
             assertNotEquals("released", privacy.ready(engine, guidance).fields()["status"])
             assertEquals(AppPrivacyState.LOCKED, events.last().state)
@@ -194,10 +232,8 @@ class AndroidAutoLockFenceRoutingTest {
     @Test fun expiredAdmissionRefusesDisplayActionsEvenWithAStaleForegroundFlag() {
         val activity = routedActivity()
         val queue = RoundScheduler()
-        val lock = AndroidAutoLockOwner({ 30 }, { true }, queue, activity.sessionSelection::prepareFence) {
-            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.ADMISSION)
-        }
-        lock.attach(activity) { fail("The fence should still be queued") }
+        val lock = testAutoLockOwner(queue, activity.sessionSelection) { it == AutoLockEvent.ADMISSION }
+        lock.attach(activity) { fail("The Lock should still be queued") }
         lock.start(activity)
         ReflectionHelpers.setField(activity, "autoLockOwner", lock)
         try {
@@ -214,7 +250,7 @@ class AndroidAutoLockFenceRoutingTest {
                 }
                 assertEquals(method, "vault_inactive", refusal)
             }
-            assertEquals(1, queue.workers.size)
+            assertEquals(1, queue.mains.size)
         } finally {
             MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
                 .apply { isAccessible = true }.invoke(activity)

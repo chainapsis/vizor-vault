@@ -566,8 +566,8 @@ enum { VAULT_AUTO_LOCK_ACTIVE = 1, VAULT_AUTO_LOCK_INACTIVE = 2,
        VAULT_AUTO_LOCK_TIMER = 5, VAULT_AUTO_LOCK_ADMISSION = 6 };
 typedef struct VaultAutoLockResult {
   uint32_t status;
-  uint32_t lock; /* 1: enter the existing Lock path now */
-  uint32_t background; /* 1: an actual-background epoch is current */
+  uint32_t lock; /* 1: start the native Lock path once for this event */
+  uint32_t admitted; /* 1: Auto-lock admits protected work now */
   uint32_t entered; /* 1: this event began a new background epoch */
   uint64_t timer_epoch; /* echo with VAULT_AUTO_LOCK_TIMER */
   uint64_t timer_ms; /* 0: no timer; else one recheck after this many ms */

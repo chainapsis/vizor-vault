@@ -598,7 +598,7 @@ open class MainActivity : FlutterActivity() {
     private val appPrivacyCover by lazy {
         AppPrivacyCover(this, {
             nativeWindowFocused && screenIsInteractive() &&
-                ((isForeground && autoLockOwner?.blocked() != true) || canRetryFailedLock())
+                (isForeground && !sessionSelection.isDraining() || canRetryFailedLock())
         }, {
             setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
@@ -897,7 +897,7 @@ open class MainActivity : FlutterActivity() {
     // Only Rust's failed Lock can expose the public retry screen behind the
     // fence. Its frame still needs the exact privacy proof. Signing stays closed.
     private fun canRetryFailedLock(): Boolean {
-        if (!resumedHost() || !screenIsInteractive() || autoLockOwner?.awaitingFence() != false) return false
+        if (!resumedHost() || !screenIsInteractive()) return false
         val state = sessionSelection.state()
         return state.status == 0 && state.lockPending && state.flags and SessionCommand.LOCK_FAILURE != 0
     }
@@ -914,9 +914,7 @@ open class MainActivity : FlutterActivity() {
         isForeground = admitted
         protectTransientOsCover()
         if (!admitted) {
-            // The queued delivery owns the first claim. A later return can retry
-            // a drain that has already reached its executor.
-            if (autoLockOwner?.awaitingFence() == false) retryWalletLockOnForeground()
+            retryWalletLockOnForeground()
             return
         }
         flushClearedFailures()

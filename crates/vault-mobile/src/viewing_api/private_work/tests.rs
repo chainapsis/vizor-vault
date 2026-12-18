@@ -60,7 +60,7 @@ fn background_retires_retained_work_during_grace_without_claiming_cleanup() {
         0,
     );
     assert_eq!(result.lock, 0);
-    assert_eq!(result.background, 1);
+    assert_eq!(result.admitted, 0);
     assert_eq!(vault_work_retirement(signing), VAULT_WORK_RETIRE_BACKGROUND);
     assert_eq!(vault_work_pending(), 1 << VAULT_WORK_SIGNING_ROUND);
     assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);

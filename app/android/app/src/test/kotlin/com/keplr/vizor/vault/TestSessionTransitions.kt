@@ -111,13 +111,29 @@ internal object TestSessionEnvironment {
     }
 }
 
-/** Wait for the process fence queue without conflating it with Activity steps. */
-internal fun awaitAutoLockFenceWorker() {
-    val finished = java.util.concurrent.CountDownLatch(1)
-    SystemVaultScheduler().worker { finished.countDown() }
-    org.junit.Assert.assertTrue("Process fence worker did not settle",
-        finished.await(2, java.util.concurrent.TimeUnit.SECONDS))
+/** Scripted Rust Auto-lock owner; vault-mobile tests the real rule. A lock event
+ * fences and requests once, then admits only after the drain and a safe check. */
+internal class TestAutoLockMachine(
+    private val driver: SessionTransitionDriver, private val locks: (event: Int) -> Boolean,
+) {
+    private var requested = false
+    private var background = false
+    @Synchronized fun report(event: Int, now: Long, safe: Boolean, delay: Int, epoch: Long): AutoLockDecision {
+        val pending = driver.call(SessionCommand.STATE, now, 0).lockPending
+        if (event == AutoLockEvent.ACTIVE) background = false
+        if (event == AutoLockEvent.BACKGROUND) background = true
+        val lock = !safe || locks(event)
+        val request = lock && !pending && (!requested || event == AutoLockEvent.ACTIVE)
+        if (request) driver.call(SessionCommand.LOCK_FENCE, now, 0)
+        if (lock) requested = true
+        else if (!pending && !background && event in setOf(AutoLockEvent.ACTIVE, AutoLockEvent.ADMISSION)) requested = false
+        return AutoLockDecision(request, !requested && !background)
+    }
 }
+
+internal fun testAutoLockOwner(scheduler: VaultScheduler, selection: SessionSelection,
+    withoutHost: () -> Unit = {}, locks: (event: Int) -> Boolean) = AndroidAutoLockOwner({ 30 }, { true },
+    scheduler, selection::lifecycleLockRequested, withoutHost, TestAutoLockMachine(selection.driver, locks)::report)
 
 internal fun awaitActivityLockWorker(activity: MainActivity) {
     val worker = MainActivity::class.java.getDeclaredField("probeExecutor").apply { isAccessible = true }
@@ -126,21 +142,18 @@ internal fun awaitActivityLockWorker(activity: MainActivity) {
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
 }
 
-/** Exercises the deferred fence followed by its posted Activity delivery. */
+/** Exercises the immediate fence followed by its posted Activity delivery. */
 internal fun exerciseProductionAutoLockDelivery(activity: MainActivity, expectDrained: Boolean = true) {
     val lock = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
     val retry = MainActivity::class.java.getDeclaredMethod("retryWalletLockOnForeground").apply { isAccessible = true }
     var deliveries = 0
-    val owner = AndroidAutoLockOwner({ 0 }, { true }, SystemVaultScheduler(), activity.sessionSelection::prepareFence) {
-        event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.BACKGROUND)
-    }
+    val owner = testAutoLockOwner(SystemVaultScheduler(), activity.sessionSelection) { it == AutoLockEvent.BACKGROUND }
     owner.attach(activity) {
         deliveries++
         if (activity.sessionSelection.isDraining()) lock.invoke(activity)
     }
     owner.start(activity)
     owner.stop(activity)
-    awaitAutoLockFenceWorker()
     org.junit.Assert.assertTrue("Auto-lock fences before delivering its Activity callback", activity.sessionSelection.isDraining())
     org.junit.Assert.assertEquals(0, deliveries)
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -150,7 +163,8 @@ internal fun exerciseProductionAutoLockDelivery(activity: MainActivity, expectDr
         .get(activity) as java.util.concurrent.ExecutorService
     worker.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-    org.junit.Assert.assertEquals(1, deliveries)
+    org.junit.Assert.assertEquals("A user Lock that awaits retry already owns the fence",
+        if (expectDrained) 1 else 0, deliveries)
     org.junit.Assert.assertEquals("Only a still-pending user Lock suppresses the lifecycle request",
         !expectDrained, activity.sessionSelection.isDraining())
 }

@@ -15,23 +15,20 @@ internal object AutoLockDelay {
 /** Event codes of the shared Rust Auto-lock owner; a negative delay is unreadable. */
 internal object AutoLockEvent { const val ACTIVE = 1; const val INACTIVE = 2; const val BACKGROUND = 3
     const val LOCK_NOW = 4; const val TIMER = 5; const val ADMISSION = 6 }
-internal class AutoLockDecision(val lock: Boolean, val timerEpoch: Long = 0, val timerMs: Long = 0)
+internal class AutoLockDecision(val lock: Boolean, val admitted: Boolean, val timerEpoch: Long = 0, val timerMs: Long = 0)
 
-/** Rust owns the Auto-lock epoch, deadline and expiry; this keeps Activity coalescing and the lock request. */
+/** Rust owns the Auto-lock epoch, deadline, fence and lock request; this keeps Activity coalescing and delivery. */
 internal class AndroidAutoLockOwner(
     private val readDelay: () -> Int,
     private val deviceSafe: () -> Boolean,
     private val scheduler: VaultScheduler,
-    private val prepareFence: () -> (() -> Unit),
+    private val lockRequested: () -> Unit = {},
     private val withoutHost: () -> Unit = {},
-    private val lockPending: () -> Boolean = { false },
     private val machine: (event: Int, nowMs: Long, deviceSafe: Boolean, delay: Int, epoch: Long) -> AutoLockDecision,
 ) {
     private val activities = linkedMapOf<Any, () -> Unit>()
     private val started = mutableSetOf<Any>()
     private var timer: AutoCloseable? = null
-    private var lockRequested = false
-    private var delivery: Any? = null
 
     @Synchronized fun attach(activity: Any, lock: () -> Unit) { activities[activity] = lock }
 
@@ -45,7 +42,7 @@ internal class AndroidAutoLockOwner(
     @Synchronized fun stop(activity: Any) {
         if (!started.remove(activity) || started.isNotEmpty()) return
         cancelTimer()
-        if (!lockRequested) report(AutoLockEvent.BACKGROUND, runCatching(readDelay).getOrDefault(-1))
+        report(AutoLockEvent.BACKGROUND, runCatching(readDelay).getOrDefault(-1))
     }
 
     /** Last-host destruction is conservative: it cannot leave an orphaned drain executor. */
@@ -53,58 +50,27 @@ internal class AndroidAutoLockOwner(
         stop(activity)
         activities.remove(activity)
         return activities.isEmpty().also {
-            if (it) {
-                lockImmediately()
-                if (delivery == null) scheduler.main {
-                    // onDestroy releases the outgoing Activity lease before this
-                    // main-loop handoff can offer it to the process worker.
-                    synchronized(this) {
-                        if (activities.isEmpty()) scheduler.worker(withoutHost)
-                    }
-                }
-            }
+            // onDestroy releases the outgoing Activity lease before this
+            // main-loop handoff can offer it to the process worker.
+            if (it && !report(AutoLockEvent.LOCK_NOW).lock) deliverLock()
         }
     }
 
-    @Synchronized fun checkBeforeAdmission(event: Int = AutoLockEvent.ADMISSION): Boolean {
-        if (report(event).lock) return false
-        if (started.isEmpty() || delivery != null || lockRequested && lockPending()) return false
-        lockRequested = false
-        return true
-    }
-
-    @Synchronized fun blocked() = lockRequested || delivery != null
-    @Synchronized fun awaitingFence() = delivery != null
+    @Synchronized fun checkBeforeAdmission(event: Int = AutoLockEvent.ADMISSION) = report(event).admitted
 
     @Synchronized fun lockImmediately() { report(AutoLockEvent.LOCK_NOW) }
 
     /** Rust returns a timer only after stop cancelled the last one or when the current one fires. */
     private fun report(event: Int, delay: Int = 0, epoch: Long = 0): AutoLockDecision = runCatching {
         machine(event, scheduler.now(), runCatching(deviceSafe).getOrDefault(false), delay, epoch)
-    }.getOrDefault(AutoLockDecision(true)).also { decision ->
-        if (decision.lock) requestLock() else if (decision.timerMs > 0) {
+    }.getOrDefault(AutoLockDecision(true, false)).also { decision ->
+        if (decision.lock) { cancelTimer(); lockRequested(); deliverLock() } else if (decision.timerMs > 0) {
             timer = scheduler.timeout(decision.timerMs) { synchronized(this) { report(AutoLockEvent.TIMER, epoch = decision.timerEpoch) } }
         }
     }
 
-    private fun requestLock() {
-        if (lockRequested) return
-        lockRequested = true
-        cancelTimer()
-        // Close local admission before queueing behind any long Rust step.
-        val request = Any().also { delivery = it }
-        val fence = prepareFence()
-        scheduler.worker {
-            fence()
-            scheduler.main {
-                synchronized(this) {
-                    if (delivery === request) {
-                        activities.values.lastOrNull()?.invoke() ?: scheduler.worker(withoutHost)
-                        delivery = null
-                    }
-                }
-            }
-        }
+    private fun deliverLock() = scheduler.main {
+        synchronized(this) { activities.values.lastOrNull()?.invoke() ?: scheduler.worker(withoutHost) }
     }
 
     private fun cancelTimer() { timer?.close(); timer = null }
@@ -123,16 +89,16 @@ internal object AndroidAutoLock {
             override fun worker(body: () -> Unit) { worker.execute(body) }
         }
         AndroidAutoLockOwner({ read(store) }, { deviceSafe(app) }, scheduler,
-            selection::prepareFence, selection::drainWithoutHost, selection::isDraining, this::rust).also { owner = it }
+            selection::lifecycleLockRequested, selection::drainWithoutHost, this::rust).also { owner = it }
     }
 
     fun checkBeforeAdmission(): Boolean = owner?.checkBeforeAdmission() ?: true
 
-    /** Packet: status, lock, background, entered, timer epoch, timer milliseconds; any failure locks. */
+    /** Packet: status, lock, admitted, entered, timer epoch, timer milliseconds; any failure locks. */
     private fun rust(event: Int, nowMs: Long, deviceSafe: Boolean, delay: Int, epoch: Long) =
         NativeBridge.autoLockEvent(event, nowMs, if (deviceSafe) 1 else 0, delay, epoch)?.takeIf { it.size == 32 }
-            ?.let(ByteBuffer::wrap)?.takeIf { it.int == 0 }?.let { AutoLockDecision(it.int != 0, it.getLong(16), it.getLong(24)) }
-            ?: AutoLockDecision(true)
+            ?.let(ByteBuffer::wrap)?.let { it.int; AutoLockDecision(it.int != 0, it.int == 1, it.getLong(16), it.getLong(24)) }
+            ?: AutoLockDecision(true, false)
 
     fun read(store: AndroidVaultPresentationStore): Int = store.readAutoLockDelay()
 

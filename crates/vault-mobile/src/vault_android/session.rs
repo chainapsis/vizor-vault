@@ -104,7 +104,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_autoLockEvent<'lo
         };
         let mut payload = [0_u8; 28];
         payload[..4].copy_from_slice(&result.lock.to_be_bytes());
-        payload[4..8].copy_from_slice(&result.background.to_be_bytes());
+        payload[4..8].copy_from_slice(&result.admitted.to_be_bytes());
         payload[8..12].copy_from_slice(&result.entered.to_be_bytes());
         payload[12..20].copy_from_slice(&result.timer_epoch.to_be_bytes());
         payload[20..].copy_from_slice(&result.timer_ms.to_be_bytes());

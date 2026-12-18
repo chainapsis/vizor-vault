@@ -167,7 +167,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
   var testBackgroundLockIsInFlight: Bool { sessionLockTask != nil || sessionLockInFlight }
-  var testBackgroundLockWorkersDrained: Bool { !sessionLifecycleFenceQueued && !testBackgroundLockIsInFlight }
   #endif
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
     host: self, store: multiWallet, worker: rustQueue)
@@ -197,9 +196,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var sessionLockForegroundRetryPending = false
   // Request policy only: Rust still owns the admission fence and exact drain.
   private var sessionLockNeedsExplicitRetry = false
-  private var sessionLockRequestGeneration: UInt64 = 0
-  // Scheduling only; Rust remains the authority for pending Lock and receipts.
-  private var sessionLifecycleFenceQueued = false
   private func userLockRetryIsRequired() -> Bool {
     if !sessionLockNeedsExplicitRetry { return false }
     if !sessionLockPending { sessionLockNeedsExplicitRetry = false }
@@ -316,6 +312,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       nonmutating set { owner.wordCoverReason = newValue }
     }
     var autoLock: IOSAutoLockController { owner.autoLock }
+    var protectedDataAvailable: Bool { owner.protectedDataAvailable }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
     var biometricSettings: IOSBiometricSettingsOperation? { owner.biometricSettings }
     var walletAttempt: IOSWalletPINAttemptFlow? {
@@ -381,6 +378,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var sessionTransitions: IOSSessionTransitions { owner.sessionTransitions }
     var sessionLockPending: Bool { owner.sessionLockPending }
     var sessionLockInFlight: Bool { owner.sessionLockInFlight }
+    var sessionLockFailed: Bool { owner.sessionLockFailed }
     var backgroundRetirementTask: UIBackgroundTaskIdentifier {
       get { owner.backgroundRetirementTask }
       nonmutating set { owner.backgroundRetirementTask = newValue }
@@ -396,14 +394,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var sessionLockNeedsExplicitRetry: Bool {
       get { owner.sessionLockNeedsExplicitRetry }
       nonmutating set { owner.sessionLockNeedsExplicitRetry = newValue }
-    }
-    var sessionLockRequestGeneration: UInt64 {
-      get { owner.sessionLockRequestGeneration }
-      nonmutating set { owner.sessionLockRequestGeneration = newValue }
-    }
-    var sessionLifecycleFenceQueued: Bool {
-      get { owner.sessionLifecycleFenceQueued }
-      nonmutating set { owner.sessionLifecycleFenceQueued = newValue }
     }
     var multiWalletCleanupFault: Bool {
       get { owner.multiWalletCleanupFault }
@@ -506,7 +496,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var blocksPrivacyCoverRemoval: Bool {
     let guidance = privacyCover.isPublicGuidance
     return !protectedDataAvailable || wordDisplayCleanupFault ||
-      (!guidance && (autoLock.requiresCover || multiWalletCleanupFault || sessionLifecycleFenceQueued || sessionLockPending ||
+      (!guidance && (multiWalletCleanupFault || sessionLockPending ||
         recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault)) ||
       biometricSettings?.requiresPrivacyCover == true ||
       // An admitted account display is private content, not pending cleanup.
@@ -620,7 +610,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   var custodyUnavailable: Bool {
-    sessionLifecycleFenceQueued || sessionLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
+    sessionLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
       signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
   }
@@ -844,12 +834,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
-  var testBeforeLifecycleLockFence: (() -> Void)?
   var testSessionLockDidClaim: ((UInt64) -> Void)?
   var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
   var testDeferSessionLockStep: ((@escaping () -> Void) -> Void)?
-  var testLifecycleLockDidFence: (() -> Void)?
-  func testRequestLifecycleLock() { lockMultiWalletAfterBackground(SessionCall()) }
+  func testRequestLifecycleLock() { autoLock.lockImmediately() }
   var testPreparedSigningRoundHandoff: IOSSigningRoundCoordinator.PreparedHandoff { preparedRoundHandoff }
   func testReleaseTerminalSetupFlow() -> Bool {
     precondition(Thread.isMainThread)

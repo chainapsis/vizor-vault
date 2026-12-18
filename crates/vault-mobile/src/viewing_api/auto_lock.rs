@@ -3,12 +3,18 @@
 //! Native reports OS lifecycle events with its sleep-inclusive monotonic
 //! millisecond clock. This owner never reads `Instant`, which stops while the
 //! phone sleeps. Native coalesces duplicate OS callbacks, keeps the preference
-//! file, schedules the single timer it is given, and enters its existing Lock
-//! path whenever a result says `lock`. Repeated lock answers while a device
-//! stays unsafe are expected; native keeps the request fence until its Lock
-//! drains.
+//! file and schedules the single timer it is given. A decision to lock installs
+//! the session fence here, in the same critical section. `lock` then asks native
+//! to start its Lock path once for that fence, and `admitted` stays zero until
+//! the Lock drains and a safe foreground check follows.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
+
+/// A failed report cannot reach the owner's request state. Native still starts
+/// its Lock path only once until a report succeeds again.
+static FAILED_REPORT_LOCK: AtomicBool = AtomicBool::new(false);
 
 pub const AUTO_LOCK_ACTIVE: u32 = 1;
 pub const AUTO_LOCK_INACTIVE: u32 = 2;
@@ -21,10 +27,10 @@ pub const AUTO_LOCK_ADMISSION: u32 = 6;
 #[derive(Debug, PartialEq, Eq)]
 pub struct VaultAutoLockResult {
     pub status: VaultNativeStatus,
-    /// One: enter the existing native Lock path now.
+    /// One: this event requested a Lock. Start the native Lock path once.
     pub lock: u32,
-    /// One: an actual-background epoch is current.
-    pub background: u32,
+    /// One: Auto-lock admits protected work in this foreground.
+    pub admitted: u32,
     /// One: this event began a new background epoch.
     pub entered: u32,
     /// Echo with `AUTO_LOCK_TIMER` when the scheduled timer fires.
@@ -34,12 +40,12 @@ pub struct VaultAutoLockResult {
 }
 
 impl VaultAutoLockResult {
-    /// Every consumer reads a failure as lock, background and a new epoch.
+    /// A failure admits nothing, requests one Lock and begins a new epoch.
     pub(crate) fn fail_closed(status: VaultNativeStatus) -> Self {
         Self {
             status,
-            lock: 1,
-            background: 1,
+            lock: (!FAILED_REPORT_LOCK.swap(true, Ordering::SeqCst)).into(),
+            admitted: 0,
             entered: 1,
             timer_epoch: 0,
             timer_ms: 0,
@@ -91,7 +97,11 @@ impl AutoLockEvent {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct AutoLockDecision {
+    /// The session must be locked, whether or not a Lock already runs.
     lock: bool,
+    /// This decision needs a new session fence and one native Lock.
+    request: bool,
+    admitted: bool,
     background: bool,
     entered: bool,
     timer: Option<(u64, u64)>,
@@ -102,8 +112,8 @@ impl From<AutoLockDecision> for VaultAutoLockResult {
         let (timer_epoch, timer_ms) = value.timer.unwrap_or((0, 0));
         Self {
             status: VaultNativeStatus::Ok,
-            lock: value.lock.into(),
-            background: value.background.into(),
+            lock: value.request.into(),
+            admitted: value.admitted.into(),
             entered: value.entered.into(),
             timer_epoch,
             timer_ms,
@@ -117,10 +127,19 @@ pub(super) struct AutoLock {
     presence: Presence,
     /// Advances whenever a scheduled timer becomes stale.
     epoch: u64,
+    /// Auto-lock asked for a Lock and has admitted nothing since.
+    requested: bool,
 }
 
 impl AutoLock {
-    fn apply(&mut self, event: AutoLockEvent, now_ms: u64, device_safe: bool) -> AutoLockDecision {
+    /// `lock_pending` is the session fence before this event.
+    fn apply(
+        &mut self,
+        event: AutoLockEvent,
+        now_ms: u64,
+        device_safe: bool,
+        lock_pending: bool,
+    ) -> AutoLockDecision {
         let mut entered = false;
         let mut reschedule = false;
         let lock = match event {
@@ -146,6 +165,12 @@ impl AutoLock {
                 if self.is_background() {
                     // Duplicate callbacks share the first captured epoch.
                     false
+                } else if self.requested {
+                    // Nothing was admitted after the requested Lock, so this
+                    // background has no session to keep through a grace period.
+                    entered = true;
+                    self.presence = Presence::Background { deadline_ms: None };
+                    false
                 } else {
                     entered = true;
                     reschedule = true;
@@ -169,8 +194,20 @@ impl AutoLock {
             }
             AutoLockEvent::Admission => !device_safe || self.expired(now_ms),
         };
+        // One Lock covers every check until the next admission. An explicit
+        // LockNow always locks, and an actual return to an unsafe device asks
+        // again because Android resumes from that Lock's completion.
+        let request = lock
+            && !lock_pending
+            && (!self.requested || matches!(event, AutoLockEvent::LockNow | AutoLockEvent::Active));
         if lock {
             self.consume_deadline();
+            self.requested = true;
+        } else if !lock_pending
+            && !self.is_background()
+            && matches!(event, AutoLockEvent::Active | AutoLockEvent::Admission)
+        {
+            self.requested = false;
         }
         let timer = if reschedule && !lock {
             self.deadline()
@@ -180,6 +217,8 @@ impl AutoLock {
         };
         AutoLockDecision {
             lock,
+            request,
+            admitted: !self.requested && !self.is_background(),
             background: self.is_background(),
             entered,
             timer,
@@ -241,11 +280,13 @@ pub extern "C" fn vault_auto_lock_event(
         }
         match owner().lock() {
             Ok(mut owner) => {
-                let decision = owner.auto_lock.apply(event, now_ms, device_safe);
+                FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
+                let lock_pending = owner.session_control.lock_pending();
+                let decision = owner
+                    .auto_lock
+                    .apply(event, now_ms, device_safe, lock_pending);
                 match event {
-                    AutoLockEvent::Active
-                        if !decision.lock && !owner.session_control.lock_pending() =>
-                    {
+                    AutoLockEvent::Active if !decision.lock && !lock_pending => {
                         owner.private_work.active()
                     }
                     AutoLockEvent::Inactive => owner.private_work.inactive(),
@@ -258,10 +299,12 @@ pub extern "C" fn vault_auto_lock_event(
                     }
                     _ => {}
                 }
-                if decision.lock {
+                if decision.request {
                     // Publish the session fence in the same viewing critical section
                     // as expiry. Native delivery and the drain may run much later.
                     owner.session_control.fence();
+                }
+                if decision.lock {
                     owner
                         .private_work
                         .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);

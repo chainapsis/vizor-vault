@@ -248,11 +248,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         // Native completion may precede its main-thread terminal callback.
         // Join that still-owned task instead of claiming a second Lock in the gap.
         if (activity.sessionSelection.requiresExplicitLockRetry()) return
-        sessionLockTask?.let { task ->
-            // A completed Rust receipt can still be joining native cleanup.
-            // Preserve a distinct new fence until that exact task settles.
-            if (sessionLockReply?.let { it.first == task.id && it.second.status == 0 } == true &&
-                activity.sessionSelection.isDraining()) lifecycleFenceAfterTaskPending = true
+        if (sessionLockTask != null) {
+            // Rust can finish this task before its main-thread callback or native
+            // cleanup settles. Preserve a distinct new fence until then.
+            if (activity.sessionSelection.needsLockExecutor()) lifecycleFenceAfterTaskPending = true
             return
         }
         val lease = try { activity.sessionSelection.begin() } catch (_: Exception) {

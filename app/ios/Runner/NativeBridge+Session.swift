@@ -278,33 +278,17 @@ extension NativeBridge {
 
   func lockMultiWalletAfterBackground(_: SessionCall) {
     precondition(Thread.isMainThread)
-    guard !session.sessionLifecycleFenceQueued else { return }
-    #if DEBUG
-    testBeforeLifecycleLockFence?()
-    let didFence = testLifecycleLockDidFence
-    #endif
-    session.sessionLifecycleFenceQueued = true
-    let requestGeneration = session.sessionLockRequestGeneration
-    let transitions = session.sessionTransitions
+    // Rust has already fenced. Start behind work queued before this request,
+    // so its callbacks cannot make a user Lock refuse to join this one.
     rustQueue.async {
-      // Every Lock step uses this same serial worker. Its completion cannot
-      // split the pending observation from installing the lifecycle fence.
-      let wasPending = transitions.state().flags & IOSSessionTransitions.Flag.lockPending != 0
-      let fenced = transitions.call(.fence)
-      #if DEBUG
-      didFence?()
-      #endif
       DispatchQueue.main.async {
-        self.session.sessionLifecycleFenceQueued = false
-        if !wasPending, self.session.sessionLockRequestGeneration == requestGeneration {
+        // The fence is new, so an earlier user Lock has drained. A user Lock
+        // already claimed on this fence keeps its own retry policy.
+        if !self.session.sessionLockInFlight, !self.session.sessionLockFailed {
           self.session.sessionLockNeedsExplicitRetry = false
         }
-        guard fenced.status == 0 else {
-          self.session.privacyCover.require(republish: true)
-          return
-        }
         self.session.privateWorkEffects.applyRetirements()
-        if !wasPending { self.publishMultiWalletRetirement(self.session.call) }
+        self.publishMultiWalletRetirement(self.session.call)
         self.startMultiWalletBackgroundLockAttemptIfIdle()
       }
     }
@@ -364,9 +348,7 @@ extension NativeBridge {
       session.privacyCover.require(republish: true)
       result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
     }
-    // Only an admitted explicit request owns retry policy. A refusal must not
-    // supersede the generation captured by a queued lifecycle continuation.
-    session.sessionLockRequestGeneration &+= 1
+    // Only an admitted explicit request owns retry policy.
     session.sessionLockNeedsExplicitRetry = true
     session.sessionLockForegroundRetryPending = false
     session.sessionLockTask = lease
@@ -396,7 +378,6 @@ extension NativeBridge {
         callback?(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
       }
       if closed.status == 0, cleanup == true, !self.session.sessionNativeCleanupFault {
-        self.session.autoLock.didLock()
         if skipPlate && self.lifecycleGate.foregroundActive && !self.session.privacyCover.requiresCover {
           self.session.privacyCover.observeOperationSettlement()
         } else { self.session.privacyCover.require(republish: true) }
@@ -485,7 +466,7 @@ extension NativeBridge {
   /// Foreground readiness may schedule a fresh exact executor to retry it.
   private func startMultiWalletBackgroundLockAttemptIfIdle() {
     precondition(Thread.isMainThread)
-    guard !session.sessionLifecycleFenceQueued, session.sessionLockPending, !session.userLockRetryIsRequired() else { return }
+    guard session.sessionLockPending, !session.userLockRetryIsRequired() else { return }
     let lease: UInt64
     do {
       guard let claimed = try session.sessionTransitions.claim() else { return }
@@ -509,7 +490,6 @@ extension NativeBridge {
       self.session.sessionLockTask = nil
       let current = closed.status != 0 || self.session.sessionTransitions.isCurrent(lease)
       if closed.status == 0, current {
-        self.session.autoLock.didLock()
         self.session.privacyCover.require(republish: true)
         self.resumeCustodyIfReady(self.session.call)
         self.notifyPrivacyCoverMayBeRemovedIfSafe()
@@ -568,7 +548,7 @@ extension NativeBridge {
 
   /// Every owner retired above stays pending until its exact cleanup receipt.
   private var backgroundRetirementPending: Bool {
-    session.sessionLifecycleFenceQueued || session.sessionLockTask != nil || session.sessionLockInFlight || session.walletAttempt != nil ||
+    session.sessionLockTask != nil || session.sessionLockInFlight || session.walletAttempt != nil ||
       session.walletPasscodeChange != nil || session.biometricSettings != nil || vault.isBusy ||
       session.recoveryAdmission.isBusy || session.setupFlow?.isTerminal == false ||
       session.phraseAdmission.isBusy || session.passphraseAdmission.isBusy ||
@@ -715,7 +695,7 @@ extension NativeBridge {
     // Retain this foreground's wake-up until both are ready. Inactivity clears
     // it, so a late OS notification cannot reopen a retired foreground.
     guard session.multiWalletForegroundResumePending,
-          !session.sessionLifecycleFenceQueued, !session.sessionLockPending, !session.autoLock.requiresCover,
+          !session.sessionLockPending, session.protectedDataAvailable,
           lifecycleGate.ticketIfActive() != nil else { return }
     session.multiWalletForegroundResumePending = false
     resumeCustodyAfterBackgroundLock()

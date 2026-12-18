@@ -30,16 +30,13 @@ class AndroidAutoLockReviewTest {
     @Test fun theLastHostHandsOffAnAlreadyDeliveredLeaseAfterAbandonment() {
         val selection = TestSessionDriver().selection()
         val queue = Queue()
-        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue,
-            selection::prepareFence, selection::drainWithoutHost) {
-            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW)
-        }
+        val owner = testAutoLockOwner(queue, selection, selection::drainWithoutHost) { it == AutoLockEvent.LOCK_NOW }
         val host = Any()
         var lease: SessionSelection.Lease? = null
         owner.attach(host) { lease = selection.begin() }
         owner.start(host)
         owner.lockImmediately()
-        queue.workers(); queue.main()
+        queue.main()
         val outgoing = checkNotNull(lease)
         assertTrue(selection.state().flags and SessionCommand.LOCK_IN_FLIGHT != 0)
         owner.detach(host)
@@ -52,14 +49,14 @@ class AndroidAutoLockReviewTest {
         assertTrue(queue.workers.isEmpty() && queue.main.isEmpty())
     }
 
-    @Test fun aNewerCompletedExplicitRequestCannotAssignRetryToAnOlderQueuedFence() {
+    @Test fun aCompletedExplicitRequestCannotAssignRetryToANewLifecycleFence() {
         val selection = TestSessionDriver().selection()
-        val captured = selection.prepareFence()
         val explicit = checkNotNull(selection.beginExplicit())
         assertEquals(0, selection.step(explicit).status)
-        captured()
+        selection.command(SessionCommand.LOCK_FENCE)
+        selection.lifecycleLockRequested()
         assertTrue(selection.isDraining())
-        assertFalse("A successful newer user request assigned deliberate retry to an older lifecycle fence",
+        assertFalse("A successful user request assigned deliberate retry to a later lifecycle fence",
             selection.requiresExplicitLockRetry())
         val lifecycle = checkNotNull(selection.begin())
         assertEquals(0, selection.step(lifecycle).status)
@@ -111,9 +108,7 @@ class AndroidAutoLockReviewTest {
         }
         val lifecycle = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
         val queue = Queue()
-        val owner = AndroidAutoLockOwner({ 0 }, { true }, queue, activity.sessionSelection::prepareFence) {
-            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.LOCK_NOW)
-        }
+        val owner = testAutoLockOwner(queue, activity.sessionSelection) { it == AutoLockEvent.LOCK_NOW }
         owner.attach(activity) { lifecycle.invoke(activity) }
         owner.start(activity)
         try {
@@ -123,7 +118,7 @@ class AndroidAutoLockReviewTest {
             assertTrue(replies.isEmpty())
             assertNotNull(ReflectionHelpers.getField<SessionSelection.Lease?>(activity, "sessionLockTask"))
             assertFalse(activity.sessionSelection.isDraining())
-            owner.lockImmediately(); queue.workers(); queue.main()
+            owner.lockImmediately(); queue.main()
             assertTrue(activity.sessionSelection.isDraining())
             assertEquals(1, claims)
             child.close()

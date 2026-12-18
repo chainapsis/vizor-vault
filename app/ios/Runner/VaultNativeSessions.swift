@@ -4,7 +4,7 @@ import Foundation
 /// and completion receipts belong to the Rust viewing owner.
 struct IOSSessionTransitions {
   enum Command: UInt32 {
-    case fence = 1, claim = 2, step = 3, abandon = 4, failed = 5
+    case claim = 2, step = 3, abandon = 4, failed = 5
     case closeRequest = 6, closeStep = 7, state = 8
     case admissionBegin = 9, admissionEnd = 10, cleanupFailed = 11, receipt = 12
   }
