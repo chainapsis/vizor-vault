@@ -2185,12 +2185,12 @@ final class VaultTests: XCTestCase {
   }
 
   func testSettingsAndDisplayResponsesKeepDistinctFallbacks() throws {
-    let setting = IOSExperimentalPreference.oneTimeAddressVerification
-    let enabled = try XCTUnwrap(NativeBridge.experimentalResponse(.success(false), setting) as? [String: Any])
+    let enabled = try XCTUnwrap(
+      NativeBridge.experimentalResponse(UInt32(VAULT_STATUS_OK), 0) as? [String: Any])
     XCTAssertEqual(enabled["version"] as? Int, 1)
     XCTAssertEqual(enabled["enabled"] as? Bool, false)
-    let busy = NativeBridge.experimentalResponse(.failure(.busy), setting) as? FlutterError
-    let failed = NativeBridge.experimentalResponse(.failure(.storage), setting) as? FlutterError
+    let busy = NativeBridge.experimentalResponse(UInt32(VAULT_STATUS_PENDING), 0) as? FlutterError
+    let failed = NativeBridge.experimentalResponse(UInt32(VAULT_STATUS_UNAVAILABLE), 0) as? FlutterError
     XCTAssertEqual(busy?.code, "vault_busy")
     XCTAssertEqual(failed?.code, "one_time_address_verification_setting_unavailable")
     XCTAssertEqual(NativeBridge.wordDisplayFailure("exposure"), .recoveryScreenshotExposure)
@@ -2762,9 +2762,7 @@ final class VaultTests: XCTestCase {
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
     try onMain {
-      let store = IOSVaultPresentationStore(directory: preferences)
-      try store.writeAutoLockDelay(30)
-      bridge.testAutoLockStore = store
+      bridge.testSetAutoLockDelay(30)
       bridge.testProtectedDataAvailable = { true }
       bridge.testAllScenesBackground = { true }
       bridge.testBeginBackgroundTask = { _ in UIBackgroundTaskIdentifier(rawValue: 43) }
@@ -5753,7 +5751,7 @@ final class VaultTests: XCTestCase {
 
   /// Both calls iOS makes for a real background, with a grace period.
   private func enterBackground(_ coordinator: IOSVaultCoordinator) {
-    coordinator.lifecycleDriver.didEnterBackground(delaySeconds: 30)
+    coordinator.lifecycleDriver.didEnterBackground()
     coordinator.stop()
   }
 
@@ -12780,10 +12778,8 @@ final class VaultTests: XCTestCase {
     for delay in [0, 30, 60] {
       let context = try preparedBridgePhrase()
       defer { closeBridgePhrase(context) }
-      let preferences = IOSVaultPresentationStore(directory: context.directory.appendingPathComponent("word-preferences"))
-      try preferences.writeAutoLockDelay(delay)
       onMain {
-        context.bridge.testAutoLockStore = preferences
+        context.bridge.testSetAutoLockDelay(delay)
         context.bridge.testAllScenesBackground = { true }
       }
       authenticateWordDisplay(context)

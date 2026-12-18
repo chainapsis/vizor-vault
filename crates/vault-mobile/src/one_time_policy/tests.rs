@@ -26,10 +26,7 @@ fn one_time_policy_preserves_one_canonical_context_across_networks_and_hidden_id
             .unwrap();
             let canonical = identity.account_export().unwrap();
             for enabled in [false, true] {
-                assert_eq!(
-                    vault_one_time_address_verification_policy_set(u32::from(enabled)),
-                    VaultNativeStatus::Ok
-                );
+                assert_eq!(POLICY.set(u32::from(enabled)), VaultNativeStatus::Ok);
                 assert!(
                     identity
                         .signing_account()
@@ -59,21 +56,12 @@ fn stale_one_time_claim_never_revives_but_standard_claim_survives() {
         POLICY.capture(true),
         Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
     );
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(1),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(POLICY.set(1), VaultNativeStatus::Ok);
     let approved = POLICY.capture(true).unwrap();
     assert_eq!(approved.check(), Ok(()));
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(0),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(POLICY.set(0), VaultNativeStatus::Ok);
     assert!(approved.check().is_err());
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(1),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(POLICY.set(1), VaultNativeStatus::Ok);
     assert!(approved.check().is_err());
     assert_eq!(standard.check(), Ok(()));
     assert_eq!(POLICY.capture(true).unwrap().check(), Ok(()));
@@ -83,30 +71,18 @@ fn stale_one_time_claim_never_revives_but_standard_claim_survives() {
 fn policy_starts_off_and_preserves_state_for_invalid_and_busy_updates() {
     let _guard = crate::lock_process_owner_for_test();
     assert!(!POLICY.enabled());
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(2),
-        VaultNativeStatus::InvalidInput
-    );
+    assert_eq!(POLICY.set(2), VaultNativeStatus::InvalidInput);
     assert!(!POLICY.enabled());
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(1),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(POLICY.set(1), VaultNativeStatus::Ok);
     assert!(POLICY.enabled());
     let scan = crate::vault_viewing_install_begin();
     assert_eq!(scan.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(0),
-        VaultNativeStatus::Pending
-    );
+    assert_eq!(POLICY.set(0), VaultNativeStatus::Pending);
     assert!(POLICY.enabled());
     assert_eq!(
         crate::vault_viewing_install_cancel(scan.install),
         VaultNativeStatus::Ok
     );
-    assert_eq!(
-        vault_one_time_address_verification_policy_set(0),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(POLICY.set(0), VaultNativeStatus::Ok);
     assert!(!POLICY.enabled());
 }

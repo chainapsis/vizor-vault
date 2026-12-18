@@ -19,8 +19,8 @@ use super::{
 
 pub const LIFECYCLE_ACTIVE: u32 = 1;
 pub const LIFECYCLE_INACTIVE: u32 = 2;
-/// `arg` is the Auto-lock delay in seconds. A value other than 0, 30 or 60
-/// means the preference is unreadable.
+/// Reports that the last screen left the foreground. Auto-lock uses the delay
+/// Rust loaded and persisted, never an event argument.
 pub const LIFECYCLE_BACKGROUND: u32 = 3;
 /// `arg` is one when the screen can no longer show private work.
 pub const LIFECYCLE_LOCK_NOW: u32 = 4;
@@ -196,10 +196,8 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
         LIFECYCLE_ACTIVE => report(AutoLockEvent::Active, now_ms, facts, 0),
         LIFECYCLE_INACTIVE => report(AutoLockEvent::Inactive, now_ms, facts, 0),
         LIFECYCLE_BACKGROUND => {
-            let delay_seconds = Some(arg)
-                .filter(|delay| super::auto_lock::AUTO_LOCK_DELAYS_SECONDS.contains(delay));
             let _network_entry = crate::network_api::entry();
-            let event = AutoLockEvent::Background { delay_seconds };
+            let event = AutoLockEvent::Background;
             let mut result = report(event, now_ms, facts, 0);
             // A Lock retires the extra-word vault itself. Grace does not keep it.
             if result.effects & (LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_PUBLISH)
@@ -270,7 +268,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
             control.retry_idle_lock();
             waits = true;
         }
-        AutoLockEvent::Inactive | AutoLockEvent::Background { .. } => control.foreground_left(),
+        AutoLockEvent::Inactive | AutoLockEvent::Background => control.foreground_left(),
         AutoLockEvent::Wake => waits = true,
         _ => {}
     }
@@ -400,7 +398,7 @@ fn decide(
     match event {
         AutoLockEvent::Active if !decision.lock && !lock_pending => owner.private_work.active(),
         AutoLockEvent::Inactive => owner.private_work.inactive(),
-        AutoLockEvent::Background { .. } => {
+        AutoLockEvent::Background => {
             let keep_display = !decision.lock
                 && decision.background
                 && !owner.session_control.admission_blocked()

@@ -230,16 +230,21 @@ extension NativeBridge {
     if routing.securityLogObserver.handle(call, result: result) { return }
 
     if call.method == "autoLockRead" || call.method == "autoLockSet" {
-      let requested = call.method == "autoLockSet" ? IOSPresentationRequest.autoLockSet(call.arguments) : nil
-      guard call.method == "autoLockRead" ? IOSPresentationRequest.read(call.arguments) : requested != nil else {
+      let set = call.method == "autoLockSet"
+      let requested = set ? IOSPresentationRequest.autoLockSet(call.arguments) : nil
+      guard set ? requested != nil : IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid auto-lock request.")); return
       }
-      do {
-        if let requested { try routing.writeAutoLockDelay(requested) }
-        result(["version": 1, "delaySeconds": try routing.readAutoLockDelay()])
-      } catch {
-        routing.lifecycle.lockImmediately()
-        result(Self.flutterError(code: "auto_lock_unavailable", message: "Auto-lock setting is unavailable."))
+      routing.policySetting(
+        VAULT_POLICY_SETTING_AUTO_LOCK, set ? VAULT_POLICY_OP_SET : VAULT_POLICY_OP_READ,
+        UInt32(requested ?? 0), facts: set ? routing.policyFacts() : 0
+      ) { status, delay in
+        if status == VAULT_STATUS_OK {
+          result(["version": 1, "delaySeconds": Int(delay)])
+        } else {
+          self.routing.lifecycle.lockImmediately()
+          result(Self.flutterError(code: "auto_lock_unavailable", message: "Auto-lock setting is unavailable."))
+        }
       }
       return
     }
@@ -272,21 +277,20 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid connection settings request.")); return
       }
       result(IOSScreenLockAdvice.read())
-    case "oneTimeAddressVerificationRead":
-      guard let setting = routing.experimentalSetting(call.method), IOSPresentationRequest.read(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting read.")); return
+    case "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet":
+      let set = call.method == "oneTimeAddressVerificationSet"
+      let enabled = set ? IOSPresentationRequest.experimentalSet(call.arguments) : nil
+      guard set ? enabled != nil : IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting request.")); return
       }
-      result(Self.experimentalResponse(rustAdmission.withPolicyBarrier { setting.read() }, setting.preference))
-    case "oneTimeAddressVerificationSet":
-      guard let setting = routing.experimentalSetting(call.method),
-            let enabled = IOSPresentationRequest.experimentalSet(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting write.")); return
+      routing.policySetting(
+        VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+        set ? VAULT_POLICY_OP_SET : VAULT_POLICY_OP_READ,
+        set ? (enabled == true ? 1 : 0) : 0,
+        facts: set ? routing.policyFacts() : 0
+      ) { status, value in
+        result(Self.experimentalResponse(status, value))
       }
-      guard !refuses(VAULT_ADMIT_START, result, "Finish the current task before changing this setting.") else { return }
-      // Main-thread owners cannot enter while this synchronous transaction holds
-      // the same Rust admission barrier used by disclosure and signing work.
-      let observation = rustAdmission.withPolicyBarrier { setting.set(enabled) }
-      result(Self.experimentalResponse(observation, setting.preference))
     case "appVersion":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "App version takes no arguments.")); return

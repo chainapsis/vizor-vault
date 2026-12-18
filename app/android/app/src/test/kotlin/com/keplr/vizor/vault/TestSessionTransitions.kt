@@ -172,7 +172,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
 
 /** The production driver over a scripted Rust owner. */
 internal fun testLifecycleDriver(scheduler: VaultScheduler, deviceSafe: () -> Boolean = { true },
-    driver: () -> TestSessionDriver) = AndroidLifecycleDriver({ 30 }, deviceSafe, scheduler) { event, _, facts, arg ->
+    driver: () -> TestSessionDriver) = AndroidLifecycleDriver(deviceSafe, scheduler) { event, _, facts, arg ->
     driver().lifecycle(event, facts, arg)
 }
 

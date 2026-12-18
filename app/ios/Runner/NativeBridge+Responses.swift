@@ -25,17 +25,13 @@ extension NativeBridge {
     }
   }
 
-  static func experimentalResponse(
-    _ value: Result<Bool, IOSPresentationFailure>, _ preference: IOSExperimentalPreference
-  ) -> Any {
-    switch value {
-    case .success(let enabled): return ["version": 1, "enabled": enabled]
-    case .failure(.busy):
+  static func experimentalResponse(_ status: UInt32, _ value: UInt32) -> Any {
+    if status == UInt32(VAULT_STATUS_OK) { return ["version": 1, "enabled": value == 1] }
+    if status == UInt32(VAULT_STATUS_PENDING) {
       return flutterError(code: "vault_busy", message: "Finish the current task before changing this setting.")
-    case .failure:
-      return flutterError(code: preference.unavailableCode,
-                          message: "The experimental setting could not be saved or checked.")
     }
+    return flutterError(code: "one_time_address_verification_setting_unavailable",
+                        message: "The experimental setting could not be saved or checked.")
   }
 
   static func wordDisplayFailure(_ reason: String) -> IOSVaultFailure {

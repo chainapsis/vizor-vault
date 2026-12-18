@@ -54,6 +54,10 @@ pub const VAULT_FACT_PERMISSION_PROMPT: u32 = 4096;
 pub const VAULT_FACT_CAMERA_RETAINED: u32 = 8192;
 pub(super) const KNOWN_FACTS: u32 = 16383;
 
+pub(super) fn decide_start(owner: &ViewingOwner, facts: u32) -> u32 {
+    decide(owner, VAULT_ADMIT_START, facts)
+}
+
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;
 pub const VAULT_ADMISSION_INACTIVE: u32 = 2;

@@ -66,7 +66,7 @@ impl ExperimentalPolicy {
             _ => return VaultNativeStatus::InvalidInput,
         };
         std::panic::catch_unwind(|| {
-            crate::viewing_api::with_experimental_policy_update(|| {
+            crate::viewing_api::with_experimental_policy_update(None, || {
                 let current = self.epoch.load(Ordering::Acquire);
                 if current & 1 != u64::from(enabled) {
                     let next = current
