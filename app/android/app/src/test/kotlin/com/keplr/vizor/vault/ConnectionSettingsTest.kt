@@ -17,6 +17,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+/** The JVM has no JNI library, so Rust's admission answer is scripted. */
+private class ResetEntryActivity : MainActivity() {
+    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
+}
+
 /** Host shadows only: no actual radio, Settings app, engine or JNI is started. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 36])
@@ -59,7 +64,7 @@ class ConnectionSettingsTest {
     }
 
     @Test fun jsonAdmissionRejectsRetiredCommandsAndRetainsOnlyExactReset() {
-        val activity = testMainActivityController().get()
+        val activity = testMainActivityController(ResetEntryActivity::class.java).get()
         val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
             .apply { isAccessible = true }
         for (op in listOf("open", "scanbegin", "displayaccount", "cancel", "scanframe", "review")) {
