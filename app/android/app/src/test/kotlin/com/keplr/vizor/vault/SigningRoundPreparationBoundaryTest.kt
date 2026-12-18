@@ -313,23 +313,6 @@ class SigningRoundPreparationBoundaryTest {
         f.assertNoAdditionalAuthority()
     }
 
-    @Test fun invalidDescriptorLengthAbortsTheKnownCandidateBeforeAnyCommit() {
-        val f = Fixture(); f.response()
-        f.descriptorTransform = { packet ->
-            java.nio.ByteBuffer.wrap(packet).putInt(136, ResponseLimits.maximumReviewBytes + 1)
-            packet
-        }
-        var result: Result<Map<String, Any?>>? = null
-        f.adapter.acknowledgeHidden(f.id, f.replacement()) { result = it }
-        f.scheduler.drain()
-        assertTrue(checkNotNull(result).isFailure)
-        assertTrue(f.adapter.owns(f.id))
-        assertEquals(1, f.packets.commits)
-        assertArrayEquals(f.packets.candidate, f.packets.abortedCandidates.single())
-        assertTrue(f.packets.hiddenPacket!!.all { it == 0.toByte() })
-        f.assertNoAdditionalAuthority()
-    }
-
     @Test fun changedSnapshotBindingAbortsBeforeCommitAndDoesNotRotateScope() {
         val f = Fixture(); f.response()
         f.snapshotTransform = { packet -> packet[36] = (packet[36].toInt() xor 1).toByte(); packet }

@@ -17,11 +17,6 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
-internal enum class SecurityEventKind(val tag: Int) {
-    CREATED(1), RESTORED(2), SIGNED(3), NETWORK(4), IGNORED(5), SETTINGS(6), PHRASE_VIEWED(7), FAILED_UNLOCK(8);
-    companion object { fun from(tag: Int) = entries.singleOrNull { it.tag == tag } }
-}
-
 /** One log row: local calendar day (days since 1970-01-01) and how many times it happened in a row. */
 internal data class SecurityLogEvent(val kind: SecurityEventKind, val day: Int, val count: Int) {
     fun channelValue(): Map<String, Any> = mapOf("kind" to kind.tag, "day" to day, "count" to count)
@@ -53,7 +48,8 @@ internal class WalletSecurityLog(
         current: () -> Boolean,
     ) {
         val day = today()
-        if (day !in 0..MAX_DAY || count !in 1..255) return failed()
+        if (day !in 0L..VaultLimits.SECURITY_LOG_MAX_DAY.toLong() ||
+            count !in 1..VaultLimits.SECURITY_LOG_MAX_COUNT) return failed()
         val event = ByteBuffer.allocate(6).put(kind.tag.toByte()).putInt(day.toInt()).put(count.toByte()).array()
         if (ticket.hidden) {
             val binding = ticket.walletId.copyOf()
@@ -98,7 +94,7 @@ internal class WalletSecurityLog(
         try { schedule { completion(runCatching {
             try {
                 val day = today()
-                require(day in 0..MAX_DAY)
+                require(day in 0L..VaultLimits.SECURITY_LOG_MAX_DAY.toLong())
                 val dayBytes = ByteBuffer.allocate(4).putInt(day.toInt()).array()
                 if (ticket.hidden) {
                     check(current())
@@ -187,10 +183,7 @@ internal class WalletSecurityLog(
     }
 
     companion object {
-        const val CAP = 20
-        const val SEALED_BYTES = 211
-        /** 9999-12-31 as a local epoch day; the same bound Rust enforces. */
-        const val MAX_DAY = 2_932_896L
+        const val SEALED_BYTES = VaultLimits.SECURITY_LOG_BYTES
         private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(64),
             { task -> Thread(task, "vault-security-events").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
         @Volatile private var instance: WalletSecurityLog? = null
@@ -213,15 +206,10 @@ internal class WalletSecurityLog(
         /** Plaintext from Rust: `[1][rows]` then `[kind][day u32 BE][count]` per row, newest first. */
         internal fun decode(plain: ByteArray): List<SecurityLogEvent> = try {
             val buffer = ByteBuffer.wrap(plain)
-            require(buffer.remaining() >= 2 && buffer.get().toInt() == 1)
-            val rows = buffer.get().toInt()
-            require(rows in 0..CAP && buffer.remaining() == rows * 6)
-            List(rows) {
-                val kind = SecurityEventKind.from(buffer.get().toInt()) ?: error("Invalid local event kind")
-                val day = buffer.int
-                val count = buffer.get().toInt() and 255
-                require(day in 0..MAX_DAY && count in 1..255)
-                SecurityLogEvent(kind, day, count)
+            buffer.get()
+            List(buffer.get().toInt()) {
+                val kind = buffer.get().toInt()
+                SecurityLogEvent(SecurityEventKind.entries.first { it.tag == kind }, buffer.int, buffer.get().toInt() and 255)
             }
         } finally { plain.fill(0) }
 
@@ -283,8 +271,8 @@ internal object SecurityLogSource {
             fields.keys != (if (signal) setOf("version", "session", "kind") else setOf("version", "session"))) return null
         val session = fields["session"] as? String ?: return null
         if (session.length != 16 || session.any { it !in '0'..'9' && it !in 'a'..'f' } || session.all { it == '0' }) return null
-        val kind = if (signal) SecurityEventKind.from(fields["kind"] as? Int ?: return null) ?: return null else null
-        if (signal && kind !in setOf(SecurityEventKind.NETWORK, SecurityEventKind.IGNORED)) return null
+        val kind = if (signal) setOf(SecurityEventKind.NETWORK, SecurityEventKind.IGNORED)
+            .firstOrNull { it.tag == fields["kind"] } ?: return null else null
         return session to kind
     }
 }

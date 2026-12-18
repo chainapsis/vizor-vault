@@ -44,7 +44,7 @@ final class IOSCredentialWirePacket {
 
   func methodCall() -> (String, [String: Value])? {
     guard let methodValue = read(), let method = string(methodValue, maximum: 32) else { return nil }
-    inputMaximum = method == "extraWord.submit" ? 256 : IOSWalletPIN.passwordMaximum
+    inputMaximum = method == "extraWord.submit" ? Int(VAULT_LIMIT_PASSPHRASE_BYTES) : IOSWalletPIN.passwordMaximum
     guard case .map(let arguments)? = read(), cursor == length else { return nil }
     return (method, arguments)
   }

@@ -275,6 +275,7 @@ fn status_numbers(values: &[VaultNativeStatus]) -> String {
 }
 
 mod constants;
+mod enums;
 mod labels;
 
 fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
@@ -481,7 +482,7 @@ fn swift_source(statuses: &[VaultNativeStatus]) -> String {
         out.push_str(&format!("    \"{cause}\",\n"));
     }
     out.push_str("  ]\n}\n");
-    out
+    out + &enums::swift()
 }
 
 fn dart_source(statuses: &[VaultNativeStatus]) -> String {

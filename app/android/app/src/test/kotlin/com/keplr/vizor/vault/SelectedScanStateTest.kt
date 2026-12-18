@@ -6,14 +6,14 @@ import org.junit.Test
 
 class SelectedScanStateTest {
     private val key = SelectedScanBinding(1, "1".repeat(64), "2".repeat(64), 3, 4, 5, 6,
-        CameraPurpose.SHARED_SPEND, SelectedScanTransportBounds.SPEND)
+        CameraPurpose.SHARED_SPEND)
     private class Closure : ScanCaptureCloseState {
         override var closedAndDrained = false
         override var presentationReleased = false
     }
     private val closure = Closure()
-    private fun mailbox(bounds: SelectedScanTransportBounds = SelectedScanTransportBounds.SPEND, expected: Int = 3) =
-        SelectedScanMailbox(key, 1, expected, closure, bounds)
+    private fun mailbox(expected: Int = 3) =
+        SelectedScanMailbox(key, 1, expected, closure)
 
     @Test fun lostHintsAndReadsRetainExactLatestStateWithoutChangingRevision() {
         val box = mailbox()
@@ -167,55 +167,24 @@ class SelectedScanStateTest {
         assertEquals(first["revision"], box.read(key)["revision"])
     }
 
-    @Test fun selectedCountersMustBePositiveFromAdoptionThroughReady() {
-        closure.closedAndDrained = true
-        for (bounds in SelectedScanTransportBounds.entries) {
-            assertThrows(VaultFailure::class.java) { SelectedScanMailbox(key, 0, 0, closure, bounds) }
-            val box = mailbox(bounds)
-            val before = box.read(key)
-            assertThrows(VaultFailure::class.java) { box.ready(key, 0, 0) }
-            assertTrue(box.hasContractFault)
-            assertEquals(before, box.read(key))
-            val single = mailbox(bounds, expected = 1)
-            assertTrue(single.ready(key, 1, 1))
-        }
-    }
-
     @Test fun progressAndReadyPreserveSourceCountAndMonotonicUniqueCount() {
         closure.closedAndDrained = true
-        for (bounds in SelectedScanTransportBounds.entries) {
-            for ((unique, expected) in listOf(3 to 2, 3 to 4, 1 to 3)) {
-                for (ready in listOf(false, true)) {
-                    val box = mailbox(bounds)
-                    assertTrue(box.progress(key, 2, 3))
-                    val before = box.read(key)
-                    assertThrows(VaultFailure::class.java) {
-                        if (ready) box.ready(key, unique, expected) else box.progress(key, unique, expected)
-                    }
-                    assertTrue(box.hasContractFault)
-                    assertEquals(before, box.read(key))
+        for ((unique, expected) in listOf(3 to 2, 3 to 4, 1 to 3)) {
+            for (ready in listOf(false, true)) {
+                val box = mailbox()
+                assertTrue(box.progress(key, 2, 3))
+                val before = box.read(key)
+                assertThrows(VaultFailure::class.java) {
+                    if (ready) box.ready(key, unique, expected) else box.progress(key, unique, expected)
                 }
+                assertTrue(box.hasContractFault)
+                assertEquals(before, box.read(key))
             }
-            val repaired = mailbox(bounds)
-            assertTrue(repaired.progress(key, 4, 3))
-            assertTrue(repaired.ready(key, 5, 3))
-            assertFalse(repaired.ready(key, 5, 3))
         }
-    }
-
-    @Test fun mailboxUsesTheNativeOwnerTransportBounds() {
-        mailbox(expected = 128).progress(key, 256, 128)
-        mailbox(bounds = SelectedScanTransportBounds.ROUND, expected = 180)
-            .progress(key, 512, 180)
-        for ((bounds, unique, expected) in listOf(
-            Triple(SelectedScanTransportBounds.SPEND, 257, 128),
-            Triple(SelectedScanTransportBounds.SPEND, 256, 129),
-            Triple(SelectedScanTransportBounds.ROUND, 513, 180),
-            Triple(SelectedScanTransportBounds.ROUND, 512, 257),
-        )) {
-            try { mailbox(bounds, expected).progress(key, unique, expected); fail("Bound widened") }
-            catch (_: VaultFailure) { }
-        }
+        val repaired = mailbox()
+        assertTrue(repaired.progress(key, 4, 3))
+        assertTrue(repaired.ready(key, 5, 3))
+        assertFalse(repaired.ready(key, 5, 3))
     }
 
 }

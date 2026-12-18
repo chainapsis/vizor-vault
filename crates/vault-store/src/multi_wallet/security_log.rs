@@ -13,8 +13,21 @@ const PLAINTEXT_BYTES: usize = 182;
 pub const SEALED_BYTES: usize = 1 + 12 + PLAINTEXT_BYTES + 16;
 /// Rows kept in one log.
 pub const ACTIVITY_ROWS: usize = 20;
+/// What a row records. Native picks the kind; its number is part of the sealed format.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum ActivityKind {
+    Created = 1,
+    Restored,
+    Signed,
+    Network,
+    Ignored,
+    Settings,
+    PhraseViewed,
+    FailedUnlock,
+}
 /// Event kinds 1..=ACTIVITY_KINDS.
-pub const ACTIVITY_KINDS: u8 = 8;
+pub const ACTIVITY_KINDS: u8 = ActivityKind::FailedUnlock as u8;
 /// Local calendar day 9999-12-31 counted from 1970-01-01.
 pub const ACTIVITY_MAX_DAY: u32 = 2_932_896;
 /// A row stays visible for this many days after the day it was written.

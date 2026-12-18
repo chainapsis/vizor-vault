@@ -824,11 +824,9 @@ extension NativeBridge {
           ? self.routing.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
-          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.") else { return }
-          guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket) else {
-            result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
-          }
+          let current = observation.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+            self.rustAdmission.isCurrent(ownerTicket)
+          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
           result(inventory.wire)
         }
       }
@@ -849,11 +847,9 @@ extension NativeBridge {
         let capacity = Result { try self.routing.multiWallet.capacityReached() }
         DispatchQueue.main.async {
           defer { observation.close() }
-          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.") else { return }
-          guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket) else {
-            result(Self.flutterError(code: "vault_inactive", message: "Vault capacity was interrupted.")); return
-          }
+          let current = observation.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
+            self.rustAdmission.isCurrent(ownerTicket)
+          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
           switch capacity {
           case .success(let full): result(full)
           case .failure(let error):

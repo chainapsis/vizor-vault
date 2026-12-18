@@ -21,12 +21,6 @@ void vault_mobile_free(VaultMobileBuffer buffer);
 uint32_t vault_signer_network(void);
 /* Public core metadata. UTF-8; free the result with vault_mobile_free. */
 VaultMobileBuffer vault_supported_network_upgrade_name(void);
-/* Type-only SDK classification; never a signing/admission grant. */
-typedef enum VaultUrMessageType {
-  VAULT_UR_UNKNOWN = 0, VAULT_UR_ACCOUNT = 1,
-  VAULT_UR_ROUND_REQUEST = 4, VAULT_UR_ROUND_RESPONSE = 5,
-  VAULT_UR_UNSUPPORTED_PROTOCOL = 8, VAULT_UR_RETIRED_PROTOCOL = 9
-} VaultUrMessageType;
 /* Native result statuses. Rust's VaultNativeStatus owns the numbers; they are
  * never serialized as response QR data. */
 /* BEGIN generated VaultNativeStatus */
@@ -89,6 +83,7 @@ enum {
 #define VAULT_LIFECYCLE_DRAIN 7u
 #define VAULT_LIFECYCLE_USER_LOCK 8u
 #define VAULT_LIFECYCLE_CLOSE_HIDDEN 9u
+#define VAULT_LIFECYCLE_SETTLE 10u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_PUBLISH 4u
@@ -102,6 +97,7 @@ enum {
 #define VAULT_LIFECYCLE_REPLY_INTERRUPTED 4u
 #define VAULT_LIFECYCLE_REPLY_CLOSED 5u
 #define VAULT_LIFECYCLE_REPLY_NOT_OPEN 6u
+#define VAULT_LIFECYCLE_REPLY_SETTLED 7u
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_ENTERED 2u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 4u
@@ -156,6 +152,7 @@ enum {
 #define VAULT_FACT_UNREGISTERED 256u
 #define VAULT_FACT_UNCOVERED 512u
 #define VAULT_FACT_DEVICE_SAFE 1024u
+#define VAULT_FACT_STALE 2048u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -181,6 +178,18 @@ enum {
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
 #define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
+#define VAULT_LIMIT_VAULT_PAYLOAD_BYTES 80u
+#define VAULT_LIMIT_SECURITY_LOG_BYTES 211u
+#define VAULT_LIMIT_SECURITY_LOG_MAX_DAY 2932896u
+#define VAULT_LIMIT_SECURITY_LOG_MAX_COUNT 255u
+#define VAULT_LIMIT_VAULT_NAME_BYTES 128u
+#define VAULT_LIMIT_AVATARS 15u
+#define VAULT_LIMIT_PIN_DIGITS 6u
+#define VAULT_LIMIT_PASSWORD_MIN_BYTES 8u
+#define VAULT_LIMIT_PASSWORD_MAX_BYTES 64u
+#define VAULT_LIMIT_PASSPHRASE_BYTES 256u
+#define VAULT_LIMIT_UR_FRAGMENT_BYTES 4096u
+#define VAULT_LIMIT_SCANNED_ADDRESS_BYTES 512u
 /* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
@@ -259,7 +268,8 @@ uint32_t vault_work_pending(void);
 
 /* The one admission decision for protected work. Native reports the facts only
  * it can see; Rust adds its session, Auto-lock and registered work. The order is
- * storage, inactive, busy. Unknown input reads as storage. */
+ * storage, inactive, busy. VAULT_FACT_STALE marks an interrupted read, which is
+ * inactive. Unknown input reads as storage. */
 uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 
 /* One while the registered round or scan may keep its display and continue.
@@ -656,7 +666,7 @@ typedef struct VaultLifecycleResult {
   uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
   uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
   uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
-  uint64_t ticket; /* a USER_LOCK or CLOSE_HIDDEN that waits; 0 when refused */
+  uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
   uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
 } VaultLifecycleResult;
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,

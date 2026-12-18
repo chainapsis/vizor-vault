@@ -124,8 +124,8 @@ internal class AndroidUnifiedScanCoordinator(
             val ascii = bytes.size >= 4 && bytes.all { it.toInt() in 0..127 }
             val text = if (ascii) bytes.toString(Charsets.US_ASCII) else null
             val ur = text?.startsWith("ur:") == true
-            val messageType = if (text?.startsWith("ur:", ignoreCase = true) == true) {
-                VaultUrMessageType.fromNative(native.messageType(bytes))
+            val messageType = if (text?.startsWith("ur:", ignoreCase = true) == true) native.messageType(bytes).let { type ->
+                VaultUrMessageType.entries.singleOrNull { it.nativeValue == type }
             } else null
             if (messageType == VaultUrMessageType.RETIRED_PROTOCOL) {
                 retire(current, VaultFailureCode.RETIRED_REQUEST)
@@ -145,9 +145,9 @@ internal class AndroidUnifiedScanCoordinator(
                 return true
             }
             var classifiedInput = false
-            val address = if (!request && bytes.size in 1..4096 && bytes.all { it.toInt() in 0..127 }) {
+            val address = if (!request && bytes.all { it.toInt() in 0..127 }) {
                 classifiedInput = true
-                val value = VaultAddressClassification.parse(native.classifyAddress(bytes), bytes.size)
+                val value = VaultAddressClassification.parse(native.classifyAddress(bytes))
                 if (value.status != 0) {
                     if (addressCandidateFailure(value.status) != null) {
                         retire(current, unifiedFailure(value.status))
@@ -170,10 +170,9 @@ internal class AndroidUnifiedScanCoordinator(
                 }
             } else false
             if (!request && !address) {
-                if (!classifiedInput && bytes.size <= 4096 && bytes.any { it.toInt() !in 0x21..0x7e }) guidance(current, "unsupported_qr" to null)
+                if (!classifiedInput && bytes.any { it.toInt() !in 0x21..0x7e }) guidance(current, "unsupported_qr" to null)
                 return false
             }
-            if (address && bytes.size > 512) fail(VaultFailureCode.STORAGE)
             val capture = captureForSource(current.key.id, current.key.handle, current.key.generation) ?: fail(VaultFailureCode.STORAGE)
             if (capture.source.admission != admission) fail(VaultFailureCode.STORAGE)
             current.capture = capture; current.lastGuidance = null

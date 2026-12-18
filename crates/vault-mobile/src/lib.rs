@@ -217,20 +217,21 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
     .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
 }
 
+// Native message types that `UrMessageType` does not have.
+pub(crate) const UR_UNSUPPORTED_PROTOCOL: u32 = 8;
+pub(crate) const UR_RETIRED_PROTOCOL: u32 = 9;
+
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
     if is_retired_signing_header(bytes) {
-        return RETIRED_PROTOCOL_KIND;
+        return UR_RETIRED_PROTOCOL;
     }
     match vault_protocol::ur_message_type_bytes(bytes) {
         UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => {
-            UNSUPPORTED_PROTOCOL_KIND
+            UR_UNSUPPORTED_PROTOCOL
         }
         kind => kind as u32,
     }
 }
-
-const UNSUPPORTED_PROTOCOL_KIND: u32 = 8;
-const RETIRED_PROTOCOL_KIND: u32 = 9;
 
 /// Only a Vizor Wallet older than this Vault still shows these flat types. A QR
 /// may carry its header in either ASCII case. No body is parsed or admitted.
@@ -251,8 +252,8 @@ fn is_retired_signing_header(bytes: &[u8]) -> bool {
 
 pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
     match native_ur_message_type(fragment.as_bytes()) {
-        UNSUPPORTED_PROTOCOL_KIND => VaultNativeStatus::UnsupportedVersion,
-        RETIRED_PROTOCOL_KIND => VaultNativeStatus::RetiredRequest,
+        UR_UNSUPPORTED_PROTOCOL => VaultNativeStatus::UnsupportedVersion,
+        UR_RETIRED_PROTOCOL => VaultNativeStatus::RetiredRequest,
         _ => VaultNativeStatus::UnsupportedRequest,
     }
 }

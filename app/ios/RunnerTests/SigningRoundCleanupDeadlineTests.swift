@@ -61,7 +61,7 @@ extension SharedSpendTests {
         if self.holdFinish { self.signed = signed } else { signed() }
       },
       redisplay: { _, _, _, _, done in done(.success(self.test.roundFrames())) },
-      frame: { _, _, _, _, _, _, done in
+      frame: { _, _, _, _, _, done in
         if self.holdFrame { self.frame = done } else { done(.failure(.unavailable)) }
       },
       cancelIntake: { _ in self.cancelStatus }, drainIntake: { _, done in self.drain = done },

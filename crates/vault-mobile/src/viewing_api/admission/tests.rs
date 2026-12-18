@@ -15,13 +15,14 @@ const PURPOSES: [(&str, u32); 6] = [
     ("camera", VAULT_ADMIT_CAMERA),
     ("owned", VAULT_ADMIT_OWNED),
 ];
-const FACTS: [(&str, u32); 6] = [
+const FACTS: [(&str, u32); 7] = [
     ("foreground", VAULT_FACT_FOREGROUND),
     ("cleanupFault", VAULT_FACT_CLEANUP_FAULT),
     ("root", VAULT_FACT_ROOT),
     ("operation", VAULT_FACT_OPERATION),
     ("cameraOwner", VAULT_FACT_CAMERA_OWNER),
     ("presentation", VAULT_FACT_PRESENTATION),
+    ("stale", VAULT_FACT_STALE),
 ];
 const DECISIONS: [(&str, u32); 4] = [
     ("ok", VAULT_ADMISSION_OK),
@@ -75,6 +76,10 @@ fn fixture() -> String {
         }
         case(purpose, VAULT_FACT_CLEANUP_FAULT | VAULT_FACT_ROOT, None);
         case(purpose, VAULT_FACT_ROOT | VAULT_FACT_OPERATION, None);
+        // An interrupted read stays interrupted, but a cleanup fault still wins.
+        let stale = VAULT_FACT_FOREGROUND | VAULT_FACT_STALE;
+        case(purpose, stale | VAULT_FACT_OPERATION, None);
+        case(purpose, stale | VAULT_FACT_CLEANUP_FAULT, None);
     }
     format!(
         "{{\n  \"version\": 1,\n  \"purposes\": {},\n  \"facts\": {},\n  \"decisions\": {},\n  \"workKinds\": {},\n  \"cases\": [\n{}\n  ]\n}}\n",

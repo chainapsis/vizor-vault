@@ -83,29 +83,10 @@ internal data class NativeLease(val lease: ByteArray) : AutoCloseable {
 internal fun consumeNativeLeasePacket(packet: ByteArray): NativeLease =
     NativeLease(consumeNativeBeginPacket(packet))
 
-/** Account renderer metadata is unbound; exact export ownership is retained by its caller. */
-internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
-    try {
-        if (packet.size !in 4..(4 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
-        val fields = ByteBuffer.wrap(packet)
-        val status = fields.int
-        if (status != 0) {
-            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(vaultAccountDisplayFailure(status))
-        }
-        return AccountReveal.validateOwnedDisplay(packet.copyOfRange(4, packet.size))
-    } finally { packet.fill(0) }
-}
-
-internal enum class AndroidAccountExportKind(val nativeValue: Int) {
-    ACCOUNT(1),
-    RECEIVE_ADDRESS(2),
-}
-
 /** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */
 internal enum class AndroidPqReveal(val purpose: Byte) {
     /** The account QR with Quantum-Safe keys 0 and 1. */
-    ACCOUNT_QR(6),
+    ACCOUNT_QR(ReadPurpose.PQ_ACCOUNT_QR.wire),
 }
 
 internal enum class AndroidPassphraseSubmitResult {

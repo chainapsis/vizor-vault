@@ -10,7 +10,7 @@ internal class VaultObservationChannel(
     private val storage: AndroidVaultStorageGate,
     private val worker: Executor,
     private val ui: Executor,
-    private val refusal: () -> VaultFailureCode?,
+    private val refusal: (facts: Int) -> VaultFailureCode?,
     private val inventory: () -> AndroidVaultInventory,
     private val capacity: () -> Boolean,
     private val capabilities: () -> Map<String, Any>,
@@ -68,7 +68,7 @@ internal class VaultObservationChannel(
         inspect: () -> T,
         publish: (T) -> Unit,
     ) {
-        val refused = refusal()
+        val refused = refusal(0)
         when {
             call.arguments != null -> result.error("invalid_argument", "Vault $subject takes no arguments.", null)
             refused != null -> refuse(result, refused, "Vault $subject is unavailable now.")
@@ -78,11 +78,10 @@ internal class VaultObservationChannel(
                 worker.execute {
                     val value = inspect()
                     ui.execute {
-                        val stale = refusal() ?: VaultFailureCode.INACTIVE.takeUnless {
-                            admission.isCurrent(ticket) && storageTicket != null && storage.isObservationCurrent(storageTicket)
-                        }
-                        if (stale == null) publish(value)
-                        else refuse(result, stale, "Vault $subject was interrupted.")
+                        val current = admission.isCurrent(ticket) && storageTicket != null && storage.isObservationCurrent(storageTicket)
+                        val interrupted = refusal(if (current) 0 else AdmissionFact.STALE)
+                        if (interrupted == null) publish(value)
+                        else refuse(result, interrupted, "Vault $subject was interrupted.")
                     }
                 }
             }
