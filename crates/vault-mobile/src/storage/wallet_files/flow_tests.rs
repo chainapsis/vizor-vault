@@ -767,6 +767,16 @@ fn reserve_and_probe_complete_beside_storage_writes_and_lock_under_timeout() {
     worker.join().unwrap();
     marker.join().unwrap();
     lock_thread.join().unwrap();
+    for _ in 0..64 {
+        let settled = call(6, [&[]; 8]);
+        if settled.code == crate::wallet_api::OK {
+            break;
+        }
+        assert_eq!(settled.code, crate::wallet_api::PENDING);
+    }
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(crate::viewing_api::wallet_selection::begin_action().is_err());
     assert!(f.read("wallet-test-marker").is_some());
 }
 
@@ -1766,4 +1776,156 @@ fn root_record_command_validates_envelope_before_writing() {
     let written = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
     assert_eq!(written.code, crate::wallet_api::OK);
     assert_eq!(f.read("root.bin"), Some(record));
+}
+
+#[test]
+fn commit_counter_write_stage_matrix_wrong_pin_keeps_charged_state() {
+    let stages = [
+        (FaultStage::BeforeWrite, false),
+        (FaultStage::BeforeRename, false),
+        (FaultStage::AfterRename, false),
+        (FaultStage::BeforeDirectorySync, false),
+        (FaultStage::AfterRename, true),
+    ];
+    for (stage, bad_readback) in stages {
+        let _guard = crate::global_c_abi_test_guard();
+        let mut f = Fixture::new();
+        let (root, empty) = bootstrap(&f);
+        occupy(&f, &root, &empty);
+        establish_reset_and_one_failure(&root);
+        let document = f.read("wallets.bin").unwrap();
+        let reserved = reserve_unlock(&root);
+        assert_eq!(reserved.code, crate::wallet_api::OK);
+        let wrong = probe_pin(&root, &reserved.token, b"000000");
+        assert_eq!(wrong.code, crate::wallet_api::PENDING);
+        let existing = f.read("attempts.bin").unwrap();
+        let (base, _) = restored_counter_state(&root, Some(existing.as_slice()));
+        assert!(base > 0, "{stage:?}");
+        arm_counter_fault(stage, bad_readback, f.path("attempts.bin"));
+        let failed = commit(&wrong.token);
+        assert_eq!(failed.code, crate::wallet_api::STORAGE, "{stage:?}");
+        assert!(failed.token.iter().all(|byte| *byte == 0), "{stage:?}");
+        assert_eq!(
+            settlement(&failed),
+            crate::wallet_api::UNCHANGED,
+            "{stage:?}"
+        );
+        assert_eq!(f.read("wallets.bin"), Some(document.clone()), "{stage:?}");
+        let disk = f.read("attempts.bin");
+        if bad_readback {
+            assert_eq!(
+                restored_counter_state(&root, disk.as_deref()),
+                (9, vault_store::multi_wallet::FAILURE_DECAY_MS),
+                "{stage:?}"
+            );
+        } else if matches!(stage, FaultStage::BeforeWrite | FaultStage::BeforeRename) {
+            assert_eq!(disk, Some(existing.clone()), "{stage:?}");
+            assert_eq!(
+                restored_counter_state(&root, disk.as_deref()).0,
+                base,
+                "{stage:?}"
+            );
+        } else {
+            assert_ne!(disk, Some(existing.clone()), "{stage:?}");
+            assert!(
+                restored_counter_state(&root, disk.as_deref()).0 > 0,
+                "{stage:?}"
+            );
+        }
+        assert_eq!(cancel(&wrong.token).code, crate::wallet_api::OK);
+        f.reopen();
+        let again = reserve_unlock(&root);
+        if bad_readback {
+            assert_eq!(again.code, crate::wallet_api::DELAYED, "{stage:?}");
+            assert_eq!(
+                again.wait,
+                vault_store::multi_wallet::FAILURE_DECAY_MS,
+                "{stage:?}"
+            );
+            assert!(again.token.iter().all(|byte| *byte == 0), "{stage:?}");
+        } else {
+            assert_eq!(again.code, crate::wallet_api::OK, "{stage:?}");
+            assert!(again.token.iter().any(|byte| *byte != 0), "{stage:?}");
+            assert!(
+                restored_counter_state(&root, Some(again.counter.as_slice())).0 > 0,
+                "{stage:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn recovery_paths_refuse_different_root_or_store_id_without_clearing_latch() {
+    let _guard = crate::global_c_abi_test_guard();
+    // Command 35: different envelope and different store id both keep root/latch.
+    let f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    let mut other_record = record.clone();
+    other_record[60] ^= 1;
+    arm_fault_after(FaultStage::AfterRename, 0, || {
+        Err(io::Error::other("root record post-rename fault"))
+    });
+    let failed = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
+    assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    let wrong_envelope = call(35, [&other_record, &[], &[], &[], &[], &[], &[], &store_id]);
+    assert_eq!(wrong_envelope.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_eq!(f.read("root.bin"), Some(record.clone()));
+    let wrong_store = call(35, [&record, &[], &[], &[], &[], &[], &[], &[9u8; 16]]);
+    assert_eq!(wrong_store.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_eq!(f.read("root.bin"), Some(record.clone()));
+    let recovered = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
+    assert_eq!(recovered.code, crate::wallet_api::OK);
+    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_eq!(f.read("root.bin"), Some(record));
+
+    // Command 1: different root (store id) keeps latch and leaves no document.
+    let f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
+    arm_fault_after(FaultStage::AfterRename, 0, || {
+        Err(io::Error::other("journal finish post-rename fault"))
+    });
+    let failed = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    let other_root = vault_store::multi_wallet::RootRecord::generate()
+        .unwrap()
+        .protected_record()
+        .unwrap()
+        .to_vec();
+    let wrong_root = call(1, [&other_root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(wrong_root.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_eq!(f.read("wallets.bin"), None);
+    let recovered = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(recovered.code, crate::wallet_api::OK);
+    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert!(f.read("wallets.bin").is_some());
+}
+
+#[test]
+fn lock_does_not_read_storage() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    occupy(&f, &root, &empty);
+    let reserved = reserve_unlock(&root);
+    assert_eq!(reserved.code, crate::wallet_api::OK);
+    let prepared = probe_pin(&root, &reserved.token, b"012345");
+    assert_eq!(prepared.code, crate::wallet_api::PENDING);
+    crate::storage::reset_wallet_hold_count();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    assert_eq!(crate::storage::wallet_hold_count(), 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(crate::viewing_api::wallet_selection::begin_action().is_err());
 }

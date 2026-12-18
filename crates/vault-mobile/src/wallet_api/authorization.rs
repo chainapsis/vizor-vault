@@ -323,8 +323,8 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             Err(error) => return Err(error),
         };
-        let counter = reserved.budget.seal(&root)?;
-        let original_document = reserved.snapshot.to_vec();
+        let counter = Zeroizing::new(reserved.budget.seal(&root)?);
+        let original_document = reserved.snapshot.clone();
         let staged = match &publication {
             Publication::Open(
                 _,
@@ -341,9 +341,9 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     pending: Some(write),
                     ..
                 },
-            ) => write.bytes().to_vec(),
-            Publication::Removal(removal) => removal.bytes().to_vec(),
-            _ => reserved.snapshot.to_vec(),
+            ) => Zeroizing::new(write.bytes().to_vec()),
+            Publication::Removal(removal) => Zeroizing::new(removal.bytes().to_vec()),
+            _ => reserved.snapshot,
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
         let session_fence = reserved.session_fence;
@@ -351,7 +351,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let original_counter = if commits_counter_early {
             Some(counter.clone())
         } else {
-            Some(stored_counter.to_vec())
+            Some(stored_counter.clone())
         };
         let prepared = Prepared {
             remaining_delay_ms,
@@ -366,7 +366,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             session_fence,
         };
         if commits_counter_early {
-            crate::storage::with_wallet(|files| files.persist_counter(&prepared.counter))
+            crate::storage::with_wallet(|files| files.persist_counter(&prepared.counter[..]))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
         }
         publish_prepared(epoch, handle, prepared)

@@ -389,21 +389,29 @@ fn addition_renewal_waits_for_draft_and_workers_and_cannot_survive_lock() {
 #[test]
 fn invalid_document_revokes_only_its_exact_addition_retry() {
     let _serial = crate::global_c_abi_test_guard();
-    call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(done.code, OK);
-    assert_eq!(call(17, [&[]; 8]).code, OK);
-    let attempt = call(18, [&[]; 8]);
-    assert_eq!(attempt.code, OK);
-    crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &[])).unwrap();
-    assert_eq!(
-        call(26, [&[], &[], &[], &[], &[], &[], &attempt.extra, &[]]).code,
-        STORAGE
-    );
-    assert_eq!(call(18, [&[]; 8]).code, STALE);
-    call(6, [&[]; 8]);
+    for malformed in [false, true] {
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let attempt = call(18, [&[]; 8]);
+        assert_eq!(attempt.code, OK);
+        let bad = if malformed {
+            vec![0u8; vault_store::multi_wallet::DOCUMENT_BYTES]
+        } else {
+            Vec::new()
+        };
+        crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &bad)).unwrap();
+        assert_eq!(
+            call(26, [&[], &[], &[], &[], &[], &[], &attempt.extra, &[]]).code,
+            STORAGE,
+            "malformed={malformed}"
+        );
+        assert_eq!(call(18, [&[]; 8]).code, STALE, "malformed={malformed}");
+        call(6, [&[]; 8]);
+    }
 }
 
 #[test]

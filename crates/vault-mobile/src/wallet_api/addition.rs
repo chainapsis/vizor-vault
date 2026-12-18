@@ -130,7 +130,7 @@ pub(super) fn finish_addition(
             .deadline
             .is_some_and(|deadline| deadline <= Instant::now())
             || (auth.deadline.is_none() && draft.is_none())
-            || (!f[2].is_empty() && auth.counter != f[2])
+            || (!f[2].is_empty() && &auth.counter[..] != f[2])
             || !selection::setup_is_current(&auth.ticket)
         {
             return Err(MultiWalletError::StaleSelection);
@@ -141,7 +141,7 @@ pub(super) fn finish_addition(
         if &disk_document[..] != auth.document.as_slice()
             || !counter_matches_staged(
                 disk_counter.as_ref().map(|value| &value[..]),
-                auth.original_counter.as_deref(),
+                auth.original_counter.as_ref().map(|value| &value[..]),
                 auth.counter_written,
                 &auth.counter,
             )
@@ -167,14 +167,14 @@ pub(super) fn finish_addition(
         let opened = document.finish_add(&mut auth.prepared, plaintext)?;
         let ticket = auth.ticket;
         let write = document.prepare_write(&root)?;
-        let bytes = write.bytes().to_vec();
+        let bytes = Zeroizing::new(write.bytes().to_vec());
         publish_prepared(
             epoch,
             handle,
             Prepared {
                 remaining_delay_ms: 0,
                 cleared_failures: 0,
-                original_document: disk_document.to_vec(),
+                original_document: disk_document,
                 original_counter: auth.original_counter,
                 counter_written: auth.counter_written,
                 document: bytes,

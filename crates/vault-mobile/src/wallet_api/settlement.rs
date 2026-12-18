@@ -40,7 +40,8 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     );
     let acknowledged = match prepared.receipt.as_ref() {
         Some(receipt)
-            if receipt.counter == prepared.counter && receipt.document == prepared.document =>
+            if receipt.counter[..] == prepared.counter[..]
+                && receipt.document[..] == prepared.document[..] =>
         {
             receipt.document.clone()
         }
@@ -328,7 +329,9 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     // writes. This hold follows GATE -> storage leaf order with only the
     // file-protection callbacks inside: no re-entry, no thread hop, no other
     // slow work. The counter and document boundary must stay one hold so no
-    // reservation, validate, root journal, counter discard or Lock can slip in.
+    // reservation, validate, root journal, counter discard or Lock execution can
+    // slip in; a Lock request can arrive after the recheck (it takes only
+    // Viewing), but Lock cannot execute until commit releases GATE.
     let held = gate()?;
     if held.epoch != epoch || !held.busy {
         drop(held);
@@ -351,7 +354,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let disk_counter = files.counter()?;
         let counter_current = counter_matches_staged(
             disk_counter.as_ref().map(|value| &value[..]),
-            prepared.original_counter.as_deref(),
+            prepared.original_counter.as_ref().map(|value| &value[..]),
             prepared.counter_written,
             &prepared.counter,
         );
@@ -359,7 +362,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             return Ok(CounterStep::Mismatch);
         }
         prepared.counter_written = true;
-        match files.persist_counter(&counter) {
+        match files.persist_counter(&counter[..]) {
             Ok(()) => Ok(CounterStep::Written),
             Err(_) => Ok(CounterStep::WriteFailed),
         }
@@ -424,7 +427,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     }
     if changes_document {
         let outcome = crate::storage::with_wallet(|files| {
-            let written = files.persist_document(&document).is_ok();
+            let written = files.persist_document(&document[..]).is_ok();
             Ok((written, files.is_uncertain()))
         });
         match outcome {

@@ -91,9 +91,9 @@ struct Authorization {
 struct AdditionAuthorization {
     ticket: selection::SetupTicket,
     prepared: PreparedAddition,
-    document: Vec<u8>,
-    counter: Vec<u8>,
-    original_counter: Option<Vec<u8>>,
+    document: Zeroizing<Vec<u8>>,
+    counter: Zeroizing<Vec<u8>>,
+    original_counter: Option<Zeroizing<Vec<u8>>>,
     counter_written: bool,
     deadline: Option<Instant>,
 }
@@ -127,8 +127,8 @@ struct Reserved {
 }
 /// Bytes durably written and read back by the commit command for ACK.
 struct Receipt {
-    counter: Vec<u8>,
-    document: Vec<u8>,
+    counter: Zeroizing<Vec<u8>>,
+    document: Zeroizing<Vec<u8>>,
 }
 /// Explicit settlement result carried as one extra byte by commit and cancel.
 pub(crate) const UNCHANGED: u8 = 0;
@@ -212,11 +212,11 @@ struct Prepared {
     /// Wrong PIN or password entries since the previous successful check, reported
     /// only from FAILED_UNLOCK_THRESHOLD and saturated at 255; otherwise 0.
     cleared_failures: u8,
-    original_document: Vec<u8>,
-    original_counter: Option<Vec<u8>>,
+    original_document: Zeroizing<Vec<u8>>,
+    original_counter: Option<Zeroizing<Vec<u8>>>,
     counter_written: bool,
-    document: Vec<u8>,
-    counter: Vec<u8>,
+    document: Zeroizing<Vec<u8>>,
+    counter: Zeroizing<Vec<u8>>,
     publication: Publication,
     receipt: Option<Receipt>,
     session_fence: Option<[u8; 8]>,
@@ -625,10 +625,10 @@ fn entry_disposition(entry: &Entry) -> SettlementResult {
         Entry::Prepared(prepared) => {
             if prepared.receipt.is_some() && prepared.document != prepared.original_document {
                 SettlementResult::CommittedChanged
-            } else if prepared.document == prepared.original_document {
-                SettlementResult::Unchanged
             } else {
-                SettlementResult::Uncertain
+                // A prepared entry still held in the Gate has not replaced the
+                // document unless its receipt records the completed commit.
+                SettlementResult::Unchanged
             }
         }
         Entry::Cancelling(_, result) => *result,
@@ -839,7 +839,7 @@ fn expire_pending_for(
     if let Some((_worker, epoch, handle, entry)) = expired {
         let handle_bytes = handle.bytes;
         let result = entry_disposition(&entry);
-        let pending = if matches!(
+        let _pending = if matches!(
             &entry,
             Entry::Prepared(Prepared {
                 publication: Publication::Changed(..)
@@ -850,6 +850,9 @@ fn expire_pending_for(
         ) {
             drop(entry);
             let _ = selection::lock();
+            // This branch retires without retire_claim, so remember its exact
+            // result here. An uncommitted staged change is Unchanged.
+            remember_retired(&handle_bytes, result);
             false
         } else {
             match retire_claim(epoch, handle, entry) {
@@ -869,11 +872,13 @@ fn expire_pending_for(
                 }
             }
         };
-        if !pending {
-            remember_retired(&handle_bytes, result);
-        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn gate_entry_present_for_test() -> bool {
+    gate().is_ok_and(|gate| gate.entry.is_some())
 }
 
 fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
@@ -1302,17 +1307,19 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 let replacement =
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
-                let bytes = write.bytes().to_vec();
-                let original_counter = stored_counter.as_ref().map(|value| value.to_vec());
-                let stored_document = stored_document.to_vec();
+                let bytes = Zeroizing::new(write.bytes().to_vec());
+                let original_counter = stored_counter.clone();
                 let counter = match &original_counter {
                     Some(counter) => counter.clone(),
-                    None => {
-                        // The auxiliary checkpoint is not custody. Rebuild only the
-                        // conservative maximum wait; never grant a fresh probe.
-                        AttemptBudget::restore(&root, None, document.occupied() != 0, clock(f[5])?)?
-                            .seal(&root)?
-                    }
+                    None => Zeroizing::new(
+                        AttemptBudget::restore(
+                            &root,
+                            None,
+                            document.occupied() != 0,
+                            clock(f[5])?,
+                        )?
+                        .seal(&root)?,
+                    ),
                 };
                 let handle = token()?;
                 publish_prepared(

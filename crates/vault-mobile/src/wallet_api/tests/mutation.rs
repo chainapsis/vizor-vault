@@ -1880,3 +1880,193 @@ fn commit_publish_failure_after_durable_document_returns_result_byte() {
     assert_eq!(remembered.extra.as_slice(), &[COMMITTED_CHANGED]);
     call(6, [&[]; 8]);
 }
+
+#[test]
+fn staged_uncommitted_add_and_delete_remain_unchanged_across_lock_and_expiry() {
+    use std::time::Duration;
+    let _serial = crate::global_c_abi_test_guard();
+    for expire in [false, true] {
+        // Staged add (Publication::Open) not yet committed.
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+        let authorized = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(authorized.code, OK);
+        let staged = call(
+            9,
+            [
+                &root,
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                material().as_slice(),
+                &[],
+                &authorized.token,
+                &[],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        if expire {
+            gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1));
+            let _ = call(15, [&[]; 8]);
+        } else {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+        }
+        let closed = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+        assert_eq!(closed.code, OK, "add expire={expire}");
+        assert_eq!(closed.extra.as_slice(), &[UNCHANGED], "add expire={expire}");
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document())
+                .unwrap()
+                .map(|value| value.to_vec()),
+            Some(empty),
+            "add expire={expire}"
+        );
+        call(6, [&[]; 8]);
+
+        // Staged delete (Publication::Removal) not yet committed.
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+        assert_eq!(staged.code, PENDING);
+        if expire {
+            gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1));
+            let _ = call(15, [&[]; 8]);
+        } else {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+        }
+        let closed = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+        assert_eq!(closed.code, OK, "delete expire={expire}");
+        assert_eq!(
+            closed.extra.as_slice(),
+            &[UNCHANGED],
+            "delete expire={expire}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document())
+                .unwrap()
+                .map(|value| value.to_vec()),
+            Some(added.doc),
+            "delete expire={expire}"
+        );
+        call(6, [&[]; 8]);
+    }
+}
+
+#[test]
+fn lock_overlaps_a_commit_and_settles_without_losing_the_durable_result() {
+    use crate::storage::files::{FaultStage, arm_fault_after};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+    let authorized = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(authorized.code, OK);
+    let staged = call(
+        9,
+        [
+            &root,
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            material().as_slice(),
+            &[],
+            &authorized.token,
+            &[],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    let expected_document = staged.doc.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let release = Arc::new(AtomicBool::new(false));
+    let worker_release = Arc::clone(&release);
+    let token = staged.token.clone();
+    let commit_thread = std::thread::spawn(move || {
+        arm_fault_after(FaultStage::AfterRename, 1, move || {
+            let _ = entered_tx.send(());
+            while !worker_release.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            Ok(())
+        });
+        raw_call(33, [&[], &[], &[], &[], &[], &[], &token, &[]])
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("commit reached the document write under GATE");
+    let (lock_started_tx, lock_started_rx) = mpsc::channel();
+    let (lock_tx, lock_rx) = mpsc::channel();
+    let lock_thread = std::thread::spawn(move || {
+        let _ = lock_started_tx.send(());
+        let code = raw_call(6, [&[]; 8]).code;
+        let _ = lock_tx.send(code);
+    });
+    lock_started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Lock requester started");
+    assert!(
+        lock_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+        "Lock execution must wait while commit holds GATE"
+    );
+    release.store(true, Ordering::SeqCst);
+    let committed = commit_thread.join().unwrap();
+    assert!(matches!(committed.code, OK | STALE), "{}", committed.code);
+    assert_eq!(committed.extra.as_slice(), &[COMMITTED_CHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(expected_document)
+    );
+    let first_lock = lock_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Lock returned after commit released GATE");
+    assert!(matches!(first_lock, OK | PENDING), "{first_lock}");
+    lock_thread.join().unwrap();
+    for _ in 0..64 {
+        let settled = raw_call(6, [&[]; 8]);
+        if settled.code == OK {
+            break;
+        }
+        assert_eq!(settled.code, PENDING);
+    }
+    assert_eq!(raw_call(6, [&[]; 8]).code, OK);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(selection::begin_action().is_err());
+    call(6, [&[]; 8]);
+}
