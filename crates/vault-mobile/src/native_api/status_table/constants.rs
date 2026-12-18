@@ -106,6 +106,9 @@ fn groups() -> Vec<Group> {
         group!("AdmissionCode", "ADMISSION_",
             VAULT_ADMISSION_OK VAULT_ADMISSION_STORAGE VAULT_ADMISSION_INACTIVE
             VAULT_ADMISSION_BUSY),
+        group!("QrDisplay", "QR_",
+            VAULT_QR_ACCOUNT VAULT_QR_RESPONSE VAULT_QR_BOOST VAULT_QR_HELD
+            VAULT_QR_SHOW VAULT_QR_BRIGHT),
         group!("RetainFact", "RETAIN_", VAULT_RETAIN_CLOSING VAULT_RETAIN_ROOT_LOST),
         group!("PrivateWorkCode", "WORK_",
             VAULT_WORK_ADDRESS_SCAN VAULT_WORK_SECRET_REVEAL VAULT_WORK_SIGNING_ROUND

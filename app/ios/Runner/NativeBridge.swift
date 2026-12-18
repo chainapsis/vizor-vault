@@ -576,7 +576,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       (VAULT_FACT_PRESENTATION, scanPreviewPresentation.hasWork),
     ])
   }
-  private static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
+  static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
   /// What a user Lock may join. It needs the OS foreground, not an admission.
   private var lifecycleFacts: UInt32 {
     nativeFacts(foreground: lifecycleGate.foregroundActive) | Self.facts([

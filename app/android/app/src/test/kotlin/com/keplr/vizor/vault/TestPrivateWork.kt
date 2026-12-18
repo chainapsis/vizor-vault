@@ -34,7 +34,9 @@ internal class TestActivityPrivateWork(private val activity: MainActivity) {
         .apply { isAccessible = true }.get(activity) as PrivateWorkEffects
     init {
         activity.privateWorkFactory = { kind -> TestPrivateWork().also { works.add(kind to it) } }
-        (activity.sessionSelection.driver as TestSessionDriver).onFence = { retire(PrivateWorkRetirement.LOCK) }
+        val rust = activity.sessionSelection.driver as TestSessionDriver
+        rust.onFence = { retire(PrivateWorkRetirement.LOCK) }
+        rust.live = { works.any { (_, work) -> work.pending.any { work.retirement(it) == PrivateWorkRetirement.LIVE } } }
     }
     fun retire(reason: PrivateWorkRetirement) {
         works.forEach { (kind, work) -> work.pending.toList().forEach { ticket ->

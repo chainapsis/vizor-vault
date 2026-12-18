@@ -91,6 +91,9 @@ class MainActivitySecretLockTest {
             MainActivity::class.java.getDeclaredField("addressScans\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(addresses))
             assertFalse("The injected native boundary starts healthy", addresses.hasCleanupFault)
+            org.robolectric.Shadows.shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+            org.robolectric.Shadows.shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+            activity.lifecycleDriver.start(activity.lifecycleHost)
         }
         fun reserveScope(kindName: String, id: String): Any {
             val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
@@ -204,11 +207,11 @@ class MainActivitySecretLockTest {
         val request = AndroidRequestKeepAwakeController(idle)
         MainActivity::class.java.getDeclaredField("requestKeepAwake\$delegate")
             .apply { isAccessible = true }.set(f.activity, lazyOf(request))
-        val qr = QrPresentationController(AndroidWindowQrPresentationEffects(f.activity.window, idle))
+        val qr = QrPresentationController(AndroidWindowQrPresentationEffects(f.activity.window, idle)) { QrDisplay.SHOW }
         MainActivity::class.java.getDeclaredField("qrPresentation\$delegate")
             .apply { isAccessible = true }.set(f.activity, lazyOf(qr))
         assertTrue(request.begin("public-scan"))
-        assertTrue(qr.begin("public-response", false) { true })
+        assertTrue(qr.begin("public-response", QrDisplay.RESPONSE))
         assertTrue(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
         f.lock()
         assertFalse(f.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
@@ -678,8 +681,10 @@ class MainActivitySecretLockTest {
                 fresh.owner.settledFailure(CredentialOperationFailure.STALE_OPERATION)
                 fresh.owner.close()
                 f.activity.cleanUpFlutterEngine(engine); drain()
-            } else if (stop) f.lifecycle("onStop")
-            else {
+            } else if (stop) {
+                LockTestDictionaryBridge.resets = 0
+                f.lifecycle("onStop")
+            } else {
                 val remaining = grant - android.os.SystemClock.elapsedRealtime()
                 assertTrue(remaining > 0)
                 org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(remaining + 1))
@@ -691,7 +696,7 @@ class MainActivitySecretLockTest {
             assertFalse(renderer.owner.hasPrivateWork)
             assertFalse(coordinator.isBusy)
             assertEquals(2, attempts)
-            if (stop) assertEquals("The idle native session resets after background cleanup", 1,
+            if (stop) assertEquals("Background admits no reset; Rust asks for it on return", 0,
                 LockTestDictionaryBridge.resets)
             assertFalse("A verified reset must not poison later custody owners",
                 AndroidVaultStorageGate.process.hasCleanupFault)
@@ -875,11 +880,13 @@ class MainActivitySecretLockTest {
         } finally { flow.close(); owner.close() }
     }
 
-    @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
+    @Test fun screenOffLocksAndStopsTheScreenEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
         assertFalse(f.coordinator.isBusy)
         f.lock()
-        assertTrue(f.coordinator.isBusy)
+        assertTrue(LifecycleEvent.LOCK_NOW in (f.activity.sessionSelection.driver as TestSessionDriver).events)
+        assertEquals("A Lock that lost the screen stops its native owners", false,
+            ReflectionHelpers.getField<Boolean>(f.activity, "isForeground"))
         f.scheduler.drain()
         assertFalse(f.coordinator.isBusy)
         assertFalse(f.coordinator.hasCleanupFault)
@@ -1005,7 +1012,6 @@ class MainActivitySecretLockTest {
                 cancel = { done -> cancellations++; done(Result.success(Unit)) },
                 completed = { record.completed("cancelled") }))
             val lifecycle = f.activity.lifecycleDriver
-            lifecycle.start(f.activity.lifecycleHost)
             lifecycle.pause(f.activity.lifecycleHost)
             assertTrue(registry.hasPrivateWork)
             assertTrue("The actual reveal credential parent survives transient inactivity", checkNotNull(root.privateWork).live)
@@ -1038,7 +1044,6 @@ class MainActivitySecretLockTest {
         assertEquals(PrivateWorkCode.UNIFIED_SCAN, scan.root.privateWork?.kind)
         scan.start()
         val lifecycle = f.activity.lifecycleDriver
-        lifecycle.start(f.activity.lifecycleHost)
         lifecycle.pause(f.activity.lifecycleHost)
         assertTrue("The live exact root retains admission before preview mount", scan.cameras.hasOwner)
         f.work.retire(PrivateWorkRetirement.BACKGROUND)

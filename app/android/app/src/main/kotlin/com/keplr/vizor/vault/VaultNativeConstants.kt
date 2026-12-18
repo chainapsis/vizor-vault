@@ -159,6 +159,15 @@ internal object AdmissionCode {
     const val BUSY = 3
 }
 
+internal object QrDisplay {
+    const val ACCOUNT = 1
+    const val RESPONSE = 2
+    const val BOOST = 4
+    const val HELD = 8
+    const val SHOW = 1
+    const val BRIGHT = 2
+}
+
 internal object RetainFact {
     const val CLOSING = 1
     const val ROOT_LOST = 2

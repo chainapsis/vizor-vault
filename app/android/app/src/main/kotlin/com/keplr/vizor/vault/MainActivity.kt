@@ -765,9 +765,9 @@ open class MainActivity : FlutterActivity() {
                         when {
                             request == null -> result.error("invalid_argument", "Invalid QR presentation request.", null)
                             !isForeground -> result.error("vault_inactive", "QR presentation is unavailable now.", null)
-                            !qrPresentation.begin(request.first, request.second, accountDisplayId) { id ->
-                                id == accountDisplayId || id == scanSession.sharedDisplayId
-                            } -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
+                            !qrPresentation.begin(request.first, (if (request.first == accountDisplayId) QrDisplay.ACCOUNT else 0) or
+                                (if (request.first == scanSession.sharedDisplayId) QrDisplay.RESPONSE else 0) or
+                                (if (request.second) QrDisplay.BOOST else 0)) -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
                             else -> result.success(mapOf("version" to 1, "id" to request.first, "status" to "active"))
                         }
                     }
