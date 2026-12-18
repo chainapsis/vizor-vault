@@ -333,8 +333,37 @@ impl WalletFiles {
         if envelope.len() != ROOT_RECORD_BYTES {
             return Err(invalid());
         }
-        self.directory.write_atomic(ROOT_RECORD, envelope)?;
-        self.finish_root_if_present(store_id)
+        if self.document()?.is_some() || self.root_record()?.is_some() {
+            return Err(storage());
+        }
+        let journal = self.validated_journal()?.ok_or_else(storage)?;
+        if journal[8] != 0 || &journal[9..] != store_id {
+            return Err(storage());
+        }
+        match self.directory.write_atomic_disposition(ROOT_RECORD, envelope) {
+            Ok(()) => {}
+            Err((error, replaced)) => {
+                if replaced {
+                    self.uncertain = true;
+                }
+                return Err(error);
+            }
+        }
+        if self.read_back(ROOT_RECORD, envelope).is_err() {
+            self.uncertain = true;
+            return Err(storage());
+        }
+        let finished = Self::journal_bytes(store_id, true);
+        if self
+            .directory
+            .write_atomic_disposition(JOURNAL, &finished)
+            .is_err()
+            || self.read_back(JOURNAL, &finished).is_err()
+        {
+            self.uncertain = true;
+            return Err(storage());
+        }
+        Ok(())
     }
 }
 

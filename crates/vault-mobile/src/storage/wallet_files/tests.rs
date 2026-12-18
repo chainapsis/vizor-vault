@@ -205,6 +205,47 @@ fn orphan_classification_matrix_covers_root_document_and_journal_states() {
 }
 
 #[test]
+fn root_record_write_requires_empty_store_and_matching_pending_journal() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let old = vec![1u8; ROOT_RECORD_BYTES];
+    let new = vec![2u8; ROOT_RECORD_BYTES];
+    let store_id = id(7);
+    // A live document refuses any wrapped root replacement.
+    f.store("root.bin", &old);
+    f.store("wallets.bin", &Fixture::document(&store_id));
+    crate::storage::with_wallet(|files| {
+        assert!(files.write_root_record(&new, &store_id).is_err());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.bin"), Some(old.clone()));
+    // Existing root.bin without a pending journal is also refused unchanged.
+    let f = Fixture::new();
+    f.store("root.bin", &old);
+    crate::storage::with_wallet(|files| {
+        assert!(files.write_root_record(&new, &store_id).is_err());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.bin"), Some(old.clone()));
+    // A pending journal for another store id cannot replace the root.
+    crate::storage::with_wallet(|files| files.prepare_root(&id(8))).unwrap();
+    crate::storage::with_wallet(|files| {
+        assert!(files.write_root_record(&new, &store_id).is_err());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.bin"), Some(old));
+    // Matching pending journal writes, reads back and finishes the journal.
+    crate::storage::with_wallet(|files| files.prepare_root(&store_id)).unwrap();
+    crate::storage::with_wallet(|files| files.write_root_record(&new, &store_id)).unwrap();
+    assert_eq!(f.read("root.bin"), Some(new));
+    assert_eq!(f.read("root.prepare").unwrap()[8], 1);
+    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+}
+
+#[test]
 fn journal_write_fault_before_rename_leaves_no_journal() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();
