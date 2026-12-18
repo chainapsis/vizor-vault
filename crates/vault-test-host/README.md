@@ -50,10 +50,9 @@ The same pass publishes the Android and iOS app end-to-end inputs under `runtime
 The peer restores the published zero-entropy BIP 39 vector and signs through the test-authorization path. Each process opens one case by public ID. It refuses any case it does not list, and it signs only:
 
 - exact public vectors;
-- `pq-dynamic`, a Quantum-Safe payment the peer rebuilds in full from the request ID alone;
 - Wallet's parity cases, `<kind>@<test|main>`.
 
-A parity request comes from a live Wallet proposal, and its shielded bundles carry fresh randomness, so the peer cannot rebuild it. Each parity case instead pins the facts Vault's own review derives: network, request family, QR rounds, members, linked intermediates, every output that leaves the account (role, address and amount) and the fee relation. Wallet verifies the response against the originals it holds. This is a weaker gate than a full rebuild: an output that matches every pinned fact passes even if other unpinned fields of the request differ.
+A parity request comes from a live Wallet proposal, and its shielded bundles carry fresh randomness, so the peer cannot rebuild it. Each parity case instead pins the facts Vault's own review derives: network, input kind, QR rounds, members, linked intermediates, every output that leaves the account (role, address and amount) and the fee relation. Wallet verifies the response against the originals it holds. This is a weaker gate than a full rebuild: an output that matches every pinned fact passes even if other unpinned fields of the request differ.
 
 The control protocol is one JSON line per command and per reply: `v`, `seq` and `op` (`open`, `export`, `next`, `end_export`, `feed`, `approve`, `done`, `cancel` or `close`). Exit status is 0 for a normal close, 10 for a transport or review refusal, 20 for a control or case violation, and 30 for an internal failure. The peer writes nothing else and never echoes its input.
 

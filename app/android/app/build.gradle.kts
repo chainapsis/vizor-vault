@@ -90,7 +90,6 @@ android {
             it.systemProperty("vault.independentNativeReviews", nativeReviews.absolutePath)
             it.inputs.files(
                 rootProject.file("../../fixtures/app/sapling-self-only-native-review.json"),
-                rootProject.file("../../fixtures/app/pq-transparent-reviews.json"),
             )
             // Host Android SDK artifacts stay inside this worktree's build cache.
             it.systemProperty(

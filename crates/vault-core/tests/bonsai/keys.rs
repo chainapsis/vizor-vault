@@ -1,28 +1,13 @@
 //! Public keys and the address for a wallet to receive at: what they are, what they
 //! can do, and every refusal.
 
-use vault_core::bonsai::{PqAccount, PqError, account_keys, receive_address, review, sign};
-use vault_protocol::{
-    NetworkId, RequestId, pq_keys::ACCOUNT_QR_PQ_KEYS, pq_transparent::PqTransparentRequest,
-};
-use vault_test_host::pq_wallet::{Receiver, Unsigned};
+use vault_core::bonsai::{PqAccount, PqError, account_keys, receive_address, sign_coin_member};
+use vault_protocol::{NetworkId, pq_keys::ACCOUNT_QR_PQ_KEYS};
+use vault_test_host::pq_wallet::Receiver;
 use zcash_address::unified::{PqReceiver, PqScheme, pq_lookup};
 use zcash_protocol::consensus::NetworkType;
 
 use super::common::*;
-
-const ID: RequestId = RequestId::new([9; 32]);
-
-fn payment(unsigned: &Unsigned) -> PqTransparentRequest {
-    PqTransparentRequest::new(
-        ID,
-        NetworkId::Testnet,
-        COMMITMENT,
-        &unsigned.pczt,
-        &[&unsigned.funding[0]],
-    )
-    .unwrap()
-}
 
 #[test]
 fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
@@ -38,13 +23,12 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
             spend.inputs[0] = wallet.input(key_index).unwrap();
             spend.inputs[0].exported_key = Some(*key);
             let unsigned = wallet.build(&spend).unwrap();
-            let request = envelope(&account, &unsigned);
-            let approved = review(account, &request).unwrap().hash();
-            let signed = sign(wallet.seed(), account, &request, approved).unwrap();
-            let signature = &signed.signatures()[0];
+            let member = validate(&wallet, network, &unsigned.pczt);
+            let signed = sign_coin_member(member, wallet.seed()).unwrap();
+            let signature = &signed[0];
             assert_eq!(
                 unsigned
-                    .complete(&[(signature.input_index(), signature.signature())])
+                    .complete(&[(signature.action_index, signature.signature.as_ref())])
                     .unwrap(),
                 wallet.sign_itself(&unsigned).unwrap()
             );
@@ -90,14 +74,13 @@ fn the_receive_address_is_the_first_key_and_a_coin_paid_to_it_can_be_spent() {
     spend.outputs[1].to = Receiver::PqTransparent(*shown.commitment());
     let unsigned = wallet.build(&spend).unwrap();
     assert!(unsigned.funding[0].windows(32).any(|bytes| bytes == first));
-    let request = payment(&unsigned);
-    let review = review(account(), &request).unwrap();
-    assert_eq!(review.outputs()[1].address(), address);
-    let signed = sign(wallet.seed(), account(), &request, review.hash()).unwrap();
-    let signature = &signed.signatures()[0];
+    let member = validate(&wallet, NetworkId::Testnet, &unsigned.pczt);
+    assert_eq!(member.review().outputs[1].address, address);
+    let signed = sign_coin_member(member, wallet.seed()).unwrap();
+    let signature = &signed[0];
     assert_eq!(
         unsigned
-            .complete(&[(signature.input_index(), signature.signature())])
+            .complete(&[(signature.action_index, signature.signature.as_ref())])
             .unwrap(),
         wallet.sign_itself(&unsigned).unwrap()
     );

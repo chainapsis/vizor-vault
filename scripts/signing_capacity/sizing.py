@@ -12,7 +12,7 @@ CHILDREN, PCZT, SIGNATURES = 64, 65536, 817
 ORDINARY_RESPONSE = 57570
 PER_CHILD = 64
 PQ_INPUTS, MOVE_INPUTS = 16, 20
-PQ_PCZT, PARENT = 8192, 57344
+COIN_PCZT = 8192
 RESOURCE_LIMITS = dict(facts=5120, core=2787347, member_json=131072,
                        mobile_json=262144, metadata=4096)
 
@@ -32,7 +32,7 @@ class Child:
         sapling = 0
         for pool, index in self.actions:
             width(index)
-            if pool not in (1, 2, 3, 4) or previous >= (pool, index):
+            if pool not in (1, 2, 3, 4, 5) or previous >= (pool, index):
                 raise ValueError("coordinate")
             previous = (pool, index)
             sapling += pool == 2
@@ -50,7 +50,7 @@ def ordinary_sizes(children):
     for i, child in enumerate(children):
         request += 73 + width(i) + width(child.size) + child.size
         response += width(len(child.actions))
-        response += sum(68 + width(index) for _, index in child.actions)
+        response += sum((7817 if pool == 5 else 68) + width(index) for pool, index in child.actions)
         scopes.update(child.scopes)
     if scopes:
         response += 2 + 68 * len(scopes)
@@ -64,18 +64,18 @@ def ordinary_fits(children, narrow=False):
         child.validate()
     if sum(len(c.actions) for c in children) > SIGNATURES:
         return False
+    coins = sum(pool == 5 for c in children for pool, _ in c.actions)
     request, response = ordinary_sizes(children)
     return (fits(request, MOBILE if narrow else WIDE)
-            and response <= ORDINARY_RESPONSE and fits(response, WIDE))
+            and coins <= PQ_INPUTS and (coins or response <= ORDINARY_RESPONSE)
+            and fits(response, WIDE))
 
 
-def pq_sizes(pczt, parents, inputs, move=False):
-    request = 75 + width(len(parents)) + width(pczt) + pczt
-    request += sum(width(n) + n for n in parents)
-    # All admitted input indices and the count fit in one byte, including +1.
-    if not 1 <= inputs <= 23:
-        raise ValueError("input count outside measurement range")
-    return request, 73 + inputs * (69 if move else 7817)
+def coin_child(pczt, inputs, move=False):
+    if not 1 <= pczt <= COIN_PCZT:
+        raise ValueError("coin PCZT")
+    check_indices(range(inputs), move)
+    return Child(pczt, tuple((1 if move else 5, i) for i in range(inputs)))
 
 
 def check_indices(indices, move=False):
@@ -87,18 +87,6 @@ def check_indices(indices, move=False):
             raise ValueError("input index")
         if index != i:
             raise ValueError("input order")
-
-
-def pq_fits(pczt, parents, inputs, narrow=False, move=False):
-    """Parents are lengths after deduplication by first use."""
-    if not 1 <= pczt <= PQ_PCZT or not 1 <= inputs <= (MOVE_INPUTS if move else PQ_INPUTS):
-        return False
-    if (move and parents) or (not move and not 1 <= len(parents) <= inputs):
-        return False
-    if any(not 1 <= p <= PARENT for p in parents):
-        return False
-    request, response = pq_sizes(pczt, parents, inputs, move)
-    return fits(request, MOBILE if narrow else WIDE) and fits(response, WIDE)
 
 
 def resources_fit(*, facts, core, member_json, mobile_json, metadata):

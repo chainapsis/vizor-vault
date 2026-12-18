@@ -15,7 +15,7 @@ class SigningRoundAuthorityContractTest {
         val name: String, val review: JSONObject, val binding: ByteArray,
     )
 
-    private fun reviews(): List<PublicReview> = listOf("ordinary-send", "batch", "voting", "pq").flatMap { name ->
+    private fun reviews(): List<PublicReview> = listOf("ordinary-send", "batch", "voting").flatMap { name ->
         val root = IndependentAdapterCaptures.load("$name-review.json")
         val families = root.optJSONArray("families")?.let { values ->
             (0 until values.length()).map(values::getJSONObject)

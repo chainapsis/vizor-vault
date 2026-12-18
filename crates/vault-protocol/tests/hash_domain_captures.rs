@@ -10,7 +10,7 @@ use std::{
 };
 use vault_protocol::{
     AccountCommitment, Message, NetworkId, RequestId, SigningRequest, UrMessageType,
-    compute_account_commitment, pq_transparent::PqTransparentRequest,
+    compute_account_commitment,
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -114,78 +114,6 @@ fn child_pins(body: &[u8], accounts: &Accounts) -> String {
     pins.join("\t")
 }
 
-/// Rebuilds a captured PQ request under a current account commitment, keeping
-/// every other field, including a linked request's TEX child (key 7).
-fn rebind_request(old: &PqTransparentRequest, account: AccountCommitment) -> PqTransparentRequest {
-    let funding = old.funding().collect::<Vec<_>>();
-    match old.tex_child() {
-        Some(child) => PqTransparentRequest::linked_tex(
-            old.request_id(),
-            old.network(),
-            account,
-            old.pczt(),
-            &funding,
-            child,
-        ),
-        None => PqTransparentRequest::new(
-            old.request_id(),
-            old.network(),
-            account,
-            old.pczt(),
-            &funding,
-        ),
-    }
-    .unwrap()
-}
-
-#[test]
-fn rebinding_a_linked_request_keeps_the_tex_child() {
-    let account = AccountCommitment::new([7; 32]);
-    let funding: [&[u8]; 2] = [b"funding-0", b"funding-1"];
-    for child in [None, Some(&b"unsigned-tex-payment"[..])] {
-        let old = match child {
-            Some(child) => PqTransparentRequest::linked_tex(
-                RequestId::new([1; 32]),
-                NetworkId::Testnet,
-                account,
-                b"bonsai-payment",
-                &funding,
-                child,
-            ),
-            None => PqTransparentRequest::new(
-                RequestId::new([1; 32]),
-                NetworkId::Testnet,
-                account,
-                b"bonsai-payment",
-                &funding,
-            ),
-        }
-        .unwrap();
-        let rebuilt = rebind_request(&old, account);
-        assert_eq!(rebuilt.tex_child(), child);
-        assert_eq!(rebuilt.encode().unwrap(), old.encode().unwrap());
-        assert_eq!(rebuilt.request_digest(), old.request_digest());
-        let decoded = PqTransparentRequest::decode(&rebuilt.encode().unwrap()).unwrap();
-        assert_eq!(decoded.tex_child(), child);
-    }
-}
-
-#[test]
-fn rebinding_the_checked_in_linked_request_is_byte_identical() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/tex_payment.request.cbor",
-    );
-    let bytes = fs::read(path).unwrap();
-    let old = PqTransparentRequest::decode(&bytes).unwrap();
-    assert!(
-        old.tex_child().is_some(),
-        "the fixture must be a linked request"
-    );
-    let rebuilt = rebind_request(&old, old.account_commitment());
-    assert_eq!(rebuilt.encode().unwrap().as_slice(), bytes.as_slice());
-    assert_eq!(rebuilt.tex_child(), old.tex_child());
-}
-
 #[test]
 #[ignore = "exports public account and request bindings to a new directory"]
 fn export_hash_domain_captures() {
@@ -212,7 +140,6 @@ fn export_hash_domain_captures() {
         "sapling-self-only",
         "mobile",
         "source-part-boundary",
-        "adapter-contracts/pq-inputs",
     ] {
         files(&root.join(family), &mut inputs);
     }
@@ -261,20 +188,11 @@ fn export_hash_domain_captures() {
             continue;
         }
         let body = fs::read(path).unwrap();
-        if name.ends_with(".request.cbor") {
-            let old = PqTransparentRequest::decode(&body).unwrap();
-            let current = rebind_request(&old, accounts[old.account_commitment().as_bytes()]);
-            save(
-                &output.join("adapter-contracts/pq-inputs").join(name),
-                &current.encode().unwrap(),
-            );
-        } else {
-            eprintln!(
-                "Public source {}",
-                path.strip_prefix(&root).unwrap().display()
-            );
-            pins.insert(hex(&Sha256::digest(&body)), child_pins(&body, &accounts));
-        }
+        eprintln!(
+            "Public source {}",
+            path.strip_prefix(&root).unwrap().display()
+        );
+        pins.insert(hex(&Sha256::digest(&body)), child_pins(&body, &accounts));
     }
     let rows = pins
         .into_iter()

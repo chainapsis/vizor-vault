@@ -1,15 +1,12 @@
 //! Helpers shared by the Bonsai integration tests: the public test wallet, the account
 //! that viewing data describes for it, and byte edits on an exported PCZT.
 
-use vault_core::bonsai::{PqAccount, PqReview, review};
-use vault_protocol::{AccountCommitment, NetworkId, pq_transparent::PqTransparentRequest};
+use vault_core::bonsai::PqAccount;
+use vault_protocol::{AccountCommitment, NetworkId, RequestId, SigningRequest};
 use vault_test_host::pq_wallet::PqWallet;
 
 pub const NETWORKS: [NetworkId; 2] = [NetworkId::Mainnet, NetworkId::Testnet];
 pub const COMMITMENT: AccountCommitment = AccountCommitment::new([7; 32]);
-/// Testnet NU8 activation: the earliest expiry a post-quantum request may carry.
-pub const TESTNET_NU8: u32 = 4_726_000;
-pub const HARDENED: u32 = 1 << 31;
 
 pub fn wallet() -> PqWallet {
     PqWallet::public("").unwrap()
@@ -32,22 +29,6 @@ pub fn account() -> PqAccount {
     }
 }
 
-pub fn accept(request: &PqTransparentRequest) -> PqReview {
-    review(account(), request).unwrap()
-}
-
-#[path = "../../../../test-support/pq_pczt.rs"]
-mod pq_pczt;
-pub use pq_pczt::*;
-
-/// One more zatoshi of fee in the global, which ZIP 374 states explicitly. It is followed
-/// by no burn, Testnet's coin type, no modifiable flag or proprietary field, and the
-/// transparent bundle.
-pub fn with_fee_plus_one(pczt: &[u8], fee: u64) -> Vec<u8> {
-    let global = |fee: u64| [varint(fee), vec![0, 1, 0, 0, 1]].concat();
-    replace_once(pczt, &global(fee), &global(fee + 1))
-}
-
 /// Derive the real public account export independently of the PQ host's key helpers.
 pub fn selected(network: NetworkId) -> (PqWallet, PqAccount) {
     let wallet = PqWallet::public_on(network, "").unwrap();
@@ -66,25 +47,29 @@ pub fn selected(network: NetworkId) -> (PqWallet, PqAccount) {
     (wallet, account)
 }
 
-pub fn envelope(
-    account: &PqAccount,
-    unsigned: &vault_test_host::pq_wallet::Unsigned,
-) -> PqTransparentRequest {
-    with_pczt(account, unsigned, &unsigned.pczt)
-}
-
-pub fn with_pczt(
-    account: &PqAccount,
-    unsigned: &vault_test_host::pq_wallet::Unsigned,
-    pczt: &[u8],
-) -> PqTransparentRequest {
-    let funding: Vec<_> = unsigned.funding.iter().map(Vec::as_slice).collect();
-    PqTransparentRequest::new(
-        vault_protocol::RequestId::new([9; 32]),
-        account.network,
-        account.commitment,
-        pczt,
-        &funding,
+pub fn validate(
+    wallet: &PqWallet,
+    network: NetworkId,
+    bytes: &[u8],
+) -> vault_core::spend::ValidatedSpend {
+    use vault_core::{
+        signing_account::SigningAccountContext,
+        spend::{SpendPolicy, SpendScope},
+    };
+    let export = vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
+    let context = SigningAccountContext::from_account_export(&export).unwrap();
+    let request = SigningRequest::new(
+        RequestId::new([9; 32]),
+        network,
+        export.account_commitment,
+        bytes.to_vec(),
     )
-    .unwrap()
+    .unwrap();
+    context
+        .validate_member(
+            SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8),
+            &request,
+            SpendScope::Single,
+        )
+        .unwrap()
 }

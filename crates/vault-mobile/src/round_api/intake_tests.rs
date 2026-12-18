@@ -2230,10 +2230,6 @@ fn next_request_full_identity_classification_rejects_every_partial_match() {
             ..prior
         },
         RoundRequestIdentity {
-            family: vault_protocol::UrMessageType::PqRequest,
-            ..prior
-        },
-        RoundRequestIdentity {
             request_digest: vault_protocol::signing_round::SigningRoundDigest::new([5; 32]),
             ..prior
         },

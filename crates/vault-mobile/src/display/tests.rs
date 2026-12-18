@@ -240,17 +240,11 @@ fn response_metadata_adapter_contract_matches_live_owner() {
     let geometry = signing_round_response_geometry(&round).unwrap();
     let ordinary = signing_round_response_display(&round, geometry).unwrap();
     let pq = one_signature_response();
-    let quantum = pq_response_display(
-        pq.request_id(),
-        pq.request_digest(),
-        ReviewHash::new([0x42; 32]),
-        pq_transparent_response_geometry(&pq).unwrap(),
-    )
-    .unwrap();
-
+    let quantum =
+        signing_round_response_display(&pq, signing_round_response_geometry(&pq).unwrap()).unwrap();
     // Only mutate fields that also cross the native-to-Dart receipt boundary.
     let mut cases = Vec::new();
-    for (family, bytes) in [("ordinary", ordinary), ("pq", quantum)] {
+    for (family, bytes) in [("ordinary", ordinary), ("bonsai", quantum)] {
         let metadata: Value = serde_json::from_slice(&bytes).unwrap();
         let mut add = |id: &str, value: Value| {
             cases.push(
@@ -266,7 +260,7 @@ fn response_metadata_adapter_contract_matches_live_owner() {
                 json!(
                     SIGNING_ROUND_RESPONSE_LIMIT
                         .frames
-                        .max(PQ_TRANSPARENT_RESPONSE_LIMIT.frames)
+                        .max(BONSAI_RESPONSE_LIMIT.frames)
                         + 1
                 ),
             ),
@@ -308,14 +302,8 @@ fn response_metadata_carries_the_slot_schedule() {
         assert_metadata_schedule(&metadata, geometry.canonical_bytes);
     }
     let response = one_signature_response();
-    let geometry = pq_transparent_response_geometry(&response).unwrap();
-    let metadata = pq_response_display(
-        response.request_id(),
-        response.request_digest(),
-        ReviewHash::new([0x42; 32]),
-        geometry,
-    )
-    .unwrap();
+    let geometry = signing_round_response_geometry(&response).unwrap();
+    let metadata = signing_round_response_display(&response, geometry).unwrap();
     assert_metadata_schedule(&metadata, geometry.canonical_bytes);
 }
 
@@ -369,21 +357,25 @@ fn the_schedule_fixture_is_what_rust_shows() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), text);
 }
 
-fn one_signature_response() -> PqTransparentResponse {
+fn one_signature_response() -> SigningRoundResponse {
     use vault_protocol::{
-        AccountCommitment, RequestId,
-        pq_transparent::{PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest},
+        ActionSignature, PoolId, ReviewHash,
+        signing_round::{SigningRoundRequest, SigningRoundResponseItem},
     };
-    let request = PqTransparentRequest::new(
-        RequestId::new([0xa5; 32]),
-        NetworkId::Testnet,
-        AccountCommitment::new([0x5a; 32]),
-        &[1],
-        &[&[1]],
-    )
+    let request = SigningRoundRequest::decode(include_bytes!(
+        "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
+    ))
     .unwrap();
-    let signature = PqInputSignature::new(0, &[0x3c; PQ_SIGNATURE_BYTES]).unwrap();
-    PqTransparentResponse::new(&request, vec![signature]).unwrap()
+    SigningRoundResponse::new(
+        &request,
+        ReviewHash::new([0x42; 32]),
+        vec![SigningRoundResponseItem::new(vec![ActionSignature {
+            pool: PoolId::QuantumSafe,
+            action_index: 0,
+            signature: vec![0x3c; vault_protocol::signing_limits::PQ_SIGNATURE_BYTES].into(),
+        }])],
+    )
+    .unwrap()
 }
 
 /// Every fragment of one primary playback, checked against the frame that its slot
@@ -433,17 +425,17 @@ fn header(fragment: &str) -> (usize, usize) {
 #[test]
 fn primary_playback_continues_into_scheduled_repair_frames() {
     let response = one_signature_response();
-    let geometry = pq_transparent_response_geometry(&response).unwrap();
+    let geometry = signing_round_response_geometry(&response).unwrap();
     let encoder =
-        UrFragmentEncoder::for_pq_transparent_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
+        UrFragmentEncoder::for_signing_round_response(&response, SPEND_RESPONSE_FRAGMENT_BYTES)
             .unwrap();
     let playback = primary_playback(&encoder, geometry, &|slot| {
-        pq_transparent_response_frame(&response, geometry, slot)
+        signing_round_response_frame(&response, geometry, slot)
     });
     let count = geometry.fragment_count;
     assert_eq!(count, 14);
     // One primary frame in every two, starting again from the first, and repair frames
-    // in between. Complete groups fit in the remaining 379 slots.
+    // in between. Complete groups fit in the remaining 378 slots.
     assert_eq!(playback.len(), count + 378);
     assert_eq!(header(&playback[count]), (1, count));
     assert_eq!(header(&playback[count + 2]), (2, count));
@@ -461,7 +453,7 @@ fn primary_playback_continues_into_scheduled_repair_frames() {
     assert!(repairs.iter().all(|sequence| *sequence <= 1024));
     assert_eq!(
         repair_slot(geometry.canonical_bytes) + 2 * repairs.len(),
-        vault_protocol::MAX_SIGNING_RESPONSE_SLOTS - 1
+        vault_protocol::MAX_SIGNING_RESPONSE_SLOTS
     );
 }
 
@@ -500,18 +492,16 @@ fn frames_until_complete<T>(
 #[test]
 fn the_wallet_receivers_complete_from_repair_frames() {
     use std::time::Duration;
-    use vault_protocol::{
-        ReassemblyLifetime,
-        pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus},
-        signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
+    use vault_protocol::signing_round::{
+        SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
     };
 
     let pq = one_signature_response();
-    let pq_geometry = pq_transparent_response_geometry(&pq).unwrap();
+    let pq_geometry = signing_round_response_geometry(&pq).unwrap();
     let pq_encoder =
-        UrFragmentEncoder::for_pq_transparent_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
+        UrFragmentEncoder::for_signing_round_response(&pq, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
     let pq_playback = primary_playback(&pq_encoder, pq_geometry, &|slot| {
-        pq_transparent_response_frame(&pq, pq_geometry, slot)
+        signing_round_response_frame(&pq, pq_geometry, slot)
     });
     let round = signing_round_capacity_fixture(SigningRoundCapacityShape::WiderIndices).response;
     let round_geometry = signing_round_response_geometry(&round).unwrap();
@@ -524,10 +514,10 @@ fn the_wallet_receivers_complete_from_repair_frames() {
 
     // The receivers that Vizor Wallet uses, one per scan.
     let pq_scan = |playback: &[String], start, missed: &mut dyn FnMut(usize) -> bool| {
-        let mut receiver = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
+        let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
         frames_until_complete(playback, start, missed, |fragment| {
             match receiver.receive(fragment, Duration::ZERO).unwrap() {
-                PqTransparentReceiveStatus::Complete(value) => {
+                SigningRoundResponseReceiveStatus::Complete(value) => {
                     Some(value.encode().unwrap().to_vec())
                 }
                 _ => None,
@@ -619,44 +609,15 @@ fn response_frames_are_no_denser_than_400_bytes_in_lowercase() {
 }
 
 #[test]
-fn one_pq_signature_fits_the_response_display() {
-    use vault_protocol::{
-        AccountCommitment, RequestId,
-        pq_transparent::{PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest},
-    };
-    let request = PqTransparentRequest::new(
-        RequestId::new([0xa5; 32]),
-        NetworkId::Testnet,
-        AccountCommitment::new([0x5a; 32]),
-        &[1],
-        &[&[1]],
-    )
-    .unwrap();
-    // Byte values do not change the size of any part of a response.
-    for byte in [0x00, 0xff] {
-        let signature = PqInputSignature::new(0, &[byte; PQ_SIGNATURE_BYTES]).unwrap();
-        let response = PqTransparentResponse::new(&request, vec![signature]).unwrap();
-        let geometry = pq_transparent_response_geometry(&response).unwrap();
-        assert_eq!(geometry.canonical_bytes, 7_890);
-        assert_eq!(geometry.fragment_count, 14);
-        assert!(geometry.canonical_bytes <= PQ_TRANSPARENT_RESPONSE_LIMIT.bytes);
-        assert!(geometry.fragment_count <= PQ_TRANSPARENT_RESPONSE_LIMIT.frames);
-        assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
-        // Both coarser cycles remain available, then the primary playback continues.
-        for (start, size, count) in [(0, 600, 14), (14, 200, 40), (54, 100, 79)] {
-            assert_eq!(
-                signing_round_response_slot(geometry.canonical_bytes, start),
-                Some((size, count, 0))
-            );
-        }
-        assert_eq!(
-            signing_round_response_slot(geometry.canonical_bytes, 133),
-            Some((600, 14, 14))
-        );
-        let last = pq_transparent_response_frame(&response, geometry, 510).unwrap();
-        assert!(last.side <= geometry.max_side);
-        assert!(pq_transparent_response_frame(&response, geometry, 511).is_err());
-    }
+fn one_bonsai_signature_fits_the_response_display() {
+    let response = one_signature_response();
+    let geometry = signing_round_response_geometry(&response).unwrap();
+    assert_eq!(geometry.fragment_count, 14);
+    assert!(geometry.max_side > 0 && geometry.max_side <= MAX_SIDE);
+    let schedule = ResponseSchedule::new(geometry.canonical_bytes).unwrap();
+    let slots = (0..).take_while(|&i| schedule.slot(i).is_some()).count();
+    signing_round_response_frame(&response, geometry, slots - 1).unwrap();
+    assert!(signing_round_response_frame(&response, geometry, slots).is_err());
 }
 
 #[test]

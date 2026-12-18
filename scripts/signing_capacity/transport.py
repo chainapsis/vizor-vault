@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-REQUESTS = ("vv-round-request", "vv-pq-request")
-RESPONSES = ("vv-round-response", "vv-pq-response")
+REQUESTS = ("vv-round-request",)
+RESPONSES = ("vv-round-response",)
 WIDE, MOBILE = 600, 300
 BODY, PARTS, UNIQUE, SEQUENCE = 131072, 256, 512, 1024
 ATTEMPTS, TEXT, INTERVAL_MS = 1024, 1572864, 167

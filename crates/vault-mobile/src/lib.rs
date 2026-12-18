@@ -225,8 +225,6 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
     let kind = vault_protocol::ur_message_type_bytes(bytes);
     match kind {
         UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
-        UrMessageType::PqRequest => UrMessageType::RoundRequest as u32,
-        UrMessageType::PqResponse => UrMessageType::RoundResponse as u32,
         kind => kind as u32,
     }
 }

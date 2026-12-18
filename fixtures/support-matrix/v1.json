@@ -23,7 +23,7 @@
       "own_quantum_safe": "the selected account's own Quantum-Safe address"
     },
     "mode": {
-      "ordinary": "one payment request, including a linked TEX round and a vv-pq-request",
+      "ordinary": "one payment request, including linked TEX or coin-funded members",
       "batch": "one round of independent payment members",
       "voting": "one round of voting delegation members"
     },
@@ -31,7 +31,6 @@
     "known_gap": "a row where Wallet and Vault disagree; wallet_creates is whether Wallet builds the row's request as Vault reviews it, so a request Vault reviews as another kind does not count",
     "total_rule": {
       "payment_external_plus_fee": "total leaving is the external output value of every pool plus the fee",
-      "pq_input_less_kept": "total leaving is the input value less proven returns; the headline is the sum of headline outputs",
       "voting_delegated_sum": "the delegated amount is the sum of the members' delegated amounts; there is no fee or total leaving"
     }
   },
@@ -324,7 +323,7 @@
     },
     {
       "network": ["mainnet", "testnet"], "mode": ["batch"], "funding": ["quantum_safe"], "recipient": ["shielded_ua", "transparent", "tex", "quantum_safe", "own_shielded", "own_transparent", "own_quantum_safe"],
-      "reason": "not a request shape: a vv-pq-request carries one payment"
+      "reason": "no public batch sample; each batch member follows its ordinary row"
     },
     {
       "network": ["mainnet", "testnet"], "mode": ["voting"], "funding": ["orchard"], "recipient": ["transparent", "tex", "quantum_safe", "own_shielded", "own_transparent", "own_quantum_safe"],

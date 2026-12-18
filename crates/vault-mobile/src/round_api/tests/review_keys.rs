@@ -6,7 +6,6 @@ use super::{
     batch_contract::batch_adapter_contract, ordinary_send_adapter_contract,
     voting_contract::voting_adapter_contract,
 };
-use crate::round_api::pq_tests::pq_adapter_contract;
 
 fn valid_review<'a>(capture: &'a Value, purpose: &str) -> &'a Value {
     let valid = &capture["cases"][0];
@@ -59,7 +58,6 @@ fn review_keys() -> [KeySet; 5] {
     let ordinary = ordinary_send_adapter_contract();
     let batch = batch_adapter_contract();
     let voting = voting_adapter_contract();
-    let pq = pq_adapter_contract();
     let payments = [
         valid_review(&ordinary, "payment"),
         valid_review(&batch, "payment"),
@@ -77,13 +75,7 @@ fn review_keys() -> [KeySet; 5] {
         .map(|member| &member["review"])
         .collect();
     assert_eq!(voting_members.len(), 3);
-    let reviews = payments.into_iter().chain(votes.iter().copied()).chain(
-        pq["families"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|family| valid_review(family, "pq_transparent")),
-    );
+    let reviews = payments.into_iter().chain(votes.iter().copied());
     [
         KeySet {
             name: "signingReviewEnvelopeKeys",

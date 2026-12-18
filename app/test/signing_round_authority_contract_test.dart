@@ -10,7 +10,7 @@ import 'support/independent_adapter_fixtures.dart';
 import 'support/credential_terminal_fixture.dart';
 
 Iterable<(String, Map<String, dynamic>, String)> publicReviews() sync* {
-  for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
+  for (final name in ['ordinary-send', 'batch', 'voting']) {
     final root = independentAdapterCorpus('$name-review.json');
     final families = root['families'] as List? ?? [root];
     for (final value in families) {

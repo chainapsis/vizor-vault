@@ -16,7 +16,7 @@ use crate::inline_key_slot::InlineKeySlot;
 use pczt::v3::Pczt;
 use secp256k1::{Message, ecdsa};
 use transparent::{address::Script, bundle::EffectsOnly, keys::AccountPrivKey};
-use vault_protocol::{ActionSignature, PoolId, pq_transparent::PqTransparentRequest};
+use vault_protocol::{ActionSignature, PoolId};
 use zakura_pq_keys::PqKeyIndex;
 use zcash_primitives::transaction::{
     Authorization, Authorized, TransactionData,
@@ -26,7 +26,7 @@ use zcash_primitives::transaction::{
 use zcash_protocol::{consensus::BranchId, value::ZatBalance};
 
 use super::{
-    Claim, PqAccount, PqError, PqOutputKind, PqReviewOutput, Signing, Spent, outputs,
+    Claim, CoinOutput, PqAccount, PqError, PqOutputKind, Signing, Spent, outputs,
     transparent_key::{self, Key},
 };
 
@@ -47,16 +47,6 @@ impl Input {
     }
 }
 
-pub(super) fn check(
-    account: &PqAccount,
-    request: &PqTransparentRequest,
-    pczt: &Pczt,
-) -> Result<Spent, PqError> {
-    if request.funding().next().is_some() {
-        return Err(PqError::Funding);
-    }
-    checked_inputs(account, pczt)
-}
 pub(super) fn checked_inputs(account: &PqAccount, pczt: &Pczt) -> Result<Spent, PqError> {
     let keys = keys(account, pczt)?;
     let input_value = pczt
@@ -111,7 +101,7 @@ pub(super) fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError
 fn keep(
     pczt: &Pczt,
     input_keys: &[Key],
-    outputs: &mut [PqReviewOutput],
+    outputs: &mut [CoinOutput],
     claims: &[Claim],
 ) -> Result<(), PqError> {
     for (reviewed, output) in outputs.iter_mut().zip(pczt.transparent().outputs()) {
@@ -266,11 +256,11 @@ pub(super) fn sign(
 mod tests {
     use std::cell::Cell;
 
-    use vault_protocol::{AccountCommitment, NetworkId, RequestId};
+    use vault_protocol::{AccountCommitment, NetworkId};
     use vault_test_host::pq_wallet::PqWallet;
 
     use super::*;
-    use crate::bonsai::{Signing, check};
+    use crate::bonsai::Signing;
 
     thread_local! {
         pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
@@ -290,20 +280,17 @@ mod tests {
     }
 
     /// A move-in of two coins at different paths, its request and its checked inputs.
-    fn move_in() -> (PqWallet, PqTransparentRequest, Vec<Input>) {
+    fn move_in() -> (PqWallet, Vec<u8>, Vec<Input>) {
         let wallet = PqWallet::public("").unwrap();
         let mut payment = wallet.move_in(0).unwrap();
         payment.coins = vec![wallet.coin(0, 0).unwrap(), wallet.coin(1, 7).unwrap()];
         let pczt = wallet.build(&payment).unwrap().pczt;
-        let request = PqTransparentRequest::new(
-            RequestId::new([9; 32]),
-            NetworkId::Testnet,
-            COMMITMENT,
-            &pczt,
-            &[],
-        )
-        .unwrap();
-        let Signing::MoveIn(inputs) = check(&account(&wallet), &request).unwrap().signing else {
+        let request = pczt.to_vec();
+        let params = account(&wallet).params();
+        let target = crate::bonsai::nu8_target(params).unwrap();
+        let parsed = Pczt::parse(&request, &params, target).unwrap();
+        let Signing::MoveIn(inputs) = checked_inputs(&account(&wallet), &parsed).unwrap().signing
+        else {
             panic!("not a move-in");
         };
         (wallet, request, inputs)
@@ -334,13 +321,9 @@ mod tests {
 
     #[test]
     fn the_account_key_is_held_and_erased_when_signing_succeeds() {
-        let (wallet, request, _) = move_in();
-        let approved = crate::bonsai::review(account(&wallet), &request)
-            .unwrap()
-            .hash();
-        let (signed, held, erased) =
-            slots(|| crate::bonsai::sign(wallet.seed(), account(&wallet), &request, approved));
-        assert_eq!(signed.unwrap().transparent_signatures().len(), 2);
+        let (wallet, _, inputs) = move_in();
+        let (signed, held, erased) = slots(|| sign(wallet.seed(), &account(&wallet), &inputs));
+        assert_eq!(signed.unwrap().len(), 2);
         assert_eq!((held, erased), (1, 1));
     }
 
@@ -349,7 +332,7 @@ mod tests {
         let (wallet, request, _) = move_in();
         let params = account(&wallet).params();
         let target = crate::bonsai::nu8_target(params).unwrap();
-        let pczt = Pczt::parse(request.pczt(), &params, target).unwrap();
+        let pczt = Pczt::parse(&request, &params, target).unwrap();
         let (mut outputs, claims) =
             crate::bonsai::outputs(&pczt, &account(&wallet), RECEIVING_KEY).unwrap();
         let input_keys = keys(&account(&wallet), &pczt).unwrap();

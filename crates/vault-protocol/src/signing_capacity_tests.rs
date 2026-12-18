@@ -2,10 +2,6 @@
 mod playback;
 
 use super::*;
-use pq_transparent::{
-    PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentReassembler, PqTransparentReceiveStatus,
-    PqTransparentRequest, PqTransparentResponse,
-};
 
 std::thread_local! {
     static FULL_WRITERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -52,125 +48,9 @@ fn checking_round_capacity_does_not_materialize_a_discarded_body() {
     );
 }
 
-fn payment(parents: &[&[u8]]) -> Result<PqTransparentRequest, Error> {
-    PqTransparentRequest::new(
-        RequestId::new([1; 32]),
-        NetworkId::Testnet,
-        AccountCommitment::new([2; 32]),
-        &[3; 8192],
-        parents,
-    )
-}
-
-#[test]
-fn pq_payment_sixteen_from_narrow_request_through_wide_response() {
-    let parents = (0..16).map(|i| vec![i; 1024]).collect::<Vec<_>>();
-    let request = payment(&parents.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap();
-    assert_eq!(request.encode().unwrap().len(), 24703);
-    let mut encoder = UrFragmentEncoder::for_pq_transparent_request(&request, 300).unwrap();
-    assert_eq!(encoder.fragment_count(), 83);
-    let mut rx = PqTransparentReassembler::requests(ReassemblyLifetime::Untimed);
-    for _ in 1..83 {
-        rx.receive(&encoder.next_fragment().unwrap(), Duration::ZERO)
-            .unwrap();
-    }
-    let PqTransparentReceiveStatus::Complete(decoded) = rx
-        .receive(&encoder.next_fragment().unwrap(), Duration::ZERO)
-        .unwrap()
-    else {
-        panic!("incomplete request")
-    };
-    assert!(decoded == request);
-
-    let signatures = (0..16)
-        .map(|i| PqInputSignature::new(i, &[0; PQ_SIGNATURE_BYTES]).unwrap())
-        .collect();
-    let response = PqTransparentResponse::new(&decoded, signatures).unwrap();
-    assert_eq!(response.encode().unwrap().len(), 125145);
-    let encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
-    assert_eq!(encoder.fragment_count(), 209);
-    let mut rx = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
-    for seq in (2..=209).rev() {
-        rx.receive(
-            &encoder.fragment_with_sequence(seq).unwrap(),
-            Duration::ZERO,
-        )
-        .unwrap();
-    }
-    let PqTransparentReceiveStatus::Complete(decoded) = rx
-        .receive(&encoder.fragment_with_sequence(1).unwrap(), Duration::ZERO)
-        .unwrap()
-    else {
-        panic!("incomplete response")
-    };
-    assert!(decoded == response);
-    assert!(PqInputSignature::new(16, &[0; PQ_SIGNATURE_BYTES]).is_err());
-}
-
-#[test]
-fn shared_and_distinct_parent_counts_do_not_determine_pq_reply_size() {
-    let parents: Vec<_> = (0..16).map(|i| vec![i; 1024]).collect();
-    let slices: Vec<_> = parents.iter().map(Vec::as_slice).collect();
-    for n in 1..=16 {
-        for count in 1..=n {
-            let request = payment(&slices[..count]).unwrap();
-            let body = request.encode().unwrap();
-            // Five map fields, one-byte array header and three-byte string lengths.
-            assert_eq!(body.len(), 8271 + count * 1027);
-            let decoded = PqTransparentRequest::decode(&body).unwrap();
-            assert!(decoded == request);
-            for width in [300, 600] {
-                let tx = UrFragmentEncoder::for_pq_transparent_request(&decoded, width).unwrap();
-                assert_eq!(tx.fragment_count(), body.len().div_ceil(width));
-            }
-            let signatures = (0..n)
-                .map(|i| PqInputSignature::new(i as u32, &[0; PQ_SIGNATURE_BYTES]).unwrap())
-                .collect();
-            let reply = PqTransparentResponse::new(&decoded, signatures).unwrap();
-            let bytes = reply.encode().unwrap();
-            assert_eq!(bytes.len(), 73 + n * 7817);
-            let returned = PqTransparentResponse::decode(&bytes).unwrap();
-            assert!(returned == reply);
-            returned.verify_binding(&request).unwrap();
-            let other = payment(&slices[..if count == 1 { 2 } else { 1 }]).unwrap();
-            assert_eq!(
-                returned.verify_binding(&other),
-                Err(Error::RequestBindingMismatch)
-            );
-            let tx = UrFragmentEncoder::for_pq_transparent_response(&returned, 600).unwrap();
-            assert_eq!(tx.fragment_count(), bytes.len().div_ceil(600));
-        }
-    }
-}
-
-#[test]
-fn exact_parent_envelopes_and_one_byte_overflow() {
-    for (size, limit, piece, count) in [(68481, 76800, 300, 256), (122753, 131072, 600, 219)] {
-        let mut parents = (0..16).map(|i| vec![i; size / 16]).collect::<Vec<_>>();
-        parents[0].extend(vec![0; size % 16]);
-        let request = payment(&parents.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap();
-        assert_eq!(request.encode().unwrap().len(), limit);
-        let encoder = UrFragmentEncoder::for_pq_transparent_request(&request, piece).unwrap();
-        assert_eq!(encoder.fragment_count(), count);
-        parents[0].push(0);
-        let over = payment(&parents.iter().map(Vec::as_slice).collect::<Vec<_>>());
-        if piece == 300 {
-            assert!(matches!(
-                UrFragmentEncoder::for_pq_transparent_request(&over.unwrap(), piece),
-                Err(Error::FragmentCountLimit(257))
-            ));
-        } else {
-            assert!(matches!(over, Err(Error::EnvelopeTooLarge(131073))));
-        }
-    }
-}
-
 #[test]
 fn sensitive_response_limit_and_reordered_reassembly() {
-    for (kind, limit, piece) in [
-        (UrMessageType::RoundResponse, 131_072, 512),
-        (UrMessageType::PqResponse, 131_072, 512),
-    ] {
+    for (kind, limit, piece) in [(UrMessageType::RoundResponse, 131_072, 512)] {
         let encoder = UrFragmentEncoder::from_sensitive_envelope(
             Zeroizing::new(vec![42; limit]),
             piece,
@@ -206,12 +86,7 @@ fn sensitive_response_limit_and_reordered_reassembly() {
 
 #[test]
 fn signing_sessions_share_receive_budgets_and_reset() {
-    for family in [
-        UrMessageType::RoundRequest,
-        UrMessageType::RoundResponse,
-        UrMessageType::PqRequest,
-        UrMessageType::PqResponse,
-    ] {
+    for family in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
         let mut encoder = ur::Encoder::new(&[42; 601], 600, family.as_str()).unwrap();
         let frame = encoder.next_part().unwrap();
         let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION);
@@ -473,12 +348,7 @@ fn account_keeps_its_own_transport_and_body_limits() {
 
 #[test]
 fn family_specific_metadata_and_duplicate_budgets() {
-    for family in [
-        UrMessageType::RoundRequest,
-        UrMessageType::RoundResponse,
-        UrMessageType::PqRequest,
-        UrMessageType::PqResponse,
-    ] {
+    for family in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
         let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION)
             .with_family(family);
         let frame = |size, piece| {
@@ -538,59 +408,16 @@ fn family_specific_metadata_and_duplicate_budgets() {
 }
 
 #[test]
-fn oversized_pq_arrays_and_indices_fail_before_transport() {
-    assert!(matches!(
-        payment(&[&[1][..]; 17]),
-        Err(Error::ResourceLimit)
-    ));
-    assert!(matches!(
-        payment(&[&[1; 57344][..]; 16]),
-        Err(Error::EnvelopeTooLarge(925823))
-    ));
-    assert!(matches!(payment(&[&[1; 57345]]), Err(Error::ResourceLimit)));
-    assert!(matches!(
-        PqInputSignature::new(16, &[0; PQ_SIGNATURE_BYTES]),
-        Err(Error::ResourceLimit)
-    ));
-    let mut e = minicbor::Encoder::new(Vec::new());
-    e.map(3)
-        .unwrap()
-        .u8(2)
-        .unwrap()
-        .bytes(&[0; 32])
-        .unwrap()
-        .u8(3)
-        .unwrap()
-        .bytes(&[1; 32])
-        .unwrap()
-        .u8(4)
-        .unwrap()
-        .array(17)
-        .unwrap();
-    for i in 0..17 {
-        e.array(2).unwrap().u32(i).unwrap().bytes(&[]).unwrap();
-    }
-    assert!(matches!(
-        PqTransparentResponse::decode(&e.into_writer()),
-        Err(Error::ResourceLimit)
-    ));
-}
-
-#[test]
 fn indexed_repair_frames_fit_two_complete_passes() {
     use std::collections::HashSet;
     for (bytes, coarse, slots, distinct) in [
         (601, vec![200, 100], 511, 262),
         (12800, vec![200, 100], 511, 412),
         (57570, vec![], 502, 473),
-        (125145, vec![], 509, 499),
+        (125234, vec![], 509, 499),
         (131072, vec![], 498, 489),
     ] {
-        let kind = if bytes > signing_limits::ORDINARY_RESPONSE.bytes {
-            UrMessageType::PqResponse
-        } else {
-            UrMessageType::RoundResponse
-        };
+        let kind = UrMessageType::RoundResponse;
         let make = |piece| {
             UrFragmentEncoder::from_sensitive_envelope(
                 Zeroizing::new(vec![0x42; bytes]),
@@ -606,7 +433,7 @@ fn indexed_repair_frames_fit_two_complete_passes() {
         let mut total = 0;
         let mut charge = |sender: &UrFragmentEncoder, seq: u32| {
             let frame = Zeroizing::new(sender.fragment_with_sequence(seq).unwrap());
-            let part = preflight(&frame, kind.admission()).unwrap();
+            let part = preflight(&frame, kind.codec_limits()).unwrap();
             assert_eq!(part.sequence, seq);
             assert_eq!(
                 part.metadata.unwrap().sequence_count as usize,
@@ -643,8 +470,8 @@ fn indexed_repair_frames_fit_two_complete_passes() {
         assert_eq!((total, seen.len()), (slots, distinct));
         assert!(total * 2 <= 1024);
         assert!(text * 2 <= 1572864);
-        if bytes == 125145 {
-            assert!(text * 2 <= 1293878);
+        if bytes == 125234 {
+            assert!(text * 2 <= 1298968);
         }
     }
 }
@@ -775,13 +602,7 @@ fn full_map_bound_includes_skipped_information_and_rejects_malformed_claims() {
 #[test]
 fn unified_profile_is_scoped_to_signing() {
     assert_eq!(MAX_SIGNING_RESPONSE_SLOTS, 512);
-    assert_eq!(pq_transparent::MAX_PQ_FUNDING_TRANSACTIONS, 16);
-    for kind in [
-        UrMessageType::RoundRequest,
-        UrMessageType::RoundResponse,
-        UrMessageType::PqRequest,
-        UrMessageType::PqResponse,
-    ] {
+    for kind in [UrMessageType::RoundRequest, UrMessageType::RoundResponse] {
         let limits = kind.admission();
         let envelope = if kind == UrMessageType::RoundResponse {
             57_570

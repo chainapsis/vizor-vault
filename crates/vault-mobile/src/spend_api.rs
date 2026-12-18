@@ -25,7 +25,6 @@ const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
 // These are review envelope purposes. PQ input/output kinds are separate.
 pub(crate) const PAYMENT_PURPOSE: &str = "payment";
 pub(crate) const VOTING_PURPOSE: &str = "voting_delegation";
-pub(crate) const PQ_PURPOSE: &str = "pq_transparent";
 
 const MAX_REVIEW_JSON_BYTES: usize = vault_protocol::signing_limits::MEMBER_JSON_BYTES;
 #[cfg(test)]
@@ -1351,14 +1350,10 @@ fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
     Ok(value)
 }
 
-#[path = "spend_api/pq_transparent.rs"]
-mod pq_transparent;
-
 #[cfg(test)]
 pub(crate) mod review_codes;
 #[path = "spend_api/voting.rs"]
 mod voting;
-pub(super) use pq_transparent::encode_pq_transparent_review_json;
 use voting::encode_voting_round_review_json;
 
 fn strict_round_review_json(

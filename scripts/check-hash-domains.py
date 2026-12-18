@@ -15,7 +15,7 @@ if result.returncode != 1:
 
 owner = ROOT / "crates/vault-protocol/src/hash_domains.rs"
 domains = re.findall(r'pub const \w+: &\[u8\] = b"([^"\n]+)";', owner.read_text())
-assert len(domains) == len(set(domains)) == 9
+assert len(domains) == len(set(domains)) == 7
 for domain in domains:
     assert domain.startswith("vizor-vault/") and domain.endswith(r"/v1\0"), domain
     matches = [
@@ -24,4 +24,4 @@ for domain in domains:
         if f'b"{domain}"' in path.read_text()
     ]
     assert matches == [owner], (domain, matches)
-print("Nine Vault hash domains are defined once; no retired namespace remains.")
+print("Seven Vault hash domains are defined once; no retired namespace remains.")

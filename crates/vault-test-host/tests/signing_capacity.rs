@@ -2,13 +2,12 @@
 //! No credential, signing, proof, fixture writer or alternate admission policy.
 use pczt::roles::{creator::Creator, io_finalizer::IoFinalizer, updater::Updater};
 use rand::{SeedableRng, rngs::StdRng};
-use std::{collections::BTreeSet, convert::Infallible};
+use std::collections::BTreeSet;
 use transparent::{
-    address::{Script, TransparentAddress},
-    bundle::{OutPoint, TxIn, TxOut},
+    address::TransparentAddress,
+    bundle::{OutPoint, TxOut},
     keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
 };
-use vault_core::bonsai::{PqAccount, PqError, PqSpend};
 use vault_core::{
     round_validation::{self, ValidatedRound, recompute_candidate_review},
     signing_account::SigningAccountContext,
@@ -19,23 +18,14 @@ use vault_protocol::{
     Message, NetworkId, RequestId, SaplingProofKeyScope, SigningRequest, UrFragmentEncoder,
     UrMessageType,
     logical_manifest::LogicalOperationId,
-    pq_transparent::{
-        MAX_PQ_FUNDING_TRANSACTIONS, MAX_PQ_INPUTS, PQ_SIGNATURE_BYTES, PqInputSignature,
-        PqTransparentRequest, PqTransparentResponse,
-    },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_test_host::{fixture, round_fixture};
 use zcash_primitives::transaction::{
-    Authorized, Transaction, TransactionData,
     builder::{BuildConfig, Builder, BundlePadding},
     fees::zip317::FeeRule,
-    v7::{PqParts, PqTxOut, pq_outpoint},
 };
-use zcash_protocol::{
-    consensus::{BranchId, TestNetwork},
-    value::Zatoshis,
-};
+use zcash_protocol::{consensus::TestNetwork, value::Zatoshis};
 
 #[path = "../../test-support/current_account.rs"]
 mod current_account;
@@ -357,215 +347,3 @@ fn linked_compact_controls() {
 
 // Keep the public v7 parent layout, with synthetic independent prevouts and
 // stripped authorizations. Only the spending PCZT's fee is under test.
-fn parent(template: &Transaction, index: usize, outputs: Vec<PqTxOut>) -> Transaction {
-    let mut legacy = template.transparent_bundle().unwrap().clone();
-    assert_eq!(legacy.vin.len(), 1);
-    legacy.vin[0] = TxIn::from_parts(
-        OutPoint::new([0x73; 32], index as u32),
-        Script::default(),
-        legacy.vin[0].sequence(),
-    );
-    TransactionData::<Authorized>::from_parts_v7_with_pq(
-        BranchId::Nu8,
-        template.lock_time(),
-        template.expiry_height(),
-        Some(legacy),
-        None,
-        None,
-        None,
-        template.v7_fields().unwrap().clone(),
-        Some(PqParts::from_parts(vec![], outputs)),
-    )
-    .unwrap()
-    .freeze()
-    .unwrap()
-}
-
-fn pq_spend(source: &pczt::v3::Pczt, parents: &[Transaction]) -> pczt::v3::Pczt {
-    let target = fixture::standard_nu8_activation_height(NETWORK)
-        .unwrap()
-        .into();
-    let input = &source.pq_transparent().inputs()[0];
-    let key = input.single_key_public_key().unwrap();
-    let origin = input.key_origins().get(key).unwrap();
-    let build = |amount| {
-        let mut builder =
-            Builder::new(TestNetwork, target, config()).with_expiry_height(source.expiry_height());
-        for tx in parents {
-            let before = tx.transparent_bundle().unwrap().vout.len();
-            for (i, coin) in tx.pq_parts().unwrap().outputs().iter().enumerate() {
-                builder
-                    .add_transparent_pq_input_external::<Infallible>(
-                        key,
-                        pq_outpoint(tx.txid(), before, i).unwrap(),
-                        *coin,
-                    )
-                    .unwrap();
-            }
-        }
-        builder
-            .add_transparent_output(
-                &TransparentAddress::PublicKeyHash([0x32; 20]),
-                Zatoshis::from_u64(amount).unwrap(),
-            )
-            .unwrap();
-        builder
-    };
-    let total: u64 = parents
-        .iter()
-        .flat_map(|tx| tx.pq_parts().unwrap().outputs())
-        .map(|c| c.value().into_u64())
-        .sum();
-    let rule = FeeRule::standard();
-    let fee = build(1).get_fee(&rule).unwrap().into_u64();
-    let mut parts = build(total - fee)
-        .build_for_pczt(StdRng::from_seed([0x54; 32]), &rule)
-        .unwrap()
-        .pczt_parts;
-    for input in parts.pq_transparent.as_mut().unwrap().inputs_mut() {
-        input.set_key_origin(key, origin.clone()).unwrap();
-    }
-    let unsigned = pczt::v3::Pczt::from_parts(parts, target).unwrap();
-    let bytes = unsigned.serialize();
-    let parsed = pczt::v3::Pczt::parse(&bytes, &TestNetwork, target).unwrap();
-    assert!(parsed.serialize() == bytes);
-    assert_eq!(parsed.fee().unwrap().into_u64(), fee);
-    parsed.verify_spent_coins(parents).unwrap();
-    parsed
-}
-
-fn measure_pq(
-    account: PqAccount,
-    pczt: &pczt::v3::Pczt,
-    parents: &[Transaction],
-    n: usize,
-) -> usize {
-    let mut funding = Vec::new();
-    for tx in parents {
-        let mut raw = vec![];
-        tx.write(&mut raw).unwrap();
-        let (id, stripped) = vault_test_host::pq_wallet::without_signatures(&raw).unwrap();
-        assert!(id == *tx.txid().as_ref() && stripped == raw);
-        assert!(raw.len() <= 57_344);
-        funding.push(raw);
-    }
-    let inputs = pczt.pq_transparent().inputs();
-    assert_eq!(inputs.len(), n);
-    let mut outpoints = BTreeSet::new();
-    let mut sources = Vec::new();
-    for input in inputs {
-        assert!(outpoints.insert((*input.prevout_txid(), input.prevout_index())));
-        if !sources.contains(input.prevout_txid()) {
-            sources.push(*input.prevout_txid());
-        }
-    }
-    assert!(parents.iter().map(Transaction::txid).eq(sources));
-    let bytes = pczt.serialize();
-    assert!(bytes.len() <= 8192);
-    let p = bytes.len();
-    let f = funding.len();
-    let parent_bytes: usize = funding.iter().map(Vec::len).sum();
-    let size = 75
-        + width(f)
-        + width(p)
-        + p
-        + parent_bytes
-        + funding.iter().map(|v| width(v.len())).sum::<usize>();
-    let frames = [300, 600].map(|d| size.div_ceil(d));
-    let reply = 73 + 7817 * n;
-    let id = RequestId::new([n as u8; 32]);
-    let refs: Vec<_> = funding.iter().map(Vec::as_slice).collect();
-    let request = |parents: &[&[u8]]| {
-        PqTransparentRequest::new(id, NETWORK, account.commitment, &bytes, parents)
-    };
-    let result = request(&refs);
-    let status = if f > MAX_PQ_FUNDING_TRANSACTIONS {
-        assert!(matches!(result, Err(vault_protocol::Error::ResourceLimit)));
-        "ResourceLimit"
-    } else {
-        let body = result.unwrap().encode().unwrap();
-        assert_eq!(body.len(), size);
-        let decoded = PqTransparentRequest::decode(&body).unwrap();
-        assert!(decoded.encode().unwrap().as_slice() == body.as_slice());
-        let review = vault_core::bonsai::review(account, &decoded);
-        if n > MAX_PQ_INPUTS {
-            assert!(matches!(review, Err(PqError::InputCount)));
-            "InputCount"
-        } else {
-            let review = review.unwrap();
-            assert_eq!(review.spend(), PqSpend::PqCoins { inputs: n });
-            assert_eq!(review.fee(), pczt.fee().unwrap().into_u64());
-            assert!(!review.fee_above_standard());
-            assert_eq!(review.expiry_height(), u32::from(pczt.expiry_height()));
-            if f > 1 {
-                let mut wrong = refs.clone();
-                wrong.swap(0, 1);
-                assert!(matches!(
-                    vault_core::bonsai::review(account, &request(&wrong).unwrap()),
-                    Err(PqError::Funding)
-                ));
-            }
-            assert_eq!(
-                [300, 600].map(
-                    |d| UrFragmentEncoder::for_pq_transparent_request(&decoded, d)
-                        .unwrap()
-                        .fragment_count()
-                ),
-                frames
-            );
-            let signatures = (0..n)
-                .map(|i| PqInputSignature::new(i as u32, &[0; PQ_SIGNATURE_BYTES]).unwrap())
-                .collect();
-            let response = PqTransparentResponse::new(&decoded, signatures).unwrap();
-            response.verify_binding(&decoded).unwrap();
-            assert_eq!(response.encode().unwrap().len(), reply);
-            assert_eq!(
-                UrFragmentEncoder::for_pq_transparent_response(&response, 600)
-                    .unwrap()
-                    .fragment_count(),
-                reply.div_ceil(600)
-            );
-            "reviewed"
-        }
-    };
-    println!(
-        "pq inputs={n} parents={f} pczt={p} parent_bytes={parent_bytes} request_size={size} frames={frames:?} reply_size={reply} primary={} product={status}",
-        reply.div_ceil(600)
-    );
-    size
-}
-
-#[test]
-fn pq_shared_and_distinct() {
-    let context = account();
-    let account = PqAccount {
-        account_index: context.account_context().account_index(),
-        network: NETWORK,
-        commitment: context.account_export().account_commitment,
-        seed_fingerprint: *context.account_export().seed_fingerprint.as_bytes(),
-        transparent_account: context.account_context().transparent_account_pubkey(),
-        orchard_viewing_key: context.account_context().orchard_fvk_bytes(),
-    };
-    let request = PqTransparentRequest::decode(include_bytes!(
-        "../../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/send.request.cbor"
-    ))
-    .unwrap();
-    vault_core::bonsai::review(account, &request).unwrap();
-    let target = fixture::standard_nu8_activation_height(NETWORK)
-        .unwrap()
-        .into();
-    let source = pczt::v3::Pczt::parse(request.pczt(), &TestNetwork, target).unwrap();
-    let coin = *source.pq_transparent().inputs()[0].coin();
-    let template = Transaction::read(request.funding().next().unwrap(), BranchId::Nu8).unwrap();
-    assert_eq!(MAX_PQ_INPUTS, 16);
-    assert_eq!(MAX_PQ_FUNDING_TRANSACTIONS, 16);
-    for n in 1..=17 {
-        let shared = [parent(&template, 0, vec![coin; n])];
-        let shared_size = measure_pq(account, &pq_spend(&source, &shared), &shared, n);
-        if n > 1 {
-            let distinct: Vec<_> = (0..n).map(|i| parent(&template, i, vec![coin])).collect();
-            let distinct_size = measure_pq(account, &pq_spend(&source, &distinct), &distinct, n);
-            assert!(shared_size < distinct_size);
-        }
-    }
-}

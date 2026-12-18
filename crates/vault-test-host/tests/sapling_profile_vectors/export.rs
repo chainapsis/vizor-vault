@@ -1,6 +1,8 @@
 use super::public_export;
 use vault_protocol::{
-    Message, NetworkId, RequestId, UrMessageType, pq_transparent::PqTransparentRequest,
+    Message, NetworkId, RequestId, SigningRequest, UrMessageType,
+    logical_manifest::LogicalOperationId,
+    signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 use vault_store::native_vault::VaultDraft;
 use vault_test_host::{
@@ -72,30 +74,41 @@ fn current_review_accepts_only_the_current_identity_for_the_same_payment() {
         let admitted = Admission::verify(candidate.body(), &selected, Mode::Quantum).unwrap();
         let wallet = PqWallet::public_on(network, "").unwrap();
         let unsigned = wallet.build(&wallet.payment().unwrap()).unwrap();
-        let funding = unsigned
-            .funding
-            .iter()
-            .map(Vec::as_slice)
-            .collect::<Vec<_>>();
         let request = |id| {
-            PqTransparentRequest::new(
+            let child = SigningRequest::new(
                 RequestId::new([0x51; 32]),
                 network,
                 id,
-                &unsigned.pczt,
-                &funding,
+                unsigned.pczt.clone(),
+            )
+            .unwrap();
+            SigningRoundRequest::new(
+                LogicalOperationId::new([0x52; 32]),
+                network,
+                id,
+                vec![SigningRoundRequestChild::new(0, child)],
             )
             .unwrap()
         };
         let existing = request(current.account_commitment);
         let scoped = request(admitted.profile().commitment().unwrap());
-        assert!(existing.request_digest() != scoped.request_digest());
-        assert!(identity.review_pq_transparent(&existing).is_ok());
-        assert!(matches!(
-            identity.prepare_pq_transparent(scoped),
-            Err(vault_core::bonsai::PqError::WrongAccount)
-        ));
-        assert!(identity.prepare_pq_transparent(existing).is_ok());
+        let policy = vault_core::spend::SpendPolicy::provisional_exact(
+            network,
+            vault_core::SupportedConsensusBranch::Nu8,
+        );
+        let limits =
+            vault_core::signing_round_verification::SigningRoundLimits::for_signing_request()
+                .unwrap();
+        assert!(
+            identity
+                .prepare_signing_request(policy, scoped, limits)
+                .is_err()
+        );
+        assert!(
+            identity
+                .prepare_signing_request(policy, existing, limits)
+                .is_ok()
+        );
     }
 }
 

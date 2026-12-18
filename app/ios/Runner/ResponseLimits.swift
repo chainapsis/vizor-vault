@@ -19,6 +19,6 @@ enum IOSSigningRoundLimits {
   static let votingUnitZat = 12500000
 
   static func supportsPurpose(_ purpose: String) -> Bool {
-    ["payment", "voting_delegation", "pq_transparent"].contains(purpose)
+    ["payment", "voting_delegation"].contains(purpose)
   }
 }

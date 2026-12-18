@@ -174,7 +174,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         UrMessageType::Account => Schema::Account,
         UrMessageType::RoundRequest => Schema::RoundRequest,
         UrMessageType::RoundResponse => Schema::RoundResponse,
-        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
+        UrMessageType::Unknown => {
             return Err(Error::UnsupportedRequest);
         }
     };
@@ -313,9 +313,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
             }
             Ok(Message::SigningRoundResponse(Box::new(value)))
         }
-        UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
-            Err(Error::UnsupportedRequest)
-        }
+        UrMessageType::Unknown => Err(Error::UnsupportedRequest),
     }
 }
 

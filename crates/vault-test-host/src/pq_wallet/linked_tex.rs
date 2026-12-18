@@ -1,7 +1,6 @@
 //! Public synthetic pair. Use the independent SDK signer to obtain the expected
 //! v7 effect ID and a real transaction for upstream spent-coin verification.
 use super::*;
-use vault_protocol::{AccountCommitment, RequestId, pq_transparent::PqTransparentRequest};
 use zcash_address::{ToAddress as _, ZcashAddress};
 
 pub struct Pair {
@@ -55,29 +54,5 @@ impl PqWallet {
             &zcash_primitives::transaction::fees::fixed::FeeRule::non_standard(zatoshis(fee)?),
             Some(ZcashAddress::from_tex(self.network, recipient).encode()),
         )
-    }
-}
-
-impl Pair {
-    pub fn request(
-        &self,
-        network: NetworkId,
-        account: AccountCommitment,
-        child: &[u8],
-    ) -> PqTransparentRequest {
-        PqTransparentRequest::linked_tex(
-            RequestId::new([0x83; 32]),
-            network,
-            account,
-            &self.parent.pczt,
-            &self
-                .parent
-                .funding
-                .iter()
-                .map(Vec::as_slice)
-                .collect::<Vec<_>>(),
-            child,
-        )
-        .unwrap()
     }
 }
