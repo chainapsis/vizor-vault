@@ -345,19 +345,21 @@ internal sealed class SigningRoundLifecycle(
             } else {
                 endKeepAwake(current.id)
                 scan?.let { clearCamera(it.alias) }
-                request(event, 0) { reply -> synchronized(this) { settle(current, reply) }; done(reply) }
+                request(event, 0) { reply -> synchronized(this) { settle(current, reply, event) }; done(reply) }
             }
         }
     }
 
-    private fun settle(current: Operation, reply: Int) {
+    private fun settle(current: Operation, reply: Int, event: Int) {
         if (reply == LifecycleReply.STORAGE) fault = true
         if (operation !== current) return
         val scan = current.scan
         val completion = scan?.completion
         scan?.completion = null
+        // RUST owns keep/drop: ROUND_RETAINED keeps the predecessor response;
+        // ROUND_ABSENT on a scan-cancel means no close ran and the response is still live.
         val keepsResponse = reply == LifecycleReply.ROUND_RETAINED ||
-            reply == LifecycleReply.ROUND_ABSENT && current.response != null && native.phase() == RoundPhase.RESPONSE
+            reply == LifecycleReply.ROUND_ABSENT && event == LifecycleEvent.ROUND_CANCEL && current.response != null
         if (keepsResponse && !fault) {
             if (scan != null) { scan.erase(); current.aborted = scan; current.scan = null }
         } else {

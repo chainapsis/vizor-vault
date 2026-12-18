@@ -185,7 +185,7 @@ final class IOSSigningRoundCoordinator {
     if event == VAULT_LIFECYCLE_ROUND_END { current.aborted = nil; hide(current.response) }
     current.ending = current.ending || announce && (event == VAULT_LIFECYCLE_ROUND_END || current.review != nil)
     native.request(event, 0) { [self] reply in
-      settle(current, reply)
+      settle(current, reply, event)
       done(reply)
     }
   }
@@ -197,7 +197,7 @@ final class IOSSigningRoundCoordinator {
     response.metadata?.close(); response.metadata = nil; response.displayId = nil
   }
 
-  private func settle(_ current: Operation, _ reply: UInt32) {
+  private func settle(_ current: Operation, _ reply: UInt32, _ event: UInt32) {
     guard operation === current else { return }
     let scan = current.scan
     let completion = scan?.completion
@@ -206,9 +206,11 @@ final class IOSSigningRoundCoordinator {
     if reply == VAULT_LIFECYCLE_REPLY_STORAGE {
       hasCleanupFault = true; current.storageOwner.block()
     }
+    // RUST owns keep/drop: ROUND_RETAINED keeps the predecessor response;
+    // ROUND_ABSENT on a scan-cancel means no close ran and the response is still live.
     let keepsResponse = reply == VAULT_LIFECYCLE_REPLY_ROUND_RETAINED ||
-      reply == VAULT_LIFECYCLE_REPLY_ROUND_ABSENT && current.response != nil &&
-      native.phase() == VAULT_ROUND_PHASE_RESPONSE
+      reply == VAULT_LIFECYCLE_REPLY_ROUND_ABSENT &&
+      event == VAULT_LIFECYCLE_ROUND_CANCEL && current.response != nil
     if keepsResponse, !hasCleanupFault {
       current.scan = nil
       if let scan { current.aborted = (scan.id, scan.alias) }
