@@ -249,8 +249,10 @@ extension IOSUnifiedScanCoordinator {
       | VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE) != 0 {
       return .candidate
     }
-    let state = snapshot(current.ticket)
-    return state.phase == VAULT_UNIFIED_PHASE_SCANNING ? .unsupported : .inactive
+    // The Rust reply decides whether this frame kept scanning or closed the
+    // flow; never read the live phase after the call.
+    return result.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE == 0
+      ? .unsupported : .inactive
   }
 
   func cameraStopped(_ admission: IOSCameraAdmission) -> Bool {
@@ -266,7 +268,9 @@ extension IOSUnifiedScanCoordinator {
           record.captureClosedAppDrained else { return false }
     current.stop = IOSUnifiedCaptureStop(handle: current.alias, admission: admission)
     let result = sendEvent(VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED, current)
-    return result.status == 0 && snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_CANDIDATE
+    return result.status == 0
+      && result.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE == 0
+      && result.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED != 0
   }
 
   func candidateRequiresTerminalClose(_ admission: IOSCameraAdmission) -> Bool {
@@ -289,7 +293,9 @@ extension IOSUnifiedScanCoordinator {
     guard state.phase == VAULT_UNIFIED_PHASE_STOPPING,
           state.kind == VAULT_UNIFIED_KIND_REQUEST else { return false }
     let result = sendEvent(VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET, current)
-    return result.status == 0 && snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_CANDIDATE
+    return result.status == 0
+      && result.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE == 0
+      && result.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED != 0
   }
 
   /// Handles Dart's `adoptUnifiedScan` command: transfers the Rust-owned
@@ -512,7 +518,10 @@ extension IOSUnifiedScanCoordinator {
       ? VAULT_FACT_CAPTURE_CLOSED : 0
     let selectedResult = sendEvent(VAULT_LIFECYCLE_UNIFIED_SELECTED, current, extra: facts)
     let post = snapshot(current.ticket)
-    guard selectedResult.status == 0, post.phase == VAULT_UNIFIED_PHASE_HANDOFF else {
+    // A pending cancel or retirement closes the flow inside this reply and
+    // includes the retire effect. The reply, not a second phase query, decides.
+    guard selectedResult.status == 0,
+          selectedResult.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE == 0 else {
       let failure = current.pendingFailure?.failure ?? .cancelled
       let completion = current.adoptCompletion
       current.adoptCompletion = nil

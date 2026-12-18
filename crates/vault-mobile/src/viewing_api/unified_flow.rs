@@ -1347,32 +1347,82 @@ fn close_flow_with_code(
 }
 
 #[cfg(test)]
-pub(crate) fn arm_test_adoption(
-    neutral: VaultNativeToken,
-    ticket: u64,
-    kind: u32,
-    candidate: &[u8],
-) -> Result<(), VaultNativeStatus> {
-    let mut owner = healthy_lock()?;
-    {
-        let mut session = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
-        let SessionState::UnifiedScan(current) = &mut session.state else {
-            return Err(VaultNativeStatus::InvalidHandle);
-        };
-        if current.token.as_slice() != neutral.bytes.as_slice() {
-            return Err(VaultNativeStatus::InvalidHandle);
+pub(crate) const TEST_FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+
+/// Test-only: starts a unified flow and feeds one fragment through the same
+/// classification and camera-fenced events native uses. Returns the ticket in
+/// whatever phase the event flow reached.
+#[cfg(test)]
+pub(crate) fn test_begin_unified(fragment: Option<&str>) -> u64 {
+    let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
+    assert_ne!(ticket, 0);
+    let started = crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, 1, TEST_FRONT, ticket);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    if let Some(text) = fragment {
+        // SAFETY: The owned string remains readable for this call.
+        let scanned = unsafe { crate::vault_flow_fragment(ticket, text.as_ptr(), text.len()) };
+        assert_eq!(scanned.status, VaultNativeStatus::Ok);
+        let state = crate::vault_unified_flow_snapshot(ticket);
+        if state.kind == UNIFIED_KIND_REQUEST && state.phase == UNIFIED_PHASE_STOPPING {
+            let quiet =
+                crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_CAMERA_QUIET, 2, TEST_FRONT, ticket);
+            assert_eq!(quiet.status, VaultNativeStatus::Ok);
+        } else if state.kind == UNIFIED_KIND_ADDRESS && state.phase == UNIFIED_PHASE_STOPPING {
+            let closed = crate::vault_lifecycle_event(
+                LIFECYCLE_UNIFIED_CAMERA_CLOSED,
+                2,
+                TEST_FRONT,
+                ticket,
+            );
+            assert_eq!(closed.status, VaultNativeStatus::Ok);
         }
-        current.ticket = ticket;
     }
-    let mut flow = UnifiedFlow::new(ticket, false);
-    flow.phase = UNIFIED_PHASE_CANDIDATE;
-    flow.kind = kind;
-    flow.candidate = Some(Zeroizing::new(candidate.to_vec()));
-    owner.unified_flows.current = Some(flow);
-    Ok(())
+    ticket
+}
+
+/// Adopts the stored request candidate through the product entry and drops the
+/// now-unused work ticket so a later test step can start a fresh flow.
+#[cfg(test)]
+pub(crate) fn test_adopt_round(ticket: u64) -> crate::round_abi::VaultRoundScanResult {
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    adopted
+}
+
+/// Test-only: starts a flow with no candidate, optionally retires it, and
+/// reports whether its work ticket ended cleanly.
+#[cfg(test)]
+pub(crate) fn test_cancel_and_end(ticket: u64) {
+    let state = crate::vault_unified_flow_snapshot(ticket);
+    if state.phase != UNIFIED_PHASE_NONE && state.phase < UNIFIED_PHASE_CLOSING {
+        let cancel = crate::vault_lifecycle_event(
+            LIFECYCLE_UNIFIED_CANCEL,
+            3,
+            TEST_FRONT | VAULT_FACT_DELIBERATE,
+            ticket,
+        );
+        assert_eq!(cancel.status, VaultNativeStatus::Ok);
+    }
+    let state = crate::vault_unified_flow_snapshot(ticket);
+    if state.phase == UNIFIED_PHASE_CLOSING {
+        let done =
+            crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_EFFECTS_DONE, 4, TEST_FRONT, ticket);
+        assert_eq!(done.status, VaultNativeStatus::Ok);
+    }
+    let state = crate::vault_unified_flow_snapshot(ticket);
+    if state.phase == UNIFIED_PHASE_CLOSING || state.phase == UNIFIED_PHASE_DRAINED {
+        let hidden =
+            crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, 5, TEST_FRONT, ticket);
+        assert_eq!(hidden.status, VaultNativeStatus::Ok);
+    }
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+/// Test-only: a fresh unified flow still admits after earlier work retired.
+#[cfg(test)]
+pub(crate) fn test_fresh_flow_available() {
+    let fresh = test_begin_unified(None);
+    test_cancel_and_end(fresh);
 }
 
 #[cfg(test)]

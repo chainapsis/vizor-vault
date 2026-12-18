@@ -1032,6 +1032,19 @@ final class VaultTests: XCTestCase {
     return (bridge, vault, store, directory)
   }
 
+  static func realUnifiedBridgeFixture(
+    admission: IOSRustAdmission, storageGate: IOSVaultStorageGate
+  ) throws -> (bridge: NativeBridge, vault: IOSVaultCoordinator,
+               store: IOSMultiWalletStore, directory: URL) {
+    let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
+      sessions: FaultVaultSessions(), admission: admission, storageGate: storageGate)
+    let bridge = NativeBridge(
+      testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: vault, admission: admission, testPresentationSafe: { true },
+      testCameraAuthorized: { true }, testMultiWallet: store)
+    return (bridge, vault, store, directory)
+  }
+
   /// A signing bridge whose extra-word close reaches a scripted native close.
   /// The round and the bridge share one storage gate and one private-work table,
   /// as production does. The closure reports how many native closes began.
@@ -6658,11 +6671,16 @@ final class VaultTests: XCTestCase {
           .bind(VAULT_WORK_UNIFIED_SCAN, root: root, protect: {}, retire: { _ in }))
         XCTAssertEqual(owner.adoptUnified(id: "address", status: 4, storageOwner: root, stopped: stopped,
           bindCapture: { _ in XCTFail("A refused adoption binds nothing"); return false }).failure, .busy)
-        let neutral = vault_unified_scan_begin()
-        XCTAssertEqual(neutral.status, 0)
-        let status = address.withUnsafeBufferPointer {
-          vault_unified_scan_adopt_address(neutral.lease, work.ticket, $0.baseAddress, $0.count)
+        let front = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND
+        let started = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_SCAN_START, 1, front, work.ticket)
+        XCTAssertEqual(started.status, 0)
+        let scanned = address.withUnsafeBufferPointer {
+          vault_flow_fragment(work.ticket, $0.baseAddress, $0.count)
         }
+        XCTAssertEqual(scanned.status, 0)
+        let closed = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED, 2, front, work.ticket)
+        XCTAssertEqual(closed.status, 0)
+        let status = vault_unified_scan_adopt_address(work.ticket)
         XCTAssertEqual(status, 0)
         var bound = ""
         let reply = owner.adoptUnified(id: "address", status: status, storageOwner: root, stopped: stopped,
@@ -7028,7 +7046,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
@@ -7118,7 +7136,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }

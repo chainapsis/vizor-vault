@@ -95,7 +95,6 @@ class MainActivityUnifiedClosureTest {
             record.close {}; stopped()
             val adapter = rounds
             if (adapter != null) assertTrue(adapter.cameraStopped(selected))
-            else assertTrue(record.selectedMailbox!!.ready(binding, 3, 3))
         }
 
         fun scopeId(): String? {
@@ -501,13 +500,6 @@ class MainActivityUnifiedClosureTest {
         assertFalse(f.record.closedAndDrained); assertEquals(0, f.viewReleases)
     }
 
-    @Test fun consumeOfScanningStateReturnsATypedErrorInsteadOfThrowingOnThePlatformThread() {
-        val f = Fixture()
-        val reply = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to 1))
-        assertEquals("vault_busy", reply.error); assertNull(reply.value)
-        assertTrue(f.owner.isCurrent); assertEquals(0, f.stops)
-    }
-
     @Test fun actualDartOrderPreparesReviewAfterClosedAndOnlyThenAcknowledgesRenderedPresentation() {
         val f = Fixture(withSdk = true); f.ready()
         assertFalse(f.record.presentationReleased)
@@ -537,20 +529,10 @@ class MainActivityUnifiedClosureTest {
         assertFalse(f.rounds!!.hasOwner)
         assertTrue("SDK retirement is not the rendered capture hidden ACK", f.owner.isCurrent)
         assertFalse(f.record.presentationReleased)
-        assertFalse(f.record.selectedMailbox!!.hasContractFault)
         f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
     }
 
-    @Test fun normalReadyPresentationReleasesCaptureWithoutClosingTheSelectedCustodyOwner() {
-        val f = Fixture(); f.ready()
-        val hidden = f.call("acknowledgeScanPresentation", f.presentationArgs())
-        assertEquals("hidden", (hidden.value as Map<*, *>)["status"])
-        assertTrue(f.owner.isCurrent); assertEquals(1, f.viewReleases)
-        assertFalse(f.cameras.hasOwner)
-        val retired = f.call("readSelectedScanState", f.selectedArgs())
-        assertEquals("retired", (retired.value as Map<*, *>)["status"])
-    }
     @Test fun prematureWrongSelectionAndExtraFieldsCannotHideTheLiveCamera() {
         val f = Fixture()
         assertEquals("vault_storage", f.call("acknowledgeScanPresentation", f.presentationArgs()).error)
@@ -569,21 +551,6 @@ class MainActivityUnifiedClosureTest {
         val repeat = f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertEquals("hidden", (repeat.value as Map<*, *>)["status"]); assertEquals(1, f.viewReleases)
         assertTrue(f.owner.isCurrent)
-    }
-    @Test fun readAndConsumeKeepTheNativeRevisionAfterElapsedPresentationTime() {
-        val f = Fixture(); f.ready()
-        val read = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        val revision = read["revision"] as Int
-        val consumed = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
-        assertEquals("consumed", consumed["status"])
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(121))
-        val retained = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        assertEquals("scanReady", retained["phase"])
-        assertEquals(true, retained["consumed"])
-        assertEquals(revision, retained["revision"])
-        assertFalse(retained.containsKey("lifetime"))
-        val repeated = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
-        assertEquals("consumed", repeated["status"])
     }
     @Test fun foreignSelectedHandleCannotCancelOrRetireTheCurrentCapture() {
         val f = Fixture()

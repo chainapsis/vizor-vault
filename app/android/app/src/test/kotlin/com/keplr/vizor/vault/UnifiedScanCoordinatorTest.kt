@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import io.flutter.plugin.common.StandardMessageCodec
 import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,139 +25,244 @@ internal class UnifiedScheduler(private val queuedMain: Boolean = false) : Vault
     }
 }
 
-class UnifiedScanCoordinatorTest {
-    @Test fun addressHandoffBindsTheAdoptedAliasInsteadOfTheNativeLease() {
-        val f = Fixture(); f.validAddress = true
-        assertEquals(3, setOf(f.alias, f.selectedAlias, "44".repeat(32)).size)
-        f.start(); f.frame("u".repeat(100)); f.stopped()
-        val reply = f.adoptNow()
-        assertEquals("address", reply["selection"])
-        assertEquals(f.selectedAlias, (reply["session"] as Map<*, *>)["handle"])
-        assertTrue(f.ack("address").isSuccess)
-        assertTrue(f.targetOwned)
-        assertEquals(0, f.targetCancelled)
+/** Scripted Rust side of the unified flow: states and effects only, no native owners. */
+private class ScriptedUnifiedNative(
+    private val selectedAlias: String,
+) : UnifiedFlowNative {
+    var phase = UnifiedPhase.NONE
+    var kind = FlowKind.NONE
+    var guidance = FlowCode.NONE
+    var revision = 0
+    var unique = 0
+    var expected = 0
+    var flags = 0
+    var consumed = false
+    var retired = false
+    var ready = false
+    var adoptUnique = 1
+    var adoptExpected = 1
+    var adoptPending = false
+    var nextGuidance = false
+    var coordinator: AndroidUnifiedScanCoordinator? = null
+    var host: ((Int) -> Unit)? = null
+
+    private fun apply(effects: Int) {
+        for (bit in 0 until 32) if (effects and (1 shl bit) != 0) host?.invoke(1 shl bit)
     }
 
-    @Test fun addressFailureAfterAdoptionCancelsTheClaimedAliasBeforeHiddenCleanup() {
-        val f = Fixture(); f.validAddress = true
-        assertEquals(3, setOf(f.alias, f.selectedAlias, "44".repeat(32)).size)
-        f.addressAdoptionFailure = VaultFailureCode.UNAVAILABLE
-        f.start(); f.frame("u".repeat(100)); f.stopped()
-        var reply: Result<Map<String, Any?>>? = null
-        f.adopt { reply = it }
-        assertEquals(VaultFailureCode.UNAVAILABLE, (reply!!.exceptionOrNull() as VaultFailure).code)
-        assertEquals(listOf(f.selectedAlias), f.targetCancelHandles)
-        assertFalse(f.targetOwned)
-        var hidden: Result<Map<String, Any?>>? = null
-        f.hidden { hidden = it }
-        assertEquals("closed", hidden!!.getOrThrow()["status"])
-        assertFalse(f.coordinator.hasOwner)
-        assertFalse(f.coordinator.hasCleanupFault)
-        assertFalse(f.cameras.hasOwner)
-        f.root = f.gate.reserveOwner()
-        assertTrue(f.start().containsKey("handle"))
+    private fun deliver(effects: Int, status: Int = 0): LifecycleResult {
+        val result = LifecycleResult(effects = effects, status = status)
+        apply(effects)
+        return result
     }
 
-    @Test fun selectedAddressCancellationKeepsTheExplicitUserOriginThroughDrain() {
-        for (user in listOf(true, false)) {
-            val f = Fixture(); f.validAddress = true; f.start(); f.frame("u".repeat(100))
-            f.stopped(); f.adoptNow()
-            if (user) f.cancel {} else f.coordinator.interrupt()
-            f.scheduler.drain()
-            assertEquals(listOf(user), f.targetCancelOrigins)
-            assertEquals(listOf(user), f.revocations)
+    private fun close(deliberate: Boolean, fault: Boolean): Int {
+        if (phase < UnifiedPhase.CLOSING) {
+            phase = UnifiedPhase.CLOSING
+            val covered = !deliberate || fault
+            return LifecycleEffect.UNIFIED_RETIRE or LifecycleEffect.UNIFIED_CHANGED or
+                if (covered) LifecycleEffect.UNIFIED_COVER else 0
         }
+        return 0
     }
 
-    @Test fun explicitUserCancellationKeepsItsOriginAfterElapsedPresentationTime() {
-        val f = Fixture(); f.start()
-        f.scheduler.clock += 100_000
-        f.cancel {}; f.scheduler.drain()
-        assertEquals(listOf(true), f.revocations)
-    }
-
-    @Test fun userCancellationIsDistinctFromInterruptAndUnpublishedRetirement() {
-        for (kind in listOf("cancel", "interrupt", "unpublished", "failure")) {
-            val f = Fixture(); f.start()
-            when (kind) {
-                "cancel" -> f.cancel {}
-                "interrupt" -> f.coordinator.interrupt()
-                "unpublished" -> f.coordinator.unpublished(f.id)
-                else -> f.coordinator.presentationFailure(f.id)
+    override fun event(event: Int, ticket: Long, facts: Int): LifecycleResult = when (event) {
+        LifecycleEvent.UNIFIED_SCAN_START -> {
+            if (phase != UnifiedPhase.NONE && phase != UnifiedPhase.CLOSED) {
+                LifecycleResult(status = VaultStatusCode.PENDING)
+            } else {
+                phase = UnifiedPhase.SCANNING
+                kind = FlowKind.NONE
+                guidance = FlowCode.NONE
+                flags = 0
+                consumed = false
+                retired = false
+                deliver(LifecycleEffect.UNIFIED_CAMERA_REGISTER)
             }
-            f.scheduler.drain()
-            assertEquals(listOf(kind == "cancel"), f.revocations)
-            assertFalse(f.coordinator.allowsCamera(f.alias))
-            f.stopped(); f.hidden { it.getOrThrow() }
-            assertFalse(f.coordinator.hasOwner)
+        }
+        LifecycleEvent.UNIFIED_CAMERA_QUIET -> {
+            if (phase == UnifiedPhase.STOPPING && kind == FlowKind.REQUEST) {
+                phase = UnifiedPhase.CANDIDATE
+                guidance = FlowCode.NONE
+                deliver(LifecycleEffect.UNIFIED_CHANGED)
+            } else LifecycleResult(status = VaultStatusCode.PENDING)
+        }
+        LifecycleEvent.UNIFIED_CAMERA_CLOSED -> {
+            if (phase == UnifiedPhase.STOPPING && kind == FlowKind.ADDRESS) {
+                phase = UnifiedPhase.CANDIDATE
+                guidance = FlowCode.NONE
+                deliver(LifecycleEffect.UNIFIED_CHANGED)
+            } else LifecycleResult(status = VaultStatusCode.PENDING)
+        }
+        LifecycleEvent.UNIFIED_SELECTED -> {
+            if (phase != UnifiedPhase.TRANSFERRING || !adoptPending) {
+                LifecycleResult(status = VaultStatusCode.PENDING)
+            } else {
+                phase = UnifiedPhase.HANDOFF
+                revision = 1
+                unique = adoptUnique
+                expected = adoptExpected
+                flags = if (ready && facts and AdmissionFact.CAPTURE_CLOSED != 0) {
+                    revision = 2; FlowFlag.MAILBOX_READY
+                } else FlowFlag.MAILBOX_SCANNING
+                deliver(LifecycleEffect.UNIFIED_CHANGED)
+            }
+        }
+        LifecycleEvent.UNIFIED_SELECTION_SEEN -> {
+            if (phase == UnifiedPhase.HANDOFF) {
+                phase = UnifiedPhase.PASSIVE
+                LifecycleResult()
+            } else LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
+        }
+        LifecycleEvent.UNIFIED_SELECTED_RETIRED -> {
+            retired = true
+            flags = flags or FlowFlag.MAILBOX_RETIRED
+            LifecycleResult()
+        }
+        LifecycleEvent.UNIFIED_CANCEL -> {
+            if (phase == UnifiedPhase.TRANSFERRING) {
+                adoptPending = true
+                LifecycleResult()
+            } else {
+                val effects = close(
+                    deliberate = facts and AdmissionFact.DELIBERATE != 0,
+                    fault = facts and AdmissionFact.CLEANUP_FAULT != 0,
+                )
+                deliver(effects)
+            }
+        }
+        LifecycleEvent.UNIFIED_WORK_FAILED -> {
+            if (phase >= UnifiedPhase.CLOSING) {
+                deliver(0)
+            } else {
+                phase = UnifiedPhase.CLOSING
+                deliver(LifecycleEffect.UNIFIED_COVER or LifecycleEffect.UNIFIED_RETIRE or
+                    LifecycleEffect.UNIFIED_CHANGED)
+            }
+        }
+        LifecycleEvent.UNIFIED_EFFECTS_DONE -> {
+            if (phase == UnifiedPhase.CLOSING) {
+                phase = UnifiedPhase.DRAINED
+                deliver(LifecycleEffect.UNIFIED_CHANGED)
+            } else LifecycleResult()
+        }
+        LifecycleEvent.UNIFIED_CANCELLED_HIDDEN -> {
+            if (phase == UnifiedPhase.DRAINED) {
+                phase = UnifiedPhase.CLOSED
+                deliver(LifecycleEffect.UNIFIED_CHANGED)
+            } else LifecycleResult()
+        }
+        else -> LifecycleResult(status = VaultStatusCode.PENDING)
+    }
+
+    override fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult {
+        if (phase != UnifiedPhase.SCANNING) return LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
+        if (nextGuidance || bytes.contentEquals(byteArrayOf(0xFF.toByte()))) {
+            guidance = FlowCode.UNSUPPORTED_QR
+            return deliver(LifecycleEffect.UNIFIED_CHANGED)
+        }
+        kind = FlowKind.REQUEST
+        phase = UnifiedPhase.STOPPING
+        guidance = FlowCode.NONE
+        return deliver(LifecycleEffect.UNIFIED_CAMERA_FENCE)
+    }
+
+    override fun adoptAddress(ticket: Long): Int {
+        if (phase != UnifiedPhase.CANDIDATE || kind != FlowKind.ADDRESS) return VaultStatusCode.INVALID_HANDLE
+        phase = UnifiedPhase.TRANSFERRING
+        adoptPending = true
+        return VaultStatusCode.OK
+    }
+
+    override fun adoptRound(ticket: Long): ByteArray? {
+        if (phase != UnifiedPhase.CANDIDATE || kind != FlowKind.REQUEST) return null
+        phase = UnifiedPhase.TRANSFERRING
+        adoptPending = true
+        unique = adoptUnique
+        expected = adoptExpected
+        return ByteBuffer.allocate(48)
+            .putInt(if (ready) VaultStatusCode.OK else VaultStatusCode.PENDING)
+            .put(ByteArray(32) { 0x22 })
+            .putInt(adoptUnique)
+            .putInt(adoptExpected)
+            .putInt(if (ready) 3 else 1)
+            .array()
+    }
+
+    override fun consume(ticket: Long, revision: Int): Int {
+        if (revision <= 0 || revision > this.revision) return FlowConsume.ABSENT
+        if (revision != this.revision) return FlowConsume.CHANGED
+        if (flags and FlowFlag.MAILBOX_SCANNING != 0) return FlowConsume.BUSY
+        consumed = true
+        flags = flags or FlowFlag.CONSUMED
+        return FlowConsume.CONSUMED
+    }
+
+    override fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult {
+        return when (report) {
+            FlowReport.PROGRESS -> {
+                if (phase < UnifiedPhase.CLOSING && value != unique) {
+                    unique = value
+                    revision++
+                    deliveredChanged()
+                } else deliver(0)
+            }
+            FlowReport.READY -> {
+                if (phase < UnifiedPhase.CLOSING) {
+                    unique = value
+                    expected = extra
+                    flags = (flags and FlowFlag.MAILBOX_SCANNING.inv()) or FlowFlag.MAILBOX_READY
+                    revision++
+                    deliveredChanged()
+                } else deliver(0)
+            }
+            FlowReport.FAILURE, FlowReport.REVOKED -> {
+                if (phase < UnifiedPhase.CLOSING) {
+                    guidance = value
+                    flags = (flags and FlowFlag.MAILBOX_SCANNING.inv()) or
+                        if (report == FlowReport.REVOKED) FlowFlag.MAILBOX_REVOKED else FlowFlag.MAILBOX_ERROR
+                    revision++
+                    deliveredChanged()
+                } else deliver(0)
+            }
+            FlowReport.RETIRED -> {
+                retired = true
+                flags = flags or FlowFlag.MAILBOX_RETIRED
+                deliver(0)
+            }
+            FlowReport.FLOW_FAILURE -> {
+                if (phase < UnifiedPhase.CLOSING) {
+                    guidance = value
+                    phase = UnifiedPhase.CLOSING
+                    deliver(LifecycleEffect.UNIFIED_COVER or LifecycleEffect.UNIFIED_RETIRE or
+                        LifecycleEffect.UNIFIED_CHANGED)
+                } else deliver(0)
+            }
+            else -> LifecycleResult(status = VaultStatusCode.INVALID_INPUT)
         }
     }
-    @Test fun interruptedUserCancellationProtectsWithoutDuplicatingRevocation() {
-        val f = Fixture(); f.start(); f.cancel {}; f.scheduler.drain()
-        f.foreground = false; f.coordinator.interrupt(); f.scheduler.drain()
-        assertEquals(listOf(true), f.revocations)
-        assertTrue(f.protections > 0)
-        f.stopped(); f.hidden { it.getOrThrow() }
-        assertFalse(f.coordinator.hasOwner)
-    }
-    @Test fun userCancellationCleanupFailureRestoresProtection() {
-        val f = Fixture(); f.start(); f.nativeCancelStatus = 99
-        f.cancel {}; f.scheduler.drain(); f.stopped()
-        assertTrue(f.coordinator.hasCleanupFault)
-        assertEquals(listOf(true), f.revocations)
-        assertTrue(f.protections > 0)
-    }
 
-    @Test fun workerCameraFailureReleasesWakeBeforeDrainWithoutLatchingStorageFault() {
-        val f = Fixture(); f.start()
-        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
-        Thread {
-            try { f.coordinator.cameraFailure(f.alias, VaultFailureCode.UNAVAILABLE) }
-            catch (error: Throwable) { failure.set(error) }
-        }.also { it.start(); it.join() }
-        assertNull(failure.get())
-        assertFalse(f.coordinator.allowsCamera(f.alias))
-        assertTrue(f.awake)
-        assertEquals(0, f.stops)
-        f.cancel {}
-        assertEquals(0, f.stops)
-        assertEquals(0, f.nativeCancelled)
-        f.scheduler.drain()
-        assertFalse(f.awake)
-        assertEquals(1, f.stops)
-        f.stopped(); f.hidden {}
-        assertFalse(f.coordinator.hasCleanupFault)
-        assertEquals(1, f.rootReleases)
-        assertFalse(f.coordinator.hasOwner)
-    }
+    private fun deliveredChanged(): LifecycleResult = deliver(LifecycleEffect.UNIFIED_CHANGED)
 
-    @Test fun workerHiddenCompletionAndItsDuplicatePreserveSameIdReplacementWakeGrant() {
-        val f = Fixture(); f.start(); f.frame(); f.adoptNow()
-        f.deferTargetHidden = true
-        f.cancel {}; f.stopped()
-        var replacement = false
-        f.hidden { outcome ->
-            outcome.getOrThrow()
-            f.root = f.gate.reserveOwner()
-            f.start(); replacement = true
-        }
-        val callback = checkNotNull(f.pendingTargetHidden)
-        Thread { repeat(2) { callback(Result.success(Unit)) } }.also { it.start(); it.join() }
-        assertFalse(replacement)
-        f.scheduler.drain()
-        assertTrue(replacement)
-        assertFalse(f.coordinator.hasCleanupFault)
-        assertTrue(f.awake)
-        assertTrue(f.coordinator.allowsCamera("4".repeat(64)))
-        assertEquals(1, f.rootReleases)
-    }
+    override fun snapshot(ticket: Long) = UnifiedFlowSnapshot(
+        status = VaultStatusCode.OK,
+        kind = kind,
+        phase = phase,
+        revision = revision,
+        uniqueFragments = unique,
+        expectedFragments = expected,
+        guidance = guidance,
+        detectedNetwork = 0,
+        refusal = 0,
+        flags = flags,
+    )
+}
 
-    internal class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
+class UnifiedScanCoordinatorTest {
+    private class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1) {
         val revocations = mutableListOf<Boolean>()
-        val targetCancelOrigins = mutableListOf<Boolean>()
-        val targetCancelHandles = mutableListOf<String?>()
-        var addressAdoptionFailure: VaultFailureCode? = null
+        val selectedHints = mutableListOf<Map<String, Any?>>()
         var protections = 0
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
         val scheduler = UnifiedScheduler(queuedMain)
@@ -172,519 +276,195 @@ class UnifiedScanCoordinatorTest {
         var capture: ScanCaptureRecord? = null
         var captureUse: AndroidVaultStorageGate.Use? = null
         var stops = 0; var releasedViews = 0; var rootReleases = 0; var registrations = 0; var rebinds = 0
-        var rejectedSelected = 0
-        var adopted = 0; var requestTargetEntries = 0; var nativeCancelStatus = 0; var nativeCancelled = 0; var targetCancelled = 0; var targetHidden = 0; var stoppedSelected = 0
-        var targetOwned = false; var foreground = true; var validAddress = false; var nullAdoption = false
-        var urMessageType = VaultUrMessageType.ROUND_REQUEST.nativeValue
-        var afterNativeAdopt: (() -> Unit)? = null
-        var input: ByteArray? = null
-        var observedInput: ByteArray? = null
-        var deferTargetCancel = false
-        var pendingTargetCancel: ((Result<Unit>) -> Unit)? = null
-        var deferTargetHidden = false
-        var pendingTargetHidden: ((Result<Unit>) -> Unit)? = null
-        val classifications = mutableListOf<ByteArray>()
-        private var initialUnique = 1; private var initialExpected = 3
-        fun lease(token: Byte): ByteArray = ByteBuffer.allocate(36).putInt(0).put(ByteArray(32) { token }).array()
-        val native = object : UnifiedScanNative {
-            override fun begin() = lease(1)
-            override fun messageType(fragment: ByteArray) = urMessageType
-            override fun selectedNetwork() = 2
-            override fun classifyAddress(address: ByteArray) = if (classifications.isNotEmpty()) classifications.removeAt(0)
-                else addressClassification(category = if (validAddress) 1 else 4)
-            override fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray): Int {
-                adopted++; input = address; observedInput = address.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) VaultStatusCode.INTERNAL else 0
-            }
-            override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
-                adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) null else ByteBuffer.allocate(48).putInt(if (ready) 0 else 4)
-                    .put(ByteArray(32) { 2 }).putInt(1).putInt(if (ready) 1 else 3)
-                    .putInt(if (ready) 3 else 1).array()
-            }
-            override fun cancel(neutral: ByteArray): Int { nativeCancelled++; return nativeCancelStatus }
-        }
+        var stoppedSelected = 0; var targetCancelOrigins = mutableListOf<Boolean>()
+        var targetOwned = false; var targetCancelled = 0; var targetHidden = 0
+        var foreground = true
+        private var tickets = 0L
+        val native = ScriptedUnifiedNative(selectedAlias).also { it.ready = ready }
         val target = object : UnifiedScanTarget {
-            private fun request(id: String, unique: Int, expected: Int, signingRound: Boolean,
-                capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
-                requestTargetEntries++
-                if (!activate) throw VaultFailure(VaultFailureCode.CANCELLED)
-                capture.selectRequest(capture.source, selectedAlias, unique, expected)
-                initialUnique = unique; initialExpected = expected
+            override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
+                activate: Boolean): Result<Map<String, Any?>> = runCatching {
+                if (!activate || !foreground) throw VaultFailure(VaultFailureCode.CANCELLED)
+                capture.selectRequest(capture.source, selectedAlias, round.unique, round.expected)
                 targetOwned = true
-                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning", "replacementCandidate" to false, "signingRound" to signingRound)
-            }.onFailure { rejectedSelected++ }
-            override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
-                activate: Boolean) = request(id, first.unique, first.expected, true, capture, activate)
+                mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning",
+                    "replacementCandidate" to false, "signingRound" to true)
+            }
             override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedAlias); targetOwned = true
-                addressAdoptionFailure?.let { throw VaultFailure(it) }
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias)
             }
             override fun cameraStopped(id: String, handle: String): Boolean {
-                val record = capture!!; stoppedSelected++
-                return record.selectedMailbox!!.ready(record.selectedBinding!!, initialUnique, initialExpected)
+                stoppedSelected++
+                val record = capture ?: return false
+                return targetOwned && handle == selectedAlias && record.selectedBinding?.handle == selectedAlias &&
+                    record.closedAndDrained
             }
-            override fun current(id: String, selection: String, handle: String) = targetOwned && handle == selectedAlias
-            override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean, completion: (Result<Unit>) -> Unit) {
+            override fun current(id: String, selection: String, handle: String) =
+                targetOwned && id == this@Fixture.id && handle == selectedAlias
+            override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean,
+                completion: (Result<Unit>) -> Unit) {
                 targetCancelOrigins.add(userCancelled)
-                targetCancelHandles.add(handle)
                 if (handle != selectedAlias) { completion(Result.success(Unit)); return }
                 targetCancelled++; targetOwned = false
-                if (deferTargetCancel) pendingTargetCancel = completion else completion(Result.success(Unit))
+                completion(Result.success(Unit))
             }
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
                 targetHidden++
-                if (targetOwned) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-                if (deferTargetHidden) pendingTargetHidden = completion else completion(Result.success(Unit))
+                if (targetOwned) completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
+                else completion(Result.success(Unit))
             }
         }
-        val coordinator = AndroidUnifiedScanCoordinator(scheduler, native, target, { foreground }, {
-            registrations++
-            val begun = cameras.beginScan(it, CameraPurpose.UNIFIED)
-            scheduler.clock += registrationElapsed
-            if (begun && withCapture) {
-                val admission = cameras.reserve(42, it)!!; physical = admission
-                captureUse = root.acquireUse()
-                val record = ScanCaptureRecord(ScanCaptureSource(rootGeneration, id, it, registrations.toLong(), admission), object : ScanCaptureResources {
-                    override fun stop(record: ScanCaptureRecord) { stops++ }
-                    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
-                        rebinds++; return previous == 1L && next == 2L
-                    }
-                    override fun appWorkDrained(record: ScanCaptureRecord) {
-                        record.observeChannelRetired(record.source)
-                        captureUse?.close(); captureUse = null
-                        record.observeCaptureUseClosed(record.source)
-                    }
-                    override fun releasePresentation(record: ScanCaptureRecord) { releasedViews++ }
-                })
-                capture = record; check(cameras.associateRecord(admission, record))
-            }
-            begun
-        }, { handle, reply -> cameras.stopUnified(handle, reply) }, cameras::retireUnifiedStop,
-            { _, _ -> }, events::add, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { _, verified -> rootReleases++; if (verified) root.close() else root.abandon() },
-            { id, handle, generation -> capture?.takeIf { it.source.id == id && it.source.handle == handle && it.source.generation == generation } },
-            { record, binding -> cameras.transferConsumer(record.source.admission, binding.handle) != null && record.rebindSelectedConsumer(binding) },
-            { record -> if (cameras.recordFor(record.source.admission) === record) cameras.complete(record.source.admission) else !cameras.hasOwner },
+        val coordinator = AndroidUnifiedScanCoordinator(
+            scheduler, native, { root.privateWork?.ticket ?: (7000L + ++tickets) }, target,
+            { foreground },
+            { handle ->
+                registrations++
+                val begun = cameras.beginScan(handle, CameraPurpose.UNIFIED)
+                scheduler.clock += registrationElapsed
+                if (begun && withCapture) {
+                    val admission = checkNotNull(cameras.reserve(42, handle))
+                    physical = admission
+                    captureUse = root.acquireUse()
+                    val record = ScanCaptureRecord(ScanCaptureSource(rootGeneration, id, handle,
+                        registrations.toLong(), admission), object : ScanCaptureResources {
+                        override fun stop(record: ScanCaptureRecord) { stops++ }
+                        override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
+                            rebinds++; return previous == 1L && next == 2L
+                        }
+                        override fun appWorkDrained(record: ScanCaptureRecord) {
+                            record.observeChannelRetired(record.source)
+                            captureUse?.close(); captureUse = null
+                            record.observeCaptureUseClosed(record.source)
+                        }
+                        override fun releasePresentation(record: ScanCaptureRecord) { releasedViews++ }
+                    })
+                    capture = record; check(cameras.associateRecord(admission, record))
+                }
+                begun
+            },
+            { handle, reply -> cameras.stopUnified(handle, reply) },
+            cameras::retireUnifiedStop,
+            { _, _ -> },
+            { selectedHints.add(it) },
+            { events.add(it) },
+            { _, userCancelled -> revocations.add(userCancelled) },
+            { protections++ },
+            { _, verified -> rootReleases++; if (verified) root.close() else root.abandon() },
+            { requestId, handle, generation -> capture?.takeIf {
+                it.source.id == requestId && it.source.handle == handle && it.source.generation == generation
+            } },
+            { record, binding -> cameras.transferConsumer(record.source.admission, binding.handle) != null &&
+                record.rebindSelectedConsumer(binding) },
+            { record -> if (cameras.recordFor(record.source.admission) === record)
+                cameras.complete(record.source.admission) else !cameras.hasOwner },
             { if (registrations == 0) alias else "4".repeat(64) },
-            beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) })
+            beginKeepAwake = keepAwake::begin,
+            endKeepAwake = { keepAwake.end(it) },
+        )
+
+        init {
+            native.coordinator = coordinator
+            native.host = { coordinator.effect(it) }
+        }
+
         fun start(purpose: UnifiedScanPurpose = UnifiedScanPurpose.ANY) = coordinator.start(id, purpose).getOrThrow()
-        fun command(method: String = "adoptUnifiedScan") = UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
-        fun frame(text: String = "ur:test-request/public") = coordinator.frame(physical!!, text.encodeToByteArray())
+        fun command(method: String = "adoptUnifiedScan") =
+            UnifiedScanCommand(method, id, physical?.handle ?: alias, registrations.toLong())
+        fun frame(text: String = "ur:test-request/public") =
+            coordinator.frame(checkNotNull(physical), text.encodeToByteArray())
         fun adopt(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.adopt(command(), done)
-        fun adoptNow(): Map<String, Any?> { var result: Result<Map<String, Any?>>? = null; adopt { result = it }; return result!!.getOrThrow() }
+        fun adoptNow(): Map<String, Any?> {
+            var result: Result<Map<String, Any?>>? = null; adopt { result = it }
+            scheduler.drain()
+            return checkNotNull(result).getOrThrow()
+        }
+        fun selection(select: String = "request") =
+            coordinator.selection(command("acknowledgeUnifiedScanSelection").copy(
+                selection = select, selectedHandle = selectedAlias))
         fun stopped() {
-            val record = capture!!
+            val record = checkNotNull(capture)
             record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
             record.observeUnbound(record.source); record.observeCameraClosed(record.source)
         }
-        fun ack(selection: String = "request") = coordinator.selection(command("acknowledgeUnifiedScanSelection").copy(selection = selection, selectedHandle = selectedAlias))
-        fun cancel(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancel(command("cancelUnifiedScan"), done)
-        fun hidden(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancelledHidden(command("acknowledgeUnifiedScanCancelledHidden"), done)
     }
 
-    @Test fun neutralAliasHidesLeaseAndRejectsUnknownOrRetiredIdentity() {
-        val f = Fixture()
-        val started = f.start()
-        val alias = started["handle"] as String
-        val leaseHex = "01".repeat(32)
-        assertNotEquals(leaseHex, alias)
-        assertTrue(f.coordinator.allowsCamera(alias))
-        assertFalse(f.coordinator.allowsCamera(leaseHex))
-        f.coordinator.cancel(f.command("cancelUnifiedScan").copy(handle = leaseHex)) {
-            assertEquals("absent", it.getOrThrow()["status"])
-        }
-        assertTrue(f.coordinator.allowsCamera(alias))
-        f.cancel {}
-        assertTrue(f.coordinator.hasOwner)
-        assertFalse(f.coordinator.allowsCamera(alias))
-        f.stopped(); f.hidden {}
-        assertFalse(f.coordinator.hasOwner)
-        assertFalse(f.coordinator.allowsCamera(alias))
-    }
-
-    @Test fun scannerStaysAwakeBeforeClassificationBeyondTwoMinutesAndReleasesOnCancel() {
-        val f = Fixture()
-        f.scheduler.advance(121_000)
-        f.start()
-        f.scheduler.advance(121_000)
-        assertTrue(f.awake)
-        f.cancel {}
-        assertFalse(f.awake)
+    @Test fun singlePartRequestFromFirstFrameThroughAdoptionReachesCameraStop() {
+        val f = Fixture(ready = true); f.start()
+        assertTrue(f.frame())
+        assertTrue(f.events.any { it["phase"] == "candidate" })
+        var adopted: Result<Map<String, Any?>>? = null
+        f.adopt { adopted = it }
+        assertNull("A ready request waits for its physical capture close", adopted)
+        assertFalse(f.capture!!.closedAndDrained)
         f.stopped()
-        f.hidden {}
-    }
-
-    @Test fun transientInactivityKeepsAScanningOperationAndRestoresOnlyItsLiveGrant() {
-        val f = Fixture()
-        f.start()
-        assertTrue(f.awake)
-        // MainActivity revokes keep-awake on transient inactivity and does not interrupt the scan.
-        f.foreground = false; f.keepAwake.revokeAll(); assertFalse(f.awake)
-        f.coordinator.restoreKeepAwake(); assertFalse(f.awake)
+        f.scheduler.drain()
+        val reply = checkNotNull(adopted).getOrThrow()
+        assertEquals("scanReady", reply["requestState"])
+        assertEquals("request", reply["selection"])
+        assertEquals(1, f.stoppedSelected)
+        assertTrue("Adoption closes the capture before exposing a ready request", f.capture!!.closedAndDrained)
+        assertEquals(1, f.stops)
+        assertEquals(1, f.rebinds)
         assertFalse(f.coordinator.allowsCamera(f.alias))
-        f.foreground = true
-        f.coordinator.restoreKeepAwake(); assertTrue(f.awake)
-        assertTrue(f.coordinator.hasOwner); assertTrue(f.coordinator.allowsCamera(f.alias))
-        assertTrue(f.revocations.isEmpty())
-        f.keepAwake.revokeAll()
-        f.scheduler.clock += 600_000
-        f.coordinator.restoreKeepAwake()
-        assertTrue("A retained scan reacquires its grant after elapsed presentation time", f.awake)
-    }
-
-    @Test fun scannerBackgroundReleasesWakeGrantBeforeCaptureDrain() {
-        val f = Fixture()
-        f.start(); f.scheduler.advance(121_000)
-        assertTrue(f.awake)
-        f.foreground = false
-        f.coordinator.interrupt()
-        assertFalse(f.awake)
-        f.stopped(); f.hidden {}
-    }
-
-    @Test fun startReplyMatchesStrictDartSessionEnvelopeAfterPlatformCodecDelivery() {
-        run {
-            val f = Fixture(registrationElapsed = 17)
-            val encoded = StandardMessageCodec.INSTANCE.encodeMessage(f.start())!!
-            encoded.flip()
-            val delivered = StandardMessageCodec.INSTANCE.decodeMessage(encoded) as Map<*, *>
-            // UnifiedScanSession.fromReply requires exactly these keys, including phase.
-            assertEquals(setOf("version", "id", "handle", "generation", "phase"), delivered.keys)
-            assertEquals(1, delivered["version"])
-            assertEquals(f.id, delivered["id"])
-            assertEquals(f.alias, delivered["handle"])
-            assertEquals("scanning", delivered["phase"])
-            assertEquals(1L, delivered["generation"])
-            assertEquals(f.coordinator.captureSourceGeneration(f.alias), delivered["generation"])
-
-            assertTrue(f.coordinator.allowsCamera(f.alias))
-        }
-    }
-
-    @Test fun cancellationReplyDoesNotAcquireTheStartOnlyPhaseField() {
-        val f = Fixture(); f.start()
-        var cancelled: Result<Map<String, Any?>>? = null
-        f.cancel { cancelled = it }; f.stopped()
-        val reply = cancelled!!.getOrThrow()
-        assertEquals(setOf("version", "id", "handle", "generation", "status"), reply.keys)
-        assertEquals("revoked", reply["status"])
-    }
-
-    @Test fun unknownInputDoesNotStopOrSelectAndGuidanceIsDeduplicated() {
-        val f = Fixture(); f.start()
-        repeat(3) { assertFalse(f.frame("zcash:unsupported")) }
-        assertEquals(1, f.events.size); assertEquals("unsupported", f.events.single()["phase"])
-        assertEquals(0, f.stops + f.adopted)
-        assertTrue(f.coordinator.allowsCamera(f.alias))
-        f.classifications += addressClassification(category = 3)
-        assertFalse(f.frame(" malformed "))
-        assertEquals("address_malformed", (f.events.last()["result"] as Map<*, *>)["code"])
-    }
-
-    @Test fun paymentLinkGuidanceNeverSelectsParsesOrRetainsTheDecodedAddress() {
-        val f = Fixture(); f.start()
-        repeat(2) {
-            val bytes = "zcash:utest1example?amount=1".encodeToByteArray()
-            assertFalse(f.coordinator.frame(f.physical!!, bytes))
-            assertTrue(bytes.all { it == 0.toByte() })
-        }
-        assertEquals("payment_link", (f.events.single()["result"] as Map<*, *>)["code"])
-        assertEquals(0, f.stops + f.adopted + f.requestTargetEntries)
-        assertNull(f.input); assertNull(f.observedInput)
-        assertTrue(f.coordinator.allowsCamera(f.alias))
-        assertFalse(f.events.toString().contains("utest1example"))
-        for (value in listOf("ZCASH:utest1example", "https://example.com", "zcash:",
-            "zcash: bad", "zcash:bad\n", "zcash:é")) {
-            val invalid = Fixture(); invalid.start()
-            assertFalse(invalid.frame(value))
-            assertEquals("unsupported_qr", (invalid.events.single()["result"] as Map<*, *>)["code"])
-            assertEquals(0, invalid.stops + invalid.adopted + invalid.requestTargetEntries)
-        }
-        f.classifications += addressClassification(category = 3)
-        assertFalse(f.frame("zcash:malformed"))
-        assertEquals("address_malformed", (f.events.last()["result"] as Map<*, *>)["code"])
-    }
-    @Test fun anOverlongAddressNamesItsOtherNetwork() {
-        val f = Fixture(); f.start()
-        f.classifications += addressClassification(category = 2, network = 1)
-        assertFalse(f.frame("a".repeat(513)))
-        assertEquals("address_too_long_wrong_network", (f.events.last()["result"] as Map<*, *>)["code"])
-    }
-    @Test fun partialReusesPhysicalCaptureAndInstallsMailboxBeforeTheAckOpensIngress() {
-        val f = Fixture(); f.start(); val physical = f.physical!!
-        assertTrue(f.frame()); assertEquals("candidate", f.events.single()["phase"])
-        assertEquals(0, f.stops)
-        val reply = f.adoptNow(); val record = f.capture!!
-        assertEquals("scanning", reply["requestState"])
-        assertEquals(mapOf("uniqueFragments" to 1, "expectedFragments" to 3), reply["progress"])
-        assertEquals(physical.token, record.selectedBinding!!.captureToken)
-        assertEquals(physical.viewId, record.selectedBinding!!.viewId)
-        assertEquals(physical.generation, record.selectedBinding!!.captureGeneration)
-        assertEquals(1, f.registrations); assertEquals(1, f.rebinds); assertEquals(0, f.stops)
-        assertNull(record.admit(ScanCaptureDebt.WORKER, 2))
-        assertEquals("scanning", record.selectedMailbox!!.read(record.selectedBinding!!)["phase"])
-        assertTrue(f.input!!.all { it == 0.toByte() }); assertEquals(1, f.adopted)
-        assertTrue(f.ack().isSuccess)
-        record.admit(ScanCaptureDebt.WORKER, 2)!!.close()
-        assertTrue(f.root.isCurrent); assertEquals(0, f.rootReleases)
-    }
-    @Test fun candidateWaitsForEveryOldEpochDebtWithoutStoppingTheCamera() {
-        val f = Fixture(); f.start(); val record = f.capture!!
-        val worker = record.admit(ScanCaptureDebt.WORKER, 1)!!
-        val main = worker.child(ScanCaptureDebt.MAIN)!!
-        assertTrue(f.frame()); assertTrue(f.events.isEmpty())
-        worker.close(); assertTrue(f.events.isEmpty()); main.close()
-        assertEquals("candidate", f.events.single()["phase"]); assertEquals(0, f.stops)
-    }
-    @Test fun alreadyReadyAdoptionWaitsForActualStopAndPublishesNoSelectedIngress() {
-        val f = Fixture(ready = true); f.start(); f.frame()
-        var reply: Result<Map<String, Any?>>? = null; f.adopt { reply = it }
-        assertNull(reply); assertEquals(1, f.stops); assertEquals(0, f.stoppedSelected)
-        f.stopped()
-        assertEquals("scanReady", reply!!.getOrThrow()["requestState"])
-        assertEquals(1, f.stoppedSelected); assertEquals(1, f.registrations)
-        assertTrue(f.awake)
-        assertTrue(f.ack().isSuccess)
-        assertFalse(f.awake)
-        assertNull(f.capture!!.admit(ScanCaptureDebt.WORKER, 2))
-        assertTrue(f.root.isCurrent); assertEquals(0, f.releasedViews)
-    }
-    @Test fun addressClosesBeforeCandidateAndHasNoRequestMailboxOrSelectedIngress() {
-        val f = Fixture(); f.validAddress = true; f.start(); f.frame("u".repeat(100))
-        assertTrue(f.events.isEmpty()); assertEquals(1, f.stops)
-        f.stopped(); assertEquals("candidate", f.events.single()["phase"])
-        val reply = f.adoptNow(); assertEquals("address", reply["selection"])
-        val record = f.capture!!; assertNull(record.selectedMailbox)
-        assertTrue(f.ack("address").isSuccess); assertEquals(0, f.rebinds)
-        assertTrue(record.acknowledgeHidden(f.id, f.selectedAlias, "address"))
-        assertTrue(f.root.isCurrent); assertEquals(0, f.rootReleases)
-    }
-    @Test fun retiredRequestHeadersAskForAWalletUpdateForEveryPurpose() {
-        for (kind in listOf("vv-sign-request", "vv-sign-response", "vv-batch-request", "vv-batch-response")) {
-            val header = "ur:$kind"
-            for (purpose in UnifiedScanPurpose.entries) for (variant in listOf(header, header.uppercase(java.util.Locale.ROOT))) {
-                val f = Fixture()
-                f.urMessageType = VaultUrMessageType.RETIRED_PROTOCOL.nativeValue
-                f.start(purpose)
-                assertTrue(f.frame("$variant/PuBlIc"))
-                assertEquals("error", f.events.single()["phase"])
-                assertEquals("retired_request", (f.events.single()["result"] as Map<*, *>)["code"])
-                assertEquals(0, f.adopted)
-                assertEquals(0, f.requestTargetEntries)
-                assertNull(f.observedInput)
-                f.cancel { assertTrue(it.isSuccess) }
-                f.stopped()
-                f.hidden { assertTrue(it.isSuccess) }
-                assertFalse(f.coordinator.hasOwner)
-                assertEquals(1, f.nativeCancelled)
-            }
-        }
-    }
-
-    @Test fun onlyRoundRequestsCanBecomeRequestCandidates() {
-        listOf(VaultUrMessageType.ROUND_REQUEST).forEach { type ->
-            val f = Fixture(); f.urMessageType = type.nativeValue; f.start()
-            assertTrue(f.frame())
-            val adopted = f.adoptNow()
-            assertEquals("scanning", adopted["requestState"])
-            @Suppress("UNCHECKED_CAST")
-            val session = adopted["session"] as Map<String, Any?>
-            assertEquals(true, session["signingRound"])
-            assertArrayEquals("ur:test-request/public".encodeToByteArray(), f.observedInput)
-        }
-        listOf(
-            0,
-            VaultUrMessageType.ACCOUNT.nativeValue,
-            VaultUrMessageType.ROUND_RESPONSE.nativeValue,
-            VaultUrMessageType.RETIRED_PROTOCOL.nativeValue,
-        ).forEach { type ->
-            val f = Fixture(); f.urMessageType = type; f.start()
-            assertTrue(f.frame())
-            assertEquals("error", f.events.single()["phase"])
-            @Suppress("UNCHECKED_CAST")
-            assertEquals(
-                if (type == VaultUrMessageType.RETIRED_PROTOCOL.nativeValue) "retired_request" else "unsupported_request",
-                (f.events.single()["result"] as Map<String, Any?>)["code"],
-            )
-            assertEquals(0, f.adopted)
-            assertEquals(0, f.requestTargetEntries)
-            assertNull(f.observedInput)
-            var cancelled: Result<Map<String, Any?>>? = null
-            f.cancel { cancelled = it }
-            f.stopped()
-            assertEquals("revoked", cancelled!!.getOrThrow()["status"])
-            assertTrue(f.coordinator.hasOwner)
-            var hidden: Result<Map<String, Any?>>? = null
-            f.hidden { hidden = it }
-            assertEquals("closed", hidden!!.getOrThrow()["status"])
-            assertFalse(f.coordinator.hasOwner)
-            assertEquals(1, f.nativeCancelled)
-        }
-    }
-    @Test fun unknownProtocolKindUsesUpdateGuidanceWithoutEnteringRequestOwner() {
-        val f = Fixture()
-        f.urMessageType = VaultUrMessageType.UNSUPPORTED_PROTOCOL.nativeValue
-        f.start()
-        assertTrue(f.frame("ur:vv-future-request/public"))
-        assertEquals("error", f.events.single()["phase"])
-        assertEquals("unsupported_version", (f.events.single()["result"] as Map<*, *>)["code"])
-        assertEquals(0, f.requestTargetEntries)
-        assertEquals(0, f.adopted)
-        var cancelled: Result<Map<String, Any?>>? = null
-        f.cancel { cancelled = it }
-        f.stopped()
-        assertEquals("revoked", cancelled!!.getOrThrow()["status"])
-        var hidden: Result<Map<String, Any?>>? = null
-        f.hidden { hidden = it }
-        assertEquals("closed", hidden!!.getOrThrow()["status"])
+        assertTrue(f.selection().isSuccess)
         assertFalse(f.coordinator.hasOwner)
     }
-    @Test fun addressPurposeRejectsAllSigningFamiliesBeforeAdoptionAndWaitsForExactClosure() {
-        for (type in listOf(VaultUrMessageType.RETIRED_PROTOCOL, VaultUrMessageType.ROUND_REQUEST)) {
-            val f = Fixture(); f.urMessageType = type.nativeValue
-            val session = f.start(UnifiedScanPurpose.ADDRESS)
-            assertEquals(1, session["version"])
-            assertFalse(session.containsKey("purpose"))
-            val oldAdmission = f.physical!!
-            val bytes = "ur:test-request/public".encodeToByteArray()
-            assertTrue(f.coordinator.frame(oldAdmission, bytes))
-            assertTrue(bytes.all { it == 0.toByte() })
-            assertEquals("error", f.events.single()["phase"])
-            assertEquals(
-                if (type == VaultUrMessageType.ROUND_REQUEST) "scan_purpose_request_not_allowed" else "retired_request",
-                (f.events.single()["result"] as Map<*, *>)["code"],
-            )
-            assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)
-            assertFalse(f.targetOwned); assertTrue(f.coordinator.hasOwner)
-            assertFalse(f.coordinator.hasCleanupFault)
-            assertTrue(f.root.isCurrent); assertEquals(1, f.stops)
-            assertTrue(f.coordinator.start(f.id, UnifiedScanPurpose.ANY).isFailure)
-            val late = "ur:test-request/late".encodeToByteArray()
-            assertFalse(f.coordinator.frame(oldAdmission, late))
-            assertTrue(late.all { it == 0.toByte() })
-            var adopted: Result<Map<String, Any?>>? = null
-            f.adopt { adopted = it }
-            assertTrue(adopted!!.isFailure)
-            assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)
-            var cancelled: Result<Map<String, Any?>>? = null
-            f.cancel { cancelled = it }; assertNull(cancelled)
-            f.stopped()
-            assertEquals("revoked", cancelled!!.getOrThrow()["status"])
-            assertEquals(1, f.nativeCancelled); assertEquals(0, f.targetCancelled)
-            assertTrue(f.root.isCurrent); assertTrue(f.coordinator.hasOwner)
-            var hidden: Result<Map<String, Any?>>? = null
-            f.hidden { hidden = it }
-            assertEquals("closed", hidden!!.getOrThrow()["status"])
-            assertFalse(f.root.isCurrent); assertFalse(f.coordinator.hasOwner)
-            assertFalse(f.cameras.hasOwner); assertEquals(1, f.rootReleases)
-            assertEquals(1, f.releasedViews); assertFalse(f.coordinator.hasCleanupFault)
-            f.root = f.gate.reserveOwner()
-            val next = f.start(UnifiedScanPurpose.ANY)
-            assertEquals(2L, next["generation"])
-            val stale = "ur:test-request/stale".encodeToByteArray()
-            assertFalse(f.coordinator.frame(oldAdmission, stale))
-            assertTrue(stale.all { it == 0.toByte() })
-            f.urMessageType = VaultUrMessageType.ROUND_REQUEST.nativeValue
-            assertTrue(f.frame()); f.adoptNow()
-            assertEquals(1, f.adopted); assertEquals(1, f.requestTargetEntries)
-            assertTrue(f.targetOwned)
-        }
+
+    @Test fun multiPartRequestFromFirstFrameTransfersCaptureForRemainingFramesAndStops() {
+        val f = Fixture(ready = false); f.start()
+        assertTrue(f.frame())
+        val reply = f.adoptNow()
+        assertEquals("scanning", reply["requestState"])
+        val capture = checkNotNull(f.capture)
+        assertEquals(f.selectedAlias, capture.selectedBinding?.handle)
+        assertEquals(1, f.rebinds)
+        assertFalse("A partial request keeps its physical capture", capture.closedAndDrained)
+        assertEquals(0, f.stoppedSelected)
+        assertEquals(0, f.stops)
+        val acknowledged = f.selection().getOrThrow()
+        assertEquals("adopted", acknowledged["status"])
+        assertFalse(f.coordinator.hasOwner)
+        // The selected signing round keeps the same capture and confirms its
+        // stop after the final frame; closing it releases the camera receipt.
+        capture.close {}
+        f.stopped()
+        f.scheduler.drain()
+        assertTrue(capture.closedAndDrained)
+        assertTrue(f.target.cameraStopped(f.id, f.selectedAlias))
+        assertEquals(1, f.stoppedSelected)
+        assertEquals(1, f.stops)
     }
 
-    @Test fun addressPurposeStillAdoptsAndVerifiesAddressQrNormally() {
-        val f = Fixture(); f.validAddress = true
-        f.start(UnifiedScanPurpose.ADDRESS)
-        assertTrue(f.frame("u".repeat(100)))
-        assertTrue(f.events.isEmpty()); assertEquals(1, f.stops)
-        f.stopped()
-        assertEquals("candidate", f.events.single()["phase"])
-        val selected = f.adoptNow()
-        assertEquals("address", selected["selection"])
-        assertTrue(f.ack("address").isSuccess)
-        assertEquals(1, f.adopted); assertEquals(0, f.requestTargetEntries)
-        assertFalse(f.coordinator.hasOwner); assertTrue(f.targetOwned)
+    @Test fun guidanceFrameKeepsTheScannerOpenThroughTheBridge() {
+        val f = Fixture(); f.start()
+        f.native.nextGuidance = true
+        assertFalse("Guidance is not a terminal candidate", f.frame("unrelated"))
+        assertTrue(f.events.any { it["phase"] == "unsupported" })
+        assertEquals(FlowCode.UNSUPPORTED_QR, f.native.guidance)
+        assertTrue(f.coordinator.allowsCamera(f.alias))
+        assertNull("Guidance never selects", f.capture?.selectedBinding)
+        assertEquals(0, f.stops)
     }
 
-    @Test fun failedWrongPurposeCleanupCannotReopenAScanner() {
-        val f = Fixture(); f.nativeCancelStatus = 1
-        f.start(UnifiedScanPurpose.ADDRESS); f.frame()
+    @Test fun cancellationRetiresThroughEffectsAndReleasesTheRootAfterHidden() {
+        val f = Fixture(); f.start()
+        var reply: Result<Map<String, Any?>>? = null
+        f.coordinator.cancel(f.command("cancelUnifiedScan")) { reply = it }
+        f.scheduler.drain()
+        assertEquals("revoked", reply?.getOrThrow()?.get("status"))
+        assertFalse(f.coordinator.allowsCamera(f.alias))
+        val capture = checkNotNull(f.capture)
+        capture.close {}
         f.stopped()
-        assertTrue(f.coordinator.hasCleanupFault)
+        f.scheduler.drain()
         var hidden: Result<Map<String, Any?>>? = null
-        f.hidden { hidden = it }
-        assertTrue(hidden!!.isFailure)
-        assertTrue(f.coordinator.start(f.id, UnifiedScanPurpose.ANY).isFailure)
-        assertEquals(1, f.registrations); assertEquals(0, f.adopted)
-        assertEquals(0, f.requestTargetEntries)
-    }
-
-    @Test fun cancelJoinsPhysicalAndNativeCleanupThenKeepsCustodyUntilTheHiddenAck() {
-        val f = Fixture(); f.start(); f.frame(); f.adoptNow(); f.deferTargetCancel = true
-        var cancelled: Result<Map<String, Any?>>? = null; f.cancel { cancelled = it }
-        assertNull(cancelled); assertEquals(1, f.stops)
-        f.stopped(); assertNull(cancelled); assertEquals(1, f.targetCancelled)
-        f.pendingTargetCancel!!.invoke(Result.success(Unit))
-        assertEquals("revoked", cancelled!!.getOrThrow()["status"])
-        assertTrue(f.root.isCurrent); assertEquals(0, f.releasedViews)
-        var hidden: Result<Map<String, Any?>>? = null; f.hidden { hidden = it }
-        assertEquals("closed", hidden!!.getOrThrow()["status"])
-        assertFalse(f.root.isCurrent); assertEquals(1, f.releasedViews); assertEquals(1, f.rootReleases)
-    }
-    @Test fun lostAdoptionReplySourceCancellationStillFindsTheExactSelectedCapture() {
-        val f = Fixture(); f.start(); f.frame(); f.adopt { }
-        var result: Result<Map<String, Any?>>? = null; repeat(2) { f.cancel { result = it } }
-        assertNull(result); f.stopped()
-        assertEquals("revoked", result!!.getOrThrow()["status"])
-        assertEquals(1, f.stops); assertEquals(1, f.targetCancelled)
-        assertFalse(f.ack().isSuccess)
-        assertEquals("revoked", f.capture!!.selectedMailbox!!.read(f.capture!!.selectedBinding!!)["phase"])
-    }
-    @Test fun lostAckReplyCannotLetAStaleSourceCancelTheCommittedSelection() {
-        val f = Fixture(); f.start(); f.frame(); f.adoptNow(); assertTrue(f.ack().isSuccess)
-        var result: Result<Map<String, Any?>>? = null; f.cancel { result = it }
-        assertEquals("absent", result!!.getOrThrow()["status"])
-        assertTrue(f.targetOwned); assertEquals(0, f.stops + f.targetCancelled)
-        var joined = false; val record = f.capture!!
-        record.cancelSelected(record.selectedBinding!!) { joined = it.isSuccess }
-        assertFalse(joined); f.stopped(); assertTrue(joined)
-        assertTrue(f.root.isCurrent)
-    }
-    @Test fun wrongSourceGenerationCannotAdoptCancelOrReleaseTheLiveRoot() {
-        val f = Fixture(); f.start(); f.frame()
-        var bad: Result<Map<String, Any?>>? = null
-        f.coordinator.adopt(f.command().copy(generation = 2)) { bad = it }; assertTrue(bad!!.isFailure)
-        f.coordinator.cancel(f.command().copy(generation = 2)) { bad = it }
-        assertEquals("absent", bad!!.getOrThrow()["status"])
-        assertEquals(0, f.stops + f.adopted); assertTrue(f.root.isCurrent)
-    }
-    @Test fun elapsedPresentationTimePreservesCollectingAndReadyCaptureOwners() {
-        val untimed = Fixture(); untimed.start(); untimed.frame(); untimed.scheduler.advance(1_000_000)
-        assertEquals("scanning", untimed.adoptNow()["requestState"])
-        val timed = Fixture(ready = true); timed.start(); timed.frame()
-        var reply: Result<Map<String, Any?>>? = null; timed.adopt { reply = it }
-        timed.scheduler.advance(101); assertNull(reply)
-        timed.stopped(); assertTrue(reply!!.isSuccess); assertTrue(timed.targetOwned)
-    }
-    @Test fun cancellationInsideNativeAdoptionCannotPublishOrLeakTheFirstBuffer() {
-        val f = Fixture(); f.start(); f.frame()
-        f.afterNativeAdopt = { f.coordinator.interrupt() }
-        var reply: Result<Map<String, Any?>>? = null; f.adopt { reply = it }
-        assertTrue(reply!!.isFailure); assertFalse(f.targetOwned)
-        assertTrue(f.input!!.all { it == 0.toByte() })
-        f.stopped(); assertEquals(1, f.rejectedSelected + f.nativeCancelled + f.targetCancelled)
-    }
-    @Test fun nullAdoptionFailsClosedWithoutPublishingASelectedSession() {
-        val f = Fixture(); f.start(); f.frame(); f.nullAdoption = true
-        var reply: Result<Map<String, Any?>>? = null; f.adopt { reply = it }
-        assertTrue(reply!!.isFailure); assertTrue(f.coordinator.hasCleanupFault)
-        assertTrue(f.input!!.all { it == 0.toByte() }); assertFalse(f.targetOwned)
-    }
-    @Test fun cancellationBeforeAnyViewUsesOnlyActualNoCameraEvidence() {
-        val f = Fixture(withCapture = false); f.start()
-        var reply: Result<Map<String, Any?>>? = null; f.cancel { reply = it }
-        assertEquals("revoked", reply!!.getOrThrow()["status"]); assertTrue(f.root.isCurrent)
-        f.hidden { reply = it }; assertEquals("closed", reply!!.getOrThrow()["status"])
-        assertFalse(f.root.isCurrent); assertEquals(0, f.stops + f.releasedViews)
+        f.coordinator.cancelledHidden(f.command("acknowledgeUnifiedScanCancelledHidden")) { hidden = it }
+        f.scheduler.drain()
+        assertEquals("closed", hidden?.getOrThrow()?.get("status"))
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals(1, f.rootReleases)
+        assertFalse(f.cameras.hasOwner)
     }
 }

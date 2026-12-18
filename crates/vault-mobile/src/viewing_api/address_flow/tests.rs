@@ -234,27 +234,38 @@ fn leaving_the_foreground_closes_a_private_check_in_the_same_event() {
 fn an_adopted_check_survives_inactivity_and_closes_in_the_background() {
     let _guard = crate::global_c_abi_test_guard();
     install_viewing();
-    let neutral = crate::vault_unified_scan_begin();
     let address = own_address();
-    let adopt = |ticket| {
-        // SAFETY: The borrowed address remains readable for this call.
-        unsafe {
-            crate::vault_unified_scan_adopt_address(
-                neutral.lease.clone(),
-                ticket,
-                address.as_ptr(),
-                address.len(),
-            )
-        }
-    };
-    // Neither an unknown ticket nor other work may carry it, and the neutral
-    // owner stays for the caller to cancel.
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(None);
+    // Another work ticket and an unknown ticket cannot adopt this flow.
     let other = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
-    assert_eq!(adopt(other), VaultNativeStatus::Pending);
-    assert_eq!(adopt(u64::MAX), VaultNativeStatus::Pending);
+    assert_eq!(
+        crate::vault_unified_scan_adopt_address(other),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        crate::vault_unified_scan_adopt_address(u64::MAX),
+        VaultNativeStatus::Pending
+    );
     assert_eq!(vault_work_end(other), VaultNativeStatus::Ok);
-    let ticket = vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
-    assert_eq!(adopt(ticket), VaultNativeStatus::Ok);
+    let scanned = fragment(ticket, address.as_bytes());
+    assert_eq!(
+        scanned.effects,
+        crate::viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+    );
+    assert_eq!(
+        crate::vault_lifecycle_event(
+            crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
+            1,
+            FRONT,
+            ticket,
+        )
+        .status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        crate::vault_unified_scan_adopt_address(ticket),
+        VaultNativeStatus::Ok
+    );
     assert_eq!(phase(ticket), FLOW_CANDIDATE);
 
     send(LIFECYCLE_ADDRESS_VERIFY, ticket);

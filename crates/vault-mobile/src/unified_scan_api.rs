@@ -185,12 +185,6 @@ pub(super) fn begin_neutral_locked(
     Ok(token)
 }
 
-#[cfg(test)]
-pub(crate) fn begin_bare_for_test() -> Result<VaultNativeToken, VaultNativeStatus> {
-    let viewing = viewing_api::healthy_lock()?;
-    begin_neutral_locked(&viewing, 0)
-}
-
 /// Moves the neutral owner for `ticket` into an address session.
 pub(super) fn adopt_address_ticket_locked(
     viewing: &mut viewing_api::ViewingOwner,

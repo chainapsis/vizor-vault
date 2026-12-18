@@ -211,9 +211,16 @@ fn token_from_scan(scan: round_api::RoundScanHandle) -> VaultNativeToken {
     scan.into_token()
 }
 
-fn adopt_first(neutral: VaultNativeToken, fragment: &str) -> VaultRoundScanResult {
-    // SAFETY: The owned string remains readable for this call.
-    unsafe { crate::vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len()) }
+fn adopt_first(fragment: &str) -> VaultRoundScanResult {
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(fragment));
+    crate::viewing_api::unified_flow::test_adopt_round(ticket)
+}
+
+fn unified_ticket_after_fragment(fragment: &str) -> (u64, crate::VaultLifecycleResult) {
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(None);
+    // SAFETY: The owned fragment remains readable for this call.
+    let result = unsafe { crate::vault_flow_fragment(ticket, fragment.as_ptr(), fragment.len()) };
+    (ticket, result)
 }
 
 #[test]
@@ -221,16 +228,10 @@ fn unified_round_adoption_replays_first_fragment_once_without_camera_ack() {
     let _guard = crate::global_c_abi_test_guard();
     let fragments = round_api::intake_tests::abi_unified_fragments(80);
     assert!(fragments.len() > 1);
-    let neutral = crate::vault_unified_scan_begin();
-    assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    let first = adopt_first(neutral.lease.clone(), &fragments[0]);
+    let first = adopt_first(&fragments[0]);
     assert_eq!(first.status, VaultNativeStatus::Pending);
     assert_eq!(first.frame_state, FRAME_INCOMPLETE);
-    assert_ne!(first.scan.bytes, neutral.lease.bytes);
-    assert_eq!(
-        crate::vault_native_cancel_handle(neutral.lease),
-        VaultNativeStatus::InvalidHandle
-    );
+    assert_ne!(first.scan.bytes, [0; 32]);
     let status = vault_round_scan_status(first.scan.clone());
     assert_eq!(status.status, VaultNativeStatus::Ok);
     assert_eq!(status.phase, 1);
@@ -260,8 +261,7 @@ fn unified_round_adoption_replays_first_fragment_once_without_camera_ack() {
 fn unified_one_frame_adoption_returns_ready_without_fabricating_stop_receipts() {
     let _guard = crate::global_c_abi_test_guard();
     let fragment = round_api::intake_tests::abi_unified_single_fragment();
-    let neutral = crate::vault_unified_scan_begin();
-    let adopted = adopt_first(neutral.lease, &fragment);
+    let adopted = adopt_first(&fragment);
     assert_eq!(adopted.status, VaultNativeStatus::Ok);
     assert_eq!(adopted.frame_state, FRAME_READY);
     assert_eq!(
@@ -284,24 +284,22 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
     let _guard = crate::global_c_abi_test_guard();
     let valid = round_api::intake_tests::abi_unified_fragments(80);
 
-    let malformed_neutral = crate::vault_unified_scan_begin();
-    let malformed = "ur:unknown/example";
-    let malformed_result = adopt_first(malformed_neutral.lease.clone(), malformed);
+    // A non-request UR closes the unified flow at classification; no round
+    // owner is created and a fresh flow remains available afterwards.
+    let (ticket, _) = unified_ticket_after_fragment("ur:unknown/example");
     assert_eq!(
-        malformed_result.status,
-        VaultNativeStatus::UnsupportedRequest
+        crate::vault_unified_flow_snapshot(ticket).phase,
+        crate::viewing_api::unified_flow::UNIFIED_PHASE_CLOSING
     );
-    assert_eq!(malformed_result.scan.bytes, [0; 32]);
     assert_eq!(
-        crate::vault_native_cancel_handle(malformed_neutral.lease),
-        VaultNativeStatus::Ok
+        crate::vault_unified_flow_snapshot(ticket).refusal,
+        VaultNativeStatus::UnsupportedRequest as u32
     );
-    let retry = crate::vault_unified_scan_begin();
-    assert_eq!(retry.status, VaultNativeStatus::Ok);
     assert_eq!(
-        crate::vault_native_cancel_handle(retry.lease),
-        VaultNativeStatus::Ok
+        crate::vault_unified_scan_adopt_round(ticket).status,
+        VaultNativeStatus::InvalidHandle
     );
+    crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
 
     let account = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
@@ -313,93 +311,116 @@ fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
     let mut encoder = UrFragmentEncoder::new(&account, 400).unwrap();
     assert_eq!(encoder.fragment_count(), 1);
     let account_fragment = encoder.next_fragment().unwrap();
-    let account_neutral = crate::vault_unified_scan_begin();
-    let account_result = adopt_first(account_neutral.lease.clone(), &account_fragment);
-    assert_eq!(account_result.status, VaultNativeStatus::UnsupportedRequest);
-    assert_eq!(account_result.scan.bytes, [0; 32]);
+    let (ticket, _) = unified_ticket_after_fragment(&account_fragment);
     assert_eq!(
-        crate::vault_native_cancel_handle(account_neutral.lease),
-        VaultNativeStatus::Ok
+        crate::vault_unified_flow_snapshot(ticket).refusal,
+        VaultNativeStatus::UnsupportedRequest as u32
     );
-    let retry = crate::vault_unified_scan_begin();
-    assert_eq!(retry.status, VaultNativeStatus::Ok);
     assert_eq!(
-        crate::vault_native_cancel_handle(retry.lease),
-        VaultNativeStatus::Ok
+        crate::vault_unified_scan_adopt_round(ticket).status,
+        VaultNativeStatus::InvalidHandle
     );
+    crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
 
+    // A structurally valid request whose expected-part count exceeds the
+    // closed round limit fails during replay and returns no fresh token.
     let body = valid[0].split('/').next_back().unwrap();
     let resource_fragment = format!(
         "ur:vv-round-request/1-{}/{body}",
         vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
     );
-    let resource_neutral = crate::vault_unified_scan_begin();
-    let resource_result = adopt_first(resource_neutral.lease, &resource_fragment);
-    assert_eq!(resource_result.status, VaultNativeStatus::ResourceLimit);
-    assert_eq!(resource_result.scan.bytes, [0; 32]);
-    let retry = crate::vault_unified_scan_begin();
-    assert_eq!(retry.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_native_cancel_handle(retry.lease),
-        VaultNativeStatus::Ok
-    );
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&resource_fragment));
+    let resource = crate::viewing_api::unified_flow::test_adopt_round(ticket);
+    assert_eq!(resource.status, VaultNativeStatus::ResourceLimit);
+    assert_eq!(resource.scan.bytes, [0; 32]);
     let viewing = viewing_api::owner().lock().unwrap();
     assert!(viewing.round.closing.is_none());
     assert_eq!(viewing.round.worker_count(), 0);
     assert!(!viewing.round.worker_faulted());
+    drop(viewing);
+    crate::viewing_api::unified_flow::test_fresh_flow_available();
 }
 
 #[test]
 fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retires_it() {
     let _guard = crate::global_c_abi_test_guard();
     let valid = round_api::intake_tests::abi_unified_fragments(80);
-    let neutral = crate::vault_unified_scan_begin();
-    for rejected in ["not-a-ur", "UR:BYTES/TEST"] {
-        let result = adopt_first(neutral.lease.clone(), rejected);
-        assert_eq!(result.status, VaultNativeStatus::UnsupportedRequest);
-        assert_eq!(result.scan.bytes, [0; 32]);
+
+    // Inputs that are not request candidates leave the neutral owner scanning
+    // under guidance instead of transferring into the round.
+    for ignored in ["not-a-ur", "UR:BYTES/TEST"] {
+        let (ticket, result) = unified_ticket_after_fragment(ignored);
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        let state = crate::vault_unified_flow_snapshot(ticket);
+        assert!(
+            state.phase == crate::viewing_api::unified_flow::UNIFIED_PHASE_SCANNING
+                || state.phase == crate::viewing_api::unified_flow::UNIFIED_PHASE_CLOSING,
+            "{ignored}: {state:?}"
+        );
+        if state.phase == crate::viewing_api::unified_flow::UNIFIED_PHASE_SCANNING {
+            assert_eq!(
+                crate::vault_unified_scan_adopt_round(ticket).status,
+                VaultNativeStatus::InvalidHandle
+            );
+        }
+        crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
     }
+
     for retired in ["ur:vv-sign-request/public", "UR:VV-BATCH-REQUEST/PUBLIC"] {
-        let result = adopt_first(neutral.lease.clone(), retired);
-        assert_eq!(result.status, VaultNativeStatus::RetiredRequest);
-        assert_eq!(result.scan.bytes, [0; 32]);
+        let (ticket, _) = unified_ticket_after_fragment(retired);
+        assert_eq!(
+            crate::vault_unified_flow_snapshot(ticket).refusal,
+            VaultNativeStatus::RetiredRequest as u32
+        );
+        assert_eq!(
+            crate::vault_unified_scan_adopt_round(ticket).status,
+            VaultNativeStatus::InvalidHandle
+        );
+        crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
     }
-    // SAFETY: Pointer validation rejects these shapes before reading bytes.
-    let null = unsafe {
-        crate::vault_unified_scan_adopt_round(neutral.lease.clone(), std::ptr::null(), 1)
-    };
-    assert_eq!(null.status, VaultNativeStatus::InvalidInput);
+
+    // Fragment pointer and length validation happen before classification.
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(None);
+    // SAFETY: A null pointer is rejected before any byte is read.
+    let null = unsafe { crate::vault_flow_fragment(ticket, std::ptr::null(), 1) };
+    assert_eq!((null.status, null.effects), (VaultNativeStatus::Ok, 0));
+    // SAFETY: The length check rejects the oversized region before reading.
     let oversized = unsafe {
-        crate::vault_unified_scan_adopt_round(
-            neutral.lease.clone(),
+        crate::vault_flow_fragment(
+            ticket,
             valid[0].as_ptr(),
-            MAX_UR_FRAGMENT_BYTES + 1,
+            vault_protocol::MAX_UR_FRAGMENT_BYTES + 1,
         )
     };
-    assert_eq!(oversized.status, VaultNativeStatus::ResourceLimit);
-    assert_eq!(
-        crate::vault_native_cancel_handle(neutral.lease),
-        VaultNativeStatus::Ok
+    assert_ne!(
+        oversized.effects & crate::viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        0
     );
-    let expired = crate::vault_unified_scan_begin();
     assert_eq!(
-        crate::vault_native_cancel_handle(expired.lease.clone()),
-        VaultNativeStatus::Ok
+        crate::vault_unified_flow_snapshot(ticket).refusal,
+        VaultNativeStatus::ResourceLimit as u32
     );
+    crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
 
-    let result = adopt_first(expired.lease, &valid[0]);
-    assert_eq!(result.status, VaultNativeStatus::InvalidHandle);
-    assert_eq!(result.scan.bytes, [0; 32]);
+    // Cancellation releases the neutral session and refuses transfer.
+    let cancelled = crate::viewing_api::unified_flow::test_begin_unified(None);
+    let cancel = crate::vault_lifecycle_event(
+        crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CANCEL,
+        3,
+        crate::viewing_api::unified_flow::TEST_FRONT | crate::VAULT_FACT_DELIBERATE,
+        cancelled,
+    );
+    assert_eq!(cancel.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_unified_scan_adopt_round(cancelled).status,
+        VaultNativeStatus::InvalidHandle
+    );
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
     ));
-    let retry = crate::vault_unified_scan_begin();
-    assert_eq!(retry.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_native_cancel_handle(retry.lease),
-        VaultNativeStatus::Ok
-    );
+    crate::viewing_api::unified_flow::test_cancel_and_end(cancelled);
+    crate::viewing_api::unified_flow::test_fresh_flow_available();
 }
 
 fn c_begin_to_review(nonfinal: bool) -> (VaultRoundHiddenAcknowledgeResult, Vec<u8>) {

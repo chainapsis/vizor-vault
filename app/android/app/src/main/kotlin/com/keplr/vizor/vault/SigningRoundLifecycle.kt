@@ -221,8 +221,14 @@ internal sealed class SigningRoundLifecycle(
             SharedSpendScanProgress(state == 3, unique, expected)
         } finally { packet.fill(0) }
     }.onFailure { error ->
-        val scan = scan(alias)
-        if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && scan?.closing == false) publishScanError(scan, error)
+        val failed = scan(alias)
+        if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && failed?.closing == false) {
+            publishScanError(failed, error)
+            if (failed.captureBinding != null) {
+                failed.capture?.close {}
+                operation?.let { close(it, LifecycleEvent.ROUND_CANCEL) }
+            }
+        }
     }
 
     @Synchronized fun cameraStopped(alias: String): Boolean {

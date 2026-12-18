@@ -154,20 +154,24 @@ internal class AndroidUnifiedScanCoordinator(
     fun frame(admission: CameraAdmission, bytes: ByteArray): Boolean {
         scheduler.requireMain()
         if (operation?.key?.handle != admission.handle) return false
-        var handled = false
         try {
             val current = operation?.takeIf { it.key.handle == admission.handle } ?: return false
-            live(current)
+            if (!foreground()) return false
+            if (fault) fail(VaultFailureCode.STORAGE)
             val capture = captureForSource(current.key.id, current.key.handle, current.key.generation)
                 ?: fail(VaultFailureCode.STORAGE)
             if (capture.source.admission != admission) fail(VaultFailureCode.STORAGE)
             current.capture = capture
             current.frameAdmission = admission
             val result = native.fragment(current.ticket, bytes)
-            handled = result.status == 0
-            return handled
+            if (result.status != 0) return false
+            // The Rust reply decides: a candidate fences or closes the capture,
+            // and a terminal classification retires the flow. Guidance keeps the
+            // scanner open and lets the next frame replace the duplicate one.
+            return result.effects and (LifecycleEffect.UNIFIED_CAMERA_FENCE or
+                LifecycleEffect.UNIFIED_CAMERA_CLOSE or LifecycleEffect.UNIFIED_RETIRE) != 0
         } catch (_: Exception) {
-            return handled || operation != null
+            return false
         } finally {
             bytes.fill(0)
         }
@@ -201,7 +205,8 @@ internal class AndroidUnifiedScanCoordinator(
                 val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
                 val session = try { target.address(active.key.id, stopped).getOrThrow() }
                 finally { active.selectedHandle = stopped.selectedHandle }
-                finishAdopt(active, selection, capture, session, Result.success(Unit))
+                val handle = prepareAdopt(active, selection, capture, session)
+                finishAdopt(active, selection, capture, session, handle, Result.success(Unit))
             } else {
                 val packet = native.adoptRound(active.ticket) ?: run {
                     reportWorkFailed(active, true); fail(VaultFailureCode.STORAGE)
@@ -215,10 +220,13 @@ internal class AndroidUnifiedScanCoordinator(
                         target.round(active.key.id, round, capture, foreground()).getOrThrow()
                     } finally { active.selectedHandle = capture.selectedBinding?.handle }
                     active.selectedHandle = active.selectedHandle ?: session["handle"] as? String
+                    val handle = prepareAdopt(active, selection, capture, session)
                     val ready = round.ready
                     if (ready) {
-                        capture.close { result -> scheduler.main { finishAdopt(active, selection, capture, session, result) } }
-                    } else finishAdopt(active, selection, capture, session, Result.success(Unit))
+                        capture.close { result -> scheduler.main {
+                            finishAdopt(active, selection, capture, session, handle, result)
+                        } }
+                    } else finishAdopt(active, selection, capture, session, handle, Result.success(Unit))
                 }
             }
         } catch (failure: Exception) {
@@ -232,21 +240,27 @@ internal class AndroidUnifiedScanCoordinator(
         }
     }
 
+    /** Validates and installs the selected owner while the capture is still paused. */
+    private fun prepareAdopt(current: Operation, selection: String, capture: ScanCaptureRecord,
+        session: Map<String, Any?>): String {
+        val handle = unifiedIdentity(session["handle"])?.takeIf { it != current.key.handle }
+            ?: current.selectedHandle ?: fail(VaultFailureCode.STORAGE)
+        if (current.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
+        current.selectedHandle = handle
+        validateSession(current, session, selection)
+        if (selection == "request") {
+            val binding = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
+            if (binding.handle != handle || !installConsumer(capture, binding)) fail(VaultFailureCode.STORAGE)
+        } else if (!capture.selectAddress(capture.source, handle)) fail(VaultFailureCode.STORAGE)
+        if (!target.current(current.key.id, selection, handle)) fail(VaultFailureCode.CANCELLED)
+        return handle
+    }
+
     private fun finishAdopt(current: Operation, selection: String, capture: ScanCaptureRecord,
-        session: Map<String, Any?>?, outcome: Result<Unit>) {
+        session: Map<String, Any?>, handle: String, outcome: Result<Unit>) {
         try {
             outcome.getOrThrow()
             if (operation !== current) fail(VaultFailureCode.CANCELLED)
-            val handle = unifiedIdentity(session?.get("handle"))?.takeIf { it != current.key.handle }
-                ?: current.selectedHandle ?: fail(VaultFailureCode.STORAGE)
-            if (current.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
-            current.selectedHandle = handle
-            validateSession(current, session ?: fail(VaultFailureCode.STORAGE), selection)
-            if (selection == "request") {
-                val binding = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
-                if (binding.handle != handle || !installConsumer(capture, binding)) fail(VaultFailureCode.STORAGE)
-            } else if (!capture.selectAddress(capture.source, handle)) fail(VaultFailureCode.STORAGE)
-            if (!target.current(current.key.id, selection, handle)) fail(VaultFailureCode.CANCELLED)
             if (current.selectedRequestReady && (!capture.closedAndDrained || !target.cameraStopped(current.key.id, handle))) {
                 fail(VaultFailureCode.STORAGE)
             }
@@ -259,7 +273,8 @@ internal class AndroidUnifiedScanCoordinator(
             val facts = if (current.selectedRequestReady && capture.closedAndDrained) captureClosed else 0
             val selectedResult = send(current, LifecycleEvent.UNIFIED_SELECTED, extra = facts)
             val post = native.snapshot(current.ticket)
-            if (selectedResult.status != 0 || post.phase != UnifiedPhase.HANDOFF) {
+            if (selectedResult.status != 0 ||
+                (selectedResult.effects and LifecycleEffect.UNIFIED_RETIRE) != 0) {
                 fail(VaultFailureCode.CANCELLED)
             }
             selected(current.key.id, selection)
@@ -421,8 +436,10 @@ internal class AndroidUnifiedScanCoordinator(
                 "uniqueFragments" to snapshot.uniqueFragments,
                 "expectedFragments" to snapshot.expectedFragments,
             )
+        } else if (phase == "error" && snapshot.refusal in unifiedRefusalStatuses) {
+            result["nativeStatus"] = snapshot.refusal.toLong()
         } else {
-            result["code"] = errorCode(snapshot)
+            result["code"] = flowCodeName(snapshot.guidance)
         }
         return result
     }

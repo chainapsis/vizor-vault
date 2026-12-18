@@ -68,15 +68,6 @@ internal data class UnifiedScanCommand(
     }
 }
 
-internal fun consumeUnifiedLease(packet: ByteArray?): NativeLease {
-    if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
-    if (packet.size != 36 || ByteBuffer.wrap(packet).int !in unifiedPacketStatuses) {
-        packet.fill(0)
-        throw VaultFailure(VaultFailureCode.STORAGE)
-    }
-    return consumeNativeLeasePacket(packet)
-}
-
 internal class UnifiedRoundAdoption private constructor(
     val scan: ByteArray, val unique: Int, val expected: Int, val ready: Boolean,
 ) : AutoCloseable {
