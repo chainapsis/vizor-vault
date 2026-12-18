@@ -92,11 +92,17 @@ impl WalletFiles {
     pub(crate) fn counter_or_lost(&mut self) -> io::Result<Option<Vec<u8>>> {
         match self.counter() {
             Ok(value) => Ok(value),
-            Err(_) => match self.counter() {
+            Err(first) => match self.counter() {
                 Ok(value) => Ok(value),
-                Err(_) => {
-                    self.discard_counter()?;
-                    Ok(None)
+                Err(second) => {
+                    if crate::storage::files::Directory::structural_error(&first)
+                        && crate::storage::files::Directory::structural_error(&second)
+                    {
+                        self.discard_counter()?;
+                        Ok(None)
+                    } else {
+                        Err(second)
+                    }
                 }
             },
         }

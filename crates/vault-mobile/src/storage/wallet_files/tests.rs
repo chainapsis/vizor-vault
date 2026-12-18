@@ -261,3 +261,29 @@ fn journal_write_fault_before_rename_leaves_no_journal() {
     .unwrap();
     assert_eq!(f.read("root.prepare"), None);
 }
+
+#[test]
+fn two_nonstructural_read_failures_keep_a_healthy_counter() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let counter = vec![5u8; COUNTER_BYTES];
+    f.store("attempts.bin", &counter);
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+        f.directory.join("attempts.bin"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let failed = crate::storage::with_wallet(|files| files.counter_or_lost());
+    assert!(failed.is_err());
+    fs::set_permissions(
+        f.directory.join("attempts.bin"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    assert_eq!(f.read("attempts.bin"), Some(counter.clone()));
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.counter_or_lost()).unwrap(),
+        Some(counter)
+    );
+}

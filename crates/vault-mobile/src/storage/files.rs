@@ -40,6 +40,15 @@ fn private_file(meta: &Metadata) -> bool {
 
 type ProtectionCallback = unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> u32;
 
+#[derive(Debug)]
+pub(crate) struct ProtectionFailure;
+impl std::fmt::Display for ProtectionFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("storage protection failed")
+    }
+}
+impl std::error::Error for ProtectionFailure {}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Protection {
     context: usize,
@@ -77,7 +86,7 @@ impl Protection {
         } else {
             Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "storage protection failed",
+                ProtectionFailure,
             ))
         }
     }
@@ -251,6 +260,17 @@ impl Directory {
     #[cfg(test)]
     pub(crate) fn path_for_test(&self) -> &CString {
         &self.path
+    }
+
+    /// Whether a read failure proves the fixed file's own shape, type, mode,
+    /// owner, link count or protection is unusable rather than a transient
+    /// descriptor/device/permission failure.
+    pub(crate) fn structural_error(error: &io::Error) -> bool {
+        error.kind() == ErrorKind::InvalidData
+            || error.raw_os_error() == Some(libc::ELOOP)
+            || error
+                .get_ref()
+                .is_some_and(|inner| inner.downcast_ref::<ProtectionFailure>().is_some())
     }
 
     pub(crate) fn require_directory(&self) -> io::Result<()> {
