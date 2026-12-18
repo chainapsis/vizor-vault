@@ -65,8 +65,9 @@ extension NativeBridge {
           // A frame already consumed by Rust must advance this exact scanner
           // even under cover. A skipped dispatch can be scanned again.
           let retained = frameUse.isCurrent && self.rustAdmission.isCurrent(admissionTicket) &&
-            self.cameraAdmissions.isActive(admission) && self.signingRounds.canPauseCamera(handle)
-          if retained, reply == nil, !self.lifecycleGate.isCurrent(ticket) {
+            self.cameraAdmissions.isActive(admission)
+          if retained, reply == nil, !self.lifecycleGate.isCurrent(ticket),
+             self.signingRounds.canPauseCamera(handle) {
             completion(IOSQrCameraResponse.error("camera_inactive")); return
           }
           guard retained, let reply, let value = self.signingRounds.acceptFrame(reply.value, handle: handle),
