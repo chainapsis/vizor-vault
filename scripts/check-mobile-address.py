@@ -229,13 +229,13 @@ def main():
             results.append({"name":case["name"],"ownership":case["ownership"]})
         address = vectors["cases"][0]["address"].encode()
         flow = AddressFlow(library, kind=4)
-        started = flow.event(41)
-        assert started.status == 0 and started.effects == 1 << 27
+        started = flow.event(47)
+        assert started.status == 0 and started.effects == 1 << 28
         uri = b"zcash:" + address
-        assert flow.scan(uri) == 1 << 26
+        assert flow.scan(uri) == 1 << 27
         assert flow.state() == (1, 0)
-        assert flow.scan(address) == 1 << 23
-        assert flow.event(43).status == 0
+        assert flow.scan(address) == 1 << 24
+        assert flow.event(49).status == 0
         adopted = library.vault_unified_scan_adopt_address(flow.ticket)
         assert adopted == 0
         result = check(flow)

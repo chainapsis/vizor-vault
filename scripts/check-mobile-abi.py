@@ -809,8 +809,8 @@ def main():
 
     ticket = library.vault_work_begin(4)
     assert ticket != 0
-    started = library.vault_lifecycle_event(41, 0, 1, ticket)
-    assert started.status == 0 and started.effects == 1 << 27
+    started = library.vault_lifecycle_event(47, 0, 1, ticket)
+    assert started.status == 0 and started.effects == 1 << 28
     rejected_round = library.vault_unified_scan_adopt_round(ticket)
     assert rejected_round.status == 2 and not any(rejected_round.scan.bytes)
     assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
