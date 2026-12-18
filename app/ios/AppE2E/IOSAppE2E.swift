@@ -1413,7 +1413,9 @@ private enum IOSSigningRoundE2E {
   // The System Keychain route snapshots its actual count at the first scan.
   // Signing still proves the exact +2 Root64 read, +1 selected PIN and
   // +1 native-finish deltas. Opening a hidden wallet adds one read in the
-  // synthetic-custody lane.
+  // synthetic-custody lane, and the hidden-context lifecycle test also
+  // exports its account QR with a PIN, whose selected credential verification
+  // adds one more read.
   private static var systemSetupProtectedReads: Int?
   private static var setupProtectedReads: Int {
     if IOSSystemKeychainE2E.enabled {
@@ -1422,7 +1424,7 @@ private enum IOSSigningRoundE2E {
       }
       return systemSetupProtectedReads
     }
-    return usesHiddenContext ? 5 : 4
+    return usesHiddenContext ? 6 : 4
   }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .pq16 || profile == .votingSingle || profile == .votingMulti

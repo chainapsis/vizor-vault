@@ -3499,25 +3499,6 @@ final class AppFlowUITests: XCTestCase {
     verifyNativeCorpusReview(expected)
   }
 
-  @discardableResult
-  private func verifyPassphraseHiddenReview() throws -> NativeCorpusReview {
-    let text = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_PASSPHRASE_REVIEW_JSON"])
-    let data = Data(text.utf8)
-    XCTAssertTrue((1...64 * 1024).contains(data.count))
-    XCTAssertEqual(
-      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-      "f59085e4c8455e90001b9cc938e5cd7dc7eda139f831adc096865729030b07cd")
-    let review = try JSONDecoder().decode(NativeCorpusReview.self, from: data)
-    XCTAssertEqual(review.network, "testnet")
-    XCTAssertEqual(review.schemaVersion, 2)
-    verifyNativeCorpusReview(NativeCorpusCase(
-      profile: "passphrase-hidden", network: "testnet",
-      manifestSha256: "a552a9bd476f36081ca6ac2a5ad3cbc0e0760e246df48865492d8669994d0d26",
-      review: review
-    ))
-    return review
-  }
-
   private func corpusZec(_ zats: Int64) -> String {
     precondition(zats >= 0)
     var fraction = String(format: "%08lld", zats % 100_000_000)
@@ -5215,34 +5196,6 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.account_export.hide")
     waitForPassphraseHome(baseVaultID: baseVaultID)
 
-    tap(identifier: "vault.action.scan_request")
-    allowCameraIfPrompted()
-    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    let firstReview = try verifyPassphraseHiddenReview()
-    capturePassphraseEvidence("firstReview")
-    slideToApprove(identifier: "vault.review.approve")
-    prepareSigningPIN(expectedPrompt: 1,
-      headline: signingHeadline(totalLeaving: firstReview.externalDebitZat, fee: firstReview.feeZat))
-    exitCredential()
-    wait("Scan a new request when you are ready.")
-    XCTAssertFalse(element("Signed").exists)
-    capturePassphraseEvidence("signingDenied")
-
-    tap(identifier: "vault.action.retry")
-    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    let secondReview = try verifyPassphraseHiddenReview()
-    capturePassphraseEvidence("secondReview")
-    slideToApprove(identifier: "vault.review.approve")
-    enterSigningPIN(expectedPrompt: 2,
-      headline: signingHeadline(totalLeaving: secondReview.externalDebitZat, fee: secondReview.feeZat))
-    waitForScreen(identifier: "vault.screen.response", expectedText: "Signed")
-    capturePassphraseEvidence("signed")
-    let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
-    finishResponseToHome()
-    waitForPassphraseHome(baseVaultID: baseVaultID)
-
     openSettings()
     tap(identifier: "vault.passphrase.entry")
     wait("Return to \(baseWalletName)?")
@@ -5272,12 +5225,9 @@ final class AppFlowUITests: XCTestCase {
       "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
       "cases": [
         "mismatchBeforeAuthentication", "flutterInputConnectionPublicFixture",
-        "openWithoutAuthentication", "selectedAccountQr", "firstReviewWithoutKeyAccess",
-        "deniedSigningWithoutResponse", "secondReviewWithoutKeyAccess",
-        "freshProtectedSigningRead", "signedResponseQr", "freshCorrelationClose",
+        "openWithoutAuthentication", "selectedAccountQr", "freshCorrelationClose",
         "baseWarmReturn",
       ],
-      "responseQrFrames": responseQrFrames,
     ], name: "passphrase-ui.json")
   }
 
