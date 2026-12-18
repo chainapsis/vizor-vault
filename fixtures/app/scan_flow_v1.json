@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "singlePartRequest": "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt",
   "events": {"unifiedScanStart": 47, "cameraQuiet": 48, "cameraClosed": 49, "selected": 50, "workFailed": 51, "selectionSeen": 52, "cancel": 53, "cancelledHidden": 54, "selectedRetired": 55, "effectsDone": 56},
   "effects": {"cameraRegister": 268435456, "cameraFence": 8388608, "cameraClose": 16777216, "cover": 33554432, "retire": 67108864, "changed": 134217728},
   "facts": {"foreground": 1, "addressOnly": 16384, "deliberate": 32768, "captureClosed": 65536},

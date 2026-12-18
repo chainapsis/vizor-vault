@@ -46,6 +46,7 @@ private class ScriptedUnifiedNative(
     var adoptUnique = 1
     var adoptExpected = 1
     var adoptPending = false
+    var adoptRefusal: Int? = null
     var cancelPending = false
     var hidden = false
     var replayCase: org.json.JSONObject? = null
@@ -221,6 +222,16 @@ private class ScriptedUnifiedNative(
     override fun adoptRound(ticket: Long): ByteArray? {
         if (phase != UnifiedPhase.CANDIDATE || kind != FlowKind.REQUEST) return null
         phase = UnifiedPhase.TRANSFERRING
+        adoptRefusal?.let { status ->
+            adoptRefusal = null
+            return ByteBuffer.allocate(48)
+                .putInt(status)
+                .put(ByteArray(32))
+                .putInt(0)
+                .putInt(0)
+                .putInt(0)
+                .array()
+        }
         adoptPending = true
         unique = adoptUnique
         expected = adoptExpected
@@ -468,6 +479,7 @@ class UnifiedScanCoordinatorTest {
         assertEquals(AdmissionFact.FOREGROUND, facts.getInt("foreground"))
         assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
         assertEquals(AdmissionFact.CAPTURE_CLOSED, facts.getInt("captureClosed"))
+        assertTrue(root.getString("singlePartRequest").startsWith("ur:vv-round-request/"))
         assertEquals(6, root.getJSONArray("cases").length())
     }
 
@@ -516,6 +528,33 @@ class UnifiedScanCoordinatorTest {
         assertFalse(f.coordinator.allowsCamera(f.alias))
         assertTrue(f.selection().isSuccess)
         assertFalse(f.coordinator.hasOwner)
+    }
+
+    @Test fun refusedSinglePartAdoptionKeepsTypedRefusalAndAllowsNextScanCamera() {
+        val f = Fixture(); f.start(); assertTrue(f.frame())
+        assertTrue(f.events.any { it["phase"] == "candidate" })
+        f.native.adoptRefusal = VaultStatusCode.INVALID_INPUT
+        var outcome: Result<Map<String, Any?>>? = null
+        f.adopt { outcome = it }
+        f.stopped(); f.scheduler.drain()
+        val failure = checkNotNull(outcome).exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.INVALID_INPUT, failure.code)
+        assertEquals(FlowCode.NATIVE to VaultStatusCode.INVALID_INPUT, f.native.lastFlowFailure)
+        assertFalse(f.coordinator.hasCleanupFault)
+        val cancel = f.command("cancelUnifiedScan")
+        var cancelled: Result<Map<String, Any?>>? = null
+        f.coordinator.cancel(cancel) { cancelled = it }
+        f.scheduler.drain()
+        assertEquals("revoked", cancelled?.getOrThrow()?.get("status"))
+        var hidden: Result<Map<String, Any?>>? = null
+        f.coordinator.cancelledHidden(f.command("acknowledgeUnifiedScanCancelledHidden")) { hidden = it }
+        f.scheduler.drain()
+        assertEquals("closed", hidden?.getOrThrow()?.get("status"))
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertEquals("scanning", f.start()["phase"])
+        assertTrue(f.cameras.hasOwner)
+        assertTrue(f.coordinator.allowsCamera(checkNotNull(f.physical).handle))
     }
 
     @Test fun multiPartRequestFromFirstFrameTransfersCaptureForRemainingFramesAndStops() {

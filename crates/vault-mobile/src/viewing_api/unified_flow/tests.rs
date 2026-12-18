@@ -444,6 +444,82 @@ fn selection_ready_request_publishes_ready_with_capture_closed_fact() {
 }
 
 #[test]
+fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let faults = crate::vault_work_faults();
+    // Classification accepts this single-part request shape, but round intake
+    // refuses it as invalid input. It is the old hand-written test fixture.
+    let malformed = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt";
+    let (ticket, started) = start(false);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    let scanned = fragment(ticket, malformed);
+    assert_eq!(scanned.status, VaultNativeStatus::Ok);
+    assert_eq!(scanned.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CANDIDATE);
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert_eq!(adopted.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(adopted.frame_state, 0);
+    assert_eq!(
+        (adopted.unique_fragments, adopted.expected_fragments),
+        (0, 0)
+    );
+    assert!(adopted.scan.bytes.iter().all(|&byte| byte == 0));
+    let failed = event(ticket, LIFECYCLE_UNIFIED_WORK_FAILED, FRONT);
+    assert_eq!(failed.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        failed.effects & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE
+    );
+    assert_eq!(crate::vault_work_faults(), faults);
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_EFFECTS_DONE, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let cancel = event(
+        ticket,
+        LIFECYCLE_UNIFIED_CANCEL,
+        FRONT | VAULT_FACT_DELIBERATE,
+    );
+    assert_eq!(cancel.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    let (next, next_started) = start(false);
+    assert_eq!(next_started.status, VaultNativeStatus::Ok);
+    let single = crate::round_api::intake_tests::abi_unified_single_fragment();
+    let accepted = fragment(next, &single);
+    assert_eq!(accepted.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        event(next, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).effects,
+        LIFECYCLE_EFFECT_UNIFIED_CHANGED
+    );
+    let next_adopted = crate::round_abi::adopt_unified_round_ticket(next);
+    assert_eq!(next_adopted.status, VaultNativeStatus::Ok);
+    assert_eq!(next_adopted.frame_state, 3);
+    assert_eq!(
+        (
+            next_adopted.unique_fragments,
+            next_adopted.expected_fragments
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        crate::vault_round_cancel_intake(next_adopted.scan),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn selected_ready_event_uses_final_fragment_count() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
@@ -740,8 +816,10 @@ fn scan_flow_fixture_matches_rust() {
     case("purpose_rejected", &fragments[0], VAULT_FACT_ADDRESS_ONLY);
     case("retired_request", "ur:vv-sign-request/public", 0);
     case("address_candidate", &own_address(), 0);
+    let single_part = crate::round_api::intake_tests::abi_unified_single_fragment();
     let expected = format!(
-        "{{\n  \"version\": 1,\n  \"events\": {{\"unifiedScanStart\": {}, \"cameraQuiet\": {}, \"cameraClosed\": {}, \"selected\": {}, \"workFailed\": {}, \"selectionSeen\": {}, \"cancel\": {}, \"cancelledHidden\": {}, \"selectedRetired\": {}, \"effectsDone\": {}}},\n  \"effects\": {{\"cameraRegister\": {}, \"cameraFence\": {}, \"cameraClose\": {}, \"cover\": {}, \"retire\": {}, \"changed\": {}}},\n  \"facts\": {{\"foreground\": {}, \"addressOnly\": {}, \"deliberate\": {}, \"captureClosed\": {}}},\n  \"phases\": {{\"scanning\": {}, \"stopping\": {}, \"candidate\": {}, \"handoff\": {}, \"passive\": {}, \"closing\": {}, \"drained\": {}, \"closed\": {}}},\n  \"codes\": {{\"unsupportedQr\": {}, \"paymentLink\": {}, \"scanPurposeRequestNotAllowed\": {}}},\n  \"flags\": {{\"consumed\": {}, \"mailboxScanning\": {}, \"mailboxReady\": {}, \"mailboxError\": {}, \"mailboxRevoked\": {}, \"mailboxRetired\": {}, \"mailboxFault\": {}}},\n  \"cases\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"version\": 1,\n  \"singlePartRequest\": {:?},\n  \"events\": {{\"unifiedScanStart\": {}, \"cameraQuiet\": {}, \"cameraClosed\": {}, \"selected\": {}, \"workFailed\": {}, \"selectionSeen\": {}, \"cancel\": {}, \"cancelledHidden\": {}, \"selectedRetired\": {}, \"effectsDone\": {}}},\n  \"effects\": {{\"cameraRegister\": {}, \"cameraFence\": {}, \"cameraClose\": {}, \"cover\": {}, \"retire\": {}, \"changed\": {}}},\n  \"facts\": {{\"foreground\": {}, \"addressOnly\": {}, \"deliberate\": {}, \"captureClosed\": {}}},\n  \"phases\": {{\"scanning\": {}, \"stopping\": {}, \"candidate\": {}, \"handoff\": {}, \"passive\": {}, \"closing\": {}, \"drained\": {}, \"closed\": {}}},\n  \"codes\": {{\"unsupportedQr\": {}, \"paymentLink\": {}, \"scanPurposeRequestNotAllowed\": {}}},\n  \"flags\": {{\"consumed\": {}, \"mailboxScanning\": {}, \"mailboxReady\": {}, \"mailboxError\": {}, \"mailboxRevoked\": {}, \"mailboxRetired\": {}, \"mailboxFault\": {}}},\n  \"cases\": [\n{}\n  ]\n}}\n",
+        single_part,
         LIFECYCLE_UNIFIED_SCAN_START,
         LIFECYCLE_UNIFIED_CAMERA_QUIET,
         LIFECYCLE_UNIFIED_CAMERA_CLOSED,

@@ -1046,7 +1046,8 @@ final class VaultTests: XCTestCase {
   }
 
   static func realUnifiedBridgeFixture(
-    admission: IOSRustAdmission, storageGate: IOSVaultStorageGate
+    admission: IOSRustAdmission, storageGate: IOSVaultStorageGate,
+    sessionSnapshot: IOSSessionSnapshot? = nil
   ) throws -> (bridge: NativeBridge, vault: IOSVaultCoordinator,
                store: IOSMultiWalletStore, directory: URL) {
     let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
@@ -1054,7 +1055,8 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(
       testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
       testVault: vault, admission: admission, testPresentationSafe: { true },
-      testCameraAuthorized: { true }, testMultiWallet: store)
+      testCameraAuthorized: { true }, testSessionSnapshot: sessionSnapshot,
+      testMultiWallet: store)
     return (bridge, vault, store, directory)
   }
 
