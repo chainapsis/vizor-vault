@@ -537,5 +537,354 @@ class ReviewRegressions(unittest.TestCase):
                 self.assert_unusable_rustdoc(raw, "ordinary-" + str(index))
 
 
+FIXTURE_TEST = "test/review_display_fixture_test.dart: "
+TEX_TEST = "test/bonsai_tex_review_test.dart: "
+INTENT_TEST = "test/signing_intent_review_test.dart: "
+# Spelled out here so that deleting a name from the registry fails this file.
+DISPLAY_CHECKS = {
+    "host.test-vault-mobile": ("anchorSuffixes", [
+        "::round_api::tests::review_display::linked_transparent_parent_display_matches_live_owner",
+        "::round_api::tests::review_display::above_standard_fee_display_matches_live_owner",
+        "::round_api::tests::review_display::shield_internal_display_matches_live_owner",
+        "::round_api::tests::review_display::review_display_directory_lists_only_generated_cases",
+    ]),
+    "host.flutter": ("anchorPrefixes", [
+        FIXTURE_TEST + "review display corpus covers referenced and ",
+        FIXTURE_TEST + "decoded review presents the Rust review values: above-standard-fee.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: linked-transparent-parent.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: shield-internal.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: mixed.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: owned-external.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: owned-transparent.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: payments/external-ironwood.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: payments/owned-transparent.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: payments/transparent-script-hash.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: payments/transparent.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: plain-t-mainnet.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: sapling-consolidation.json",
+        FIXTURE_TEST + "decoded review presents the Rust review values: sapling-self.json",
+        TEX_TEST + "Bonsai standalone 390-light",
+        TEX_TEST + "Bonsai standalone 320-200-light",
+        TEX_TEST + "Bonsai tex_payment 390-light",
+        TEX_TEST + "Bonsai tex_payment 320-200-light",
+        INTENT_TEST + "decision Change never repeats a shown recipient (sapling-self.json)",
+        INTENT_TEST + "decision Change never repeats a shown recipient (sapling-consolidation.json)",
+        INTENT_TEST + "decision Change never repeats a shown recipient (owned-external.json)",
+        INTENT_TEST + "decision Change never repeats a shown recipient (mixed.json)",
+    ]),
+}
+
+
+class DisplayChecks(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-display-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        registry = checks.load_registry(Path(__file__).resolve().parents[1])
+        self.rows = {row["id"]: row for row in registry["checks"]}
+
+    def report(self, name, check_id, anchors):
+        """Finish a run of the registered row in which exactly these tests passed."""
+        run = self.directory / name
+        specification = self.rows[check_id]
+        if specification["format"] == "rust":
+            log = "\n".join(["Running unittests src/lib.rs (target/debug/deps/example)"]
+                            + ["test " + anchor.removeprefix("::") + " ... ok" for anchor in anchors]
+                            + [f"test result: ok. {len(anchors)} passed; 0 failed; 0 ignored; 0 measured; "
+                               "0 filtered out; finished in 0s"])
+        else:
+            log = ""
+        receipt = checks.execute_step(run, check_id, [sys.executable, "-c", f"print({log!r})"], self.directory)
+        if specification["format"] == "flutter":
+            events = [{"type": "start"}]
+            for index, anchor in enumerate(anchors):
+                path, test = anchor.split(": ", 1)
+                events += [{"type": "suite", "suite": {"id": index, "path": "/checkout/app/" + path}},
+                           {"type": "testStart", "test": {"id": index, "name": test, "suiteID": index}},
+                           {"type": "testDone", "testID": index, "result": "success"}]
+            events.append({"type": "done"})
+            artifact = run / "flutter-events.jsonl"
+            artifact.write_text("\n".join(json.dumps(event) for event in events) + "\n")
+            receipt["artifacts"] = {artifact.name: checks.digest(artifact)}
+            checks.write_json(run / (check_id + ".json"), receipt)
+        manifest = {"source": {}, "expected": {check_id: specification},
+                    "registryDelta": {}, "unmappedPaths": []}
+        return checks.finish_run(run, manifest, parent_exit=0, current_source={})
+
+    def test_registry_names_every_display_check(self):
+        for check_id, (field, names) in DISPLAY_CHECKS.items():
+            self.assertEqual(set(names) - set(self.rows[check_id][field]), set(), check_id)
+
+    def test_removing_a_named_display_check_fails_the_report(self):
+        for check_id, (field, names) in DISPLAY_CHECKS.items():
+            anchors = self.rows[check_id][field]
+            complete = self.report(check_id + "-all", check_id, anchors)
+            self.assertTrue(complete["complete"], complete["notRunChecks"])
+            for index, name in enumerate(names):
+                with self.subTest(name=name):
+                    report = self.report(f"{check_id}-{index}", check_id, [a for a in anchors if a != name])
+                    self.assertFalse(report["complete"])
+                    missing = [report["checks"][row] for row in report["notRunChecks"]]
+                    self.assertEqual([row.get("anchorSuffix", row.get("anchorPrefix")) for row in missing], [name])
+
+
+anchor_spec = importlib.util.spec_from_file_location(
+    "required_check_anchors", Path(__file__).with_name("required-check-anchors.py"))
+anchor_sources = importlib.util.module_from_spec(anchor_spec)
+anchor_spec.loader.exec_module(anchor_sources)
+
+CORPUS = """const _root = '../fixtures/review-display';
+const _linkedTexPrefix = 'pq/';
+void main() {
+""" + anchor_sources.CORPUS_LISTING + anchor_sources.CORPUS_SPLIT + """
+  test('corpus', () {});
+  for (final path in files) {
+    test('decoded: $path', () {});
+  }
+  for (final path in linkedTex) {
+    test('linked: $path', () {});
+  }
+}
+"""
+
+
+class AnchorsMatchSources(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="vault-check-anchor-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, files):
+        for name, content in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(content)
+
+    def assert_dart(self, source, resolved, unresolved, path="test/a_test.dart"):
+        self.write({"app/" + path: source})
+        anchors = [path + ": " + name for name in resolved + unresolved]
+        rows = [{"id": "host.flutter", "anchorPrefixes": anchors}]
+        self.assertEqual(anchor_sources.unresolved_anchors(self.root, rows), anchors[len(resolved):])
+
+    def test_every_registered_host_anchor_matches_a_declared_test(self):
+        root = Path(__file__).resolve().parents[1]
+        rows = checks.load_registry(root)["checks"]
+        self.assertEqual(anchor_sources.unresolved_anchors(root, rows), [])
+
+    def test_commented_and_unreached_dart_declarations_do_not_count(self):
+        self.assert_dart("""void main() {
+  // test('line', run);
+  /* outer /* nested */ test('block', run); */
+  test('kept // not a comment', () { expect("test('quoted', run);", 1); });
+  if (ready) test('guarded', run);
+  if (ready) {
+    test('conditional', run);
+  }
+  if (ready) for (final v in ['a']) {
+    test('conditional loop $v', run);
+  }
+  for (final v in ['a']) {
+    if (ready) continue;
+    test('skipped $v', run);
+  }
+  test(
+    'split '
+    'literal',
+    run,
+  );
+}
+void unused() {
+  test('helper', run);
+}
+""", ["kept // not a comment", "split literal"],
+                         ["line", "block", "quoted", "guarded", "conditional", "helper", "conditional loop a",
+                          "skipped a"])
+
+    def test_interpolated_values_must_come_from_the_loop(self):
+        self.assert_dart("""void main() {
+  for (final scenario in ['one', 'two']) {
+    testWidgets('Bonsai $scenario run', run);
+  }
+  for (final row in rows) {
+    test('row ${row['id']}', run);
+  }
+}
+""", ["Bonsai one run", "Bonsai two run", "row "], ["Bonsai three run", "row a"])
+
+    def test_viewport_names_come_from_the_indexed_entries(self):
+        self.write({"app/test/support/design_capture.dart": """
+const captureViewports = <CaptureViewport>[
+  (name: _rulesCapture ? '393-dark' : '390-dark', size: Size(390, 844)),
+  (name: '320-light', size: Size(320, 740)),
+];
+"""})
+        self.assert_dart("""import 'support/design_capture.dart';
+void main() {
+  for (final viewport in [captureViewports[0]]) {
+    testWidgets('at ${viewport.name}', run);
+  }
+}
+""", ["at 390-dark"], ["at 393-dark", "at 320-light"])
+
+    def test_a_fixture_name_must_be_in_the_list_of_its_own_loop(self):
+        self.write({"fixtures/review-display/kept.json": "{}",
+                    "fixtures/review-display/pq/linked.json": "{}"})
+        path = anchor_sources.CORPUS_TEST
+        self.assert_dart(CORPUS, ["decoded: kept.json", "linked: pq/linked.json"],
+                         ["decoded: pq/linked.json", "linked: kept.json", "decoded: gone.json"], path)
+        # A list built any other way is not one this can read.
+        narrowed = CORPUS.replace("  test('corpus'", "  files.removeLast();\n  test('corpus'")
+        self.assert_dart(narrowed, ["corpus"], ["decoded: kept.json"], path)
+
+    def test_a_group_prefixes_only_the_tests_inside_it(self):
+        self.assert_dart("""void main() {
+  group('outer', () {
+    test('inside', run);
+  });
+  test('outside', run);
+}
+""", ["outer inside", "outside"], ["outer outside", "inside"])
+
+    def test_rust_anchors_need_a_test_at_that_module_path(self):
+        self.write({
+            "crates/a/src/lib.rs": """mod moved;
+#[cfg(test)]
+#[path = "../extra/kept.rs"]
+mod renamed;
+#[cfg(feature = "off")]
+mod gated;
+mod inline {
+    #[test]
+    fn nested() { let brace = '{'; let text = r#"#[test] fn quoted() {}"#; }
+    fn helper() {}
+    #[test]
+    #[ignore = "slow"]
+    fn skipped() {}
+}
+// #[test] fn commented() {}
+""",
+            "crates/a/src/moved.rs": "#[test]\nfn child() {}\n",
+            "crates/a/extra/kept.rs": "#[test]\nfn there() {}\n",
+            "crates/a/src/gated.rs": "#[test]\nfn hidden() {}\n",
+            "crates/b/src/lib.rs": "#[test]\nfn elsewhere() {}\n"})
+        resolved = ["::inline::nested", "::moved::child", "::renamed::there"]
+        unresolved = ["::other::nested", "::inline::helper", "::inline::skipped", "::quoted",
+                      "::commented", "::gated::hidden", "::elsewhere"]
+        rows = [{"id": "host.rust", "format": "rust", "argv": ["cargo", "test", "-p", "a"],
+                 "anchorSuffixes": resolved + unresolved}]
+        self.assertEqual(anchor_sources.unresolved_anchors(self.root, rows), unresolved)
+
+
+class WalletEvidence(unittest.TestCase):
+    PASSED_LOG = ("external_peer::send ok\n"
+                  "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n")
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-wallet-")
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.vault = self.directory / "vault"
+        self.older = self.commit(self.vault, {"source.txt": "older"})
+        self.head = self.commit(self.vault, {"source.txt": "head"})
+
+    def commit(self, root, files):
+        if not (root / ".git").exists():
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+        for name, content in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(content)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture", "--allow-empty"], cwd=root, check=True)
+        return checks.git(root, "rev-parse", "HEAD").decode().strip()
+
+    def evidence(self, name, *, peer=None, log=None, scope="full", exit_code=0):
+        wallet = self.directory / ("wallet-" + name)
+        commit = self.commit(wallet, {
+            checks.WALLET_PEER_PIN: "# pin\nrepository=example\ncommit=" + (peer or self.head) + "\n",
+            checks.WALLET_SDK_PROVENANCE: json.dumps({"source_revision": "a" * 40, "source_tree": "b" * 40}),
+        })
+        output = self.directory / (name + ".log")
+        output.write_text(self.PASSED_LOG if log is None else log)
+        path = self.directory / (name + ".json")
+        checks.collect_wallet(wallet, commit, output, scope, exit_code, path)
+        return path, commit
+
+    def finish(self, name, path):
+        run = self.directory / ("run-" + name)
+        run.mkdir()
+        manifest = {"root": str(self.vault), "source": checks.source_identity(self.vault),
+                    "expected": {}, "registryDelta": {}, "unmappedPaths": []}
+        report = checks.finish_run(run, manifest, 0, manifest["source"], wallet_evidence=path)
+        return report, report["checks"]["external.wallet-peer"], (run / "report.md").read_text()
+
+    def test_missing_evidence_is_listed_as_not_run(self):
+        report, row, markdown = self.finish("missing", None)
+        self.assertEqual((row["status"], row["required"]), ("NOT_RUN", False))
+        self.assertIn("| external.wallet-peer | False | NOT_RUN | not run", markdown)
+        self.assertTrue(report["complete"])
+
+    def test_matching_evidence_records_the_wallet_commit_and_pins(self):
+        path, commit = self.evidence("match")
+        report, row, markdown = self.finish("match", path)
+        self.assertEqual((row["status"], row["required"]), ("PASSED", True))
+        self.assertEqual((row["walletCommit"], row["peerCommit"], row["sdkSourceRevision"]),
+                         (commit, self.head, "a" * 40))
+        for value in (commit, self.head, "a" * 40):
+            self.assertIn(value, markdown)
+        self.assertTrue(report["complete"])
+
+    def test_evidence_that_did_not_validate_this_source_is_never_a_pass(self):
+        cases = (("stale", {"peer": self.older}, "NOT_RUN", "stale: peer pin differs"),
+                 ("unknown", {"peer": "c" * 40}, "NOT_RUN", "stale: peer commit is unknown"),
+                 ("selected", {"scope": "selected"}, "NOT_RUN", "selected_scenarios_only"),
+                 ("empty", {"log": "test result: ok. 3 passed\n"}, "NOT_RUN", "no_completed_wallet_run"),
+                 ("failed", {"exit_code": 101}, "FAILED", "wallet_run_failed"))
+        for name, options, status, reason in cases:
+            with self.subTest(name=name):
+                report, row, _ = self.finish(name, self.evidence(name, **options)[0])
+                self.assertEqual(row["status"], status)
+                self.assertIn(reason, row["reason"])
+                self.assertFalse(report["complete"])
+
+    def test_uncommitted_vault_source_makes_evidence_stale(self):
+        path, _ = self.evidence("dirty")
+        (self.vault / "source.txt").write_text("edited")
+        report, row, _ = self.finish("dirty", path)
+        self.assertEqual(row["status"], "NOT_RUN")
+        self.assertIn("uncommitted", row["reason"])
+        self.assertFalse(report["complete"])
+
+    def test_absent_or_changed_recorded_files_fail(self):
+        path, _ = self.evidence("changed")
+        (self.directory / "changed.log").write_text("substituted")
+        for name, supplied in (("changed", path), ("absent", self.directory / "absent.json")):
+            with self.subTest(name=name):
+                report, row, _ = self.finish(name, supplied)
+                self.assertEqual(row["status"], "FAILED")
+                self.assertFalse(report["complete"])
+
+    def test_commands_record_and_judge_evidence_from_the_environment(self):
+        scripts = self.vault / "scripts"
+        self.head = self.commit(self.vault, {
+            "scripts/required-checks.py": Path(__file__).with_name("required-checks.py").read_text(),
+            "scripts/required-checks.json": json.dumps({"schema": 1, "contracts": {}, "checks": []}),
+        })
+        _, commit = self.evidence("source")
+        log = self.directory / "source.log"
+        recorded = self.directory / "recorded.json"
+        env = {key: value for key, value in os.environ.items() if key not in checks.RUN_ENVIRONMENT}
+        command = [sys.executable, "-IB", str(scripts / "required-checks.py")]
+        subprocess.run(command + ["collect-wallet", "--checkout", str(self.directory / "wallet-source"),
+                                  "--wallet-source", commit, "--log", str(log), "--scope", "full",
+                                  "--exit-code", "0", "--output", str(recorded)], env=env, check=True)
+        run = self.directory / "run-command"
+        checks.initialize(self.vault, run, "HEAD", "host")
+        result = subprocess.run(command + ["finish", "--run", str(run), "--parent-exit", "0"],
+                                env={**env, "VAULT_REQUIRED_CHECK_WALLET_EVIDENCE": str(recorded)},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("external.wallet-peer PASSED", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

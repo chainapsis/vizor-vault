@@ -16,6 +16,15 @@ requested source SHAs. Set VAULT_REQUIRED_CHECK_BASELINE to this bundle to compa
 individual framework outcomes. Without a bundle, comparison is optional and
 reported as NOT_RUN. Once requested, comparison must pass. Baseline equivalence
 never changes the original execution exit/status.
+
+`collect-wallet` records an external Wallet peer run, which this script never
+executes: the Wallet commit, that commit's scripts/vault-e2e/vault-peer.pin and
+rust/vendor/vault/PROVENANCE.json, and the caller's exit, scope and captured
+output of scripts/vault-e2e/run.sh. Set VAULT_REQUIRED_CHECK_WALLET_EVIDENCE to
+the recorded file. Without it the report lists external.wallet-peer as NOT_RUN.
+Once supplied it is required, and passes only for a full, successful run whose
+peer pin has the same tree as the committed Vault source under check. The SDK
+revision is recorded and not compared.
 """
 
 from datetime import datetime, timezone
@@ -36,7 +45,10 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 
 VALID_STATUSES = {"PASSED", "FAILED", "NOT_RUN"}
-RUN_ENVIRONMENT = ("VAULT_REQUIRED_CHECK_RUN", "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE")
+RUN_ENVIRONMENT = ("VAULT_REQUIRED_CHECK_RUN", "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE",
+                   "VAULT_REQUIRED_CHECK_WALLET_EVIDENCE")
+WALLET_PEER_PIN = "scripts/vault-e2e/vault-peer.pin"
+WALLET_SDK_PROVENANCE = "rust/vendor/vault/PROVENANCE.json"
 
 
 def build_report(expected, receipts):
@@ -748,7 +760,69 @@ def compare_baseline(root, baseline_path, manifest, inventories):
     return {"status": status, "comparisons": comparisons, "baselineSha256": digest(baseline_path)}
 
 
-def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
+def collect_wallet(checkout, wallet_source, log, scope, exit_code, output):
+    """Record a caller-attributed Wallet peer run; the pins come from its commit."""
+    if output.exists():
+        raise ValueError("Wallet evidence output must be new: " + str(output))
+    commit = git(checkout, "rev-parse", "--verify", wallet_source + "^{commit}").decode().strip()
+    pin = dict(line.split("=", 1) for line in git(checkout, "show", commit + ":" + WALLET_PEER_PIN).decode().splitlines()
+               if "=" in line and not line.startswith("#"))
+    sdk = json.loads(git(checkout, "show", commit + ":" + WALLET_SDK_PROVENANCE))
+    for value in (pin["commit"], sdk["source_revision"], sdk["source_tree"]):
+        if not re.fullmatch(r"[0-9a-f]{40}", value):
+            raise ValueError("Wallet pins must be full object ids")
+    evidence = {"schema": 1, "attribution": "caller_supplied_wallet_run", "walletCommit": commit,
+                "peerCommit": pin["commit"], "sdkSourceRevision": sdk["source_revision"],
+                "sdkSourceTree": sdk["source_tree"], "scope": scope, "exitCode": exit_code,
+                "log": str(log.resolve()), "logSha256": digest(log)}
+    write_json(output, evidence)
+    return evidence
+
+
+def wallet_run_completed(raw):
+    """Match the closing output of run.sh: its Flutter lane, or scenarios then a Rust summary."""
+    lines = raw.splitlines()
+    if any(re.fullmatch(r"external_peer::\S+ FAILED", line) for line in lines):
+        return False
+    if "Flutter host pixel smoke passed" in lines:
+        return True
+    scenarios = [index for index, line in enumerate(lines) if re.fullmatch(r"external_peer::\S+ ok", line)]
+    return bool(scenarios) and any(line.startswith("test result: ok.") for line in lines[scenarios[-1]:])
+
+
+def check_wallet_evidence(root, path, source):
+    """Judge recorded evidence against the Vault source of this run."""
+    evidence = json.loads(path.read_text())
+    if evidence.get("schema") != 1:
+        raise ValueError("unsupported Wallet evidence schema")
+    log = Path(evidence["log"])
+    if digest(log) != evidence["logSha256"]:
+        raise ValueError("Wallet run log changed after it was recorded")
+    row = {key: evidence[key] for key in ("attribution", "walletCommit", "peerCommit", "sdkSourceRevision",
+                                          "sdkSourceTree", "scope", "exitCode", "logSha256")}
+    if type(row["exitCode"]) is not int:
+        raise ValueError("Wallet exit code must be an integer")
+    known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", row["peerCommit"] + "^{tree}"],
+                           cwd=root, capture_output=True, text=True)
+    if row["exitCode"] != 0:
+        status, reason = "FAILED", "wallet_run_failed"
+    elif row["scope"] != "full":
+        status, reason = "NOT_RUN", "selected_scenarios_only"
+    elif not wallet_run_completed(log.read_text(errors="replace")):
+        status, reason = "NOT_RUN", "no_completed_wallet_run_in_log"
+    elif known.returncode != 0:
+        status, reason = "NOT_RUN", "stale: peer commit is unknown to this checkout"
+    elif known.stdout.strip() != source["tree"]:
+        status, reason = "NOT_RUN", "stale: peer pin differs from Vault " + source["sha"]
+    elif git(root, "status", "--porcelain").strip():
+        status, reason = "NOT_RUN", "stale: Vault source has uncommitted changes"
+    else:
+        status, reason = "PASSED", "validated"
+    identity = "wallet {walletCommit}, peer {peerCommit}, SDK {sdkSourceRevision}".format(**row)
+    return {**row, "status": status, "reason": reason + "; " + identity}
+
+
+def finish_run(directory, manifest, parent_exit, current_source, baseline=None, wallet_evidence=None):
     expected, receipts, inventories = dict(manifest["expected"]), {}, {}
     source_matches = current_source == manifest["source"]
     expected["source.integrity"] = {}
@@ -821,6 +895,15 @@ def finish_run(directory, manifest, parent_exit, current_source, baseline=None):
             expected["comparison.collector"] = {}
             receipts["comparison.collector"] = {"status": "FAILED", "reason": str(error)}
             receipts["comparison.failure-names"] = {"status": "NOT_RUN", "reason": "unusable_baseline"}
+    expected["external.wallet-peer"] = {"required": wallet_evidence is not None,
+                                        "selectionReason": "optional_evidence_not_supplied"}
+    receipts["external.wallet-peer"] = {"status": "NOT_RUN", "reason": "not run: no Wallet evidence supplied"}
+    if wallet_evidence is not None:
+        try:
+            receipts["external.wallet-peer"] = check_wallet_evidence(
+                Path(manifest["root"]), wallet_evidence, current_source)
+        except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+            receipts["external.wallet-peer"] = {"status": "FAILED", "reason": "unusable Wallet evidence: " + str(error)}
     report = {**build_report(expected, receipts), "parentExitCode": parent_exit,
               "source": manifest["source"], "sourceAtFinish": current_source,
               "ended": utc_now(), "baseSha": manifest.get("baseSha"), "inventories": inventories}
@@ -853,6 +936,15 @@ def main():
     finish.add_argument("--run", type=Path, required=True)
     finish.add_argument("--parent-exit", type=int, required=True)
     finish.add_argument("--baseline", type=Path, default=os.environ.get("VAULT_REQUIRED_CHECK_BASELINE"))
+    finish.add_argument("--wallet-evidence", type=Path,
+                        default=os.environ.get("VAULT_REQUIRED_CHECK_WALLET_EVIDENCE"))
+    wallet = commands.add_parser("collect-wallet")
+    wallet.add_argument("--checkout", type=Path, required=True)
+    wallet.add_argument("--wallet-source", required=True)
+    wallet.add_argument("--log", type=Path, required=True)
+    wallet.add_argument("--scope", choices=("full", "selected"), required=True)
+    wallet.add_argument("--exit-code", type=int, required=True)
+    wallet.add_argument("--output", type=Path, required=True)
     collect = commands.add_parser("collect")
     collect.add_argument("--check", required=True)
     collect.add_argument("--artifact", type=Path, required=True)
@@ -868,6 +960,10 @@ def main():
         collect_external(ROOT, args.check, args.artifact, args.provenance, args.source,
                          args.requested_source, args.format, args.scope, args.exit_code, args.output)
         return 0
+    if args.command == "collect-wallet":
+        collect_wallet(args.checkout.resolve(), args.wallet_source, args.log, args.scope,
+                       args.exit_code, args.output)
+        return 0
     directory = args.run.resolve()
     if args.command == "init":
         initialize(ROOT, directory, args.base, args.lane)
@@ -881,8 +977,10 @@ def main():
         return receipt["exitCode"] if receipt["exitCode"] >= 0 else 128 - receipt["exitCode"]
     else:
         manifest = json.loads((directory / "run.json").read_text())
-        report = finish_run(directory, manifest, args.parent_exit, source_identity(ROOT), args.baseline)
+        report = finish_run(directory, manifest, args.parent_exit, source_identity(ROOT), args.baseline,
+                            args.wallet_evidence)
         print("Required-check report: " + str(directory / "report.md"))
+        print("external.wallet-peer {status}: {reason}".format(**report["checks"]["external.wallet-peer"]))
         for key, status in (("failedChecks", "FAILED"), ("notRunChecks", "NOT_RUN")):
             if report[key]:
                 print(f"Required checks {status}: " + ", ".join(report[key]), file=sys.stderr)
