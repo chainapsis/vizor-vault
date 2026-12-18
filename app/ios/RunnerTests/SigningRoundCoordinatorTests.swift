@@ -479,6 +479,18 @@ extension SharedSpendTests {
     }
   }
 
+  func testStorageFailureReportsOneErrorEventPerClose() {
+    onMain {
+      let f = IOSSigningRoundFake(self); f.prepareStatus = 9
+      XCTAssertNil(f.review(f.scanned()))
+      XCTAssertTrue(f.rounds.hasCleanupFault)
+      XCTAssertFalse(f.rounds.hasOwner)
+      let errors = f.events.filter { $0["phase"] as? String == "error" }
+      XCTAssertEqual(errors.count, 1)
+      XCTAssertEqual(errors.first?["result"] as? [String: String], ["code": "storage"])
+    }
+  }
+
   func testStorageFailureRetainsItsCodeWhenItInvalidatesTheWalletContext() {
     onMain {
       let f = IOSSigningRoundFake(self); f.prepareStatus = 9

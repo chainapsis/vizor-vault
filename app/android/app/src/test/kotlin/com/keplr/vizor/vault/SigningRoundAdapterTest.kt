@@ -813,6 +813,20 @@ class SigningRoundAdapterTest {
         assertEquals(mapOf("code" to "storage"), event["result"])
     }
 
+    @Test fun stoppedStorageFailurePublishesOneErrorEventForItsClose() {
+        val f = Fixture()
+        val alias = f.coordinator.startRound(f.id).getOrThrow().handle
+        assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        f.native.stoppedStatus = 9
+        assertFalse(f.coordinator.cameraStopped(alias))
+        f.scheduler.drain()
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.hasOwner)
+        val event = f.events.single()
+        assertEquals("error", event["phase"])
+        assertEquals(mapOf("code" to "storage"), event["result"])
+    }
+
     @Test fun `native progress and physical stop publish the events that advance Flutter`() {
         val f = Fixture()
         val alias = f.coordinator.startRound(f.id).getOrThrow().handle

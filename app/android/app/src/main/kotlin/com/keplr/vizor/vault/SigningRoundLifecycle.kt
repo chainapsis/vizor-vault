@@ -58,6 +58,8 @@ internal sealed class SigningRoundLifecycle(
         var aborted: Scan? = null
         /** The whole round was asked to end, so its end is announced. */
         var ending = false
+        /** A storage error was already reported for this operation's close. */
+        var storageErrorReported = false
         var frameRunning = false
         val onClosed = mutableListOf<() -> Unit>()
         fun erase() { scan?.erase(); review?.erase(); response?.erase(); scan = null; review = null; response = null }
@@ -366,8 +368,16 @@ internal sealed class SigningRoundLifecycle(
             current.erase()
             operation = null
             val id = current.id
-            if (current.ending) scheduler.main { event(envelope(id, if (fault) "error" else "revoked",
-                if (fault) mapOf("code" to "storage") else emptyMap())) }
+            if (current.ending) {
+                if (fault) {
+                    if (!current.storageErrorReported) {
+                        current.storageErrorReported = true
+                        scheduler.main { event(envelope(id, "error", mapOf("code" to "storage"))) }
+                    }
+                } else {
+                    scheduler.main { event(envelope(id, "revoked", emptyMap())) }
+                }
+            }
         }
         completion?.invoke(if (fault) failure(VaultFailureCode.STORAGE)
             else Result.failure(scan?.failure ?: VaultFailure(VaultFailureCode.CANCELLED)))
@@ -437,8 +447,11 @@ internal sealed class SigningRoundLifecycle(
 
     protected fun envelope(id: String, phase: String, result: Map<String, Any?>): Map<String, Any?> =
         mapOf("version" to 1, "kind" to "sharedSpend", "id" to id, "phase" to phase, "result" to result)
-    private fun publishScanError(scan: Scan, error: Throwable) = publishScanEvent(checkNotNull(operation), scan, "error",
-        ((error as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)).signingErrorResult())
+    private fun publishScanError(scan: Scan, error: Throwable) {
+        val result = ((error as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)).signingErrorResult()
+        if (result["code"] == "storage") operation?.storageErrorReported = true
+        publishScanEvent(checkNotNull(operation), scan, "error", result)
+    }
 
     private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>) {
         val capture = scan.capture

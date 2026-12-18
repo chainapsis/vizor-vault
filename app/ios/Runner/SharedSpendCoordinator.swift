@@ -90,6 +90,8 @@ final class IOSSigningRoundCoordinator {
     var review: Review?
     var response: Response?
     var privacyRevocationSent = false
+    /// A storage error was already reported for this operation's close.
+    var storageErrorReported = false
     /// The native work was asked to end, so its close is announced.
     var ending = false
     /// The last cancelled scan whose earlier response stayed.
@@ -220,9 +222,15 @@ final class IOSSigningRoundCoordinator {
       current.review = nil; current.response = nil
       operation = nil
       current.storageOwner.close()
-      if current.ending, !current.privacyRevocationSent || hasCleanupFault {
-        native.event(envelope(current, phase: hasCleanupFault ? "error" : "revoked",
-          result: hasCleanupFault ? ["code": "storage"] : [:]))
+      if current.ending {
+        if hasCleanupFault {
+          if !current.storageErrorReported {
+            current.storageErrorReported = true
+            native.event(envelope(current, phase: "error", result: ["code": "storage"]))
+          }
+        } else if !current.privacyRevocationSent {
+          native.event(envelope(current, phase: "revoked", result: [:]))
+        }
       }
     }
     completion?(.failure(hasCleanupFault ? .storage : (failure ?? .cancelled)))
@@ -231,7 +239,14 @@ final class IOSSigningRoundCoordinator {
   /// Reports a failure once and ends what it belongs to.
   func fail(_ current: Operation, _ failure: IOSVaultFailure, whole: Bool = false) {
     if failure != .cancelled {
-      native.event(envelope(current, phase: "error", result: errorResult(failure)))
+      if failure == .storage {
+        if !current.storageErrorReported {
+          current.storageErrorReported = true
+          native.event(envelope(current, phase: "error", result: errorResult(failure)))
+        }
+      } else {
+        native.event(envelope(current, phase: "error", result: errorResult(failure)))
+      }
       current.scan?.failure = failure
       if failure == .storage { hasCleanupFault = true; current.storageOwner.block() }
     }
