@@ -112,6 +112,6 @@ class MainActivityFaultedLockRoutingTest {
         } finally { unregistered.close() }
         exerciseProductionAutoLockDelivery(activity)
         assertEquals(1, steps)
-        activity.sessionSelection.requireAdmission()
+        assertNull(activity.sessionSelection.refusal(Admit.START, AdmissionFact.FOREGROUND))
     }
 }

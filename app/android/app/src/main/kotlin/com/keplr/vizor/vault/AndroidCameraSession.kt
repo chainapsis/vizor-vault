@@ -33,7 +33,7 @@ internal sealed class AndroidCameraSession(
             PackageManager.PERMISSION_GRANTED
         ) {
             result.success(true)
-        } else if (host.custodyBusy) {
+        } else if (activity.admissionRefusal(Admit.START) != null) {
             result.error("camera_resource_limit", "Camera request is busy.", null)
         } else {
             val ticket = try { host.cameraPermission.reserve { outcome ->
@@ -132,8 +132,7 @@ internal sealed class AndroidCameraSession(
         val scope = host.nativeScope ?: return null
         if (currentCapture !== record || record.source.admission !== physical || physical.viewId != viewId ||
             scope.captureRootGeneration != record.source.rootGeneration || scope.id != record.source.id || !scope.owner.isCurrent ||
-            activity.cameraAdmissions.recordFor(physical) !== record || !host.isForeground || host.custodyUnavailable ||
-            activity.sharedSpends.hasCleanupFault || activity.unifiedScans.hasCleanupFault || activity.addressScans.hasCleanupFault ||
+            activity.cameraAdmissions.recordFor(physical) !== record || activity.admissionRefusal(Admit.CAMERA) != null ||
             unifiedPrivacyPending || addressPrivacyPending ||
             host.appPrivacyCover.held) return null
         val consumer = activity.cameraAdmissions.currentConsumer(physical) ?: return null
@@ -216,12 +215,12 @@ internal sealed class AndroidCameraSession(
         return true
     }
 
-    internal fun canDeliverCameraPreflight(): Boolean = host.screenIsInteractive() && !host.custodyUnavailable
+    internal fun canDeliverCameraPreflight(): Boolean = host.screenIsInteractive() &&
+        activity.admissionRefusal(Admit.CAMERA, AdmissionFact.FOREGROUND) == null
 
     internal fun cameraAllowed(handle: String): Boolean =
-        host.isForeground && !host.custodyUnavailable && !activity.sharedSpends.hasCleanupFault &&
-            !activity.unifiedScans.hasCleanupFault && !unifiedPrivacyPending && (!activity.unifiedScans.hasOwner || activity.unifiedScans.allowsCamera(handle)) &&
-            !activity.addressScans.hasCleanupFault && !addressPrivacyPending &&
+        activity.admissionRefusal(Admit.CAMERA) == null && !unifiedPrivacyPending && (!activity.unifiedScans.hasOwner || activity.unifiedScans.allowsCamera(handle)) &&
+            !addressPrivacyPending &&
             (!activity.sharedSpends.hasOwner || activity.sharedSpends.allowsCamera(handle)) &&
             (!activity.addressScans.hasOwner || activity.addressScans.allowsCamera(handle))
 }

@@ -177,8 +177,8 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onResume")
         assertTrue(f.rounds.hasOwner)
         assertTrue("Keep-awake returns for the live scan", f.awake)
-        assertTrue("The retained round keeps custody busy, so resume skips the generic reset",
-            ReflectionHelpers.callInstanceMethod<Boolean>(f.activity, "getCustodyBusy"))
+        assertEquals("The retained round keeps its root, so nothing new starts",
+            VaultFailureCode.BUSY, f.activity.admissionRefusal(Admit.START))
         assertNotNull(f.get("nativeScope"))
         assertTrue(f.owner.isCurrent)
         assertFalse(f.rounds.scanFrame(alias, byteArrayOf(2)).getOrThrow().complete)
@@ -292,8 +292,8 @@ class MainActivityTransientInactivityTest {
         f.owner.close()
         f.set("nativeScope", null)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "ACCOUNT" }, "ef".repeat(32), false)
+        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "ACCOUNT" }, "ef".repeat(32), Admit.START, false)
         val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }
             .get(scope) as AndroidVaultStorageGate.Owner
         try {

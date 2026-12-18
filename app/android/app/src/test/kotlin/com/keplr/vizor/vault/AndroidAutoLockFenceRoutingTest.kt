@@ -28,7 +28,7 @@ class AndroidAutoLockFenceRoutingTest {
         val finishAfterPendingRead = java.util.concurrent.atomic.AtomicBoolean(false)
         val claims = java.util.concurrent.atomic.AtomicInteger()
         val driver = TestSessionDriver()
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             if (command == SessionCommand.LOCK_STEP) {
                 entered.countDown()
                 check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
@@ -72,7 +72,7 @@ class AndroidAutoLockFenceRoutingTest {
         val claims = java.util.concurrent.atomic.AtomicInteger()
         val driver = TestSessionDriver()
         var newerFence = false
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             driver.call(command, now, ticket).let { response ->
                 if (command == SessionCommand.LOCK_CLAIM && response.status == 0) claims.incrementAndGet()
                 // Rust invalidates the completed receipt when a fresh fence begins.
@@ -89,7 +89,7 @@ class AndroidAutoLockFenceRoutingTest {
             assertFalse(activity.sessionSelection.isDraining())
             assertNotNull(ReflectionHelpers.getField<SessionSelection.Lease?>(activity, "sessionLockTask"))
             newerFence = true
-            activity.sessionSelection.command(SessionCommand.LOCK_FENCE)
+            activity.sessionSelection.command(SCRIPTED_FENCE)
             lifecycle.invoke(activity)
             assertEquals("The finished task still owns delivery", 1, claims.get())
             repeat(2) { awaitActivityLockWorker(activity) }

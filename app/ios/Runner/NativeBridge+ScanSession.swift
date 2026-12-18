@@ -419,8 +419,7 @@ extension NativeBridge {
 
   var canRequestCameraPermission: Bool {
     precondition(Thread.isMainThread)
-    guard lifecycleGate.ticketIfActive() != nil else { return false }
-    return cameraAuthorized || (!custodyUnavailable && !cameraAdmissions.hasOwner)
+    return cameraAuthorized ? lifecycleGate.ticketIfActive() != nil : admissionFailure(VAULT_ADMIT_START) == nil
   }
 
   func requestCameraPermission(reply: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
@@ -428,7 +427,7 @@ extension NativeBridge {
     guard lifecycleGate.ticketIfActive() != nil else { reply(.failure(.inactive)); return }
     let status = cameraAuthorizationStatus
     if status == .authorized { reply(.success(true)); return }
-    guard !custodyUnavailable, !cameraAdmissions.hasOwner else { reply(.failure(.busy)); return }
+    guard admissionFailure(VAULT_ADMIT_START) == nil else { reply(.failure(.busy)); return }
     do {
       try cameraPermission.request({ completed in
         switch status {
@@ -449,9 +448,7 @@ extension NativeBridge {
   }
 
   func cameraCanStart(_ handle: String) -> Bool {
-    guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized, !vault.isBusy,
-          !vault.hasCleanupFault, !scanAdmissionUnavailable, !hasAccountReveal else { return false }
-    guard !addressScans.hasCleanupFault else { return false }
+    guard accountDisplayIsSafe, cameraAuthorized, admissionFailure(VAULT_ADMIT_CAMERA) == nil else { return false }
     if addressScans.hasOwner { return addressScans.allowsCamera(handle) }
     if unifiedScans.ownsHandle(handle) { return unifiedScans.allowsCamera(handle) }
     if signingRounds.ownsHandle(handle) { return signingRounds.allowsCamera(handle) }
@@ -497,18 +494,9 @@ extension NativeBridge {
         method: call.method, arguments: call.arguments), let purpose = request.purpose else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan.")); return
       }
-      guard !vault.hasCleanupFault,
-            !signingRounds.hasCleanupFault,
-            !addressScans.hasCleanupFault, !unifiedScans.hasCleanupFault,
-            !scanAdmissionFault else {
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-      }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        result(Self.flutterError(code: "vault_busy", message: "Unified scan is unavailable now.")); return
-      }
-      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
-        let code = lifecycleGate.ticketIfActive() == nil || !accountDisplayIsSafe
-          ? "vault_inactive" : "vault_camera_permission"
+      guard !refuses(VAULT_ADMIT_START, result, "Unified scan is unavailable now.") else { return }
+      guard accountDisplayIsSafe, cameraAuthorized else {
+        let code = accountDisplayIsSafe ? "vault_camera_permission" : "vault_inactive"
         result(Self.flutterError(code: code, message: "Private camera is unavailable now.")); return
       }
       switch unifiedScans.start(id: request.id, purpose: purpose) {
@@ -619,13 +607,8 @@ extension NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address scan.")); return
       }
-      guard !vault.hasCleanupFault, !addressScans.hasCleanupFault, !scanAdmissionFault else {
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-      }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        result(Self.flutterError(code: "vault_busy", message: "Address scan is unavailable now.")); return
-      }
-      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
+      guard !refuses(VAULT_ADMIT_START, result, "Address scan is unavailable now.") else { return }
+      guard accountDisplayIsSafe, cameraAuthorized else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
       }
       addressScans.start(id: id) { completion in
@@ -680,21 +663,12 @@ extension NativeBridge {
       guard let id = IOSSigningRoundRequest.id(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing scan.")); return
       }
-      guard !vault.hasCleanupFault, !signingRounds.hasCleanupFault,
-            !addressScans.hasCleanupFault, !scanAdmissionFault else {
-        result(Self.sharedSpendError(id: id, code: "storage")); return
+      let resuming = signingRounds.hasOwner && signingRounds.canStart(id: id)
+      if let failure = admissionFailure(resuming ? VAULT_ADMIT_RESUME : VAULT_ADMIT_START) {
+        result(Self.sharedSpendError(id: id, failure: failure)); return
       }
-      let resuming = signingRounds.canStart(id: id)
-      let otherCustodyUnavailable = vault.isBusy || storageGate.removalPending ||
-        cameraPermission.isPending || scanAdmissionUnavailable || hasAccountReveal ||
-        addressScans.hasOwner || addressScans.hasCleanupFault
-      guard !otherCustodyUnavailable, !cameraAdmissions.hasOwner,
-            (!signingRounds.hasOwner || resuming) else {
-        result(Self.sharedSpendError(id: id, code: "busy")); return
-      }
-      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
-        let code = lifecycleGate.ticketIfActive() == nil || !accountDisplayIsSafe
-          ? "inactive" : "camera_permission"
+      guard accountDisplayIsSafe, cameraAuthorized else {
+        let code = accountDisplayIsSafe ? "camera_permission" : "inactive"
         result(Self.sharedSpendError(id: id, code: code)); return
       }
       let root: IOSVaultStorageGate.Owner

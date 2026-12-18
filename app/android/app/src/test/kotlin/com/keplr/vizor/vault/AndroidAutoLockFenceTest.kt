@@ -71,7 +71,7 @@ class AndroidAutoLockFenceTest {
     }
 
     @Test fun aRefusedExplicitClaimLeavesNoRetryIntentBehind() {
-        val selection = SessionSelection(SessionTransitionDriver { command, _, _ ->
+        val selection = SessionSelection(scriptedSessionDriver { command, _, _ ->
             SessionTransitionResult(if (command == SessionCommand.LOCK_CLAIM) 4 else 0,
                 SessionCommand.LOCK_PENDING or SessionCommand.LOCK_IN_FLIGHT)
         }, { 0L }, {}, { true })
@@ -84,7 +84,7 @@ class AndroidAutoLockFenceTest {
         val driver = TestSessionDriver()
         val selection = driver.selection()
         // Rust fenced for lifecycle. The user claims it before that request settles.
-        driver.call(SessionCommand.LOCK_FENCE, 0, 0)
+        driver.call(SCRIPTED_FENCE, 0, 0)
         val explicit = checkNotNull(selection.beginExplicit())
         selection.lifecycleLockRequested()
         assertTrue(selection.requiresExplicitLockRetry())

@@ -48,21 +48,16 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             }
             "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount" -> {
                 val id = AccountReveal.parse(call.arguments)
-                when {
-                    id == null -> result.error("invalid_argument", "Invalid account reveal.", null)
-                    !isForeground -> result.error("vault_inactive", "Account reveal is unavailable now.", null)
-                    custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                    custodyBusy -> result.error("vault_busy", "Account reveal is unavailable now.", null)
-                    else -> revealAccount(id, result) { completion ->
-                        when (call.method) {
-                            "revealAccount" ->
-                                activity.nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, completion)
-                            "revealReceiveAddress" ->
-                                activity.nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
-                            // Same owner, id and concealment; a fresh protected read.
-                            "revealQuantumSafeAddress" -> activity.nativeVault.revealPqReceiveAddress(id, completion)
-                            else -> activity.nativeVault.revealPqAccountQr(id, completion)
-                        }
+                if (id == null) result.error("invalid_argument", "Invalid account reveal.", null)
+                else revealAccount(id, result) { completion ->
+                    when (call.method) {
+                        "revealAccount" ->
+                            activity.nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, completion)
+                        "revealReceiveAddress" ->
+                            activity.nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
+                        // Same owner, id and concealment; a fresh protected read.
+                        "revealQuantumSafeAddress" -> activity.nativeVault.revealPqReceiveAddress(id, completion)
+                        else -> activity.nativeVault.revealPqAccountQr(id, completion)
                     }
                 }
             }
@@ -128,8 +123,10 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
 
     fun presentWalletAction(kind: Int, id: String = randomPrivateId(),
         admission: CredentialOperationAdmission? = null, completion: (Result<Unit>) -> Unit) {
-        if (!isForeground || custodyFault || admission == null) {
-            completion(Result.failure(VaultFailure(if (custodyFault) VaultFailureCode.STORAGE else VaultFailureCode.INACTIVE)))
+        val refusal = activity.admissionRefusal(Admit.START)
+        // Rust reports busy last, so busy alone may still resume this exact flow.
+        if (admission == null || refusal != null && refusal != VaultFailureCode.BUSY) {
+            completion(Result.failure(VaultFailure(refusal ?: VaultFailureCode.INACTIVE)))
             return
         }
         val previous = walletFlow
@@ -155,8 +152,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             } catch (error: Exception) { completion(Result.failure(error)) }
             return
         }
-        if (custodyBusy || kind == 3 && retiredPasscodeChangeId == id) {
-            completion(Result.failure(VaultFailure(if (custodyBusy) VaultFailureCode.BUSY else VaultFailureCode.EXPIRED)))
+        if (refusal != null || kind == 3 && retiredPasscodeChangeId == id) {
+            completion(Result.failure(VaultFailure(refusal ?: VaultFailureCode.EXPIRED)))
             return
         }
         val scope = try { reserveScope(ScopeKind.WALLET, id) }
@@ -285,12 +282,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         result: MethodChannel.Result,
         signingPolicy: WalletSigningPolicy? = null,
     ) {
-        if (custodyFault) {
-            result.error("vault_storage", "Biometric configuration cleanup was not confirmed.", null)
-            return
-        }
-        if (!isForeground || custodyBusy) {
-            result.error("vault_busy", "Biometric configuration is unavailable now.", null)
+        activity.admissionRefusal(Admit.START)?.let {
+            result.error(androidVaultChannelCode(it), "Biometric configuration is unavailable now.", null)
             return
         }
         val prepared = walletSettings.prepare(result, signingPolicy, activity::vaultBiometricsConfigured) ?: return
@@ -355,13 +348,11 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     }
 
     fun inspectVaultWithViewing(result: MethodChannel.Result) {
-        if (custodyFault) {
-            appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
-            result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            return
-        }
-        if (!isForeground || custodyBusy) {
-            result.error("vault_busy", "Vault inspection is unavailable now.", null)
+        activity.admissionRefusal(Admit.START)?.let { refusal ->
+            if (refusal == VaultFailureCode.STORAGE) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
+            // Dart defers an inspection that was never admitted.
+            result.error(if (refusal == VaultFailureCode.STORAGE) "vault_storage" else "vault_busy",
+                "Vault inspection is unavailable now.", null)
             return
         }
         val requestEpoch = ++vaultInspectEpoch
@@ -373,7 +364,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 inspectVaultNativeEntry()
             } else null
             activity.runOnUiThread {
-                if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy ||
+                if (requestEpoch != vaultInspectEpoch || activity.admissionRefusal(Admit.READ) != null ||
                     !activity.rustAdmission.isCurrent(ticket) || storageTicket == null ||
                     !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) {
                     result.error("vault_inactive", "Vault inspection was interrupted.", null)
@@ -434,7 +425,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         probeExecutor.execute {
             val locked = releaseWalletFlowNative(ByteArray(0), lockSelectedWallet = true)
             activity.runOnUiThread {
-                if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy) {
+                if (requestEpoch != vaultInspectEpoch || activity.admissionRefusal(Admit.READ) != null) {
                     result.error("vault_inactive", "Vault inspection was interrupted.", null)
                 } else if (locked.isFailure) {
                     result.error("vault_storage", "Vault inspection did not complete.", null)
@@ -469,7 +460,9 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         inspectVaultNativeEntry().first
                     } else null
                     activity.runOnUiThread {
-                        if (requestEpoch != vaultInspectEpoch || custodyBusy ||
+                        // The credential prompt may still be leaving the foreground.
+                        if (requestEpoch != vaultInspectEpoch ||
+                            activity.admissionRefusal(Admit.READ, AdmissionFact.FOREGROUND) != null ||
                             !activity.rustAdmission.isCurrent(refreshedTicket) || refreshedStorageTicket == null ||
                             !AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket)) {
                             result.error("vault_inactive", "Vault inspection was interrupted.", null)

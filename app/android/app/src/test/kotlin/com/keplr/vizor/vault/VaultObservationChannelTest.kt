@@ -30,7 +30,11 @@ class VaultObservationChannelTest {
 
         private val channel = VaultObservationChannel(
             admission, storage, worker, ui,
-            foreground = { foreground }, fault = { storage.hasCleanupFault }, busy = { busy },
+            refusal = {
+                if (storage.hasCleanupFault) VaultFailureCode.STORAGE
+                else if (!foreground) VaultFailureCode.INACTIVE
+                else if (busy) VaultFailureCode.BUSY else null
+            },
             inventory = { events += "inspect"; AndroidVaultInventory(state) },
             capacity = { events += "inspect"; check(!fail); false },
             capabilities = { events += "probe"; check(!fail); mapOf("status" to "sample") },

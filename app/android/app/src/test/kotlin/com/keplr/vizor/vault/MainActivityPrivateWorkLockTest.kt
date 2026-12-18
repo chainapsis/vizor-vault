@@ -64,7 +64,7 @@ class MainActivityPrivateWorkLockTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val driver = TestSessionDriver()
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             if (command == SessionCommand.LOCK_STEP) {
                 entered.countDown()
                 if (nativeFirst) check(release.await(2, TimeUnit.SECONDS))
@@ -122,8 +122,8 @@ class MainActivityPrivateWorkLockTest {
             field("addressScans\$delegate", lazyOf(addresses)); field("isForeground", true)
             val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java,
-                Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-                .invoke(activity, kind.enumConstants.single { it.toString() == "WALLET" }, "ab".repeat(32), false)
+                Admit::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, kind.enumConstants.single { it.toString() == "WALLET" }, "ab".repeat(32), Admit.START, false)
             val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
             val child = root.acquireUse()
             val ticket = work.pending.single()
@@ -135,7 +135,7 @@ class MainActivityPrivateWorkLockTest {
             activity.lifecycleWalletLock = { steps++; stepped.countDown(); true }
             val original = activity.sessionSelection.driver
             var interrupt = interrupted
-            activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
                 val receipt = original.call(command, now, ticket)
                 if (command == SessionCommand.LOCK_STEP && receipt.status == 0 && interrupt) {
                     interrupt = false

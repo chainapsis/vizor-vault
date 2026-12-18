@@ -43,7 +43,7 @@ internal class PublicPresentationCapture(
             field("accountRevealId") != null || field("accountDisplayId") != null ||
             activity.pairingContextExport != null || activity.nativeVault.isBusy || activity.nativeVault.hasCleanupFault ||
             gate.hasForeignOwner(null) || gate.removalPending || gate.hasCleanupFault ||
-            flag("getCustodyBusy") || flag("getCustodyFault") || activity.testAuth.snapshot().length() != authCount ||
+            activity.admissionRefusal(Admit.START) != null || flag("getCustodyFault") || activity.testAuth.snapshot().length() != authCount ||
             activity.nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE ||
             AppAppearance.isDark(activity) != profile.endsWith("dark") ||
             window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null

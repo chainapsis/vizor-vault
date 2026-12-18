@@ -5,12 +5,23 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 
 internal object SessionCommand {
-    const val LOCK_FENCE = 1; const val LOCK_CLAIM = 2; const val LOCK_STEP = 3
+    const val LOCK_CLAIM = 2; const val LOCK_STEP = 3
     const val LOCK_ABANDON = 4; const val LOCK_FAILED = 5; const val CLOSE_REQUEST = 6
     const val CLOSE_STEP = 7; const val STATE = 8; const val ADMISSION_BEGIN = 9
     const val ADMISSION_END = 10; const val CLEANUP_FAILED = 11; const val LOCK_RECEIPT = 12
     const val LOCK_PENDING = 1; const val LOCK_IN_FLIGHT = 2; const val LOCK_FAILURE = 4
     const val CLOSE_PENDING = 8; const val SWITCH_PENDING = 16; const val CLEANUP_FAULT = 32
+}
+
+/** What native is about to do. [checksExpiry] lets an expired return fence first. */
+internal enum class Admit(val raw: Int, val checksExpiry: Boolean = true) {
+    START(1), READ(2, false), CLOSE(3), RESUME(4), CAMERA(5, false), OWNED(6)
+}
+
+/** The facts only native can see. Rust owns every other admission input. */
+internal object AdmissionFact {
+    const val FOREGROUND = 1; const val CLEANUP_FAULT = 2; const val ROOT = 4
+    const val OPERATION = 8; const val CAMERA_OWNER = 16; const val PRESENTATION = 32
 }
 
 internal data class SessionTransitionResult(
@@ -37,6 +48,7 @@ internal data class SessionTransitionResult(
 
 internal fun interface SessionTransitionDriver {
     fun call(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult
+    fun admission(purpose: Int, facts: Int): Int = NativeBridge.admission(purpose, facts)
 }
 
 internal object RustSessionTransitionDriver : SessionTransitionDriver {
@@ -117,12 +129,15 @@ internal class SessionSelection(
         }
     }
 
-    fun requireAdmission() {
-        if (!beforeAdmission()) throw VaultFailure(VaultFailureCode.INACTIVE)
-        val state = state()
-        if (state.faulted || state.status != 0) throw VaultFailure(VaultFailureCode.STORAGE)
-        if (state.flags and (SessionCommand.LOCK_PENDING or SessionCommand.CLOSE_PENDING or SessionCommand.SWITCH_PENDING) != 0)
-            throw VaultFailure(VaultFailureCode.BUSY)
+    /** Rust's one admission decision; null admits. A bridge failure reads as storage. */
+    fun refusal(purpose: Admit, facts: Int): VaultFailureCode? {
+        val current = if (purpose.checksExpiry && !beforeAdmission()) facts and AdmissionFact.FOREGROUND.inv() else facts
+        return when (runCatching { driver.admission(purpose.raw, current) }.getOrNull()) {
+            0 -> null
+            2 -> VaultFailureCode.INACTIVE
+            3 -> VaultFailureCode.BUSY
+            else -> VaultFailureCode.STORAGE
+        }
     }
 
     /** Acquiring a native storage use is atomic with Lock admission through a

@@ -1,0 +1,95 @@
+//! The one admission decision for protected work.
+//!
+//! Native reports facts only it can see and relays the answer. Session, Auto-lock
+//! and registered-work state come from this owner, so no platform repeats them.
+//! Both platforms get one order: storage, then inactive, then busy. Admission
+//! is a decision, not a grant: `vault_work_begin` and the native storage root
+//! still refuse atomically whatever changed since.
+
+use super::private_work::{
+    VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_SIGNING_ROUND,
+    VAULT_WORK_UNIFIED_SCAN,
+};
+use super::{ViewingOwner, owner};
+
+/// New exclusive work, including a wallet switch or addition.
+pub const VAULT_ADMIT_START: u32 = 1;
+/// Public settings and inventory. It takes no storage root.
+pub const VAULT_ADMIT_READ: u32 = 2;
+/// A user closing the open extra-word vault. Background retirement never asks.
+pub const VAULT_ADMIT_CLOSE: u32 = 3;
+/// The next step of the signing round or scan that already owns the root.
+pub const VAULT_ADMIT_RESUME: u32 = 4;
+/// Camera use by whichever scan owns it.
+pub const VAULT_ADMIT_CAMERA: u32 = 5;
+/// A step of work that already holds its root and display, such as a retained
+/// signing response. Only the session can refuse it.
+pub const VAULT_ADMIT_OWNED: u32 = 6;
+
+pub const VAULT_FACT_FOREGROUND: u32 = 1;
+pub const VAULT_FACT_CLEANUP_FAULT: u32 = 2;
+/// A storage root or a removal is reserved.
+pub const VAULT_FACT_ROOT: u32 = 4;
+/// Native work that is starting, running or draining without a registration.
+pub const VAULT_FACT_OPERATION: u32 = 8;
+pub const VAULT_FACT_CAMERA_OWNER: u32 = 16;
+/// A preview image or a hidden acknowledgement is still outstanding.
+pub const VAULT_FACT_PRESENTATION: u32 = 32;
+const KNOWN_FACTS: u32 = 63;
+
+pub const VAULT_ADMISSION_OK: u32 = 0;
+pub const VAULT_ADMISSION_STORAGE: u32 = 1;
+pub const VAULT_ADMISSION_INACTIVE: u32 = 2;
+pub const VAULT_ADMISSION_BUSY: u32 = 3;
+
+/// A credential operation registers before its own start handler asks, so it
+/// never refuses by itself. One that really began also holds the storage root.
+const CREDENTIAL: u32 = 1 << VAULT_WORK_CREDENTIAL;
+const ROUND: u32 = 1 << VAULT_WORK_SIGNING_ROUND | 1 << VAULT_WORK_UNIFIED_SCAN;
+const SCANS: u32 = ROUND | 1 << VAULT_WORK_ADDRESS_SCAN;
+
+fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
+    use {
+        VAULT_FACT_CAMERA_OWNER as CAMERA, VAULT_FACT_OPERATION as OPERATION,
+        VAULT_FACT_PRESENTATION as PRESENTATION, VAULT_FACT_ROOT as ROOT,
+    };
+    // Facts that refuse this purpose, and registered kinds that do not.
+    let (blocking, allowed) = match purpose {
+        VAULT_ADMIT_START => (ROOT | OPERATION | CAMERA | PRESENTATION, 0),
+        VAULT_ADMIT_READ => (OPERATION | PRESENTATION, 0),
+        VAULT_ADMIT_CLOSE => (ROOT, 0),
+        VAULT_ADMIT_RESUME => (OPERATION | CAMERA, ROUND),
+        VAULT_ADMIT_CAMERA => (OPERATION, SCANS),
+        VAULT_ADMIT_OWNED => (0, u32::MAX),
+        _ => return VAULT_ADMISSION_STORAGE,
+    };
+    let session = &owner.session_control;
+    if facts & VAULT_FACT_CLEANUP_FAULT != 0 || session.cleanup_faulted() {
+        VAULT_ADMISSION_STORAGE
+    } else if facts & VAULT_FACT_FOREGROUND == 0 || !owner.auto_lock.admitted() {
+        VAULT_ADMISSION_INACTIVE
+    } else if session.admission_blocked()
+        || owner.wallet_transition
+        || facts & blocking != 0
+        || owner.private_work.kinds() & !(CREDENTIAL | allowed) != 0
+    {
+        VAULT_ADMISSION_BUSY
+    } else {
+        VAULT_ADMISSION_OK
+    }
+}
+
+/// Decides whether native may begin `purpose` now. Unknown input and an
+/// unhealthy custody owner read as a storage fault.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_admission(purpose: u32, facts: u32) -> u32 {
+    if facts & !KNOWN_FACTS != 0 || crate::ensure_custody_healthy().is_err() {
+        return VAULT_ADMISSION_STORAGE;
+    }
+    owner().lock().map_or(VAULT_ADMISSION_STORAGE, |owner| {
+        decide(&owner, purpose, facts)
+    })
+}
+
+#[cfg(test)]
+mod tests;

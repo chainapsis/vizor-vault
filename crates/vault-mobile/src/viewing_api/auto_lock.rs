@@ -218,11 +218,16 @@ impl AutoLock {
         AutoLockDecision {
             lock,
             request,
-            admitted: !self.requested && !self.is_background(),
+            admitted: self.admitted(),
             background: self.is_background(),
             entered,
             timer,
         }
+    }
+
+    /// Auto-lock admits protected work in this foreground.
+    pub(super) fn admitted(&self) -> bool {
+        !self.requested && !self.is_background()
     }
 
     pub(super) fn is_foreground(&self) -> bool {

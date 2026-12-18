@@ -19,15 +19,8 @@ extension NativeBridge {
       reply(IOSExtraWordInputOwner.failure(id, .storage)); return
     }
     if method == "extraWord.begin" {
-      guard lifecycleGate.ticketIfActive() != nil else {
-        reply(IOSExtraWordInputOwner.failure(id, .inactive)); return
-      }
-      guard !vault.hasCleanupFault, !addressScans.hasCleanupFault,
-            !flowContext.recoveryAdmission.hasFault, !flowContext.phraseAdmission.hasFault, !flowContext.passphraseAdmission.hasFault else {
-        reply(IOSExtraWordInputOwner.failure(id, .storage)); return
-      }
-      guard flowContext.extraWordInput?.hasWork != true, !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        reply(IOSExtraWordInputOwner.failure(id, .busy)); return
+      if let failure = admissionFailure(VAULT_ADMIT_START) {
+        reply(IOSExtraWordInputOwner.failure(id, failure)); return
       }
       guard accountDisplayIsSafe, !flowContext.privacyCover.requiresCover else {
         reply(IOSExtraWordInputOwner.failure(id, .unavailable)); return
@@ -115,9 +108,9 @@ extension NativeBridge {
     } catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return nil }
     var presentedOwner = false
     defer { if !presentedOwner { root.close() } }
-    guard lifecycleGate.ticketIfActive() != nil else { completion(.failure(.inactive)); return nil }
-    guard !vault.hasCleanupFault else { completion(.failure(.storage)); return nil }
-    guard !custodyUnavailable, presenter.viewIfLoaded?.window != nil,
+    // This flow already holds the root, which a read ignores.
+    if let failure = admissionFailure(VAULT_ADMIT_READ) { completion(.failure(failure)); return nil }
+    guard presenter.viewIfLoaded?.window != nil,
           presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented
     else { completion(.failure(.busy)); return nil }
     if let failure = flowContext.recoveryAdmission.reserve() { completion(.failure(failure)); return nil }
@@ -299,15 +292,9 @@ extension NativeBridge {
           Self.setupFlowGeneration < Int64.max else {
       result(Self.flutterError(code: "vault_busy", message: "Setup already has an owner.")); return
     }
+    guard !refuses(VAULT_ADMIT_START, result, "Setup is unavailable now.") else { return }
     guard let ticket = lifecycleGate.ticketIfActive(), accountDisplayIsSafe else {
       result(Self.flutterError(code: "vault_inactive", message: "Setup is unavailable now.")); return
-    }
-    guard !vault.hasCleanupFault, !addressScans.hasCleanupFault, !flowContext.recoveryAdmission.hasFault,
-          !flowContext.phraseAdmission.hasFault, !flowContext.passphraseAdmission.hasFault else {
-      result(Self.flutterError(code: "vault_storage", message: "Setup cleanup was not confirmed.")); return
-    }
-    guard !custodyUnavailable else {
-      result(Self.flutterError(code: "vault_busy", message: "Setup is unavailable now.")); return
     }
     let root: IOSVaultStorageGate.Owner
     let preflight: IOSVaultStorageGate.Use
@@ -328,14 +315,8 @@ extension NativeBridge {
               self.rustAdmission.isCurrent(ownerTicket), self.accountDisplayIsSafe else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup was interrupted.")); return
         }
-        guard !self.vault.hasCleanupFault, !self.addressScans.hasCleanupFault,
-              !self.flowContext.recoveryAdmission.hasFault, !self.flowContext.phraseAdmission.hasFault,
-              !self.flowContext.passphraseAdmission.hasFault else {
-          result(Self.flutterError(code: "vault_storage", message: "Setup cleanup was not confirmed.")); return
-        }
-        guard !self.custodyUnavailable else {
-          result(Self.flutterError(code: "vault_busy", message: "Setup is unavailable now.")); return
-        }
+        // This flow already holds the root, which a read ignores.
+        guard !self.refuses(VAULT_ADMIT_READ, result, "Setup is unavailable now.") else { return }
         guard inventory == .empty || inventory == .locked else {
           result(Self.flutterError(code: "vault_unavailable", message: "Setup requires usable storage.")); return
         }
@@ -739,16 +720,8 @@ extension NativeBridge {
     guard let painted = IOSPresentationRequest.lockWallet(call.arguments) else {
       result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
     }
-    guard let ticket = lifecycleGate.ticketIfActive() else {
-      result(Self.flutterError(code: "vault_inactive", message: "Wallet lock is unavailable now.")); return
-    }
-    guard !vault.hasCleanupFault, !addressScans.hasCleanupFault,
-          !flowContext.recoveryAdmission.hasFault, !flowContext.phraseAdmission.hasFault, !flowContext.passphraseAdmission.hasFault else {
-      result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-    }
-    guard !custodyUnavailable, !hasPrivatePresentation, !cameraAdmissions.hasOwner,
-          flowContext.walletAttempt == nil, flowContext.walletPasscodeChange == nil,
-          flowContext.responseDisplayId == nil else {
+    guard !refuses(VAULT_ADMIT_START, result, "Wallet lock is unavailable now.") else { return }
+    guard let ticket = lifecycleGate.ticketIfActive(), !flowContext.credentialOperations.hasPrivateWork else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
     let root: IOSVaultStorageGate.Owner

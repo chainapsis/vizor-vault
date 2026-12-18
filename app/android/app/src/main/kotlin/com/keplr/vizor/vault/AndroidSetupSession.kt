@@ -13,7 +13,6 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
     interface Host {
         val nativeScope: NativeScope?
         val isForeground: Boolean
-        val custodyBusy: Boolean
         val custodyFault: Boolean
         val credentialFlutterEngine: FlutterEngine?
         val nativeWindowFocused: Boolean
@@ -37,7 +36,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
         var setupReceiptCanAwaitCompletion: Boolean
         var setupBeginPending: Boolean
         fun screenIsInteractive(): Boolean
-        fun reserveScope(kind: ScopeKind, id: String): NativeScope
+        fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START): NativeScope
         fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}): Unit
         fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration?
         fun showWalletLockFailureGuidance(): Unit
@@ -70,11 +69,9 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                     id != null && id.matches(Regex("^[0-9a-f]{64}$"))
                 if (!valid) {
                     result.error("invalid_argument", "Invalid vault close request.", null)
-                } else if (!host.isForeground) {
-                    result.error("vault_inactive", "Vault closure is unavailable now.", null)
                 } else {
                     fun closeSelected() {
-                        val scope = try { host.reserveScope(ScopeKind.PASSPHRASE, checkNotNull(id)) }
+                        val scope = try { host.reserveScope(ScopeKind.PASSPHRASE, checkNotNull(id), Admit.CLOSE) }
                         catch (error: Exception) {
                             result.error(
                                 androidVaultChannelCode(AndroidVaultStore.failureCode(error)),
@@ -136,16 +133,8 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
             result.error("invalid_argument", "Invalid wallet lock request.", null)
             return
         }
-        if (activity.recoveryCustodyFault()) {
-            result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            return
-        }
-        if (!host.isForeground) {
-            result.error("vault_inactive", "Wallet lock is unavailable now.", null)
-            return
-        }
-        if (activity.recoveryCustodyBusy() || host.nativeScope != null || activity.cameraAdmissions.hasOwner) {
-            result.error("vault_busy", "Wallet lock is unavailable now.", null)
+        activity.admissionRefusal(Admit.START)?.let {
+            result.error(androidVaultChannelCode(it), "Wallet lock is unavailable now.", null)
             return
         }
         val owner = try {
@@ -251,11 +240,6 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
     /** Admission and its exact storage owner survive the public Flutter Lock page. */
     fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
         val engine = host.credentialFlutterEngine
-        when {
-            !host.isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
-            activity.recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
-            host.setupFlow != null || activity.recoveryCustodyBusy() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY)); return }
-        }
         val launch = checkNotNull(request.launch)
         val mode = launch.mode
         val profile = launch.profile
@@ -491,13 +475,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
             } catch (error: Exception) { setupCallFailure(result, error) }
             return
         }
-        when {
-            !host.isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
-            activity.recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
-            host.setupBeginPending || host.setupFlow != null || activity.recoveryCustodyBusy() -> {
-                setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY)); return
-            }
-        }
+        activity.admissionRefusal(Admit.START)?.let { setupCallFailure(result, VaultFailure(it)); return }
         host.setupBeginPending = true
         val engine = host.credentialFlutterEngine
         val ticket = activity.rustAdmission.ticket()
@@ -506,13 +484,13 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
             val inventory = runCatching { activity.inspectNativeInventory() }
             activity.runOnUiThread {
                 host.setupBeginPending = false
+                val refusal = activity.admissionRefusal(Admit.START)
                 when {
-                    activity.recoveryCustodyFault() -> setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
-                    host.credentialFlutterEngine !== engine -> setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
-                    !host.isForeground || !activity.rustAdmission.isCurrent(ticket) || storageTicket == null ||
+                    refusal == VaultFailureCode.STORAGE -> setupCallFailure(result, VaultFailure(refusal))
+                    host.credentialFlutterEngine !== engine || !activity.rustAdmission.isCurrent(ticket) || storageTicket == null ||
                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
                         setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
-                    host.setupFlow != null || activity.recoveryCustodyBusy() -> setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY))
+                    refusal != null -> setupCallFailure(result, VaultFailure(refusal))
                     inventory.getOrNull()?.state !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED) ->
                         setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
                     else -> activity.admitSetupFlow(request, result)

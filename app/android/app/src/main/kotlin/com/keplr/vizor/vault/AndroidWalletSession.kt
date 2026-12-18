@@ -31,7 +31,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract var accountDisplayId: String?
     protected abstract val accountHandler: android.os.Handler
     protected abstract val custodyFault: Boolean
-    protected abstract val custodyBusy: Boolean
     protected abstract val isForeground: Boolean
     protected abstract val cameraPermission: AndroidCameraPermissionGate
     protected abstract val setupFlow: SetupFlowOwner?
@@ -50,8 +49,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     private var sessionLockReply: Pair<Long, SessionTransitionResult>? = null
     private var sessionDeliveryFailed = false
 
-    fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope {
-        activity.sessionSelection.requireAdmission()
+    fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
+        preserveSetupInterruption: Boolean = false): NativeScope {
+        // Resetting an idle session also runs while the Activity leaves the foreground.
+        activity.admissionRefusal(purpose, if (kind == ScopeKind.GENERIC) AdmissionFact.FOREGROUND else 0)
+            ?.let { throw VaultFailure(it) }
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (!preserveSetupInterruption) pendingSetupInterruption = null
         val generation = ScanCaptureRootGeneration.next()
@@ -284,12 +286,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         if (gate.removalPending || gate.hasObservations || cameraPermission.isPending) return false
         if (root != null && !privateWorkEffects.ownsRoot(root)) return false
         if (activity.cameraAdmissions.hasOwner && root == null) return false
-        val needsRoot = activity.frozenPreview.hasOwner || activity.nativeVault.isBusy || walletFlow != null ||
-            biometricConfiguration != null || recoveryStarting || setupBeginPending || setupFlow != null ||
-            recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false ||
-            extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null ||
-            activity.sharedSpends.hasOwner || activity.addressScans.hasOwner || activity.scanSession.addressPrivacyPending ||
-            activity.unifiedScans.hasOwner || activity.scanSession.unifiedPrivacyPending
+        val needsRoot = activity.nativeOperationActive || activity.previewPending || activity.sharedSpends.hasOwner ||
+            activity.addressScans.hasOwner || activity.unifiedScans.hasOwner
         if (needsRoot && root == null) return false
         return credentialOperations?.hasPrivateWork != true || privateWorkEffects.hasWork
     }
@@ -379,13 +377,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             result.error("vault_unavailable", "Network authorization is unavailable.", null)
             return
         }
-        if (!isForeground || custodyBusy || nativeScope != null || activity.cameraAdmissions.hasOwner) {
-            expectedSession.fill(0)
-            result.error(if (isForeground) "vault_busy" else "vault_inactive", "Finish the current step before switching networks.", null)
-            return
-        }
         val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation) }
-            catch (_: Exception) { expectedSession.fill(0); result.error("vault_busy", "Finish the current step before switching networks.", null); return }
+            catch (error: Exception) {
+                expectedSession.fill(0)
+                result.error(androidVaultChannelCode(AndroidVaultStore.failureCode(error)), "Finish the current step before switching networks.", null)
+                return
+            }
         val epoch = runtimeNetworkState()["epoch"] as Long
         val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
         var token: ByteArray? = null

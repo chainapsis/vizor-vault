@@ -8,6 +8,7 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+pub(super) mod admission;
 mod auto_lock;
 mod installation;
 mod invalidation;

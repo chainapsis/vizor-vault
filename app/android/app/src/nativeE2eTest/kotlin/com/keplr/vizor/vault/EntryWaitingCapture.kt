@@ -67,7 +67,7 @@ internal class EntryWaitingCapture(
             (mainField("wordDisplay") as? WordDisplayOwner)?.borrowed != true && mainField("nativeScope") == null && mainField("walletFlow") == null &&
             !activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault &&
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
-            !mainFlag("getCustodyBusy") && !mainFlag("getCustodyFault") &&
+            activity.admissionRefusal(Admit.START) == null && !mainFlag("getCustodyFault") &&
             !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
             mainField("recoveryOwner") == null && !RecoveryInputUi(actor, activity).isVisible() &&
             !ExtraWordUi(actor, activity).isVisible()

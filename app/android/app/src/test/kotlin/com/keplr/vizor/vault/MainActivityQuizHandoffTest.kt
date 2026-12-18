@@ -83,8 +83,8 @@ class MainActivityQuizHandoffTest {
             assertEquals(AppPrivacyReadyStatus.RELEASED,
                 (privacy.ready(engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status)
             val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-            scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
-                .apply { isAccessible = true }.invoke(activity, kind.enumConstants.single { it.toString() == "RECOVERY" }, id, false)
+            scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(activity, kind.enumConstants.single { it.toString() == "RECOVERY" }, id, Admit.START, false)
             storage = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
             set("setupScope", scope)
             set("setupFlow", parent)

@@ -11,7 +11,6 @@ pub(super) use lock::lock_once;
 pub(crate) use lock::pay_retirement_owed;
 use lock::{lock_step, retire_failed_lock};
 
-pub const SESSION_LOCK_FENCE: u32 = 1;
 pub const SESSION_LOCK_CLAIM: u32 = 2;
 pub const SESSION_LOCK_STEP: u32 = 3;
 pub const SESSION_LOCK_ABANDON: u32 = 4;
@@ -376,7 +375,7 @@ pub extern "C" fn vault_session_transition(
                 | SESSION_ADMISSION_END
                 | SESSION_LOCK_RECEIPT
         );
-        if !(SESSION_LOCK_FENCE..=SESSION_LOCK_RECEIPT).contains(&event)
+        if !(SESSION_LOCK_CLAIM..=SESSION_LOCK_RECEIPT).contains(&event)
             || (needs_ticket && (ticket == 0 || ticket > i64::MAX as u64))
             || ticket > i64::MAX as u64
             || (!needs_ticket && event != SESSION_CLEANUP_FAILED && ticket != 0)
@@ -385,8 +384,7 @@ pub extern "C" fn vault_session_transition(
         }
         if matches!(
             event,
-            SESSION_LOCK_FENCE
-                | SESSION_LOCK_CLAIM
+            SESSION_LOCK_CLAIM
                 | SESSION_LOCK_STEP
                 | SESSION_LOCK_ABANDON
                 | SESSION_LOCK_FAILED
@@ -394,10 +392,7 @@ pub extern "C" fn vault_session_transition(
                 | SESSION_CLOSE_STEP
         ) && cleanup_if_poisoned()
         {
-            if matches!(
-                event,
-                SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM | SESSION_LOCK_STEP
-            ) {
+            if matches!(event, SESSION_LOCK_CLAIM | SESSION_LOCK_STEP) {
                 crate::wallet_api::invalidate_pending();
             }
             return VaultSessionTransitionResult::failure(VaultNativeStatus::Internal);
@@ -422,8 +417,7 @@ pub extern "C" fn vault_session_transition(
             SESSION_LOCK_STEP => return snapshot(lock_step(ticket, Some(now_ms)), ticket, false),
             SESSION_CLOSE_STEP => return snapshot(close_step(ticket, now_ms), ticket, false),
             SESSION_CLOSE_REQUEST => request_close(now_ms),
-            SESSION_LOCK_FENCE
-            | SESSION_LOCK_CLAIM
+            SESSION_LOCK_CLAIM
             | SESSION_LOCK_ABANDON
             | SESSION_LOCK_FAILED
             | SESSION_ADMISSION_BEGIN
@@ -434,19 +428,18 @@ pub extern "C" fn vault_session_transition(
                 let switching = owner.wallet_transition;
                 let generation = owner.generation;
                 let wallet_epoch = owner.wallet_epoch;
-                if matches!(event, SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM) {
+                if event == SESSION_LOCK_CLAIM {
                     owner
                         .private_work
                         .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
                 }
                 let control = &mut owner.session_control;
                 match event {
-                    SESSION_LOCK_FENCE => {
-                        control.fence();
-                        Ok((0, false))
-                    }
                     SESSION_LOCK_CLAIM => control.claim(Some(now_ms)).map(|id| (id, false)),
                     SESSION_ADMISSION_BEGIN => {
+                        if control.cleanup_faulted() {
+                            return Err(VaultNativeStatus::Internal);
+                        }
                         if switching
                             || control.admission_blocked()
                             || control.admissions.len() >= MAX_ADMISSIONS
@@ -505,9 +498,7 @@ pub extern "C" fn vault_session_transition(
         match action {
             Ok((ticket, changed)) => snapshot(VaultNativeStatus::Ok, ticket, changed),
             Err(status) => {
-                if matches!(event, SESSION_LOCK_FENCE | SESSION_LOCK_CLAIM)
-                    && status != VaultNativeStatus::Pending
-                {
+                if event == SESSION_LOCK_CLAIM && status != VaultNativeStatus::Pending {
                     retire_failed_lock(None);
                 }
                 snapshot(status, 0, false)

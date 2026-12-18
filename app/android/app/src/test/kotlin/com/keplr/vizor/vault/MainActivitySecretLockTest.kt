@@ -95,8 +95,8 @@ class MainActivitySecretLockTest {
         fun reserveScope(kindName: String, id: String): Any {
             val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
             return MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java,
-                Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-                .invoke(activity, kind.enumConstants.single { it.toString() == kindName }, id, false)
+                Admit::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, kind.enumConstants.single { it.toString() == kindName }, id, Admit.START, false)
         }
         fun finishScope(scope: Any) {
             MainActivity::class.java.getDeclaredMethod("finishScope", scope.javaClass,
@@ -924,7 +924,7 @@ class MainActivitySecretLockTest {
                 assertEquals(0, checked.releases)
                 assertTrue(registration.live)
                 val driver = f.activity.sessionSelection.driver
-                f.activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+                f.activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
                     if (command == SessionCommand.LOCK_CLAIM) {
                         f.work.retire(PrivateWorkRetirement.LOCK)
                         SessionTransitionResult.unavailable()
@@ -1194,8 +1194,8 @@ class MainActivitySecretLockTest {
         privacy.attach(engine) {}
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "PHRASE" }, "d".repeat(64), false)
+        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(f.activity, kind.enumConstants.single { it.toString() == "PHRASE" }, "d".repeat(64), Admit.START, false)
         val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
         val display = WordDisplayOwner(f.work.effects, WordDisplayRequest("d".repeat(64)), engine, { null },
             { error("Ready must not read or open a W borrow") }, { _, done -> done(true) }, {})

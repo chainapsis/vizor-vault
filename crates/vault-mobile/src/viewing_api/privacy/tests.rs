@@ -1,4 +1,5 @@
-use super::super::session::{SESSION_LOCK_CLAIM, SESSION_LOCK_FENCE, SESSION_LOCK_STEP};
+use super::super::auto_lock::AUTO_LOCK_LOCK_NOW;
+use super::super::session::{SESSION_LOCK_CLAIM, SESSION_LOCK_STEP};
 use super::*;
 
 fn number(value: &serde_json::Value, key: &str) -> u64 {
@@ -338,8 +339,8 @@ fn each_managed_lock_retires_privacy_selection_once_across_native_event_sequence
             let before = call(SNAPSHOT, open.owner, 0, None);
             if background {
                 assert_eq!(
-                    crate::vault_session_transition(SESSION_LOCK_FENCE, 0, 0).status,
-                    VaultNativeStatus::Ok
+                    crate::vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 0, 1, 0, 0).lock,
+                    1
                 );
                 call(PROTECT, open.owner, SELECTION_RETIRED, None);
             }

@@ -75,8 +75,9 @@ fn lock_fences_new_registrations_and_retains_exact_cleanup_debt() {
     let _guard = crate::lock_process_owner_for_test();
     let address = begin();
     let signing = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
-    let result = crate::vault_session_transition(super::super::session::SESSION_LOCK_FENCE, 1, 0);
-    assert_eq!(result.status, VaultNativeStatus::Ok);
+    let result =
+        crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_LOCK_NOW, 1, 1, 0, 0);
+    assert_eq!(result.lock, 1);
     for ticket in [address, signing] {
         assert_eq!(vault_work_retirement(ticket), VAULT_WORK_RETIRE_LOCK);
     }
@@ -196,7 +197,7 @@ fn work_fault_fences_session_admission_and_keeps_each_reported_source() {
     );
     let refused =
         crate::vault_session_transition(super::super::session::SESSION_ADMISSION_BEGIN, 0, 0);
-    assert_eq!(refused.status, VaultNativeStatus::Pending);
+    assert_eq!(refused.status, VaultNativeStatus::Internal);
     assert_eq!(vault_work_faults(), ADDRESS);
     assert_eq!(crate::vault_session_snapshot(1).fault, 1);
     assert_eq!(vault_work_faults(), ADDRESS | UNATTRIBUTED);

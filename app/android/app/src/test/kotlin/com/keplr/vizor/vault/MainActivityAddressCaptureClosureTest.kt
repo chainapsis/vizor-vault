@@ -61,9 +61,7 @@ class MainActivityAddressCaptureClosureTest {
         val scheduler = RoundScheduler()
         val id = "12".repeat(32)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }.invoke(activity, kind.enumConstants.single { it.toString() == "ADDRESS" }, id, false)
-        val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
+        lateinit var root: AndroidVaultStorageGate.Owner
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session")
@@ -79,6 +77,9 @@ class MainActivityAddressCaptureClosureTest {
         org.robolectric.Shadows.shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
         org.robolectric.Shadows.shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true }.set(activity, true)
+        val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(activity, kind.enumConstants.single { it.toString() == "ADDRESS" }, id, Admit.START, false)
+        root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }.get(scope) as AndroidVaultStorageGate.Owner
         addresses.start(id) { assertTrue(it.isSuccess) }
         work.retire(PrivateWorkRetirement.INACTIVE)
         MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(activity)

@@ -102,8 +102,8 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     let returned = vault_session_snapshot(0);
     assert_eq!((returned.hidden, returned.kind), (0, 1));
     assert!(returned.revision > closing.revision && returned.generation > hidden.generation);
-    let fence = vault_session_transition(session::SESSION_LOCK_FENCE, 102, 0);
-    assert_eq!(fence.status, VaultNativeStatus::Ok);
+    let fence = crate::vault_auto_lock_event(auto_lock::AUTO_LOCK_LOCK_NOW, 102, 1, 0, 0);
+    assert_eq!(fence.lock, 1);
     let locking = vault_session_snapshot(0);
     assert_eq!((locking.selection, locking.kind), (4, 0));
     assert!(locking.revision > returned.revision);
