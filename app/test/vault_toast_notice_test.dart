@@ -80,6 +80,7 @@ void main() {
       AppMessage.accountQrExpired,
       AppMessage.passphraseUnavailable,
       AppMessage.walletChangeFailed,
+      AppMessage.walletChangeBusy,
       AppMessage.custodyCleanupUncertain,
       AppMessage.removalUnconfirmed,
       AppMessage.phraseScreenshotExposure,

@@ -211,6 +211,12 @@ final class PlatformPassphraseClient
       if (!const {'closed', 'absent'}.contains(value!['status'])) {
         throw const NativeFailure('invalid_passphrase_result');
       }
+    } on PlatformException catch (error) {
+      // Native reports busy only before it begins closing. Nothing changed, so
+      // this exact refusal is retryable and leaves no cleanup in doubt.
+      throw NativeFailure(
+        error.code == 'vault_busy' ? 'vault_busy' : 'vault_storage',
+      );
     } catch (_) {
       // An ambiguous reply cannot prove native cleanup completed.
       throw const NativeFailure('vault_storage');

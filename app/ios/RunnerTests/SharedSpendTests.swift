@@ -794,7 +794,7 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  private func onMain(_ body: () -> Void) {
+  func onMain(_ body: () -> Void) {
     if Thread.isMainThread { body() }
     else { DispatchQueue.main.sync(execute: body) }
   }
@@ -846,8 +846,8 @@ final class SharedSpendTests: XCTestCase {
     return value
   }
 
-  private func roundScan(_ seed: UInt8, state: UInt32 = 0,
-                         unique: UInt32 = 0, expected: UInt32 = 0) -> VaultRoundScanResult {
+  func roundScan(_ seed: UInt8, state: UInt32 = 0,
+                 unique: UInt32 = 0, expected: UInt32 = 0) -> VaultRoundScanResult {
     var value = VaultRoundScanResult()
     value.status = [UInt32(1), 2].contains(state) ? 4 : 0
     value.scan = token(seed)
@@ -857,14 +857,14 @@ final class SharedSpendTests: XCTestCase {
     return value
   }
 
-  private func roundHidden(_ seed: UInt8) -> VaultRoundHiddenResult {
+  func roundHidden(_ seed: UInt8) -> VaultRoundHiddenResult {
     var value = VaultRoundHiddenResult()
     value.status = 0
     value.hidden = token(seed)
     return value
   }
 
-  private func roundReplay(_ seed: UInt8) -> VaultRoundHiddenAcknowledgeResult {
+  func roundReplay(_ seed: UInt8) -> VaultRoundHiddenAcknowledgeResult {
     var value = VaultRoundHiddenAcknowledgeResult()
     value.status = 0
     value.outcome = 2
@@ -873,7 +873,7 @@ final class SharedSpendTests: XCTestCase {
     return value
   }
 
-  private func roundReviewed(_ seed: UInt8, outcome: UInt32 = 1) -> VaultRoundHiddenAcknowledgeResult {
+  func roundReviewed(_ seed: UInt8, outcome: UInt32 = 1) -> VaultRoundHiddenAcknowledgeResult {
     var value = VaultRoundHiddenAcknowledgeResult()
     value.status = 0
     value.outcome = outcome
@@ -897,7 +897,7 @@ final class SharedSpendTests: XCTestCase {
 
 
 
-  private func roundReview(
+  func roundReview(
     operationId: String, fragmentCount: Int = 1,
     canonicalBytes: Int = 1
   ) -> IOSSigningRoundReview {
@@ -1008,7 +1008,7 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  private func roundFrames(
+  func roundFrames(
     frameCount: Int = 1, maxSide: Int = 21,
     canonicalBytes: Int = 1
   ) -> IOSSigningRoundMetadata {
