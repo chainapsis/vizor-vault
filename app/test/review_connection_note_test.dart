@@ -80,7 +80,7 @@ void main() {
               name: 'Vault 1',
               shortId: null,
               child: SigningIntentReview(
-                amountZat: round.paymentOutputZat,
+                amountZat: round.presentation.headlineZat,
                 action: ScreenCopy.youSend,
                 accountName: AccountDisplayName.defaultAccount0,
                 roundReview: round,

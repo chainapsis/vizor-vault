@@ -57,6 +57,29 @@ pub(super) struct Presentation {
     pub(super) public_recipient_count: Option<usize>,
     pub(super) headline_zat: u64,
     pub(super) recipient_count: usize,
+    /// External outputs summed across the verified aggregate pools.
+    pub(super) external_outgoing_zat: u64,
+    /// Owned change outside the shown destinations and verified intermediates.
+    pub(super) unlisted_change_zat: u64,
+    /// What a linked TEX payment takes from the vault to fund its temporary
+    /// address: that transfer and its fee.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) vault_funds_zat: Option<u64>,
+}
+
+/// Display-only amounts of one verified member. They are derived from that
+/// member's outputs, so the review hash and binding do not cover them; the
+/// strict read-back recomputes each before Flutter receives the review.
+#[derive(Serialize, PartialEq, Eq, Debug)]
+pub(super) struct MemberAmounts {
+    /// The paying outputs, or the owned destinations of a move.
+    pub(super) destination_zat: u64,
+    /// Owned internal outputs.
+    pub(super) change_zat: u64,
+    /// What returns to this vault: change, or every output of a Sapling move.
+    pub(super) retained_zat: u64,
+    /// Change that is not already shown as a destination.
+    pub(super) unlisted_change_zat: u64,
 }
 
 fn add(sum: &mut u64, amount: u64) -> Result<(), VaultNativeStatus> {
@@ -64,6 +87,150 @@ fn add(sum: &mut u64, amount: u64) -> Result<(), VaultNativeStatus> {
         .checked_add(amount)
         .ok_or(VaultNativeStatus::BindingMismatch)?;
     Ok(())
+}
+
+fn sum<'a>(
+    outputs: impl Iterator<Item = &'a vault_core::spend::SpendOutput>,
+) -> Result<u64, VaultNativeStatus> {
+    let mut total = 0;
+    for output in outputs {
+        add(&mut total, output.amount_zat)?;
+    }
+    Ok(total)
+}
+
+/// Member output classes shared by the payment review screens.
+struct MemberOutputs<'a> {
+    review: &'a SpendReview,
+    sapling_spends: bool,
+    sapling_move: bool,
+}
+
+impl<'a> MemberOutputs<'a> {
+    fn new(review: &'a SpendReview) -> Self {
+        let sapling_spends = review
+            .required_signatures
+            .iter()
+            .any(|signature| signature.pool == ReviewPool::Sapling);
+        let mut member = Self {
+            review,
+            sapling_spends,
+            sapling_move: false,
+        };
+        // A self-only Sapling move keeps a proven owned transparent payment public.
+        member.sapling_move = review
+            .action_counts
+            .iter()
+            .any(|count| count.pool == ReviewPool::Sapling)
+            && review
+                .outputs
+                .iter()
+                .all(|output| output.role != OutputRole::ExternalPayment)
+            && !member
+                .destinations()
+                .any(|output| output.pool == ReviewPool::Transparent);
+        member
+    }
+
+    /// Owned zero Sapling padding is not a payment destination.
+    fn destinations(&self) -> impl Iterator<Item = &'a vault_core::spend::SpendOutput> + '_ {
+        self.review.outputs.iter().filter(|output| {
+            output.role != OutputRole::OwnedInternal
+                && (!self.sapling_spends || output.amount_zat > 0)
+        })
+    }
+
+    /// The outputs a payment review lists as destinations.
+    fn is_primary(&self, output: &vault_core::spend::SpendOutput) -> bool {
+        if self.sapling_move {
+            output.amount_zat > 0
+        } else {
+            output.role != OutputRole::OwnedInternal
+                && (!self.sapling_spends || output.amount_zat > 0)
+        }
+    }
+
+    fn change(&self) -> impl Iterator<Item = &'a vault_core::spend::SpendOutput> {
+        self.review
+            .outputs
+            .iter()
+            .filter(|output| output.role == OutputRole::OwnedInternal)
+    }
+}
+
+pub(super) fn member_amounts(review: &SpendReview) -> Result<MemberAmounts, VaultNativeStatus> {
+    let member = MemberOutputs::new(review);
+    let paying = || {
+        member.destinations().filter(|output| {
+            matches!(
+                output.role,
+                OutputRole::ExternalPayment | OutputRole::ClaimedOwnPayment
+            )
+        })
+    };
+    let destination_zat = if paying().next().is_some() {
+        sum(paying())?
+    } else if member.sapling_move || member.destinations().next().is_none() {
+        sum(review.outputs.iter())?
+    } else {
+        sum(member.destinations())?
+    };
+    let change_zat = sum(member.change())?;
+    let has_primary = review
+        .outputs
+        .iter()
+        .any(|output| member.is_primary(output));
+    Ok(MemberAmounts {
+        destination_zat,
+        change_zat,
+        retained_zat: if member.sapling_move {
+            sum(review.outputs.iter())?
+        } else {
+            change_zat
+        },
+        unlisted_change_zat: if has_primary && !member.sapling_move {
+            change_zat
+        } else {
+            0
+        },
+    })
+}
+
+fn is_intermediate(
+    edges: &[SigningRoundVerifiedIntermediate],
+    ordinal: u32,
+    output: &vault_core::spend::SpendOutput,
+) -> bool {
+    edges.iter().any(|edge| {
+        edge.parent_ordinal() == ordinal
+            && edge.action_index() == output.action_index
+            && edge.pool() == vault_protocol::PoolId::from(output.pool)
+    })
+}
+
+/// Round change outside every shown destination and verified intermediate.
+fn unlisted_round_change(
+    members: &[RoundMemberEnvelope<'_>],
+    edges: &[SigningRoundVerifiedIntermediate],
+) -> Result<u64, VaultNativeStatus> {
+    let mut shown = false;
+    let mut change = 0;
+    for envelope in members {
+        let member = MemberOutputs::new(envelope.review.source);
+        let current = |output: &&vault_core::spend::SpendOutput| {
+            !is_intermediate(edges, envelope.ordinal, output)
+        };
+        shown |= member
+            .review
+            .outputs
+            .iter()
+            .filter(current)
+            .any(|output| member.is_primary(output));
+        if !member.sapling_move {
+            add(&mut change, sum(member.change().filter(current))?)?;
+        }
+    }
+    Ok(if shown { change } else { 0 })
 }
 
 fn linked_tex(
@@ -99,7 +266,12 @@ fn linked_tex(
 pub(super) fn presentation(
     members: &[RoundMemberEnvelope<'_>],
     edges: &[SigningRoundVerifiedIntermediate],
+    pools: &[SigningRoundPoolReview],
 ) -> Result<Presentation, VaultNativeStatus> {
+    let mut external_outgoing_zat = 0;
+    for pool in pools {
+        add(&mut external_outgoing_zat, pool.external_output_zat())?;
+    }
     let mut recipients = 0;
     let mut public_recipients = 0;
     let mut moves_between_pools = false;
@@ -157,12 +329,7 @@ pub(super) fn presentation(
             && gain > 0
             && (bonsai || r.transparent_inputs.iter().any(|i| i.value_zat > 0));
         for o in &r.outputs {
-            if edges.iter().any(|e| {
-                e.parent_ordinal() == member.ordinal
-                    && e.action_index() == o.action_index
-                    && e.pool() == vault_protocol::PoolId::from(o.pool)
-            }) || (sapling && o.amount_zat == 0)
-            {
+            if is_intermediate(edges, member.ordinal, o) || (sapling && o.amount_zat == 0) {
                 continue;
             }
             public_output |= o.pool == ReviewPool::Transparent;
@@ -213,6 +380,13 @@ pub(super) fn presentation(
     } else {
         (Action::Move, owned)
     };
+    let vault_funds_zat = if action == Action::TexPayment {
+        let mut funds = edges[0].value_zat();
+        add(&mut funds, members[0].review.source.fee_zat)?;
+        Some(funds)
+    } else {
+        None
+    };
     let transfers = edges
         .iter()
         .filter(|e| e.pool() == vault_protocol::PoolId::Transparent)
@@ -253,5 +427,8 @@ pub(super) fn presentation(
         coin_warning,
         headline_zat,
         recipient_count: recipients,
+        external_outgoing_zat,
+        unlisted_change_zat: unlisted_round_change(members, edges)?,
+        vault_funds_zat,
     })
 }

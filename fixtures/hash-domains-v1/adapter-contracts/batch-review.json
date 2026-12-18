@@ -32,6 +32,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -154,6 +160,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -301,8 +313,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -334,6 +348,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -456,6 +476,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -603,8 +629,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -636,6 +664,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -758,6 +792,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -905,8 +945,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -938,6 +980,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -1085,8 +1133,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -1118,6 +1168,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -1240,6 +1296,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -1387,8 +1449,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -1420,6 +1484,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -1542,6 +1612,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -1689,8 +1765,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -1722,6 +1800,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -1844,6 +1928,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -1991,8 +2081,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -2024,6 +2116,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -2146,6 +2244,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -2293,8 +2397,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -2326,6 +2432,12 @@
           "fee_zat": 20000,
           "members": [
             {
+              "amounts": {
+                "change_zat": 640000,
+                "destination_zat": 350000,
+                "retained_zat": 640000,
+                "unlisted_change_zat": 640000
+              },
               "change_index_unusual": false,
               "ordinal": 0,
               "review": {
@@ -2448,6 +2560,12 @@
               }
             },
             {
+              "amounts": {
+                "change_zat": 890000,
+                "destination_zat": 100000,
+                "retained_zat": 890000,
+                "unlisted_change_zat": 890000
+              },
               "change_index_unusual": false,
               "ordinal": 1,
               "review": {
@@ -2595,8 +2713,10 @@
           ],
           "presentation": {
             "action": "send",
+            "external_outgoing_zat": 450000,
             "headline_zat": 450000,
-            "recipient_count": 2
+            "recipient_count": 2,
+            "unlisted_change_zat": 1530000
           },
           "total_leaving_zat": 470000,
           "verified_intermediates": []
@@ -2634,6 +2754,12 @@
       "fee_zat": 10000,
       "members": [
         {
+          "amounts": {
+            "change_zat": 790000,
+            "destination_zat": 200000,
+            "retained_zat": 790000,
+            "unlisted_change_zat": 790000
+          },
           "change_index_unusual": false,
           "ordinal": 0,
           "review": {
@@ -2781,8 +2907,10 @@
       ],
       "presentation": {
         "action": "send",
+        "external_outgoing_zat": 200000,
         "headline_zat": 200000,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 790000
       },
       "total_leaving_zat": 210000,
       "verified_intermediates": []

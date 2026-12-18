@@ -86,8 +86,8 @@ class VerifiedValueFlowFacts {
     required this.source,
     required List<VerifiedValueOutput> outputs,
     required this.networkFeeZat,
+    required this.headlineAmountZat,
     this.action = ScreenCopy.send,
-    this.headlineAmountZat,
     this.externalDebitZat,
     this.crossPoolAmountsPublic = false,
     this.showResult = true,
@@ -98,7 +98,9 @@ class VerifiedValueFlowFacts {
   final List<VerifiedValueOutput> outputs;
   final int networkFeeZat;
   final String action;
-  final int? headlineAmountZat;
+
+  /// The native review's headline amount.
+  final int headlineAmountZat;
   final int? externalDebitZat;
   final bool crossPoolAmountsPublic;
   final bool showResult;
@@ -137,9 +139,7 @@ class VerifiedValueFlow extends StatelessWidget {
     final destinationPool = destinationPools.length == 1
         ? destinationPools.single
         : null;
-    final amount =
-        facts.headlineAmountZat ??
-        destinations.fold<int>(0, (sum, o) => sum + o.amountZat);
+    final amount = facts.headlineAmountZat;
     final publicRecipient = recipients.any(
       (o) => o.poolLabel == ScreenCopy.transparent,
     );

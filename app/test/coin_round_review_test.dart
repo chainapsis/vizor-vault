@@ -148,7 +148,10 @@ void main() {
 
   test('only the Rust TEX decision selects the route', () {
     final raw = coinRoundCapture('linked_tex');
-    raw['content']['presentation']['action'] = 'send';
+    (raw['content']['presentation'] as Map)
+      ..['action'] = 'send'
+      // Rust emits the funding amount only with its TEX decision.
+      ..remove('vault_funds_zat');
     expect(TexPaymentRoute.forRound(_decode(raw)), isNull);
   });
 

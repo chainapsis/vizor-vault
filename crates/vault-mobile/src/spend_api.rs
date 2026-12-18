@@ -18,7 +18,7 @@ use vault_core::{
 };
 
 mod presentation;
-use presentation::{Presentation, presentation};
+use presentation::{MemberAmounts, Presentation, member_amounts, presentation};
 
 const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
 
@@ -756,6 +756,7 @@ struct RoundMemberEnvelope<'a> {
     change_index_unusual: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     coin_funding: Option<presentation::CoinFunding>,
+    amounts: MemberAmounts,
     review: RoundMemberJson<'a>,
 }
 
@@ -1123,6 +1124,7 @@ fn encode_round_review_json_with_cap<'a>(
             ordinal,
             change_index_unusual: terminal_fact.unusual(),
             coin_funding: presentation::member_coin_funding(review),
+            amounts: member_amounts(review)?,
             review: RoundMemberJson::new(review, *hash.as_bytes()),
         };
         let mut counter = CountingWriter {
@@ -1150,7 +1152,7 @@ fn encode_round_review_json_with_cap<'a>(
             qr_payload_bytes: None,
         },
         content: RoundPaymentContent {
-            presentation: presentation(&projected, facts.verified_intermediates)?,
+            presentation: presentation(&projected, facts.verified_intermediates, facts.pools)?,
             fee_zat: facts.fee_zat,
             fee_above_standard: projected
                 .iter()
@@ -1230,11 +1232,30 @@ struct StrictRoundMember {
 }
 
 closed_json_object! {
+struct StrictMemberAmounts {
+    destination_zat: u64,
+    change_zat: u64,
+    retained_zat: u64,
+    unlisted_change_zat: u64,
+}
+}
+
+impl StrictMemberAmounts {
+    fn matches(&self, expected: &MemberAmounts) -> bool {
+        self.destination_zat == expected.destination_zat
+            && self.change_zat == expected.change_zat
+            && self.retained_zat == expected.retained_zat
+            && self.unlisted_change_zat == expected.unlisted_change_zat
+    }
+}
+
+closed_json_object! {
 struct StrictRoundMemberEnvelope {
     ordinal: u32,
     change_index_unusual: bool,
     #[serde(default, deserialize_with = "present_coin_field")]
     coin_funding: Option<presentation::CoinFunding>,
+    amounts: StrictMemberAmounts,
     review: StrictRoundMember,
 }
 }
@@ -1312,6 +1333,10 @@ struct StrictPresentation {
     public_recipient_count: Option<usize>,
     headline_zat: u64,
     recipient_count: usize,
+    external_outgoing_zat: u64,
+    unlisted_change_zat: u64,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    vault_funds_zat: Option<u64>,
 }
 }
 
@@ -1380,7 +1405,8 @@ fn strict_round_review_json(
 ) -> Result<(), VaultNativeStatus> {
     let value = decode_round_envelope::<StrictPaymentContent>(bytes, facts, "payment")?;
     let content = value.content;
-    let expected_presentation = presentation(expected_members, facts.verified_intermediates)?;
+    let expected_presentation =
+        presentation(expected_members, facts.verified_intermediates, facts.pools)?;
     if content.presentation.action != expected_presentation.action
         || content.presentation.coin_funding != expected_presentation.coin_funding
         || content.presentation.coin_warning != expected_presentation.coin_warning
@@ -1388,6 +1414,9 @@ fn strict_round_review_json(
             != expected_presentation.public_recipient_count
         || content.presentation.headline_zat != expected_presentation.headline_zat
         || content.presentation.recipient_count != expected_presentation.recipient_count
+        || content.presentation.external_outgoing_zat != expected_presentation.external_outgoing_zat
+        || content.presentation.unlisted_change_zat != expected_presentation.unlisted_change_zat
+        || content.presentation.vault_funds_zat != expected_presentation.vault_funds_zat
         || content.members.len() != expected_members.len()
         || content.members.len() != value.member_count as usize
         || content.pools.len() != facts.pools.len()
@@ -1484,6 +1513,8 @@ fn strict_round_review_json(
         if envelope.ordinal != expected_ordinal
             || envelope.change_index_unusual != expected_projection.change_index_unusual
             || envelope.coin_funding != presentation::member_coin_funding(expected)
+            || !envelope.amounts.matches(&member_amounts(expected)?)
+            || !envelope.amounts.matches(&expected_projection.amounts)
             || u32::try_from(index).ok() != Some(envelope.ordinal)
             || member.schema_version != vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION
             || member.network

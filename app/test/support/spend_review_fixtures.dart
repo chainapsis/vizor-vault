@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:vizor_vault/core/review/native_signing_round_review.dart'
+    show MemberReviewAmounts;
 import 'package:vizor_vault/core/review/spend_review.dart';
 
 import 'independent_native_review_fixtures.dart';
@@ -382,3 +384,39 @@ Map<String, dynamic> spendReviewFields(String scenario) {
 
 SpendReview spendReviewFixture(String scenario) =>
     SpendReview.fromVerifiedFacts(spendReviewFields(scenario));
+
+/// Amounts for a hand-built review that never passed through Rust.
+///
+/// Production reads Rust's `amounts` from the native round review
+/// (`member_amounts` in crates/vault-mobile/src/spend_api/presentation.rs);
+/// the review display fixtures pin that value. This oracle mirrors it only so
+/// synthetic widget fixtures can supply the same number.
+MemberReviewAmounts? syntheticMemberAmounts(SpendReview? review) {
+  if (review == null) return null;
+  int sum(Iterable<SpendOutput> outputs) =>
+      outputs.fold(0, (total, output) => total + output.amountZat);
+  final move = review.isShieldedSaplingMove;
+  final destinations = review.paymentDestinations;
+  final paying = destinations.where((output) => output.role.paysRecipient);
+  final change = sum(
+    review.outputs.where(
+      (output) => output.role == SpendOutputRole.ownedInternal,
+    ),
+  );
+  final shown = move
+      ? review.outputs.any((output) => output.amountZat > 0)
+      : destinations.isNotEmpty;
+  return MemberReviewAmounts(
+    destinationZat: paying.isNotEmpty
+        ? sum(paying)
+        : move || destinations.isEmpty
+        ? sum(review.outputs)
+        : sum(destinations),
+    changeZat: change,
+    retainedZat: move ? sum(review.outputs) : change,
+    unlistedChangeZat: shown && !move ? change : 0,
+  );
+}
+
+int syntheticRetainedZat(SpendReview review) =>
+    syntheticMemberAmounts(review)!.retainedZat;

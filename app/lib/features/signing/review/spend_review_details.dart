@@ -27,13 +27,21 @@ class SpendReviewDetails extends StatelessWidget {
     super.key,
     required this.review,
     required this.outputs,
+    this.retainedZat,
     this.outputIndexOffset = 0,
     this.singleSendAccountLabel,
     this.walletName,
     this.isPassphraseWallet = false,
-  });
+  }) : assert(
+         (walletName == null && singleSendAccountLabel == null) ||
+             retainedZat != null,
+         'The signing summary presents Rust\'s retained amount.',
+       );
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
+
+  /// Rust's retained amount, presented with the signing summary.
+  final int? retainedZat;
   final int outputIndexOffset;
   final String? singleSendAccountLabel;
   final String? walletName;
@@ -59,6 +67,7 @@ class SpendReviewDetails extends StatelessWidget {
           SpendReviewSummary(
             review: review,
             outputs: outputs,
+            retainedZat: retainedZat!,
             accountLabel: isPassphraseWallet && walletName == null
                 ? ModelCopy.account0
                 : signingLabel,
@@ -121,9 +130,7 @@ class _SingleSendLowerDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         VaultIdentifiedSemantics(
-          key: ValueKey(
-            'review-value-bar-${inputs.fold<int>(0, (sum, input) => sum + input.valueZat) + review.quantumSafeInputs.fold<int>(0, (sum, input) => sum + input.valueZat) + review.transparentInputs.fold<int>(0, (sum, input) => sum + input.valueZat)}',
-          ),
+          key: const ValueKey('single-send-funding-details'),
           identifier: VaultSemanticIds.reviewFundingDetails,
           child: ReviewSheetSection(
             key: const ValueKey('single-send-funding'),

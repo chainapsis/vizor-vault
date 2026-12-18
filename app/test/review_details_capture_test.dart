@@ -101,10 +101,14 @@ void main() {
                       accountName: AccountDisplayName.defaultAccount0,
                       roundReview: round,
                       review: round == null ? review : null,
+                      memberAmounts: syntheticMemberAmounts(
+                        round == null ? review : null,
+                      ),
                       detailsIncludeAccount: false,
                       detailsContent: round == null
                           ? SpendReviewBody(
                               review: review,
+                              retainedZat: syntheticRetainedZat(review),
                               showSigningAccount: false,
                               detailsSemanticsIdentifier:
                                   VaultSemanticIds.reviewTransactionDetails,
