@@ -28,6 +28,7 @@ final class RecordingSharedSpendService implements SigningRoundClient {
     this.canonicalRound = false,
     this.roundOwnerId,
     this.roundReviewBuilder,
+    this.mirrorAmounts = true,
     this.replayAfterFirstReview = false,
   }) : _platform = PlatformSigningRoundClient(
          selectedContext: fixtureWalletContext,
@@ -58,6 +59,9 @@ final class RecordingSharedSpendService implements SigningRoundClient {
   final _reviewSignals = <String, Completer<SharedRoundScanOutcome>>{};
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
+
+  /// Fills each round's amounts from its outputs; off sends them as given.
+  final bool mirrorAmounts;
   final bool replayAfterFirstReview;
   final _events = StreamController<SharedSpendEvent>.broadcast(sync: true);
 
@@ -397,11 +401,13 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         : value;
   }
 
-  Map<String, dynamic> _roundReview(String id) => withSyntheticRoundAmounts(
-    roundReviewOverride ??
+  Map<String, dynamic> _roundReview(String id) {
+    final round =
+        roundReviewOverride ??
         roundReviewBuilder?.call(id) ??
-        _defaultRoundReview(id),
-  );
+        _defaultRoundReview(id);
+    return mirrorAmounts ? withSyntheticRoundAmounts(round) : round;
+  }
 
   Map<String, dynamic> _defaultRoundReview(String id) =>
       signingRoundReviewFixture(id, _review);

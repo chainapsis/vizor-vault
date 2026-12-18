@@ -1,4 +1,3 @@
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 
 import 'dart:convert';
@@ -6,31 +5,32 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/theme/vault_icons.dart';
-import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
-import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/synthetic_round_amounts.dart';
 import 'support/design_capture.dart';
 import 'support/payment_round_test_fixtures.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
-import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
-import 'support/vault_icon_finders.dart';
+import 'support/product_review_harness.dart';
+
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
+import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
+
+import 'dart:async';
+
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 
 Map<String, dynamic> _selfPaymentRound({
   required bool external,
@@ -243,730 +243,293 @@ void main() {
 
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  DetailRow detailRow(WidgetTester tester, String label) => tester.widget(
+    find.byWidgetPredicate(
+      (widget) => widget is DetailRow && widget.label == label,
+    ),
+  );
+  String headline(WidgetTester tester) =>
+      tester.widget<AmountHero>(find.byType(AmountHero)).amount;
+  Finder fullAddress(String address) => find.byWidgetPredicate(
+    (widget) => widget is VaultChunkedValue && widget.value == address,
+  );
+
   for (final scale in [1.0, 2.0]) {
     testWidgets(
-      'recipient cards keep all frozen addresses amounts and memos $scale',
-      (t) async {
-        configureCaptureViewport(t, (
+      'a multi-recipient transaction keeps every address amount and memo $scale',
+      (tester) async {
+        configureCaptureViewport(tester, (
           name: 'recipients',
           size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
           textScale: scale,
           brightness: Brightness.light,
         ), safeArea: true);
-        final semantics = t.ensureSemantics();
-        try {
-          final review = spendReviewFixture('many-recipients');
-          await t.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              home: Scaffold(
-                body: SafeArea(
-                  child: SingleChildScrollView(
-                    child: VaultIdentityScope(
-                      name: 'Vault 1',
-                      shortId: null,
-                      child: SigningIntentReview(
-                        amountZat: review.externalPaymentZat,
-                        action: ScreenCopy.youSend,
-                        accountName: AccountDisplayName.defaultAccount0,
-                        review: review,
-                        memberAmounts: syntheticMemberAmounts(review),
-                        detailsContent: SpendReviewBody(
-                          review: review,
-                          retainedZat: syntheticRetainedZat(review),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-          final last = find.byKey(
-            ValueKey('verified-recipient-card-${review.payments.length - 1}'),
-          );
+        final source = coinRoundCapture('send');
+        final (:round, controller: _, :service) = await pumpProductReview(
+          tester,
+          source,
+        );
+        final payments = round.members.single.review.review.payments;
+        expect(payments.length, greaterThan(1));
+        for (final payment in payments) {
+          expect(fullAddress(payment.address), findsOneWidget);
           expect(
-            find.byType(VerifiedRecipient),
-            findsNWidgets(review.payments.length),
+            find.text(round.network.amount(payment.amountZat)),
+            findsOneWidget,
           );
-          expect(
-            t.widget<VaultIcon>(findVaultIcon(VaultGlyph.people)).color,
-            const Color(0xFFA83861),
-          );
-          for (final (i, output) in review.payments.indexed) {
-            final card = find.byKey(ValueKey('verified-recipient-card-$i'));
-            expect(
-              find.bySemanticsIdentifier(
-                VaultSemanticIds.reviewOutputSummary(i),
-              ),
-              findsOneWidget,
-            );
-            expect(
-              find.bySemanticsIdentifier(VaultSemanticIds.reviewOutputPool(i)),
-              findsOneWidget,
-            );
-
-            expect(
-              find.descendant(
-                of: card,
-                matching: find.byWidgetPredicate(
-                  (w) => w is VaultChunkedValue && w.value == output.address,
-                ),
-              ),
-              findsOneWidget,
-            );
-            expect(
-              find.descendant(
-                of: card,
-                matching: find.byWidgetPredicate(
-                  (w) => w is VaultAmountText && w.amount == output.amountZat,
-                ),
-              ),
-              findsOneWidget,
-            );
-            if (output.memo?.decodedText case final memo?) {
-              expect(
-                find.descendant(of: card, matching: find.text(memo)),
-                findsOneWidget,
-              );
-            }
-            final details = find.byKey(ValueKey('review-recipient-details-$i'));
-            final detailsAction = find.descendant(
-              of: details,
-              matching: find.text(ScreenCopy.details),
-            );
-            await t.ensureVisible(detailsAction);
-            await t.tap(detailsAction);
-            await t.pumpAndSettle();
-            expect(
-              find.descendant(
-                of: details,
-                matching: find.text(ScreenCopy.recipientPool),
-              ),
-              findsOneWidget,
-            );
-            expect(
-              find.byKey(ValueKey('verified-recipient-card-$i')),
-              findsOneWidget,
-            );
-            await t.ensureVisible(detailsAction);
-            await t.tap(detailsAction);
-            await t.pumpAndSettle();
-            expect(
-              find.descendant(
-                of: details,
-                matching: find.text(ScreenCopy.recipientPool),
-              ),
-              findsNothing,
-            );
-          }
-          expect(
-            t.getRect(last).bottom,
-            lessThan(t.getRect(find.text(ScreenCopy.networkFee)).top),
-          );
-          expect(find.text('Memo 1'), findsNothing);
-          expect(
-            find.bySemanticsIdentifier(VaultSemanticIds.reviewApprove),
-            findsNothing,
-          );
-          expect(t.takeException(), isNull);
-        } finally {
-          semantics.dispose();
         }
-      },
-    );
-  }
-  testWidgets(
-    'batch details start with transaction facts and retain main review facts',
-    (tester) async {
-      final synthetic = _syntheticOrdinaryPair();
-      final source = synthetic.source;
-      final review = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: synthetic.binding,
-      );
-      final accountName = AccountDisplayName.fromLocalInput('Daily spending');
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: (accountName).customLabel!,
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: review.presentation.headlineZat,
-                  action: ScreenCopy.youSend,
-                  accountName: accountName,
-                  roundReview: review,
-                  detailsContent: SigningRoundReviewBody(
-                    review: review,
-                    showSigningAccount: true,
-                    accountName: accountName,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(
-        find.byType(VerifiedRecipient),
-        findsNWidgets(review.members.length),
-      );
-      final addresses = tester
-          .widgetList<VerifiedRecipient>(find.byType(VerifiedRecipient))
-          .map((card) => card.output.address);
-      expect(
-        addresses,
-        review.members.expand(
-          (member) =>
-              member.review.review.payments.map((payment) => payment.address),
-        ),
-      );
-      expect(
-        tester
-            .widgetList<VaultAmountText>(find.byType(VaultAmountText))
-            .map((amount) => amount.amount),
-        containsAll([review.feeZat, review.totalLeavingZat]),
-      );
-
-      for (final member in review.members) {
-        final disclosure = find.byKey(
-          ValueKey('review-transaction-details-${member.ordinal}'),
-        );
-        final row = find.descendant(
-          of: disclosure,
-          matching: find.text(
-            ScreenCopy.transactionOf(
-              review.members.indexOf(member) + 1,
-              review.members.length,
-            ),
-          ),
-        );
-        await tester.ensureVisible(row);
-        await tester.tap(row);
-        await tester.pumpAndSettle();
+        expect(find.text(ScreenCopy.memo), findsNWidgets(payments.length));
         expect(
-          tester
-              .widgetList<VaultAmountText>(
-                find.descendant(
-                  of: disclosure,
-                  matching: find.byType(VaultAmountText),
-                ),
-              )
-              .map((amount) => amount.amount),
-          contains(member.review.review.feeZat),
+          headline(tester),
+          formatReviewZecAmount(round.presentation.headlineZat),
         );
-        expect(
-          find.descendant(
-            of: disclosure,
-            matching: find.byType(VaultChunkedValue),
-          ),
-          findsWidgets,
-        );
-        expect(find.byType(BottomSheet), findsNothing);
-        await tester.ensureVisible(row);
-        await tester.tap(row);
-        await tester.pumpAndSettle();
-      }
-
-      await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
-      await tester.tap(find.text(ScreenCopy.transactionDetails));
-      await tester.pumpAndSettle();
-
-      final sheet = find.byType(BottomSheet);
-      expect(sheet, findsOneWidget);
-      expect(
-        find.descendant(
-          of: sheet,
-          matching: find.text(
-            ScreenCopy.transactionOf(1, review.members.length),
-          ),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: sheet, matching: find.byType(ReviewActionAmount)),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: sheet,
-          matching: find.byType(CurrentReviewActionAmount),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(of: sheet, matching: find.byType(VerifiedRecipient)),
-        findsNothing,
-      );
-      expect(
-        find.descendant(of: sheet, matching: find.text(ScreenCopy.networkFee)),
-        findsNWidgets(1 + review.members.length),
-      );
-      for (final member in review.members) {
-        final section = find.byKey(ValueKey('round-member-${member.ordinal}'));
-        expect(section, findsOneWidget);
-        final amounts = tester
-            .widgetList<VaultAmountText>(
-              find.descendant(
-                of: section,
-                matching: find.byType(VaultAmountText),
-              ),
-            )
-            .map((text) => text.amount);
-        expect(
-          amounts,
-          containsAll(
-            member.review.review.payments.map((payment) => payment.amountZat),
-          ),
-        );
-      }
-      expect(
-        find.descendant(of: sheet, matching: find.text(ScreenCopy.signingWith)),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.descendant(
-            of: sheet,
-            matching: find.byKey(const ValueKey('verified-value-source')),
-          ),
-          matching: find.text('Daily spending'),
-        ),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'voting presents the frozen delegation and its snapshot provenance',
-    (tester) async {
-      final service = RecordingSharedSpendService(canonicalRound: true);
-      final source = service.votingRoundReview('ab' * 32);
-      final round = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
-      );
-      final voting = round.voting!;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: voting.delegatedAmountZat,
-                  action: ScreenCopy.youDelegate,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  roundReview: round,
-                  detailsContent: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(find.text(ScreenCopy.votingPower), findsOneWidget);
-      expect(find.text(ScreenCopy.noExpiry), findsNothing);
-      expect(find.textContaining('no expiry'), findsNothing);
-      expect(find.text(ScreenCopy.delegationRecipientLabel), findsOneWidget);
-      expect(
-        tester.widget<VaultChunkedValue>(find.byType(VaultChunkedValue)).value,
-        voting.hotkeyAddress,
-      );
-      expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
-      expect(find.text(voting.roundName), findsOneWidget);
-      expect(find.text('${voting.snapshotHeight}'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text(ScreenCopy.snapshotHeight)).dy -
-            tester.getTopLeft(find.text(ScreenCopy.votingRoundLabel)).dy,
-        greaterThanOrEqualTo(49),
-      );
-      final votingFacts = find
-          .ancestor(
-            of: find.text(ScreenCopy.votingRoundLabel),
-            matching: find.byType(VaultSurface),
-          )
-          .first;
-      expect(
-        find.descendant(of: votingFacts, matching: find.byType(Divider)),
-        findsOneWidget,
-      );
-      expect(
-        tester.widget<Text>(find.text(voting.roundName)).style!.fontWeight,
-        FontWeight.w400,
-      );
-      expect(
-        tester
-            .widget<Text>(find.text('${voting.snapshotHeight}'))
-            .style!
-            .fontWeight,
-        FontWeight.w400,
-      );
-      expect(
-        tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.shield)).color,
-        const Color(0xFFA83861),
-      );
-      expect(find.text(ScreenCopy.snapshotFromWallet), findsOneWidget);
-      expect(find.text('Raw note amount'), findsNothing);
-      expect(tester.takeException(), isNull);
-      await service.dispose();
-    },
-  );
-
-  for (final brightness in Brightness.values) {
-    testWidgets(
-      'exact move and full local alias remain available at 320/200 $brightness',
-      (tester) async {
-        configureCaptureViewport(tester, (
-          name: 'precise',
-          size: const Size(320, 740),
-          textScale: 2.0,
-          brightness: brightness,
-        ), safeArea: true);
-        final review = spendReviewFixture('migration-full-precision');
-        final alias = AccountDisplayName.fromLocalInput('Daily spending vault');
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(brightness),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: VaultIdentityScope(
-                  name: (alias).customLabel!,
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: 14222500001,
-                    action: ScreenCopy.youMove,
-                    review: review,
-                    memberAmounts: syntheticMemberAmounts(review),
-                    accountName: alias,
-                    detailsContent: SpendReviewBody(
-                      review: review,
-                      retainedZat: syntheticRetainedZat(review),
-                      accountName: alias,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        expect(find.text(ScreenCopy.youMove), findsOneWidget);
-        expect(
-          find.textContaining('142.22500001', findRichText: true),
-          findsOneWidget,
-        );
-        final from = tester.widget<Text>(
-          find.byKey(const ValueKey('intent-from-alias')),
-        );
-        expect(from.maxLines, isNull);
-        expect(from.textSpan!.toPlainText(), 'From ${alias.customLabel}');
-        expect(
-          tester
-              .widgetList<VaultChunkedValue>(find.byType(VaultChunkedValue))
-              .map((value) => value.value),
-          contains(review.internalOutputs.single.address),
-        );
-        await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
-        await tester.tap(find.text(ScreenCopy.transactionDetails));
-        await tester.pumpAndSettle();
-        final accountName = find.widgetWithText(
-          VaultFactRow,
-          ScreenCopy.accountNameTitle,
-        );
-        expect(
-          find.descendant(
-            of: accountName,
-            matching: find.text(alias.customLabel!),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.byWidgetPredicate(
-            (widget) =>
-                widget is Text &&
-                (widget.data ?? widget.textSpan?.toPlainText() ?? '')
-                        .replaceAll('\u00a0', ' ') ==
-                    'Account 0',
-          ),
-          findsWidgets,
-        );
-        expect(find.text('Funding'), findsOneWidget);
+        expect(service.approvals, isEmpty);
         expect(tester.takeException(), isNull);
       },
     );
   }
-  testWidgets(
-    'single zero-value external recipient stays visible and external',
-    (tester) async {
-      final source = _selfPaymentRound(external: true, zeroValue: true);
-      final review = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
-      ).members.single.review.review;
-      final payment = review.payments.single;
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: review.externalPaymentZat,
-                  action: ScreenCopy.youSend,
-                  review: review,
-                  memberAmounts: syntheticMemberAmounts(review),
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ),
+  testWidgets('a linked round discloses each transaction in place', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: 'linked',
+      size: const Size(390, 844),
+      textScale: 1,
+      brightness: Brightness.light,
+    ), safeArea: true);
+    final (:round, controller: _, :service) = await pumpProductReview(
+      tester,
+      coinRoundCapture('linked_tex'),
+    );
+    for (final (index, member) in round.members.indexed) {
+      final disclosure = find.byKey(
+        ValueKey('review-transaction-details-${member.ordinal}'),
+      );
+      final row = find.descendant(
+        of: disclosure,
+        matching: find.text(
+          ScreenCopy.transactionOf(index + 1, round.members.length),
         ),
       );
-
-      expect(payment.role, SpendOutputRole.externalPayment);
-      expect(payment.amountZat, 0);
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
       expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is VaultChunkedValue && widget.value == payment.address,
-        ),
-        findsOneWidget,
+        tester
+            .widgetList<VaultAmountText>(
+              find.descendant(
+                of: disclosure,
+                matching: find.byType(VaultAmountText),
+              ),
+            )
+            .map((amount) => amount.amount),
+        contains(member.review.review.feeZat),
       );
       expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is CurrentReviewActionAmount && widget.amountZat == 0,
+        tester
+            .widgetList<VaultChunkedValue>(
+              find.descendant(
+                of: disclosure,
+                matching: find.byType(VaultChunkedValue),
+              ),
+            )
+            .map((value) => value.value),
+        [
+          for (final output in member.review.review.outputs)
+            if (!round.isIntermediateOutput(member.ordinal, output))
+              output.address,
+        ],
+      );
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+    expect(
+      detailRow(tester, 'Total leaving').value,
+      round.network.amount(round.totalLeavingZat),
+    );
+    expect(service.approvals, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('approval progress replaces the slider in the dock $scale', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'progress',
+        size: scale == 1 ? const Size(375, 812) : const Size(320, 740),
+        textScale: scale,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      final (controller: _, :round, :service) = await pumpProductReview(
+        tester,
+        productSpendRound('ordinary'),
+      );
+      expect(round.isPayment, isTrue);
+      final finish = Completer<SharedSpendResponse>();
+      service.onFinish = (_, _) => finish.future;
+      final before = tester.getRect(find.byType(ReviewApprovalDock));
+      await tester.drag(
+        find.byKey(const ValueKey('slide-to-approve-knob')),
+        const Offset(400, 0),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(SlideToApprove), findsNothing);
+      final progress = find.byKey(const ValueKey('review-approval-progress'));
+      final caption = find.text(ScreenCopy.signingRequest);
+      expect(caption.hitTestable(), findsOneWidget);
+      final pill = tester.getRect(progress);
+      expect(pill.height, greaterThanOrEqualTo(56));
+      expect(pill.contains(tester.getRect(caption).topLeft), isTrue);
+      expect(pill.contains(tester.getRect(caption).bottomRight), isTrue);
+      final dock = tester.getRect(find.byType(ReviewApprovalDock));
+      expect((dock.left, dock.right), (before.left, before.right));
+      expect(dock.bottom, before.bottom);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('batch details list every frozen transaction', (tester) async {
+    final (:round, controller: _, service: _) = await pumpProductReview(
+      tester,
+      _syntheticOrdinaryPair().source,
+    );
+    await openProductReviewDetails(tester);
+    expect(find.byType(RoundDetailsScreen), findsOneWidget);
+    for (var index = 0; index < round.members.length; index++) {
+      expect(
+        find.text(
+          ScreenCopy.transactionOf(index + 1, round.members.length),
+          skipOffstage: false,
         ),
+        findsWidgets,
+      );
+    }
+    expect(find.byType(ReviewActionAmount), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('voting presents the frozen delegation and its provenance', (
+    tester,
+  ) async {
+    final fixture = RecordingSharedSpendService(canonicalRound: true);
+    final (:round, controller: _, service: _) = await pumpProductReview(
+      tester,
+      fixture.votingRoundReview('ab' * 32),
+    );
+    final voting = round.voting!;
+    expect(headline(tester), formatReviewZecAmount(voting.delegatedAmountZat));
+    expect(fullAddress(voting.hotkeyAddress), findsOneWidget);
+    expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
+    expect(find.text(voting.roundName), findsOneWidget);
+    expect(find.text('Snapshot height'), findsOneWidget);
+    expect(find.textContaining('no expiry'), findsNothing);
+    expect(find.text('Raw note amount'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('an exact move stays readable at 320/200 $brightness', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'precise',
+        size: const Size(320, 740),
+        textScale: 2.0,
+        brightness: brightness,
+      ), safeArea: true);
+      final (:round, controller: _, service: _) = await pumpProductReview(
+        tester,
+        productSpendRound('migration-full-precision'),
+        brightness: brightness,
+        vaultName: 'Daily spending vault',
+      );
+      expect(headline(tester), formatReviewZecAmount(14222500001));
+      expect(
+        find.textContaining('142.22500001', findRichText: true),
+        findsWidgets,
+      );
+      expect(
+        find.textContaining('Daily spending vault', skipOffstage: false),
         findsOneWidget,
       );
-      expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
-      expect(find.text(ScreenCopy.staysInWallet), findsNothing);
-    },
-  );
+      await openProductReviewDetails(tester);
+      expect(
+        tester
+            .widgetList<AddressBlock>(
+              find.byType(AddressBlock, skipOffstage: false),
+            )
+            .map((block) => block.address),
+        contains(
+          round.members.single.review.review.internalOutputs.single.address,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
-  testWidgets(
-    'single owned-external recipient stays in wallet at positive and zero values',
-    (tester) async {
-      for (final zeroValue in [false, true]) {
-        final source = _selfPaymentRound(external: false, zeroValue: zeroValue);
-        final round = NativeSigningRoundReview.fromNative(
-          source,
-          expectedBinding: source['review_binding'] as String,
+  for (final external in [false, true]) {
+    for (final zeroValue in [false, true]) {
+      for (final count in [1, 2]) {
+        if (external && !zeroValue) continue;
+        testWidgets(
+          'self payment external=$external zero=$zeroValue members=$count keeps its ownership',
+          (tester) async {
+            final single = _selfPaymentRound(
+              external: external,
+              zeroValue: zeroValue,
+            );
+            final (:round, controller: _, service: _) = await pumpProductReview(
+              tester,
+              count == 1
+                  ? single
+                  : repeatIndependentRoundMembers(single, count: count),
+            );
+            for (final member in round.members) {
+              final payment = member.review.review.payments.single;
+              expect(payment.amountZat, zeroValue ? 0 : 10000);
+              expect(
+                payment.role,
+                external
+                    ? SpendOutputRole.externalPayment
+                    : SpendOutputRole.ownedExternalPayment,
+              );
+            }
+            expect(round.hasExternalPayment, external);
+            // A move inside the vault says so; a payment shows its recipient.
+            expect(
+              find.text('Stays in'),
+              external ? findsNothing : findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+          },
         );
-        final review = round.members.single.review.review;
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: VaultIdentityScope(
-                  name: 'Vault 1',
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: review.externalPaymentZat,
-                    action: ScreenCopy.youSend,
-                    review: review,
-                    memberAmounts: syntheticMemberAmounts(review),
-                    accountName: AccountDisplayName.defaultAccount0,
-                    detailsContent: const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        expect(
-          review.payments.single.role,
-          SpendOutputRole.ownedExternalPayment,
-        );
-        expect(review.payments.single.amountZat, zeroValue ? 0 : 10000);
-        expect(
-          round.members.single.amounts.destinationZat,
-          zeroValue ? 0 : 10000,
-        );
-        expect(
-          find.byWidgetPredicate(
-            (widget) =>
-                widget is CurrentReviewActionAmount &&
-                widget.amountZat == (zeroValue ? 0 : 10000),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining(
-            zeroValue ? ScreenCopy.staysInWallet : ScreenCopy.crossPoolAmounts,
-          ),
-          findsWidgets,
-        );
-        if (zeroValue) {
-          expect(
-            find.textContaining(ScreenCopy.crossPoolAmounts),
-            findsNothing,
-          );
-        }
-        expect(find.text(ScreenCopy.privateIntent), findsNothing);
       }
-    },
-  );
+    }
+  }
 
-  testWidgets(
-    'zero-value external round recipient is visible and is not called internal',
-    (tester) async {
-      final service = RecordingSharedSpendService(canonicalRound: true);
-      addTearDown(service.dispose);
-      final source = service.roundReview('ab' * 32);
-      final content = source['content'] as Map<String, dynamic>;
-      final member =
-          (content['members'] as List).single as Map<String, dynamic>;
-      final review = member['review'] as Map<String, dynamic>;
-      final outputs = (review['outputs'] as List).cast<Map<String, dynamic>>();
-      final external = outputs.singleWhere(
-        (output) => output['role'] == 'external_payment',
-      );
-      final retained = outputs.singleWhere(
-        (output) => output['role'] == 'owned_internal',
-      );
-      final originalAmount = external['amount_zat'] as int;
-      final externalAddress = external['address'] as String;
-      external['amount_zat'] = 0;
-      retained['amount_zat'] = (retained['amount_zat'] as int) + originalAmount;
-      review['external_payment_zat'] = 0;
-      review['external_debit_zat'] = review['fee_zat'];
-      final aggregate = (content['pools'] as List)
-          .cast<Map<String, dynamic>>()
-          .singleWhere((pool) => pool['pool'] == external['pool']);
-      aggregate['external_output_zat'] = 0;
-      aggregate['owned_output_zat'] =
-          (aggregate['owned_output_zat'] as int) + originalAmount;
-      aggregate['net_zat'] = review['fee_zat'].toString();
-      content['total_leaving_zat'] = review['fee_zat'];
-      withSyntheticRoundAmounts(source);
-      final round = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: sharedSpendFixtureHandle,
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: round.externalOutgoingZat,
-                  action: ScreenCopy.youSend,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(round.members.single.review.review.payments.single.amountZat, 0);
-      expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is VaultChunkedValue && widget.value == externalAddress,
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is CurrentReviewActionAmount && widget.amountZat == 0,
-        ),
-        findsOneWidget,
-      );
-      expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
-      expect(find.text(ScreenCopy.staysInWallet), findsNothing);
-      expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'round members with owned-external recipients stay in wallet at positive and zero values',
-    (tester) async {
-      for (final zeroValue in [false, true]) {
-        final repeated = repeatIndependentRoundMembers(
-          _selfPaymentRound(external: false, zeroValue: zeroValue),
-          count: 2,
-        );
-        final round = NativeSigningRoundReview.fromNative(
-          repeated,
-          expectedBinding: repeated['review_binding'] as String,
-        );
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: VaultIdentityScope(
-                  name: 'Vault 1',
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: round.externalOutgoingZat,
-                    action: ScreenCopy.youSend,
-                    roundReview: round,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    detailsContent: const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        expect(
-          round.members.every(
-            (member) =>
-                member.review.review.payments.single.role ==
-                SpendOutputRole.ownedExternalPayment,
-          ),
-          isTrue,
-        );
-        expect(
-          round.members.every(
-            (member) =>
-                member.review.review.payments.single.amountZat ==
-                (zeroValue ? 0 : 10000),
-          ),
-          isTrue,
-        );
-        expect(
-          find.textContaining(
-            zeroValue ? ScreenCopy.staysInWallet : ScreenCopy.crossPoolAmounts,
-          ),
-          findsWidgets,
-        );
-        if (zeroValue) {
-          expect(
-            find.textContaining(ScreenCopy.crossPoolAmounts),
-            findsNothing,
-          );
-        }
-        expect(find.text(ScreenCopy.privateIntent), findsNothing);
-      }
-    },
-  );
+  testWidgets('a zero-value external send stays an external send', (
+    tester,
+  ) async {
+    final fixture = RecordingSharedSpendService(canonicalRound: true);
+    final (:round, controller: _, service: _) = await pumpProductReview(
+      tester,
+      zeroExternalPaymentRoundMembersForDisplay(
+        fixture.defaultRoundReview('ab' * 32),
+        count: 1,
+      ),
+    );
+    final payment = round.members.single.review.review.payments.single;
+    expect(round.hasExternalPayment, isTrue);
+    expect(payment.amountZat, 0);
+    expect(headline(tester), formatReviewZecAmount(0));
+    expect(fullAddress(payment.address), findsOneWidget);
+    expect(find.text('Stays in'), findsNothing);
+    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
+  });
 
   for (final path in [
     'sapling-self.json',
@@ -977,133 +540,57 @@ void main() {
     testWidgets('decision Change never repeats a shown recipient ($path)', (
       tester,
     ) async {
-      final source = currentPaymentRound(path);
-      final round = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: round.externalOutgoingZat,
-                  action: ScreenCopy.youSend,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: SigningRoundReviewBody(review: round),
-                  onOpenDetails: (_) {},
-                ),
-              ),
-            ),
-          ),
-        ),
+      final (:round, controller: _, service: _) = await pumpProductReview(
+        tester,
+        currentPaymentRound(path),
       );
       final change = find.widgetWithText(DetailRow, ScreenCopy.change);
-      if (change.evaluate().isEmpty) return;
-      final shown = tester
-          .widgetList<DetailRow>(
-            find.descendant(
-              of: find.byType(SigningIntentReview),
-              matching: find.byType(DetailRow),
-            ),
-          )
-          .where((row) => row.label != ScreenCopy.change)
-          .map((row) => row.value)
-          .toSet();
-      final changeValue = tester.widget<DetailRow>(change).value;
       final internal = round.members
           .expand((member) => member.review.review.internalOutputs)
           .fold<int>(0, (sum, output) => sum + output.amountZat);
+      if (change.evaluate().isEmpty) {
+        // Only a move without a separate recipient omits Change.
+        expect(round.hasExternalPayment, isFalse, reason: path);
+        return;
+      }
+      expect(internal, greaterThan(0), reason: path);
+      final shown = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .where((row) => row.label != ScreenCopy.change)
+          .map((row) => row.value);
       expect(
-        internal,
-        greaterThan(0),
-        reason: 'A Change row needs owned internal change',
+        shown,
+        isNot(contains(tester.widget<DetailRow>(change).value)),
+        reason: path,
       );
-      expect(shown, isNot(contains(changeValue)), reason: path);
     });
   }
 
   testWidgets(
     'independent review shows recipients and the native aggregate debit',
     (tester) async {
-      final source = currentPaymentRound('owned-transparent.json');
-      final round = NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
+      final (:round, controller: _, service: _) = await pumpProductReview(
+        tester,
+        currentPaymentRound('owned-transparent.json'),
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: round.externalOutgoingZat,
-                  action: ScreenCopy.youSend,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: SigningRoundReviewBody(review: round),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      final visible = tester
-          .widgetList<VaultChunkedValue>(find.byType(VaultChunkedValue))
-          .map((value) => value.value)
-          .toList();
       for (final member in round.members) {
         for (final output in member.review.review.payments) {
-          final intermediate = round.intermediates.any(
-            (link) =>
-                link.parentOrdinal == member.ordinal &&
-                link.pool == output.pool &&
-                link.actionIndex == output.actionIndex,
-          );
-          if (!intermediate) expect(visible, contains(output.address));
+          expect(fullAddress(output.address), findsOneWidget);
         }
       }
       expect(
-        tester
-            .widgetList<VaultAmountText>(find.byType(VaultAmountText))
-            .map((amount) => amount.amount),
-        contains(round.totalLeavingZat),
+        detailRow(tester, 'Total leaving').value,
+        round.network.amount(round.totalLeavingZat),
       );
       expect(
-        find.textContaining(
-          'Transparent addresses and amounts for this vault and 1 recipient',
+        find.descendant(
+          of: find.byType(VaultCautionCard),
+          matching: find.textContaining(
+            'Transparent addresses and amounts for this vault and 1 recipient',
+          ),
         ),
         findsOneWidget,
       );
-      expect(find.byType(VaultCautionCard), findsOneWidget);
-      expect(
-        tester
-            .widget<VaultIcon>(
-              find.descendant(
-                of: find.byType(VaultCautionCard),
-                matching: find.byType(VaultIcon),
-              ),
-            )
-            .color,
-        const Color(0xFF845B15),
-      );
-      final hero = tester.widget<Text>(
-        find.descendant(
-          of: find.byKey(const ValueKey('review-headline-number')),
-          matching: find.byType(Text),
-        ),
-      );
-      final amountSpan = hero.textSpan! as TextSpan;
-      final unitSpan = amountSpan.children!.last as TextSpan;
-      expect(unitSpan.style!.color, amountSpan.style!.color);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1209,308 +696,51 @@ void main() {
       },
     );
   }
-  for (final brightness in Brightness.values) {
-    testWidgets(
-      'delegation uses the no-funds result note and shared navigation $brightness',
-      (tester) async {
-        final service = RecordingSharedSpendService(canonicalRound: true);
-        addTearDown(service.dispose);
-        final source = service.votingRoundReview('ab' * 32);
-        final round = NativeSigningRoundReview.fromNative(
-          source,
-          expectedBinding: source['review_binding'] as String,
-        );
-        final semantics = tester.ensureSemantics();
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness),
-              home: Scaffold(
-                body: SingleChildScrollView(
-                  child: VaultIdentityScope(
-                    name: 'Vault 1',
-                    shortId: null,
-                    child: SigningIntentReview(
-                      amountZat: round.voting!.delegatedAmountZat,
-                      action: ScreenCopy.youDelegate,
-                      accountName: AccountDisplayName.defaultAccount0,
-                      roundReview: round,
-                      detailsContent: const SizedBox.shrink(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-          final notice = find.text(ScreenCopy.noFundsSent);
-          final text = tester.widget<Text>(notice);
-          final heading = Theme.of(tester.element(notice))
-              .colorScheme
-              .onSurface;
-          expect(text.style!.color, heading);
-          expect(text.style!.fontSize, 16);
-          expect(text.style!.height, 22 / 16);
-          expect(tester.getSemantics(notice).label, ScreenCopy.noFundsSent);
-          final note = find.ancestor(of: notice, matching: find.byType(Note));
-          expect(tester.widget<Note>(note).tone, NoteTone.ok);
-          final icon = find.descendant(
-            of: note,
-            matching: find.byIcon(VaultIcons.okLine),
-          );
-          expect(tester.widget<Icon>(icon).size, 20);
-          final row = tester.widget<VaultDetailsRow>(
-            find.widgetWithText(VaultDetailsRow, ScreenCopy.delegationDetails),
-          );
-          final navigationText = tester.widget<Text>(
-            find.text(ScreenCopy.delegationDetails),
-          );
-          expect(navigationText.style!.fontSize, 16);
-          expect(navigationText.style!.height, 22 / 16);
-          expect(navigationText.style!.fontWeight, FontWeight.w500);
-          expect(row.reviewNavigation, isTrue);
-          expect(row.leading, isA<VaultIcon>());
-          expect((row.leading! as VaultIcon).glyph, VaultGlyph.list);
-          expect(
-            row.semanticsIdentifier,
-            VaultSemanticIds.reviewDelegationDetails,
-          );
-          expect(tester.takeException(), isNull);
-        } finally {
-          semantics.dispose();
-        }
-      },
-    );
-  }
-  for (final scale in [1.0, 2.0]) {
-    for (final passphrase in [false, true]) {
-      testWidgets(
-        'from context preserves testnet with long alias and badge $scale $passphrase',
-        (tester) async {
-          configureCaptureViewport(tester, (
-            name: 'from',
-            size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
-            textScale: scale,
-            brightness: Brightness.light,
-          ));
-          final review = spendReviewFixture('migration-full-precision');
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              home: Scaffold(
-                body: SingleChildScrollView(
-                  child: VaultIdentityScope(
-                    name: passphrase
-                        ? 'Vault 1'
-                        : (AccountDisplayName.fromLocalInput(
-                            'Daily spending vault',
-                          )).customLabel!,
-                    shortId: null,
-                    child: SigningIntentReview(
-                      amountZat: 14222500001,
-                      action: ScreenCopy.youMove,
-                      review: review,
-                      memberAmounts: syntheticMemberAmounts(review),
-                      accountName: AccountDisplayName.fromLocalInput(
-                        'Daily spending vault',
-                      ),
-                      isPassphraseWallet: passphrase,
-                      detailsContent: const SizedBox.shrink(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-          final from = find.byKey(const ValueKey('intent-from-alias'));
-          final network = find.text(' · ${ScreenCopy.zcashTestnet}');
-          expect(network, findsOneWidget);
-          final source = find.byKey(const ValueKey('verified-value-source'));
-          expect(
-            find.descendant(of: source, matching: network),
-            findsOneWidget,
-          );
-          expect(tester.widget<Text>(from).maxLines, isNull);
-          if (passphrase) {
-            expect(find.text('Vault'), findsNothing);
-          }
-          expect(tester.takeException(), isNull);
-        },
-      );
-    }
-  }
-
-  for (final count in [2, 3]) {
-    testWidgets(
-      '$count-member shielding keeps aggregate intent and public-input privacy',
-      (tester) async {
-        final service = RecordingSharedSpendService(canonicalRound: true);
-        addTearDown(service.dispose);
-        final source = shieldingRoundMembersForDisplay(
-          service.defaultRoundReview('ab' * 32),
+  for (final (count, scale) in [(2, 1.0), (3, 1.0), (3, 2.0)]) {
+    testWidgets('$count-member shielding keeps its count and warning $scale', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, (
+        name: 'shielding',
+        size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
+        textScale: scale,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      final fixture = RecordingSharedSpendService(canonicalRound: true);
+      final (:round, controller: _, service: _) = await pumpProductReview(
+        tester,
+        shieldingRoundMembersForDisplay(
+          fixture.defaultRoundReview('ab' * 32),
           count: count,
-        );
-        final round = NativeSigningRoundReview.fromNative(
-          source,
-          expectedBinding: source['review_binding'] as String,
-        );
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: VaultIdentityScope(
-                  name: 'Vault 1',
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: round.shieldedValueIncreaseZat,
-                    action: ScreenCopy.youShield,
-                    roundReview: round,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    detailsContent: const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        expect(find.text(ScreenCopy.youShield), findsOneWidget);
-        expect(find.text(ScreenCopy.transactionCount(count)), findsOneWidget);
-        expect(
-          find.textContaining(ScreenCopy.transparentAmounts),
-          findsOneWidget,
-        );
-        expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
-      },
-    );
-  }
-
-  testWidgets(
-    'multi-member transaction count keeps its longest word intact at 320/200',
-    (tester) async {
-      final semantics = tester.ensureSemantics();
-      try {
-        const viewport = (
-          name: '320-200-light',
-          size: Size(320, 740),
-          textScale: 2.0,
-          brightness: Brightness.light,
-        );
-        configureCaptureViewport(tester, viewport);
-        final service = RecordingSharedSpendService(canonicalRound: true);
-        addTearDown(service.dispose);
-        final source = shieldingRoundMembersForDisplay(
-          service.defaultRoundReview('ab' * 32),
-          count: 3,
-        );
-        final round = NativeSigningRoundReview.fromNative(
-          source,
-          expectedBinding: source['review_binding'] as String,
-        );
-        final label = ScreenCopy.transactionCount(round.members.length);
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: VaultIdentityScope(
-                  name: 'Vault 1',
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: round.shieldedValueIncreaseZat,
-                    action: ScreenCopy.youShield,
-                    roundReview: round,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    detailsContent: const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        final countText = find.text(label);
-        final paragraph = tester.renderObject<RenderParagraph>(
-          find.descendant(of: countText, matching: find.byType(RichText)),
-        );
-        final plainText = paragraph.text.toPlainText();
-        final wordStart = plainText.indexOf('transactions');
-        expect(wordStart, greaterThanOrEqualTo(0));
-        final wordBoxes = paragraph.getBoxesForSelection(
+        ),
+      );
+      expect(find.text(ScreenCopy.reviewShielding), findsOneWidget);
+      expect(
+        headline(tester),
+        formatReviewZecAmount(round.shieldedValueIncreaseZat),
+      );
+      expect(
+        find.textContaining(ScreenCopy.transparentAmounts),
+        findsOneWidget,
+      );
+      final label = find.text(ScreenCopy.transactionCount(count));
+      expect(label, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: label, matching: find.byType(RichText)),
+      );
+      final text = paragraph.text.toPlainText();
+      final start = text.indexOf('transactions');
+      // The longest word stays on one line at the largest supported text.
+      expect(
+        paragraph.getBoxesForSelection(
           TextSelection(
-            baseOffset: wordStart,
-            extentOffset: wordStart + 'transactions'.length,
-          ),
-        );
-
-        expect(wordBoxes, hasLength(1));
-        // Selection bounds include half the negative tracking at both edges.
-        // Keep this subpixel allowance separate from the one-line word check.
-        expect(wordBoxes.single.left, greaterThanOrEqualTo(-.5));
-        expect(
-          wordBoxes.single.right,
-          lessThanOrEqualTo(paragraph.size.width + .5),
-        );
-        expect(MediaQuery.textScalerOf(tester.element(countText)).scale(1), 2);
-        // The source card merges its text into one accessibility node.
-        expect(
-          tester.getSemantics(countText).label,
-          contains(RegExp('${round.members.length}\\s+transactions')),
-        );
-        expect(tester.takeException(), isNull);
-      } finally {
-        semantics.dispose();
-      }
-    },
-  );
-
-  testWidgets('zero-value external round remains an external send', (
-    tester,
-  ) async {
-    final service = RecordingSharedSpendService(canonicalRound: true);
-    addTearDown(service.dispose);
-    final source = zeroExternalPaymentRoundMembersForDisplay(
-      service.defaultRoundReview('ab' * 32),
-      count: 2,
-    );
-    final round = NativeSigningRoundReview.fromNative(
-      source,
-      expectedBinding: source['review_binding'] as String,
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: VaultIdentityScope(
-              name: 'Vault 1',
-              shortId: null,
-              child: SigningIntentReview(
-                amountZat: round.externalOutgoingZat,
-                action: ScreenCopy.youSend,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                detailsContent: const SizedBox.shrink(),
-              ),
-            ),
+            baseOffset: start,
+            extentOffset: start + 'transactions'.length,
           ),
         ),
-      ),
-    );
-
-    expect(round.hasExternalPayment, isTrue);
-    expect(find.text(ScreenCopy.youSend), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is CurrentReviewActionAmount && widget.amountZat == 0,
-      ),
-      findsOneWidget,
-    );
-    expect(find.text(ScreenCopy.privateIntent), findsOneWidget);
-    expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
-  });
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

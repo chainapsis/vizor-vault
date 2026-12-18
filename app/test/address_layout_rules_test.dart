@@ -1,5 +1,3 @@
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,15 +10,14 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/address_layout_expectations.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/independent_adapter_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/product_review_harness.dart';
 
 Map<String, dynamic> _ordinaryCapture() {
   final capture = independentReviewCapture('ordinary-send-review.json');
@@ -194,42 +191,15 @@ void main() {
               expect(review.reviewBinding, binding);
               expect(review.network, SpendNetwork.mainnet);
               expect(review.members.single.ordinal, 0);
-              await tester.pumpWidget(
-                MaterialApp(
-                  theme: buildAppTheme(Brightness.light),
-                  home: Directionality(
-                    textDirection: direction,
-                    child: MediaQuery(
-                      data: MediaQueryData(
-                        textScaler: TextScaler.linear(scale),
-                      ),
-                      child: Scaffold(
-                        body: Align(
-                          alignment: Alignment.topLeft,
-                          child: SizedBox(
-                            width: width,
-                            child: SingleChildScrollView(
-                              child: VaultIdentityScope(
-                                name: 'Vault 1',
-                                shortId: null,
-                                child: SigningIntentReview(
-                                  amountZat: review.presentation.headlineZat,
-                                  action: ScreenCopy.youSend,
-                                  accountName:
-                                      AccountDisplayName.defaultAccount0,
-                                  roundReview: review,
-                                  onOpenDetails: (_) {},
-                                  detailsContent: const SizedBox.shrink(),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              tester.view
+                ..physicalSize = Size(width + 48, 1200)
+                ..devicePixelRatio = 1;
+              tester.platformDispatcher.textScaleFactorTestValue = scale;
+              addTearDown(tester.view.reset);
+              addTearDown(
+                tester.platformDispatcher.clearTextScaleFactorTestValue,
               );
+              await pumpProductReview(tester, source, direction: direction);
               await tester.pumpAndSettle();
               final payee = find.byType(PayeeCard);
               expect(payee, findsOneWidget);

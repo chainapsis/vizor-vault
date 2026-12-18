@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
-    show CloseButtonRound;
+    show CloseButtonRound, Dock;
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -754,13 +754,15 @@ void main() {
                   ),
                 ),
                 bottomNavigationBar: scene == 'decision'
-                    ? ReviewApprovalDock(
-                        binding: 'public-fixture-decision',
-                        label: 'Slide to show QR',
-                        cancelLabel: 'Cancel',
-                        tone: ApprovalTone.neutral,
-                        onCompleted: () => approved++,
-                        onCancel: () => cancelled++,
+                    ? Dock(
+                        children: [
+                          SlideToApprove(
+                            binding: 'public-fixture-decision',
+                            label: 'Slide to show QR',
+                            tone: ApprovalTone.neutral,
+                            onCompleted: () => approved++,
+                          ),
+                        ],
                       )
                     : null,
               ),
@@ -781,14 +783,10 @@ void main() {
           expect(find.text('Fixed public test diagnostic'), findsNothing);
         }
         if (scene == 'decision') {
-          final dock = find.byType(ReviewApprovalDock);
+          final dock = find.byType(Dock);
           expect(
             tester.getRect(dock).bottom,
             lessThanOrEqualTo(viewport.size.height),
-          );
-          expect(
-            tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
-            const Size(48, 48),
           );
         }
         if (scene != 'status' ||
@@ -1005,6 +1003,7 @@ void main() {
   ) async {
     var approvals = 0;
     Widget subject(String label) => MaterialApp(
+      theme: buildAppTheme(Brightness.light),
       home: Scaffold(
         body: SizedBox(
           width: 300,

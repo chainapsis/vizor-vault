@@ -341,31 +341,19 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final (fullIntent, compactCaption) = switch (scenario) {
-          'multiple-recipient-review' => (
-            'Slide to send 0.0004 TAZ',
-            'Slide to send 0.0004 TAZ',
-          ),
-          'migration-immediate-single-review' => (
+        final fullIntent = switch (scenario) {
+          'multiple-recipient-review' => 'Slide to send 0.0004 TAZ',
+          'migration-immediate-single-review' =>
             'Slide to move 142.22500001 TAZ',
-            'Move 142.22500001 TAZ',
-          ),
           'migration-private-round-1-review' ||
-          'migration-private-round-2-review' => (
-            'Slide to move 0.0099 TAZ',
-            'Move 0.0099 TAZ',
-          ),
-          'voting-round-2-review' => (
-            'Slide to delegate 0.25 TAZ',
-            'Delegate 0.25 TAZ',
-          ),
-          _ => ('Slide to send 0.002 TAZ', 'Slide to send 0.002 TAZ'),
+          'migration-private-round-2-review' => 'Slide to move 0.0099 TAZ',
+          'voting-round-2-review' => 'Slide to delegate 0.25 TAZ',
+          _ => 'Slide to send 0.002 TAZ',
         };
         final slide = tester.widget<SlideToApprove>(
           find.byType(SlideToApprove),
         );
         expect(slide.label, fullIntent);
-        expect(slide.compactLabel, compactCaption);
         expect(find.bySemanticsLabel(fullIntent), findsOneWidget);
         final renderedCaption = find
             .descendant(

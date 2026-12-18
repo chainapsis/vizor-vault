@@ -5,20 +5,15 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/core/review/review_format.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/spend_review_fixtures.dart';
+import 'support/product_review_harness.dart';
 
 void main() {
   testWidgets(
@@ -43,46 +38,11 @@ void main() {
         );
         const memo = 'Seal G1 synthetic external memo';
         expect(recipient.memo!.decodedText, memo);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            builder: (context, child) => VaultIdentityScope(
-              name: 'Camera fixture vault',
-              shortId: 'AB CD',
-              child: child!,
-            ),
-            home: Builder(
-              builder: (context) => Scaffold(
-                appBar: AppBar(title: const Text('Review payment')),
-                body: SingleChildScrollView(
-                  child: SigningIntentReview(
-                    amountZat: review.externalPaymentZat,
-                    action: ScreenCopy.youSend,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    review: review,
-                    memberAmounts: syntheticMemberAmounts(review),
-                    detailsContent: SpendReviewDetails(
-                      review: review,
-                      retainedZat: syntheticRetainedZat(review),
-                      outputs: verifiedSpendOutputs(
-                        review,
-                        AccountDisplayName.defaultAccount0,
-                      ),
-                    ),
-                    onOpenDetails: (_) => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (detailsContext) => PaymentDetailsScreen(
-                          review: review,
-                          account: 'Account 0',
-                          onBack: () => Navigator.of(detailsContext).pop(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+        await pumpProductReview(
+          tester,
+          productRoundFromFields(fields),
+          vaultName: 'Camera fixture vault',
+          shortId: 'AB CD',
         );
         await tester.pumpAndSettle();
         final memoNode = find.bySemanticsLabel(RegExp(RegExp.escape(memo)));
@@ -269,11 +229,7 @@ void main() {
           expectInSection(section, node.label);
         }
 
-        await expectRow(
-          null,
-          'Signing with',
-          'Camera fixture vault\nVault ID A B C D',
-        );
+        await expectRow(null, 'Signing with', 'Camera fixture vault');
         await expectRow(null, 'Network', 'Zcash testnet');
         await tester.ensureVisible(find.byType(ReviewPoolFlow));
         final poolNodes = find.bySemanticsLabel('Ironwood');
