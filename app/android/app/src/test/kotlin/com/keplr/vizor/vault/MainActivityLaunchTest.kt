@@ -190,7 +190,7 @@ class MainActivityLaunchTest {
     @Test fun aSupersededSuccessfulLockReceiptReturnsInactivity() {
         val activity = launchController().get()
         activity.setContentView(android.widget.FrameLayout(activity))
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, _, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, _, ticket ->
             when (command) {
                 SessionCommand.LOCK_CLAIM -> SessionTransitionResult(0, 1, ticket = 37)
                 SessionCommand.LOCK_STEP -> SessionTransitionResult(0, 0, ticket = ticket)
@@ -436,7 +436,7 @@ class MainActivityLaunchTest {
         val firstTicket = java.util.concurrent.atomic.AtomicLong()
         val claims = java.util.concurrent.atomic.AtomicInteger()
         val order = java.util.Collections.synchronizedList(mutableListOf<String>())
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             if (command == SessionCommand.LOCK_STEP && firstStep.compareAndSet(true, false)) {
                 stepEntered.countDown()
                 check(releaseStep.await(2, java.util.concurrent.TimeUnit.SECONDS))
@@ -451,7 +451,7 @@ class MainActivityLaunchTest {
                     if (command == SessionCommand.LOCK_CLAIM && result.status == 0) {
                         if (claims.incrementAndGet() == 1) firstTicket.set(result.ticket)
                     }
-                    if (command == SessionCommand.LOCK_FENCE && stepCompleted.count == 0L) {
+                    if (command == SCRIPTED_FENCE && stepCompleted.count == 0L) {
                         freshFence.set(true)
                         order += "fresh-fence:${result.flags}"
                     }
@@ -488,7 +488,7 @@ class MainActivityLaunchTest {
                 activity.sessionSelection.state().flags and (SessionCommand.LOCK_PENDING or SessionCommand.LOCK_IN_FLIGHT))
             assertEquals(2, claims.get())
             assertEquals(listOf(if (staleReceipt) "vault_inactive" else "locked"), replies)
-            activity.sessionSelection.requireAdmission()
+            assertNull(activity.sessionSelection.refusal(Admit.START, AdmissionFact.FOREGROUND))
         } finally {
             releaseStep.countDown()
             MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply { isAccessible = true }.invoke(activity)
@@ -508,7 +508,7 @@ class MainActivityLaunchTest {
         val release = java.util.concurrent.CountDownLatch(1)
         scripted.lockStep = { false }
         activity.sessionSelection = SessionSelection(
-            driver = SessionTransitionDriver { command, now, ticket ->
+            driver = scriptedSessionDriver { command, now, ticket ->
                 val result = scripted.call(command, now, ticket)
                 if (command == SessionCommand.LOCK_CLAIM && result.status == 0) {
                     val count = claims.incrementAndGet()
@@ -598,7 +598,7 @@ class MainActivityLaunchTest {
             awaitActivityLockWorker(activity)
             assertFalse(TestSessionEnvironment.process.isDraining())
             assertEquals(0, TestSessionEnvironment.process.state().flags and SessionCommand.LOCK_FAILURE)
-            activity.sessionSelection.requireAdmission()
+            assertNull(activity.sessionSelection.refusal(Admit.START, AdmissionFact.FOREGROUND))
         } finally {
             release.countDown()
             shutdown.invoke(activity)

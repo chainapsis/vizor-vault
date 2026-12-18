@@ -282,12 +282,7 @@ extension NativeBridge {
             let enabled = IOSPresentationRequest.experimentalSet(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting write.")); return
       }
-      guard lifecycleGate.ticketIfActive() != nil else {
-        result(Self.flutterError(code: "vault_inactive", message: "Return to the app before changing this setting.")); return
-      }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        result(Self.flutterError(code: "vault_busy", message: "Finish the current task before changing this setting.")); return
-      }
+      guard !refuses(VAULT_ADMIT_START, result, "Finish the current task before changing this setting.") else { return }
       // Main-thread owners cannot enter while this synchronous transaction holds
       // the same Rust admission barrier used by disclosure and signing work.
       let observation = rustAdmission.withPolicyBarrier { setting.set(enabled) }
@@ -303,15 +298,13 @@ extension NativeBridge {
     case "readVaultUnlockSettings", "readVaultSigningSettings":
       IOSWalletSettingsChannel.read(
         call, selection: routing.multiWallet,
-        available: { self.lifecycleGate.ticketIfActive() != nil && !self.custodyUnavailable },
+        available: { self.admissionFailure(VAULT_ADMIT_READ) == nil },
         result: result)
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       guard let change = IOSWalletSettingsChange(call, result: result) else { return }
       let requestedPolicy = change.policy
-      guard lifecycleGate.ticketIfActive() != nil,
-            routing.biometricSettings == nil,
-            !custodyUnavailable, routing.walletAttempt == nil, routing.walletPasscodeChange == nil,
-            let presenter = routing.recoveryPresentationSource(),
+      guard !refuses(VAULT_ADMIT_START, result, "Biometric settings are unavailable now.") else { return }
+      guard let presenter = routing.recoveryPresentationSource(),
             presenter.viewIfLoaded?.window != nil,
             presenter.presentedViewController == nil else {
         result(Self.flutterError(code: "vault_busy", message: "Biometric settings are unavailable now.")); return
@@ -440,10 +433,10 @@ extension NativeBridge {
         }
         return
       }
-      guard !vault.hasCleanupFault, !addressScans.hasCleanupFault,
-            !routing.recoveryAdmission.hasFault, !routing.phraseAdmission.hasFault, !routing.passphraseAdmission.hasFault,
-            !custodyUnavailable, !cameraAdmissions.hasOwner,
-            let presenter = routing.recoveryPresentationSource() else {
+      if let refusal = admissionFailure(VAULT_ADMIT_START) {
+        result(Self.flutterError(failure: Self.unadmittedFailure(refusal), message: "Wallet removal is unavailable now.")); return
+      }
+      guard let presenter = routing.recoveryPresentationSource() else {
         result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
       }
       beginWalletAttempt(
@@ -491,11 +484,8 @@ extension NativeBridge {
         }
         return
       }
-      guard !vault.hasCleanupFault,
-            !addressScans.hasCleanupFault, !routing.recoveryAdmission.hasFault,
-            !routing.phraseAdmission.hasFault, !routing.passphraseAdmission.hasFault,
-            !custodyUnavailable, !cameraAdmissions.hasOwner,
-            let presenter = routing.recoveryPresentationSource() else {
+      guard !refuses(VAULT_ADMIT_START, result, "Passcode change is unavailable now.") else { return }
+      guard let presenter = routing.recoveryPresentationSource() else {
         result(Self.flutterError(code: "vault_busy", message: "Passcode change is unavailable now.")); return
       }
       beginWalletPasscodeChange(routing.sessionCall, requestId: id, from: presenter) { outcome in
@@ -523,15 +513,7 @@ extension NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account reveal.")); return
       }
-      guard lifecycleGate.ticketIfActive() != nil else {
-        result(Self.flutterError(code: "vault_inactive", message: "Account reveal is unavailable now.")); return
-      }
-      guard !vault.hasCleanupFault, !addressScans.hasCleanupFault, !routing.recoveryAdmission.hasFault, !routing.phraseAdmission.hasFault, !routing.passphraseAdmission.hasFault else {
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-      }
-      guard !custodyUnavailable else {
-        result(Self.flutterError(code: "vault_busy", message: "Account reveal is unavailable now.")); return
-      }
+      guard !refuses(VAULT_ADMIT_START, result, "Account reveal is unavailable now.") else { return }
       guard accountDisplayIsSafe else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
       }
@@ -567,15 +549,13 @@ extension NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid vault closure.")); return
       }
-      guard routing.extraWordInput?.hasWork != true else {
-        result(Self.flutterError(code: "vault_busy", message: "Passphrase entry is still open.")); return
-      }
       // Closing replaces the selected wallet, so like every other selection
-      // change it needs the single storage root and cannot run beneath an open
-      // signing round, scan or reveal. An extra-word open still in progress
-      // already owns that root; the close retires that exact operation.
+      // change it needs the single storage root and Rust's admission. An
+      // extra-word open whose input already left still owns that root; the
+      // close retires that exact operation.
       var root: IOSVaultStorageGate.Owner?
-      if !vault.passphraseOpenInProgress {
+      if routing.extraWordInput?.hasWork == true || !vault.passphraseOpenInProgress {
+        guard !refuses(VAULT_ADMIT_CLOSE, result, "Vault did not close.") else { return }
         let reserved: IOSVaultStorageGate.Owner
         do { reserved = try storageGate.reserveOwner() }
         catch {
@@ -603,16 +583,7 @@ extension NativeBridge {
       guard !routing.completedPhraseParents.contains(id) else {
         result(Self.flutterError(code: "vault_cancelled", message: "Phrase viewing already ended.")); return
       }
-      guard lifecycleGate.ticketIfActive() != nil else {
-        result(Self.flutterError(code: "vault_inactive", message: "Phrase viewing is unavailable now.")); return
-      }
-      guard !vault.hasCleanupFault, !addressScans.hasCleanupFault,
-            !routing.recoveryAdmission.hasFault, !routing.phraseAdmission.hasFault, !routing.passphraseAdmission.hasFault else {
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-      }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        result(Self.flutterError(code: "vault_busy", message: "Phrase viewing is unavailable now.")); return
-      }
+      guard !refuses(VAULT_ADMIT_START, result, "Phrase viewing is unavailable now.") else { return }
       guard accountDisplayIsSafe, let presenter = routing.recoveryPresentationSource(), presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed, !presenter.isBeingPresented, presenter.presentedViewController == nil else {
         result(Self.flutterError(code: "vault_unavailable", message: "Private display is unavailable now.")); return
@@ -736,13 +707,7 @@ extension NativeBridge {
             let target = IOSVaultNetwork(rawValue: value), target != .selected else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid network selection.")); return
       }
-      guard lifecycleGate.ticketIfActive() != nil else {
-        result(Self.flutterError(code: "vault_inactive", message: "Return to this app to switch networks.")); return
-      }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner,
-            self.routing.responseDisplayId == nil else {
-        result(Self.flutterError(code: "vault_busy", message: "Finish the current step before switching networks.")); return
-      }
+      guard !refuses(VAULT_ADMIT_START, result, "Finish the current step before switching networks.") else { return }
       let backgroundEpoch = routing.credentialBackgroundEpoch
       let mutation: UInt64
       routing.multiWalletMutationLock.lock(); mutation = routing.multiWalletMutationEpoch
@@ -784,14 +749,9 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request.",
           diagnostic: diagnostics.wire)); return
       }
-      guard lifecycleGate.ticketIfActive() != nil else {
-        diagnostics.fail(IOSVaultFailure.inactive.diagnosticReason)
-        result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.",
-          diagnostic: diagnostics.wire)); return
-      }
-      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
-        diagnostics.fail(IOSVaultFailure.busy.diagnosticReason)
-        result(Self.flutterError(code: "vault_busy", message: "Vault inspection is unavailable now.",
+      if let refusal = admissionFailure(VAULT_ADMIT_START) {
+        diagnostics.fail(refusal.diagnosticReason)
+        result(Self.flutterError(failure: Self.unadmittedFailure(refusal), message: "Vault inspection is unavailable now.",
           diagnostic: diagnostics.wire)); return
       }
       let storageObservation: IOSVaultStorageGate.Observation
@@ -855,13 +815,10 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
       }
-      let ticket: IOSLifecycleGate.Ticket
-      switch routing.vaultObservationAvailability {
-      case .fault:
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-      case .busy, .inactive:
-        result(Self.flutterError(code: "vault_busy", message: "Vault inventory is unavailable now.")); return
-      case .ready(let current): ticket = current
+      let refusal = admissionFailure(VAULT_ADMIT_READ)
+      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: Self.unadmittedFailure(refusal ?? .inactive),
+          message: "Vault inventory is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -873,13 +830,13 @@ extension NativeBridge {
           ? self.routing.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
-          let availability = self.routing.vaultObservationAvailability
-          if case .fault = availability {
-            result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+          let refusal = self.admissionFailure(VAULT_ADMIT_READ)
+          if case .storage? = refusal {
+            result(Self.flutterError(failure: .storage, message: "Custody cleanup was not confirmed.")); return
           }
           guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
                 self.rustAdmission.isCurrent(ownerTicket),
-                case .ready = availability else {
+                refusal == nil else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
           }
           result(inventory.wire)
@@ -889,13 +846,10 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault capacity takes no arguments.")); return
       }
-      let ticket: IOSLifecycleGate.Ticket
-      switch routing.vaultObservationAvailability {
-      case .fault:
-        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
-      case .busy, .inactive:
-        result(Self.flutterError(code: "vault_busy", message: "Vault capacity is unavailable now.")); return
-      case .ready(let current): ticket = current
+      let refusal = admissionFailure(VAULT_ADMIT_READ)
+      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: Self.unadmittedFailure(refusal ?? .inactive),
+          message: "Vault capacity is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -906,12 +860,12 @@ extension NativeBridge {
         let capacity = Result { try self.routing.multiWallet.capacityReached() }
         DispatchQueue.main.async {
           defer { observation.close() }
-          let availability = self.routing.vaultObservationAvailability
-          if case .fault = availability {
-            result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+          let refusal = self.admissionFailure(VAULT_ADMIT_READ)
+          if case .storage? = refusal {
+            result(Self.flutterError(failure: .storage, message: "Custody cleanup was not confirmed.")); return
           }
           guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket), case .ready = availability else {
+                self.rustAdmission.isCurrent(ownerTicket), refusal == nil else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault capacity was interrupted.")); return
           }
           switch capacity {
@@ -940,7 +894,7 @@ extension NativeBridge {
             !cameraPermission.isPending, !storageGate.removalPending else {
         result(Self.flutterError(code: "session_pending", message: "A native custody operation is pending.")); return
       }
-      if custodyUnavailable {
+      if admissionFailure(VAULT_ADMIT_READ) != nil {
         routing.recoveryPresenter?.close()
         vault.cancel { cleanup in
           guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }

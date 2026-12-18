@@ -12,6 +12,7 @@
 		B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */ = {isa = PBXBuildFile; fileRef = B26121200000000200000002 /* qr-transport-boundaries.tsv */; };
 		F20261212000000100000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000005 /* PrivacyInfo.xcprivacy */; };
 		F20261206000000100000001 /* credential_operation_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261206000000200000001 /* credential_operation_v1.json */; };
+		F20261218000000100000001 /* admission_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261218000000200000001 /* admission_v1.json */; };
 		F20261210000000100000004 /* privacy-cover-transitions.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261210000000200000004 /* privacy-cover-transitions.json */; };
 		F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000001 /* pq-public-vault-testnet.json */; };
 		F20261212000000100000002 /* response-schedules.json in Resources */ = {isa = PBXBuildFile; fileRef = F20261212000000200000002 /* response-schedules.json */; };
@@ -204,6 +205,7 @@
 		F20261212000000200000002 /* response-schedules.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/response-schedules.json"; sourceTree = "<group>"; };
 		498E0850C9A2731CAE603C54 /* response-limits.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/mobile/response-limits.json"; sourceTree = "<group>"; };
 		F20261206000000200000001 /* credential_operation_v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/app/credential_operation_v1.json"; sourceTree = "<group>"; };
+		F20261218000000200000001 /* admission_v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/app/admission_v1.json"; sourceTree = "<group>"; };
 		4A4352454400000200000004 /* CredentialProtocolTestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProtocolTestClient.swift; sourceTree = "<group>"; };
 		4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialNativeSurface.swift; sourceTree = "<group>"; };
 		4A4352454400000200000002 /* IOSAppPrivacyCover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAppPrivacyCover.swift; sourceTree = "<group>"; };
@@ -389,6 +391,7 @@
 				B26121200000000200000001 /* QrBoundaryVectorTests.swift */,
 				B26121200000000200000002 /* qr-transport-boundaries.tsv */,
 				F20261206000000200000001 /* credential_operation_v1.json */,
+				F20261218000000200000001 /* admission_v1.json */,
 				F20261210000000200000004 /* privacy-cover-transitions.json */,
 				F20261212000000200000001 /* pq-public-vault-testnet.json */,
 				F20261212000000200000002 /* response-schedules.json */,
@@ -729,6 +732,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F20261206000000100000001 /* credential_operation_v1.json in Resources */,
+				F20261218000000100000001 /* admission_v1.json in Resources */,
 				B26121200000000100000002 /* qr-transport-boundaries.tsv in Resources */,
 				F20261210000000100000004 /* privacy-cover-transitions.json in Resources */,
 				F20261212000000100000001 /* pq-public-vault-testnet.json in Resources */,

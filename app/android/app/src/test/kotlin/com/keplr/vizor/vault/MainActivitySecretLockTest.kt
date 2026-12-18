@@ -924,7 +924,7 @@ class MainActivitySecretLockTest {
                 assertEquals(0, checked.releases)
                 assertTrue(registration.live)
                 val driver = f.activity.sessionSelection.driver
-                f.activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+                f.activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
                     if (command == SessionCommand.LOCK_CLAIM) {
                         f.work.retire(PrivateWorkRetirement.LOCK)
                         SessionTransitionResult.unavailable()

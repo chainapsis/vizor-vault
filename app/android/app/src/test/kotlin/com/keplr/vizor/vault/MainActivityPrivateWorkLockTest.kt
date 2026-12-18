@@ -64,7 +64,7 @@ class MainActivityPrivateWorkLockTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val driver = TestSessionDriver()
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             if (command == SessionCommand.LOCK_STEP) {
                 entered.countDown()
                 if (nativeFirst) check(release.await(2, TimeUnit.SECONDS))
@@ -135,7 +135,7 @@ class MainActivityPrivateWorkLockTest {
             activity.lifecycleWalletLock = { steps++; stepped.countDown(); true }
             val original = activity.sessionSelection.driver
             var interrupt = interrupted
-            activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
                 val receipt = original.call(command, now, ticket)
                 if (command == SessionCommand.LOCK_STEP && receipt.status == 0 && interrupt) {
                     interrupt = false

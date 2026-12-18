@@ -342,10 +342,6 @@ fn poisoned_lock_sync_drops_prepared_wallet() {
     assert_poisoned_lock_drops_prepared_wallet(None);
 }
 #[test]
-fn poisoned_lock_fence_drops_prepared_wallet() {
-    assert_poisoned_lock_drops_prepared_wallet(Some(1));
-}
-#[test]
 fn poisoned_lock_claim_drops_prepared_wallet() {
     assert_poisoned_lock_drops_prepared_wallet(Some(2));
 }
@@ -360,10 +356,9 @@ fn assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(event: Option<u32
     crate::install_viewing_for_test(material().as_slice());
     let draft = crate::vault_custody_create();
     assert_eq!(draft.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_session_transition(1, 0, 0).status,
-        VaultNativeStatus::Ok
-    );
+    // Lock now: the product path that fences before any claim.
+    let fence = crate::vault_auto_lock_event(4, 0, 1, 0, 0);
+    assert_eq!(fence.lock, 1);
     let ticket = if event == Some(3) {
         let claim = crate::vault_session_transition(2, 0, 0);
         assert_eq!(claim.status, VaultNativeStatus::Ok);
@@ -402,47 +397,40 @@ fn poisoned_lock_gate_abi_step_erases_viewing_and_recovery_draft() {
 }
 
 #[test]
-fn poisoned_lock_gate_abi_fence_erases_viewing_and_recovery_draft() {
-    assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(Some(1));
-}
-
-#[test]
 fn poisoned_lock_gate_abi_claim_erases_viewing_and_recovery_draft() {
     assert_poisoned_lock_gate_erases_viewing_and_recovery_draft(Some(2));
 }
 
 #[test]
-fn poisoned_lock_fence_and_claim_retire_registered_setup_without_erasing_its_debt() {
+fn poisoned_lock_claim_retires_registered_setup_without_erasing_its_debt() {
     use crate::viewing_api::private_work::{
         VAULT_WORK_RETIRE_LOCK, VAULT_WORK_SETUP, vault_work_begin, vault_work_end,
         vault_work_pending, vault_work_retirement,
     };
-    for event in [1, 2] {
-        let _serial = crate::global_c_abi_test_guard();
-        call(6, [&[]; 8]);
-        crate::install_viewing_for_test(material().as_slice());
-        let setup = vault_work_begin(VAULT_WORK_SETUP);
-        assert_ne!(setup, 0);
-        assert_eq!(vault_work_retirement(setup), 0);
-        assert!(
-            std::panic::catch_unwind(|| {
-                let _gate = GATE.get().unwrap().lock().unwrap();
-                panic!("test-only wallet gate poison");
-            })
-            .is_err()
-        );
-        let status = crate::vault_session_transition(event, 0, 0).status;
-        let retirement = vault_work_retirement(setup);
-        let pending = vault_work_pending();
-        let still_poisoned = GATE.get().unwrap().is_poisoned();
-        // Only this fixture may clear its own poison after observations.
-        GATE.get().unwrap().clear_poison();
-        assert_eq!(status, VaultNativeStatus::Internal);
-        assert!(still_poisoned);
-        assert_eq!(retirement, VAULT_WORK_RETIRE_LOCK);
-        assert_eq!(pending, 1 << VAULT_WORK_SETUP);
-        assert_eq!(vault_work_end(setup), VaultNativeStatus::Ok);
-    }
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    crate::install_viewing_for_test(material().as_slice());
+    let setup = vault_work_begin(VAULT_WORK_SETUP);
+    assert_ne!(setup, 0);
+    assert_eq!(vault_work_retirement(setup), 0);
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _gate = GATE.get().unwrap().lock().unwrap();
+            panic!("test-only wallet gate poison");
+        })
+        .is_err()
+    );
+    let status = crate::vault_session_transition(2, 0, 0).status;
+    let retirement = vault_work_retirement(setup);
+    let pending = vault_work_pending();
+    let still_poisoned = GATE.get().unwrap().is_poisoned();
+    // Only this fixture may clear its own poison after observations.
+    GATE.get().unwrap().clear_poison();
+    assert_eq!(status, VaultNativeStatus::Internal);
+    assert!(still_poisoned);
+    assert_eq!(retirement, VAULT_WORK_RETIRE_LOCK);
+    assert_eq!(pending, 1 << VAULT_WORK_SETUP);
+    assert_eq!(vault_work_end(setup), VaultNativeStatus::Ok);
 }
 
 fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {

@@ -1788,6 +1788,30 @@ final class VaultTests: XCTestCase {
     _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
   }
 
+  /// Every row that Rust wrote, asked again through the C entry iOS calls.
+  func testAdmissionConstantsAndDecisionsMatchTheSharedRustContract() throws {
+    let url = try XCTUnwrap(Bundle(for: VaultTests.self).url(forResource: "admission_v1", withExtension: "json"))
+    let contract = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    func numbers(_ table: String) throws -> [String: UInt32] { try XCTUnwrap(contract[table] as? [String: UInt32]) }
+    let purposes = try numbers("purposes"), decisions = try numbers("decisions"), kinds = try numbers("workKinds")
+    XCTAssertEqual(purposes, ["start": VAULT_ADMIT_START, "read": VAULT_ADMIT_READ, "close": VAULT_ADMIT_CLOSE,
+                              "resume": VAULT_ADMIT_RESUME, "camera": VAULT_ADMIT_CAMERA, "owned": VAULT_ADMIT_OWNED])
+    XCTAssertEqual(try numbers("facts"), [
+      "foreground": VAULT_FACT_FOREGROUND, "cleanupFault": VAULT_FACT_CLEANUP_FAULT, "root": VAULT_FACT_ROOT,
+      "operation": VAULT_FACT_OPERATION, "cameraOwner": VAULT_FACT_CAMERA_OWNER, "presentation": VAULT_FACT_PRESENTATION])
+    XCTAssertEqual(decisions, ["ok": VAULT_ADMISSION_OK, "storage": VAULT_ADMISSION_STORAGE,
+                               "inactive": VAULT_ADMISSION_INACTIVE, "busy": VAULT_ADMISSION_BUSY])
+    for row in try XCTUnwrap(contract["cases"] as? [[String: Any]]) {
+      let purpose = try XCTUnwrap(purposes[row["purpose"] as? String ?? ""])
+      let expected = try XCTUnwrap(decisions[row["decision"] as? String ?? ""])
+      let facts = try XCTUnwrap(row["facts"] as? UInt32)
+      let ticket = try (row["work"] as? String).map { vault_work_begin(try XCTUnwrap(kinds[$0])) }
+      XCTAssertNotEqual(ticket, 0)
+      XCTAssertEqual(vault_admission(purpose, facts), expected, "\(row)")
+      if let ticket { XCTAssertEqual(vault_work_end(ticket), 0) }
+    }
+  }
+
   #if targetEnvironment(simulator) && DEBUG
   func testNativeTestIsolationRefusesAnOutstandingAdmission() {
     let admission = vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_BEGIN), 0, 0)

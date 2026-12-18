@@ -1,6 +1,8 @@
 package com.keplr.vizor.vault
 
+import java.io.File
 import java.nio.ByteBuffer
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -24,9 +26,51 @@ class SessionTransitionsTest {
         assertNull(SessionTransitionResult.decode(packet))
     }
 
+    @Test fun admissionNamesAndRepliesMatchTheSharedRustContract() {
+        val contract = JSONObject(File("../../../fixtures/app/admission_v1.json").readText())
+        fun numbers(table: String) = contract.getJSONObject(table).let { rows -> rows.keys().asSequence().associateWith(rows::getInt) }
+        fun String.constant() = replace(Regex("([A-Z])"), "_$1").uppercase()
+        assertEquals(numbers("purposes").mapKeys { it.key.constant() }, Admit.entries.associate { it.name to it.raw })
+        assertEquals(numbers("facts"), mapOf("foreground" to AdmissionFact.FOREGROUND,
+            "cleanupFault" to AdmissionFact.CLEANUP_FAULT, "root" to AdmissionFact.ROOT,
+            "operation" to AdmissionFact.OPERATION, "cameraOwner" to AdmissionFact.CAMERA_OWNER,
+            "presentation" to AdmissionFact.PRESENTATION))
+        val kinds = numbers("workKinds")
+        val refusals = mapOf("ok" to null, "storage" to VaultFailureCode.STORAGE,
+            "inactive" to VaultFailureCode.INACTIVE, "busy" to VaultFailureCode.BUSY)
+        val cases = contract.getJSONArray("cases")
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            val purpose = Admit.valueOf(case.getString("purpose").constant())
+            val code = numbers("decisions").getValue(case.getString("decision"))
+            val work = if (case.isNull("work")) 0 else 1 shl kinds.getValue(case.getString("work"))
+            val selection = SessionSelection(object : SessionTransitionDriver {
+                override fun call(command: Int, nowMs: Long, ticket: Long) = SessionTransitionResult(0, 0)
+                override fun admission(purpose: Int, facts: Int) = code.also {
+                    // The JVM fake must agree with the decision Rust recorded.
+                    assertEquals(case.toString(), it, scriptedAdmission(purpose, facts, call(SessionCommand.STATE, 0, 0), work))
+                }
+            }, { 0 }, {}, { true })
+            assertEquals(case.toString(), refusals.getValue(case.getString("decision")),
+                selection.refusal(purpose, case.getInt("facts")))
+        }
+    }
+
+    @Test fun anUnreadableAdmissionReplyFailsClosedAndAnExpiredReturnIsInactive() {
+        fun selection(reply: () -> Int, admitted: Boolean = true) = SessionSelection(object : SessionTransitionDriver {
+            override fun call(command: Int, nowMs: Long, ticket: Long) = SessionTransitionResult(0, 0)
+            override fun admission(purpose: Int, facts: Int) =
+                if (facts and AdmissionFact.FOREGROUND == 0) 2 else reply()
+        }, { 0 }, {}, { admitted })
+        for (reply in listOf({ 9 }, { error("No native library") }))
+            assertEquals(VaultFailureCode.STORAGE, selection(reply).refusal(Admit.START, AdmissionFact.FOREGROUND))
+        assertEquals(VaultFailureCode.INACTIVE, selection({ 0 }, false).refusal(Admit.START, AdmissionFact.FOREGROUND))
+        assertNull("A read does not run the expiry check", selection({ 0 }, false).refusal(Admit.READ, AdmissionFact.FOREGROUND))
+    }
+
     @Test fun storageUseRunsBetweenTheExactNativePermitCalls() {
         val calls = mutableListOf<Pair<Int, Long>>()
-        val selection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        val selection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             assertEquals(17L, now)
             calls.add(command to ticket)
             SessionTransitionResult(0, 0, ticket = if (command == SessionCommand.ADMISSION_BEGIN) 42 else 0)
@@ -40,7 +84,7 @@ class SessionTransitionsTest {
     }
 
     @Test fun refusedAdmissionNeverAcquiresAnOsResource() {
-        val selection = SessionSelection(SessionTransitionDriver { _, _, _ ->
+        val selection = SessionSelection(scriptedSessionDriver { _, _, _ ->
             SessionTransitionResult(4, SessionCommand.LOCK_PENDING)
         }, { 0 }, {}, { true })
         val failure = assertThrows(VaultFailure::class.java) {
@@ -52,7 +96,7 @@ class SessionTransitionsTest {
     @Test fun anUnconfirmedPermitReleaseRollsBackTheAcquiredResource() {
         var rolledBack: Any? = null
         val resource = Any()
-        val selection = SessionSelection(SessionTransitionDriver { command, _, _ ->
+        val selection = SessionSelection(scriptedSessionDriver { command, _, _ ->
             if (command == SessionCommand.ADMISSION_BEGIN) SessionTransitionResult(0, 0, ticket = 7)
             else SessionTransitionResult.unavailable()
         }, { 0 }, {}, { true })
@@ -64,7 +108,7 @@ class SessionTransitionsTest {
 
     @Test fun aThrowingOsAcquisitionStillReleasesItsExactPermit() {
         val ended = mutableListOf<Long>()
-        val selection = SessionSelection(SessionTransitionDriver { command, _, ticket ->
+        val selection = SessionSelection(scriptedSessionDriver { command, _, ticket ->
             if (command == SessionCommand.ADMISSION_END) ended.add(ticket)
             SessionTransitionResult(0, 0, ticket = 9)
         }, { 0 }, {}, { true })

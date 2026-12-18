@@ -15,9 +15,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     interface Host {
         val nativeScope: NativeScope?
         val isForeground: Boolean
-        val custodyBusy: Boolean
         val custodyFault: Boolean
-        val custodyUnavailable: Boolean
         val accountChannel: MethodChannel?
         val accountHandler: android.os.Handler
         val requestKeepAwake: AndroidRequestKeepAwakeController
@@ -206,11 +204,10 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         when (call.method) {
             "startVaultAddressScan" -> {
                 val id = VaultReviewScanRequest.parse(call.arguments)
+                val refusal = activity.admissionRefusal(Admit.START)
                 when {
                     id == null -> result.error("invalid_argument", "Invalid address scan.", null)
-                    !host.isForeground -> result.error("vault_inactive", "Address scan is unavailable now.", null)
-                    host.custodyFault -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                    host.custodyBusy || activity.cameraAdmissions.hasOwner -> result.error("vault_busy", "Address scan is unavailable now.", null)
+                    refusal != null -> result.error(androidVaultChannelCode(refusal), "Address scan is unavailable now.", null)
                     ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
                         result.error("vault_camera_permission", "Camera permission is required.", null)
                     else -> startAddressScan(id, result)
@@ -395,11 +392,10 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             !activity.frozenPreview.clear(id)) { failed(VaultFailure(VaultFailureCode.STORAGE)); return true }
         when (call.method) {
             "startSigningScan" -> {
+                val refusal = activity.admissionRefusal(if (round) Admit.RESUME else Admit.START)
                 when {
                     !exact() -> invalid()
-                    !host.isForeground -> result.success(sharedSpendError(id, "inactive"))
-                    host.custodyFault -> result.success(sharedSpendError(id, "storage"))
-                    (host.custodyBusy && !round) || activity.cameraAdmissions.hasOwner -> result.success(sharedSpendError(id, "busy"))
+                    refusal != null -> result.success(sharedSpendError(id, VaultFailure(refusal)))
                     ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ->
                         result.success(sharedSpendError(id, "camera_permission"))
                     else -> startSharedSpend(id, result)
@@ -623,12 +619,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         }
         when (call.method) {
             "startUnifiedScan" -> {
-                val failure = when {
-                    !host.isForeground -> VaultFailureCode.INACTIVE
-                    host.custodyFault -> VaultFailureCode.STORAGE
-                    host.custodyBusy || activity.cameraAdmissions.hasOwner -> VaultFailureCode.BUSY
-                    else -> null
-                }
+                val failure = activity.admissionRefusal(Admit.START)
                 if (failure != null) failed(VaultFailure(failure))
                 else if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                     result.error("vault_camera_permission", "Camera permission is required.", null)

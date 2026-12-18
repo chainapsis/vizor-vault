@@ -26,7 +26,7 @@ private class WalletAdditionActivity : MainActivity() {
 
 
     override fun recoveryCustodyFault(): Boolean = false
-    override fun recoveryCustodyBusy(): Boolean = false
+    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
     override fun inspectOwnedNativeCapacityReached(owner: AndroidVaultStorageGate.Owner): Boolean = full
     override fun beginNativeWalletAddition(current: () -> Boolean) {
         transferCalls++
@@ -45,7 +45,7 @@ private class ClaimedRecoveryFailureActivity : MainActivity() {
     var observationDuringRevoke: Long? = -1L
 
     override fun recoveryCustodyFault(): Boolean = false
-    override fun recoveryCustodyBusy(): Boolean = false
+    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
     override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
         AndroidVaultInventory(VaultInventoryState.LOCKED)
     override fun claimNativeWalletAdditionRecovery(): ByteArray {

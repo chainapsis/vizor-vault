@@ -513,11 +513,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= 16 }
     if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
        phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault { facts |= 32 }
-    guard protectedDataAvailable, privacyWindow != nil, !custodyUnavailable,
-          credentialOperations.operationID == nil, walletPasscodeChange == nil,
-          setupFlow?.isTerminal != false, !recoveryAdmission.unavailable,
-          !phraseAdmission.unavailable, !passphraseAdmission.unavailable,
-          !hasAccountReveal, !signingRounds.hasOwner else { return facts }
+    guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
+          !nativeOperationActive, !scanPreviewPresentation.hasWork, !signingRounds.hasOwner,
+          !addressScans.hasOwner, !unifiedScans.hasOwner, credentialOperations.operationID == nil,
+          walletPasscodeChange == nil, setupFlow?.isTerminal != false else { return facts }
     let observation: IOSVaultStorageGate.Observation
     do { observation = try storageGate.acquireObservation() }
     catch IOSVaultFailure.busy { return facts }
@@ -580,14 +579,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   static let accountDisplayClosed = Notification.Name("com.keplr.vizor.vault.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.keplr.vizor.vault.accountDisplayRevoked")
-  var scanAdmissionFault: Bool {
-    recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault
-  }
-
-  var scanAdmissionUnavailable: Bool {
-    recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable
-  }
-
   func admitScanApproval() { credentialOperations.didAdmitSecurityOwner() }
   func refuseScanApproval() { credentialOperations.requireTerminalStartReply() }
   func protectScanRetirement() { privacyCover.require() }
@@ -609,26 +600,38 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     responseDisplayId = value["displayId"] as? String
   }
 
-  var custodyUnavailable: Bool {
-    sessionLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
-      recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
-      signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
+  /// Native work that Rust's registry cannot describe on its own.
+  private var nativeOperationActive: Bool {
+    vault.isBusy || storageGate.removalPending || cameraPermission.isPending || recoveryAdmission.isBusy ||
+      phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
-  enum VaultObservationAvailability {
-    case fault
-    case busy
-    case inactive
-    case ready(IOSLifecycleGate.Ticket)
-  }
-  private var vaultObservationAvailability: VaultObservationAvailability {
-    if multiWalletCleanupFault || vault.hasCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
-       passphraseAdmission.hasFault || signingRounds.hasCleanupFault ||
-       addressScans.hasCleanupFault || unifiedScans.hasCleanupFault {
-      return .fault
+  /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
+  func admissionFailure(_ purpose: UInt32) -> IOSVaultFailure? {
+    let facts: [(UInt32, Bool)] = [
+      (VAULT_FACT_FOREGROUND, lifecycleGate.ticketIfActive() != nil),
+      (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
+      (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
+      (VAULT_FACT_OPERATION, nativeOperationActive),
+      (VAULT_FACT_CAMERA_OWNER, cameraAdmissions.hasOwner),
+      (VAULT_FACT_PRESENTATION, scanPreviewPresentation.hasWork),
+    ]
+    switch vault_admission(purpose, facts.reduce(0) { $1.1 ? $0 | $1.0 : $0 }) {
+    case VAULT_ADMISSION_OK: return nil
+    case VAULT_ADMISSION_INACTIVE: return .inactive
+    case VAULT_ADMISSION_BUSY: return .busy
+    default: return .storage
     }
-    if custodyUnavailable { return .busy }
-    guard let ticket = lifecycleGate.ticketIfActive() else { return .inactive }
-    return .ready(ticket)
+  }
+  /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
+  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String) -> Bool {
+    guard let failure = admissionFailure(purpose) else { return false }
+    result(Self.flutterError(failure: failure, message: message))
+    return true
+  }
+  /// Dart releases an observation or removal that never began only on busy, so inactive reads as busy.
+  static func unadmittedFailure(_ failure: IOSVaultFailure) -> IOSVaultFailure {
+    if case .storage = failure { return .storage }
+    return .busy
   }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   private var fixtureNetworkChannel: FlutterMethodChannel?
@@ -1230,7 +1233,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var accountCleanup: IOSAccountCleanup { owner.accountCleanup }
     var sessionNativeCleanupFault: Bool { owner.sessionNativeCleanupFault }
     var sessionDeliveryFailed: Bool { owner.sessionDeliveryFailed }
-    var vaultObservationAvailability: VaultObservationAvailability { owner.vaultObservationAvailability }
     var securityLogObserver: IOSWalletSecurityLogObserver { owner.securityLogObserver }
     var connectionPath: IOSConnectionPathMonitor { owner.connectionPath }
     var recoveryPresentationSource: () -> UIViewController? { owner.recoveryPresentationSource }
@@ -1306,7 +1308,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func securityLogAutoLockDelay() -> Int? { try? readAutoLockDelay() }
 
   private func avatarContext() -> IOSAvatarContext? {
-    guard case .ready(let foreground) = vaultObservationAvailability else { return nil }
+    guard admissionFailure(VAULT_ADMIT_READ) == nil, let foreground = lifecycleGate.ticketIfActive() else { return nil }
     let ticket = rustAdmission.ticket()
     let kind: IOSAvatarContext.Kind
     switch vault.passphraseContextKind() {

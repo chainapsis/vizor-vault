@@ -41,8 +41,6 @@ internal class AndroidWordChannels(
             when {
                 !host.isForeground || !host.screenIsInteractive() -> { fail(VaultFailureCode.INACTIVE); return }
                 host.appPrivacyCover.held -> { fail(VaultFailureCode.UNAVAILABLE); return }
-                host.custodyFault -> { fail(VaultFailureCode.STORAGE); return }
-                host.custodyBusy || host.extraWordInput?.hasWork == true -> { fail(VaultFailureCode.BUSY); return }
             }
             val scope = try { host.reserveScope(ScopeKind.PASSPHRASE, id) }
                 catch (error: Exception) { reply(ExtraWordInputOwner.failure(id, error)); return }
@@ -285,11 +283,6 @@ internal class AndroidWordChannels(
 
     internal fun presentPhrase(id: String, admission: CredentialOperationAdmission? = null,
         completion: (Result<Unit>) -> Unit) {
-        when {
-            !host.isForeground -> { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
-            host.custodyFault -> { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
-            host.custodyBusy -> { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        }
         val engine = host.credentialFlutterEngine
         if (admission == null || engine == null) {
             completion(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))); return

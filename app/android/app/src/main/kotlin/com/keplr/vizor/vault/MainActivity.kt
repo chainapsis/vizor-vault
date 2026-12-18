@@ -140,8 +140,9 @@ open class MainActivity : FlutterActivity() {
     internal fun signingOwnerLive(id: String): Boolean =
         sharedSpendScope(id)?.owner?.privateWork?.live == true
 
-    private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope =
-        walletSession.reserveScope(kind, id, preserveSetupInterruption)
+    private fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
+        preserveSetupInterruption: Boolean = false): NativeScope =
+        walletSession.reserveScope(kind, id, purpose, preserveSetupInterruption)
 
     private fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration? =
         walletSession.bindScopeWork(scope, workKind)
@@ -181,8 +182,7 @@ open class MainActivity : FlutterActivity() {
                 override fun commit() = presentationStore.commitExperimentalMutation(preference)
             },
             rustAdmission,
-            { isForeground && !custodyFault && !custodyBusy && nativeScope == null &&
-                !cameraAdmissions.hasOwner && scanSession.sharedDisplayId == null },
+            { admissionRefusal(Admit.START) == null && scanSession.sharedDisplayId == null },
             unavailableCode,
             state,
             nativeSet,
@@ -230,7 +230,6 @@ open class MainActivity : FlutterActivity() {
         override val accountHandler: android.os.Handler get() = activity.accountHandler
         override val biometricFlow: BiometricConfigurationFlow<NativeScope> get() = activity.biometricFlow
         override val custodyFault: Boolean get() = activity.custodyFault
-        override val custodyBusy: Boolean get() = activity.custodyBusy
         override val isForeground: Boolean get() = activity.isForeground
         override val cameraPermission: AndroidCameraPermissionGate get() = activity.cameraPermission
         override var retiredPasscodeChangeId: String? by activity::retiredPasscodeChangeId
@@ -336,9 +335,7 @@ open class MainActivity : FlutterActivity() {
     internal val scanSession: AndroidScanSession = AndroidScanSession(this, object : AndroidScanSession.Host {
         override val nativeScope: NativeScope? get() = this@MainActivity.nativeScope
         override val isForeground: Boolean get() = this@MainActivity.isForeground
-        override val custodyBusy: Boolean get() = this@MainActivity.custodyBusy
         override val custodyFault: Boolean get() = this@MainActivity.custodyFault
-        override val custodyUnavailable: Boolean get() = this@MainActivity.custodyUnavailable
         override val accountChannel: MethodChannel? get() = this@MainActivity.accountChannel
         override val accountHandler: android.os.Handler get() = this@MainActivity.accountHandler
         override val requestKeepAwake: AndroidRequestKeepAwakeController get() = this@MainActivity.requestKeepAwake
@@ -410,7 +407,6 @@ open class MainActivity : FlutterActivity() {
     internal val setupSession: AndroidSetupSession = AndroidSetupSession(this, object : AndroidSetupSession.Host {
         override val nativeScope get() = this@MainActivity.nativeScope
         override val isForeground get() = this@MainActivity.isForeground
-        override val custodyBusy get() = this@MainActivity.custodyBusy
         override val custodyFault get() = this@MainActivity.custodyFault
         override val credentialFlutterEngine get() = this@MainActivity.credentialFlutterEngine
         override val nativeWindowFocused get() = this@MainActivity.nativeWindowFocused
@@ -435,8 +431,8 @@ open class MainActivity : FlutterActivity() {
         override var setupBeginPending: Boolean by this@MainActivity::setupBeginPending
         override fun screenIsInteractive() =
             this@MainActivity.screenIsInteractive()
-        override fun reserveScope(kind: ScopeKind, id: String) =
-            this@MainActivity.reserveScope(kind, id)
+        override fun reserveScope(kind: ScopeKind, id: String, purpose: Admit) =
+            this@MainActivity.reserveScope(kind, id, purpose)
         override fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit) =
             this@MainActivity.finishScope(scope, verified, delivery)
         override fun bindScopeWork(scope: NativeScope, workKind: Int) =
@@ -464,11 +460,21 @@ open class MainActivity : FlutterActivity() {
         latchBiometricCleanupFault = ::latchBiometricCleanupFault,
     )
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
-    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || sessionSelection.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
-    private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || sharedSpends.hasOwner || sharedSpends.hasCleanupFault ||
-        addressScans.hasOwner || addressScans.hasCleanupFault || scanSession.addressPrivacyPending || unifiedScans.hasOwner || scanSession.unifiedPrivacyPending
+    /** Native work that Rust's registry cannot describe on its own. */
+    internal val nativeOperationActive get() = walletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
+    internal val previewPending get() = frozenPreview.hasOwner || scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
+    private fun admissionFacts(): Int {
+        val gate = AndroidVaultStorageGate.process
+        fun bit(fact: Int, set: Boolean) = if (set) fact else 0
+        return bit(AdmissionFact.FOREGROUND, isForeground) or bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
+            bit(AdmissionFact.ROOT, gate.currentOwner != null || gate.removalPending) or
+            bit(AdmissionFact.OPERATION, nativeOperationActive || gate.removalPending || gate.hasForeignOwner(nativeScope?.owner)) or
+            bit(AdmissionFact.CAMERA_OWNER, cameraAdmissions.hasOwner) or bit(AdmissionFact.PRESENTATION, previewPending)
+    }
+    /** Rust decides; null admits. [observed] adds facts this exact caller vouches for. */
+    internal open fun admissionRefusal(purpose: Admit, observed: Int = 0): VaultFailureCode? =
+        sessionSelection.refusal(purpose, admissionFacts() or observed)
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
-    internal open fun recoveryCustodyBusy(): Boolean = custodyBusy
     @Volatile private var isForeground = false
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
 
@@ -736,9 +742,12 @@ open class MainActivity : FlutterActivity() {
                     else observeContext(securityLogObserver.wrap(call, originalResult))
                 val autoLockAdmitted = autoLockOwner?.checkBeforeAdmission() ?: AndroidAutoLock.checkBeforeAdmission()
                 // Cancellation, concealment and cleanup must remain reachable behind the cover.
-                if ((!autoLockAdmitted || !isForeground) && call.method in retainedDisplayActions) {
-                    result.error("vault_inactive", "The signing display is unavailable now.", null)
-                    return@setMethodCallHandler
+                if (call.method in retainedDisplayActions) {
+                    val refusal = if (autoLockAdmitted) admissionRefusal(Admit.OWNED) else VaultFailureCode.INACTIVE
+                    if (refusal != null) {
+                        result.error(androidVaultChannelCode(refusal), "The signing display is unavailable now.", null)
+                        return@setMethodCallHandler
+                    }
                 }
                 if (autoLockSettings.handle(call, result)) return@setMethodCallHandler
                 if (securityLogObserver.handle(call, result)) return@setMethodCallHandler
@@ -930,7 +939,7 @@ open class MainActivity : FlutterActivity() {
         val cameraPermissionReturn = cameraPermission.resumeFromSystemPrompt()
         // A retained review, scan or input owner keeps custody busy; otherwise
         // reset the idle generic session.
-        if (!cameraPermissionReturn && !custodyBusy) resetNativeSession()
+        if (!cameraPermissionReturn && admissionRefusal(Admit.READ) == null) resetNativeSession()
         restoreInputKeepAwakeIfSafe()
     }
 
@@ -1110,11 +1119,15 @@ open class MainActivity : FlutterActivity() {
         val command = payload.decodeJsonOrNull() ?: return INVALID_INPUT
         val op = command.optString("op")
         if (command.length() != 1 || command.opt("op") !is String || op != "reset") return INVALID_INPUT
-        if (!isForeground) return SESSION_INACTIVE
-        if (custodyFault) return NATIVE_UNAVAILABLE
-        if (custodyBusy || nativeScope?.kind?.let { it != ScopeKind.GENERIC } == true) return SESSION_PENDING
         val existing = nativeScope
-        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString()) }
+        // A read ignores the root, which here is this session's own.
+        when (admissionRefusal(if (existing?.kind == ScopeKind.GENERIC) Admit.READ else Admit.START)) {
+            null -> Unit
+            VaultFailureCode.INACTIVE -> return SESSION_INACTIVE
+            VaultFailureCode.BUSY -> return SESSION_PENDING
+            else -> return NATIVE_UNAVAILABLE
+        }
+        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED) }
             catch (_: Exception) { return SESSION_PENDING }
         return try {
             scope.owner.acquireUse().use {
@@ -1142,7 +1155,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private val walletSettings = WalletSettingsChannel(
-        readable = { isForeground && !custodyUnavailable },
+        readable = { admissionRefusal(Admit.READ) == null },
         enabled = { AndroidVaultBiometrics.configuredForSettings(this, it) },
         signing = { AndroidVaultBiometrics.signingSettings(this, it) },
         biometricName = { AndroidVaultBiometrics.displayName(this) },
@@ -1357,7 +1370,7 @@ open class MainActivity : FlutterActivity() {
 
     private val walletPresentation = WalletPresentationChannel(
         foreground = { isForeground },
-        available = { isForeground && !custodyFault && !custodyBusy },
+        available = { admissionRefusal(Admit.READ) == null },
         context = { nativeVault.passphraseContextKind() },
         network = { if (VaultNetwork.selected() == VaultNetwork.MAINNET) 0 else 1 },
         write = walletSession::writeSlotPresentation,
@@ -1381,7 +1394,7 @@ open class MainActivity : FlutterActivity() {
         if (custodyFault || AndroidVaultStorageGate.process.removalPending) return
         val existing = nativeScope
         if (existing != null && existing.kind != ScopeKind.GENERIC) return
-        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), preserveSetupInterruption = true) }
+        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED, preserveSetupInterruption = true) }
             catch (_: Exception) { return }
         val reset = runCatching {
             scope.owner.acquireUse().use {
@@ -1400,9 +1413,7 @@ open class MainActivity : FlutterActivity() {
         storage = AndroidVaultStorageGate.process,
         worker = probeExecutor,
         ui = java.util.concurrent.Executor { runOnUiThread(it) },
-        foreground = { isForeground },
-        fault = { custodyFault },
-        busy = { custodyBusy },
+        refusal = { admissionRefusal(Admit.READ) },
         inventory = ::inspectNativeInventory,
         capacity = ::inspectNativeCapacityReached,
         capabilities = ::inspectCapabilities,

@@ -53,7 +53,7 @@ class AndroidAutoLockReviewTest {
         val selection = TestSessionDriver().selection()
         val explicit = checkNotNull(selection.beginExplicit())
         assertEquals(0, selection.step(explicit).status)
-        selection.command(SessionCommand.LOCK_FENCE)
+        selection.command(SCRIPTED_FENCE)
         selection.lifecycleLockRequested()
         assertTrue(selection.isDraining())
         assertFalse("A successful user request assigned deliberate retry to a later lifecycle fence",
@@ -88,13 +88,13 @@ class AndroidAutoLockReviewTest {
         var firstLease = 0L
         var newerFence = false
         var claims = 0
-        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+        activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
             original.call(command, now, ticket).let { result ->
                 if (command == SessionCommand.LOCK_CLAIM && result.status == 0) {
                     claims++
                     if (firstLease == 0L) firstLease = result.ticket
                 }
-                if (command == SessionCommand.LOCK_FENCE) newerFence = true
+                if (command == SCRIPTED_FENCE) newerFence = true
                 // Rust invalidates the completed receipt when a fresh fence begins.
                 if (command == SessionCommand.LOCK_RECEIPT && newerFence && ticket == firstLease)
                     result.copy(status = 15) else result

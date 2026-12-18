@@ -59,6 +59,13 @@ impl Registry {
         }
     }
 
+    /// Registered kinds, `1 << kind`, until each exact cleanup settles.
+    pub(super) fn kinds(&self) -> u32 {
+        self.pending
+            .iter()
+            .fold(0, |mask, work| mask | (1 << work.kind))
+    }
+
     pub(super) fn inactive(&mut self) {
         self.inactive = true;
         for work in &mut self.pending {
@@ -261,13 +268,9 @@ pub extern "C" fn vault_work_faults() -> u32 {
 /// Kinds with registered work, `1 << kind`.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_pending() -> u32 {
-    owner().lock().map_or(u32::MAX, |viewing| {
-        viewing
-            .private_work
-            .pending
-            .iter()
-            .fold(0, |mask, work| mask | (1 << work.kind))
-    })
+    owner()
+        .lock()
+        .map_or(u32::MAX, |viewing| viewing.private_work.kinds())
 }
 
 #[cfg(test)]

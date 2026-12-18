@@ -10,9 +10,7 @@ internal class VaultObservationChannel(
     private val storage: AndroidVaultStorageGate,
     private val worker: Executor,
     private val ui: Executor,
-    private val foreground: () -> Boolean,
-    private val fault: () -> Boolean,
-    private val busy: () -> Boolean,
+    private val refusal: () -> VaultFailureCode?,
     private val inventory: () -> AndroidVaultInventory,
     private val capacity: () -> Boolean,
     private val capabilities: () -> Map<String, Any>,
@@ -66,19 +64,21 @@ internal class VaultObservationChannel(
         inspect: () -> T,
         publish: (T) -> Unit,
     ) {
+        val refused = refusal()
         when {
             call.arguments != null -> result.error("invalid_argument", "Vault $subject takes no arguments.", null)
-            fault() -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            !foreground() || busy() -> result.error("vault_busy", "Vault $subject is unavailable now.", null)
+            refused == VaultFailureCode.STORAGE -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+            refused != null -> result.error("vault_busy", "Vault $subject is unavailable now.", null)
             else -> {
                 val ticket = admission.ticket()
                 val storageTicket = storage.observationTicket()
                 worker.execute {
                     val value = inspect()
                     ui.execute {
+                        val stale = refusal()
                         when {
-                            fault() -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            !foreground() || !admission.isCurrent(ticket) || busy() || storageTicket == null ||
+                            stale == VaultFailureCode.STORAGE -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
+                            stale != null || !admission.isCurrent(ticket) || storageTicket == null ||
                                 !storage.isObservationCurrent(storageTicket) ->
                                 result.error("vault_inactive", "Vault $subject was interrupted.", null)
                             else -> publish(value)

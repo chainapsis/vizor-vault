@@ -258,7 +258,8 @@ fn lock_review_install_commit_cannot_publish_after_a_lock_fence() {
         );
     }
     let generation = owner().lock().unwrap().generation;
-    assert_eq!(call(SESSION_LOCK_FENCE, 0, 0).status, VaultNativeStatus::Ok);
+    let fence = vault_auto_lock_event(auto_lock::AUTO_LOCK_LOCK_NOW, 0, 1, 0, 0);
+    assert_eq!(fence.lock, 1);
     assert_eq!(
         vault_viewing_install_commit(install.install),
         VaultNativeStatus::Pending
@@ -566,7 +567,7 @@ fn lock_expiry_keeps_a_retryable_fence_but_close_failure_is_sticky() {
     assert_ne!(call(SESSION_STATE, 0, 0).flags & SESSION_CLEANUP_FAULT, 0);
     assert_eq!(
         call(SESSION_ADMISSION_BEGIN, 0, 0).status,
-        VaultNativeStatus::Pending
+        VaultNativeStatus::Internal
     );
 }
 

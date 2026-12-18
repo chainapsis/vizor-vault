@@ -5,6 +5,43 @@ import android.content.Intent
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 
+/** Rust fences inside its Auto-lock decision and has no such command; only the fake needs one. */
+internal const val SCRIPTED_FENCE = 1
+
+/** Scripted Rust admission. `admission_v1.json` holds it to the real decision. */
+internal fun scriptedAdmission(purpose: Int, facts: Int, state: SessionTransitionResult, kinds: Int = 0): Int {
+    fun facts(vararg values: Int) = values.fold(0, Int::or)
+    val scans = 1 shl RustPrivateWork.SIGNING_ROUND or (1 shl RustPrivateWork.UNIFIED_SCAN)
+    val (blocking, allowed) = when (Admit.entries.firstOrNull { it.raw == purpose }) {
+        Admit.START -> facts(AdmissionFact.ROOT, AdmissionFact.OPERATION, AdmissionFact.CAMERA_OWNER, AdmissionFact.PRESENTATION) to 0
+        Admit.READ -> facts(AdmissionFact.OPERATION, AdmissionFact.PRESENTATION) to 0
+        Admit.CLOSE -> AdmissionFact.ROOT to 0
+        Admit.RESUME -> facts(AdmissionFact.OPERATION, AdmissionFact.CAMERA_OWNER) to scans
+        Admit.CAMERA -> AdmissionFact.OPERATION to (scans or (1 shl RustPrivateWork.ADDRESS_SCAN))
+        Admit.OWNED -> 0 to -1
+        null -> return 1
+    }
+    val pending = SessionCommand.LOCK_PENDING or SessionCommand.CLOSE_PENDING or SessionCommand.SWITCH_PENDING
+    return when {
+        facts and AdmissionFact.CLEANUP_FAULT != 0 || state.faulted -> 1
+        facts and AdmissionFact.FOREGROUND == 0 -> 2
+        state.flags and pending != 0 || facts and blocking != 0 || kinds and (allowed or (1 shl RustPrivateWork.CREDENTIAL)).inv() != 0 -> 3
+        else -> 0
+    }
+}
+
+internal fun scriptedSessionDriver(body: (Int, Long, Long) -> SessionTransitionResult) = object : SessionTransitionDriver {
+    override fun call(command: Int, nowMs: Long, ticket: Long) = body(command, nowMs, ticket)
+    override fun admission(purpose: Int, facts: Int) =
+        scriptedAdmission(purpose, facts, body(SessionCommand.STATE, 0, 0))
+}
+
+/** For Activities whose native owners are not built: only the foreground fact. */
+internal fun MainActivity.foregroundAdmission(purpose: Admit, observed: Int): VaultFailureCode? {
+    val foreground = org.robolectric.util.ReflectionHelpers.getField<Boolean>(this, "isForeground")
+    return sessionSelection.refusal(purpose, observed or if (foreground) AdmissionFact.FOREGROUND else 0)
+}
+
 /** Test-only scripted Rust boundary; production has no local session fallback. */
 internal class TestSessionDriver(private val shared: TestSessionDriver? = null) : SessionTransitionDriver {
     var onFence: () -> Unit = {}
@@ -27,8 +64,11 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     private val permits = mutableSetOf<Long>()
     private var revision = 0L
 
+    override fun admission(purpose: Int, facts: Int) =
+        scriptedAdmission(purpose, facts, call(SessionCommand.STATE, 0, 0))
+
     @Synchronized override fun call(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult {
-        if (command == SessionCommand.LOCK_FENCE || command == SessionCommand.LOCK_CLAIM) onFence()
+        if (command == SCRIPTED_FENCE || command == SessionCommand.LOCK_CLAIM) onFence()
         shared?.let { owner ->
             return synchronized(owner) {
                 val previous = owner.lockStep
@@ -46,7 +86,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
         }
         return when (command) {
             SessionCommand.STATE -> result()
-            SessionCommand.LOCK_FENCE -> { fenced = true; result() }
+            SCRIPTED_FENCE -> { fenced = true; result() }
             SessionCommand.LOCK_CLAIM -> {
                 if (executor != null) result(4) else {
                     fenced = true; failed = false; deadline = nowMs + 120_000
@@ -124,7 +164,7 @@ internal class TestAutoLockMachine(
         if (event == AutoLockEvent.BACKGROUND) background = true
         val lock = !safe || locks(event)
         val request = lock && !pending && (!requested || event == AutoLockEvent.ACTIVE)
-        if (request) driver.call(SessionCommand.LOCK_FENCE, now, 0)
+        if (request) driver.call(SCRIPTED_FENCE, now, 0)
         if (lock) requested = true
         else if (!pending && !background && event in setOf(AutoLockEvent.ACTIVE, AutoLockEvent.ADMISSION)) requested = false
         return AutoLockDecision(request, !requested && !background)

@@ -60,7 +60,9 @@ internal class AndroidSharedSpendCoordinator(
         beginKeepAwake = beginKeepAwake,
         endKeepAwake = endKeepAwake,
         approvalPresentationClear = approvalPresentationClear,
-        preparationAdmission = AndroidSessionSelection.process::requireAdmission,
+        preparationAdmission = {
+            AndroidSessionSelection.process.refusal(Admit.OWNED, AdmissionFact.FOREGROUND)?.let { throw VaultFailure(it) }
+        },
         ownerLive = ownerLive,
     )
 

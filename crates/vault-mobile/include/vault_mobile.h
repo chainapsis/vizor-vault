@@ -153,6 +153,27 @@ uint32_t vault_work_fault(uint32_t kind);
 uint32_t vault_work_faults(void);
 uint32_t vault_work_pending(void);
 
+/* The one admission decision for protected work. Native reports the facts only
+ * it can see; Rust adds its session, Auto-lock and registered work. The order is
+ * storage, inactive, busy. Unknown input reads as storage. */
+#define VAULT_ADMIT_START 1u
+#define VAULT_ADMIT_READ 2u
+#define VAULT_ADMIT_CLOSE 3u
+#define VAULT_ADMIT_RESUME 4u
+#define VAULT_ADMIT_CAMERA 5u
+#define VAULT_ADMIT_OWNED 6u
+#define VAULT_FACT_FOREGROUND 1u
+#define VAULT_FACT_CLEANUP_FAULT 2u
+#define VAULT_FACT_ROOT 4u
+#define VAULT_FACT_OPERATION 8u
+#define VAULT_FACT_CAMERA_OWNER 16u
+#define VAULT_FACT_PRESENTATION 32u
+#define VAULT_ADMISSION_OK 0u
+#define VAULT_ADMISSION_STORAGE 1u
+#define VAULT_ADMISSION_INACTIVE 2u
+#define VAULT_ADMISSION_BUSY 3u
+uint32_t vault_admission(uint32_t purpose, uint32_t facts);
+
 /* Shared session transition commands. A ticket is an exact process-local
  * executor/close/admission id, never a display or custody authorization.
  * now_ms is sleep-inclusive monotonic time. Commands 2/6/9 grant a nonzero id;
@@ -161,7 +182,6 @@ uint32_t vault_work_pending(void);
  * for an unattributed cleanup/transport failure. Lock expiry keeps a retryable
  * fence, while unknown cleanup failure is sticky. */
 enum {
-  VAULT_SESSION_LOCK_FENCE = 1,
   VAULT_SESSION_LOCK_CLAIM = 2,
   VAULT_SESSION_LOCK_STEP = 3,
   VAULT_SESSION_LOCK_ABANDON = 4,

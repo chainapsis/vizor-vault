@@ -67,6 +67,20 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFault(
     vault_work_fault(u32::try_from(kind).unwrap_or(0)) as jint
 }
 
+/// An input outside u32 reads as unknown, which Rust refuses as storage.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_admission(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    purpose: jint,
+    facts: jint,
+) -> jint {
+    vault_admission(
+        u32::try_from(purpose).unwrap_or(0),
+        u32::try_from(facts).unwrap_or(0),
+    ) as jint
+}
+
 /// Latched fault bits; Kotlin treats any nonzero value as faulted.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFaults(

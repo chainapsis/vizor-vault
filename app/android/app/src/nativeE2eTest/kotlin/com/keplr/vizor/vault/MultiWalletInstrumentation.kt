@@ -161,7 +161,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                 clock = 0
                 val before = checkNotNull(privacy.current)
                 if (background) {
-                    check(selection.command(SessionCommand.LOCK_FENCE).status == 0)
+                    val report = ByteBuffer.wrap(checkNotNull(NativeBridge.autoLockEvent(AutoLockEvent.LOCK_NOW, 0, 1, 0, 0)))
+                    check(report.int == 0 && report.int == 1)
                     privacy.selectionTransition(selectionRetired = true)
                 }
                 val lease = checkNotNull(selection.begin())
@@ -412,7 +413,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         fun openedHome() {
             awaitCondition("h1-unlock-delivered-to-home") {
                 var settled = false
-                onMain { settled = !activity.nativeVault.isBusy && !activity.recoveryCustodyBusy() &&
+                onMain { settled = !activity.nativeVault.isBusy && activity.admissionRefusal(Admit.START) == null &&
                     !AndroidVaultStorageGate.process.hasForeignOwner(null) }
                 settled && NativeBridge.viewingStatus() == 0 &&
                     (flutterNode("vault.home.dismiss_introduction") != null ||
@@ -427,7 +428,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     flutterNode("vault.settings.entry") != null
             }
             var settled = false
-            onMain { settled = !activity.nativeVault.isBusy && !activity.recoveryCustodyBusy() &&
+            onMain { settled = !activity.nativeVault.isBusy && activity.admissionRefusal(Admit.START) == null &&
                 !AndroidVaultStorageGate.process.hasForeignOwner(null) }
             check(settled && NativeBridge.viewingStatus() == 0)
         }
@@ -510,7 +511,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             step = "$case-show-pad"
             awaitCondition("$case-active-empty-owner") {
                 activity.hasWindowFocus() && activity.lastInventoryState == VaultInventoryState.EMPTY &&
-                    !activity.recoveryCustodyBusy()
+                    activity.admissionRefusal(Admit.START) == null
             }
             onMain { activity.presentRecovery(mode, AndroidVaultProfile.TEE) { result = it } }
             SetupLockUi(this).select()
@@ -574,7 +575,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
             }
             step = "$case-drain-owner"
-            awaitCondition(step) { result != null && !activity.recoveryCustodyBusy() }
+            awaitCondition(step) { result != null && activity.admissionRefusal(Admit.START) == null }
             val expected = if (background) VaultFailureCode.RECOVERY_INTERRUPTED else VaultFailureCode.CANCELLED
             check((result!!.exceptionOrNull() as? VaultFailure)?.code == expected)
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
@@ -710,7 +711,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .apply { isAccessible = true }.getBoolean(activity)
                     launchState = JSONObject().put("nativeForeground", foreground)
                         .put("windowFocus", activity.hasWindowFocus())
-                        .put("custodyBusy", activity.recoveryCustodyBusy())
+                        .put("admission", activity.admissionRefusal(Admit.START)?.name)
                         .put("custodyFault", activity.recoveryCustodyFault())
                     activity.beginRestore()
                 }
@@ -1656,7 +1657,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 awaitCondition("coordinator-initial-inventory-and-window") {
                     runOnMainValue {
                         activity.lastInventoryState == VaultInventoryState.EMPTY &&
-                            activity.hasWindowFocus() && !activity.recoveryCustodyBusy()
+                            activity.hasWindowFocus() && activity.admissionRefusal(Admit.START) == null
                     }
                 }
                 waitForIdleSync()

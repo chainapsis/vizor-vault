@@ -22,7 +22,7 @@ private class RecoveryEntryActivity : MainActivity() {
 
     override fun inspectNativeInventory(): AndroidVaultInventory = inventory
     override fun recoveryCustodyFault(): Boolean = false
-    override fun recoveryCustodyBusy(): Boolean = false
+    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
 
     override fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
         presentations++
@@ -38,7 +38,7 @@ private class MissingPermitRecoveryEntryActivity : MainActivity() {
     override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
         AndroidVaultInventory(VaultInventoryState.LOCKED)
     override fun recoveryCustodyFault(): Boolean = false
-    override fun recoveryCustodyBusy(): Boolean = false
+    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
     override fun claimNativeWalletAdditionRecovery(): ByteArray {
         claimCalls++
         throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -56,7 +56,7 @@ private class PublicSetupEntryActivity : MainActivity() {
     override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
         AndroidVaultInventory(VaultInventoryState.LOCKED)
     override fun recoveryCustodyFault() = false
-    override fun recoveryCustodyBusy() = false
+    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
     override fun claimNativeWalletAdditionRecovery(): ByteArray { claims++; return ByteArray(8) { claims.toByte() } }
     override fun renewNativeWalletAddition(attempt: ByteArray, owner: AndroidVaultStorageGate.Owner) {
         check(owner.isCurrent); check(attempt.contentEquals(ByteArray(8) { claims.toByte() }))
