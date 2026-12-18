@@ -21,7 +21,6 @@ abstract final class ScreenCopy {
       '$wallet · transparent';
   static const shieldedAddressKind = 'Shielded';
   static const quantumSafeAddressKind = 'Quantum-Safe';
-  static const showQuantumSafeAddress = 'Show Quantum-Safe address';
   static const quantumSafeKeys = 'Shielded + Quantum-Safe keys';
   static const quantumSafePublic = 'Quantum-Safe payments are public on chain.';
   static const showQr = 'Show QR';

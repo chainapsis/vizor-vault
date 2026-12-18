@@ -220,8 +220,8 @@ network when the user chooses Quantum-Safe keys, and then sends keys 0 and 1
 under fresh purpose-6 authorization. The plain choice remains available on
 Testnet and Mainnet with verification-only account authorization (kind 8).
 The separate key-0 receive address is prepared during viewing
-installation and disclosed by viewing export kind 3 without a seed read or
-fresh authentication; no account keys are cached for either export.
+installation and disclosed with the shielded receive address by viewing
+export kind 2, without a seed read or fresh authentication; no account keys are cached for either export.
 
 A wallet must give out only key 0's Quantum-Safe receive address. It watches
 one key beyond the last paid index, so the two exported keys cover payments

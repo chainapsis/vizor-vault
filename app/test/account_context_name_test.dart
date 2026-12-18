@@ -1,3 +1,4 @@
+import 'support/receive_address_fixture.dart';
 import 'support/wallet_display_lookup_fake.dart';
 
 // Host widgets and public synthetic labels only; no platform builds.
@@ -55,6 +56,7 @@ void main() {
             AccountDisplay.fromReceiveAddress({
               'ok': true,
               'kind': 'receiveAddress',
+              'quantumSafe': quantumSafeHalfFixture(),
               'network': kSignerNetwork,
               'address':
                   '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',

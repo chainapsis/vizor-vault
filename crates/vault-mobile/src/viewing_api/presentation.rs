@@ -211,7 +211,6 @@ fn method(value: &str) -> Option<Method> {
     match value {
         "revealAccount"
         | "revealReceiveAddress"
-        | "revealQuantumSafeAddress"
         | "revealQuantumSafeAccount"
         | "startUnifiedScan"
         | "startSigningScan"

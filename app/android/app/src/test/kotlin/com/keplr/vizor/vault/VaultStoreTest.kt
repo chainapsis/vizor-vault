@@ -17,11 +17,11 @@ private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
 
 internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 }
 
-/** Rust's display shape for a Quantum-Safe address; the address is a placeholder, not derived. */
-internal fun syntheticPqAddressDisplay(): ByteArray = (
-    "{\"ok\":true,\"kind\":\"pqReceiveAddress\",\"network\":\"testnet\",\"address\":\"tutest1${"q".repeat(40)}\"," +
-        "\"frame\":{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}}"
-    ).encodeToByteArray()
+/** Rust's My address display, with both receive addresses; they are placeholders, not derived. */
+internal fun syntheticReceiveAddressDisplay(): ByteArray = "{\"size\":21,\"modules\":\"${"01".repeat(220)}1\"}".let { frame ->
+    "{\"ok\":true,\"kind\":\"receiveAddress\",\"network\":\"testnet\",\"address\":\"utest1${"q".repeat(76)}\",\"frame\":$frame," +
+        "\"quantumSafe\":{\"address\":\"tutest1${"q".repeat(40)}\",\"frame\":$frame}}"
+}.encodeToByteArray()
 
 /** Rust's account display for a QR that carries Quantum-Safe keys; the frame is a placeholder. */
 internal fun syntheticPqAccountQrDisplay(): ByteArray = (

@@ -1450,24 +1450,26 @@ class MultiWalletInstrumentation : Instrumentation() {
                         val rootReads = keys.loads
                         val selectedReads = successfulSelectedPayloadReads
                         val grants = successfulReauthorizationGrants
-                        var previous: ByteArray? = null
+                        var previous: String? = null
                         for (id in ids.map { it.repeat(32) }) {
                             var result: Result<ByteArray?>? = null
-                            runOnMainSync { coordinator.revealPqReceiveAddress(id) { result = it } }
+                            runOnMainSync { coordinator.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it } }
                             awaitCondition("prepared-address-native-display") { result != null }
                             val display = checkNotNull(checkNotNull(result).getOrThrow())
                             val decoded = JSONObject(display.decodeToString())
-                            check(decoded.getString("kind") == "pqReceiveAddress")
+                            check(decoded.getString("kind") == "receiveAddress")
+                            // The shielded half is a fresh random address; only the prepared one repeats.
+                            val prepared = decoded.getJSONObject("quantumSafe")
                             check(decoded.getString("network") == network)
                             if (network == "mainnet") {
-                                check(decoded.getString("address").startsWith("tu1"))
+                                check(prepared.getString("address").startsWith("tu1"))
                             } else {
                                 // Public key-0 vector from fixtures/mobile/pq-public-vault-testnet.json.
-                                check(decoded.getString("address") ==
+                                check(prepared.getString("address") ==
                                     "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
                             }
-                            previous?.let { check(it.contentEquals(display)); it.fill(0) }
-                            previous = display.copyOf()
+                            previous?.let { check(it == prepared.toString()) }
+                            previous = prepared.toString()
                             var retired: Result<Unit>? = null
                             runOnMainSync { coordinator.discardResponse { retired = it } }
                             awaitCondition("prepared-address-display-retired") { retired != null }
@@ -1477,7 +1479,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                             check(successfulSelectedPayloadReads == selectedReads)
                             check(successfulReauthorizationGrants == grants)
                         }
-                        previous?.fill(0)
                         check(!coordinator.hasCleanupFault)
                     }
                     verifyPreparedAddress("testnet", listOf("6a", "6b"))

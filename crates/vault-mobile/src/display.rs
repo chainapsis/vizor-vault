@@ -111,36 +111,47 @@ pub(crate) struct SigningRoundQrFrame {
     pub(crate) modules: Zeroizing<Vec<u8>>,
 }
 
+/// My address: one disclosure with both receive addresses of the selected vault.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ReceiveAddressDisplay<'a> {
     ok: bool,
     kind: &'static str,
     network: &'static str,
     address: &'a str,
     frame: QrFrame,
+    /// Kept apart so that it is never shown as the Orchard address.
+    quantum_safe: QuantumSafeAddressDisplay<'a>,
+}
+
+#[derive(Serialize)]
+struct QuantumSafeAddressDisplay<'a> {
+    address: &'a str,
+    frame: QrFrame,
 }
 
 pub(super) fn receive_address_display(
     address: &str,
+    quantum_safe: &str,
     network: NetworkId,
 ) -> Result<Vec<u8>, StableError> {
-    address_display("receiveAddress", address, network)
+    serialize_json(&ReceiveAddressDisplay {
+        ok: true,
+        kind: "receiveAddress",
+        network: match network {
+            NetworkId::Mainnet => "mainnet",
+            NetworkId::Testnet => "testnet",
+        },
+        address,
+        frame: address_frame(address)?,
+        quantum_safe: QuantumSafeAddressDisplay {
+            address: quantum_safe,
+            frame: address_frame(quantum_safe)?,
+        },
+    })
 }
 
-/// The same presentation for the post-quantum receive address, which has its own
-/// kind so that it is never shown as the Orchard one.
-pub(super) fn pq_receive_address_display(
-    address: &str,
-    network: NetworkId,
-) -> Result<Vec<u8>, StableError> {
-    address_display("pqReceiveAddress", address, network)
-}
-
-fn address_display(
-    kind: &'static str,
-    address: &str,
-    network: NetworkId,
-) -> Result<Vec<u8>, StableError> {
+fn address_frame(address: &str) -> Result<QrFrame, StableError> {
     let qr = QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
         .map_err(|_| StableError::TransportLimit)?;
     let size = qr.width();
@@ -148,22 +159,13 @@ fn address_display(
     if size > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
-    serialize_json(&ReceiveAddressDisplay {
-        ok: true,
-        kind,
-        network: match network {
-            NetworkId::Mainnet => "mainnet",
-            NetworkId::Testnet => "testnet",
-        },
-        address,
-        frame: QrFrame {
-            size,
-            modules: colors
-                .0
-                .iter()
-                .map(|color| if *color == Color::Dark { '1' } else { '0' })
-                .collect(),
-        },
+    Ok(QrFrame {
+        size,
+        modules: colors
+            .0
+            .iter()
+            .map(|color| if *color == Color::Dark { '1' } else { '0' })
+            .collect(),
     })
 }
 

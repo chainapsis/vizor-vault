@@ -1,3 +1,4 @@
+import 'support/receive_address_fixture.dart';
 import 'support/wallet_display_lookup_fake.dart';
 
 import 'package:vizor_vault/core/copy/vault_copy.dart';
@@ -256,6 +257,7 @@ void main() {
       final address = AccountDisplay.fromReceiveAddress({
         'ok': true,
         'kind': 'receiveAddress',
+        'quantumSafe': quantumSafeHalfFixture(),
         'network': kSignerNetwork,
         'address':
             '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',

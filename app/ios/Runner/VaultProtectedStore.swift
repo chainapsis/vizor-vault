@@ -134,7 +134,6 @@ enum IOSNativeOwner {
 enum IOSAccountExportKind: UInt32 {
   case account = 1
   case receiveAddress = 2
-  case pqReceiveAddress = 3
 }
 
 /// Owns one selected-context export lease from consent until the rendered QR
