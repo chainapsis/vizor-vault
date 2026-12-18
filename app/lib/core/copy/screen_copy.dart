@@ -393,8 +393,6 @@ abstract final class ScreenCopy {
   // Welcome and global presentation.
   static const walletReady = 'Wallet ready';
   static const productName = 'Vizor Vault';
-  static const productNameFirst = 'Vizor';
-  static const productNameSecond = ' Vault';
 
   // Approval controls.
   static const slideToSign = 'Slide to sign';

@@ -1,46 +1,5 @@
 part of 'vault_components.dart';
 
-/// Scope labels shown identically above a review and in its decision dock.
-class VaultScopeLine extends StatelessWidget {
-  const VaultScopeLine({
-    required this.labels,
-    this.cautionLabels = const {},
-    super.key,
-  });
-  final List<String> labels;
-  final Set<String> cautionLabels;
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final label in labels)
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: cautionLabels.contains(label)
-                ? context.warningMark.withValues(alpha: 0.12)
-                : context.groupedSurface,
-            // Read-only context uses the grouped-surface radius.
-            borderRadius: BorderRadius.circular(VaultRadii.surface),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Text(
-              label,
-              softWrap: !label.contains('Account '),
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: cautionLabels.contains(label)
-                    ? context.warningMark
-                    : null,
-              ),
-            ),
-          ),
-        ),
-    ],
-  );
-}
-
 /// Label at the leading edge, value at the trailing edge; stacks at large text.
 class VaultFactRow extends StatelessWidget {
   const VaultFactRow({
