@@ -131,7 +131,7 @@ class RoundDetailsScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 child: SizedBox(
                   width: double.infinity,
-                  child: ReviewPoolFlow(reviews: spends.toList()),
+                  child: ReviewPoolFlow(reviews: spends.toList(), round: round),
                 ),
               ),
             ],

@@ -40,6 +40,9 @@ abstract final class ScreenCopy {
       'Withdraw from Quantum-Safe funds';
   static const sendFromQuantumSafeFunds = 'Send from Quantum-Safe funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
+  static const sendFromMixedFunds = 'Send from mixed funds';
+  static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
+  static const mixed = 'Mixed';
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
   static const quantumSafeOwnPaymentCheckedAtSigning =
@@ -52,6 +55,21 @@ abstract final class ScreenCopy {
       'This move is public. Once shielded, your funds stay private.';
   static const quantumSafeFundsMoveOutNote =
       'This move is public, and so is your transparent balance.';
+  static String coinBatchPaymentNote(int publicCount, int total) {
+    if (publicCount == 0) {
+      final shielded = total == 1 ? '1 recipient is' : '$total recipients are';
+      return '$transparentAmounts for this vault are public. $shielded shielded.';
+    }
+    final recipients = publicCount < total
+        ? '$publicCount of $total recipients'
+        : total == 1
+        ? '1 recipient'
+        : '$total recipients';
+    return '$transparentAmounts for this vault and $recipients are public.';
+  }
+
+  static const quantumSafeFundsMixedRecipientsNote =
+      'Your source addresses and amounts are public. Only some recipients are shielded.';
   static const quantumSafeFundsPaymentNote =
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
