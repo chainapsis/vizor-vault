@@ -112,6 +112,17 @@ class AutoLockTest {
         assertEquals(listOf(9L, 0L), f.events.map { it.arg })
     }
 
+    @Test fun theOneTimerWakesEveryWaitingTicketInSortedOrder() {
+        val f = Fixture()
+        for (ticket in listOf(9L, 5L, 3L)) {
+            f.answer = { LifecycleResult(ticket = ticket, wakeMs = 10) }
+            f.owner.request(LifecycleEvent.USER_LOCK) {}
+        }
+        f.events.clear()
+        f.clock.timers.last().body()
+        assertEquals(listOf(3L, 5L, 9L), f.events.map { it.arg })
+    }
+
     @Test fun theWorkerStepRunsOffMainAndItsResultSchedulesTheNextWake() {
         val f = Fixture()
         f.answer = { if (it.code == LifecycleEvent.DRAIN) LifecycleResult(wakeMs = 1) else LifecycleResult(flags = LifecycleFlag.DRAIN) }

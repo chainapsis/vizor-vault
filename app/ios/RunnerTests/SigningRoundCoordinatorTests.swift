@@ -394,6 +394,21 @@ extension SharedSpendTests {
     }
   }
 
+  func testCleanupDelayedLifecycleEffectReachesTheSigningRound() {
+    onMain {
+      let f = IOSSigningRoundFake(self)
+      XCTAssertNotNil(f.review(f.scanned()))
+      let bridge = VaultTests.signingBridgeFixture(f.rounds, storageGate: f.gate) { _, _, _, _ in
+        VaultLifecycleResult(status: 0, effects: VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED, reply: 0, flags: 0,
+          ticket: 0, wake_ms: 0)
+      }
+      withExtendedLifetime(bridge) { _ = bridge.vault.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }
+      XCTAssertEqual(f.events.last?["phase"] as? String, "cleanupDelayed")
+      XCTAssertEqual(f.events.last?["id"] as? String, f.id)
+      XCTAssertEqual((f.events.last?["result"] as? [String: Any])?.count, 0)
+    }
+  }
+
   func testPrivacyRevocationRetiresTheVisibleReviewAndNotifiesItsExactOwnerOnce() {
     onMain {
       for screenshot in [false, true] {

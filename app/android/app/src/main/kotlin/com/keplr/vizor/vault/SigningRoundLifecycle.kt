@@ -356,7 +356,9 @@ internal sealed class SigningRoundLifecycle(
         val scan = current.scan
         val completion = scan?.completion
         scan?.completion = null
-        if (!fault && current.response != null && native.phase() == RoundPhase.RESPONSE) {
+        val keepsResponse = reply == LifecycleReply.ROUND_RETAINED ||
+            reply == LifecycleReply.ROUND_ABSENT && current.response != null && native.phase() == RoundPhase.RESPONSE
+        if (keepsResponse && !fault) {
             if (scan != null) { scan.erase(); current.aborted = scan; current.scan = null }
         } else {
             current.erase()
@@ -397,7 +399,7 @@ internal sealed class SigningRoundLifecycle(
         if (current == null || scan == null && !captured) return completion(Result.success(
             SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, keeps(current, id, alias, ownerCurrent))))
         scan?.ownerCurrent = ownerCurrent
-        close(current, if (scan != null) LifecycleEvent.ROUND_CANCEL else LifecycleEvent.ROUND_END) { reply -> synchronized(this) {
+        close(current, LifecycleEvent.ROUND_CANCEL) { reply -> synchronized(this) {
             if (reply != LifecycleReply.STORAGE && operation === current && !ownerCurrent()) {
                 // The earlier response outlived its storage owner.
                 close(current, LifecycleEvent.ROUND_END) { completion(failure(VaultFailureCode.STORAGE)) }
