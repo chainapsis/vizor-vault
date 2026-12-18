@@ -64,8 +64,9 @@ fn sign_and_verify(
     let binding = snapshot.review_binding();
     drop(snapshot);
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     let response = {

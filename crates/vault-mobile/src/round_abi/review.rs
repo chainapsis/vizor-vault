@@ -225,6 +225,7 @@ pub unsafe extern "C" fn vault_round_approve(
     review: VaultNativeToken,
     observed_binding: *const u8,
     observed_len: usize,
+    now_ms: u64,
 ) -> VaultRoundLeaseResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
@@ -238,11 +239,14 @@ pub unsafe extern "C" fn vault_round_approve(
             let Ok(observed) = <&[u8; 32]>::try_from(observed) else {
                 return VaultRoundLeaseResult::error(VaultNativeStatus::InvalidInput);
             };
-            match round_api::approve_observed(&RoundReviewHandle::from_token(review), observed) {
+            match round_api::approve_observed(
+                &RoundReviewHandle::from_token(review),
+                observed,
+                now_ms,
+            ) {
                 Ok(approved) => VaultRoundLeaseResult {
                     status: VaultNativeStatus::Ok,
                     lease: approved.lease.into_token(),
-                    action_remaining_ms: approved.action_remaining_ms,
                 },
                 Err(status) => VaultRoundLeaseResult::error(status),
             }
@@ -271,6 +275,7 @@ pub unsafe extern "C" fn vault_custody_round_finish(
     lease: VaultNativeToken,
     protected_record: *const u8,
     len: usize,
+    now_ms: u64,
 ) -> VaultRoundResponseResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
@@ -281,7 +286,7 @@ pub unsafe extern "C" fn vault_custody_round_finish(
             // SAFETY: Exact bounds were checked, and the caller contract keeps
             // this region valid and unchanged without concurrent mutation.
             let protected_record = unsafe { std::slice::from_raw_parts(protected_record, len) };
-            match round_api::finish(RoundLease::from_token(lease), protected_record) {
+            match round_api::finish(RoundLease::from_token(lease), protected_record, now_ms) {
                 Ok(finished) => VaultRoundResponseResult {
                     status: VaultNativeStatus::Ok,
                     response: finished.response.into(),

@@ -110,9 +110,7 @@ internal interface VaultProtectedStore {
     fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
     fun prepareRoundSigning(
         lease: ByteArray,
-        terminal: ByteArray,
         beforeFinish: () -> Unit = {},
-        onPublished: () -> Unit
     ): VaultProtectedRead
 
     fun prepareNetworkEntry(token: ByteArray): VaultProtectedRead

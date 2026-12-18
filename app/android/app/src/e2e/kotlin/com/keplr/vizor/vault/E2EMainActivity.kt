@@ -1298,14 +1298,15 @@ class E2EMainActivity : MainActivity() {
 
     internal fun signingRoundFrameIdle(): Boolean? = sharedSpends.roundObservationForTest()?.frameRunning?.not()
 
+    private val roundPhaseNames = listOf("NONE", "SCANNING", "STOPPING", "STOPPED", "PREPARING", "REVIEW", "APPROVAL", "RESPONSE", "CLOSING")
+
     internal fun signingRoundRuntimeDiagnostic(): org.json.JSONObject {
         val round = sharedSpends.roundObservationForTest()
         return org.json.JSONObject()
             .put("schema", "vault.android-signing-round-failure-runtime.v1")
             .put("ownerPresent", round != null)
-            .put("ownerPhase", round?.phase ?: "none")
-            .put("stagePresent", round?.stagePhase != null)
-            .put("stagePhase", round?.stagePhase ?: "none")
+            .put("ownerPhase", round?.let { roundPhaseNames[it.phase] } ?: "none")
+            .put("stagePresent", round?.scanPresent == true)
             .put("frameRunning", round?.frameRunning == true)
             .put("reviewPresent", round?.reviewPresent == true)
             .put("responsePresent", round?.responsePresent == true)
@@ -1545,17 +1546,12 @@ class E2EMainActivity : MainActivity() {
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun roundFinish(
                 lease: ByteArray,
-                terminal: ByteArray,
                 payload: ByteBuffer,
             ): ByteArray {
                 appFaultCounters.signProtectedReads.incrementAndGet()
                 appFaultCounters.finishCalls.incrementAndGet()
-                return NativeBridge.vaultRoundFinish(lease, terminal, payload)
+                return NativeBridge.vaultRoundFinish(lease, payload, android.os.SystemClock.elapsedRealtime())
             }
-            override fun roundConceal(requestRetire: ByteArray) =
-                NativeBridge.roundConcealRequest(requestRetire)
-            override fun roundTerminate(terminal: ByteArray) =
-                NativeBridge.roundTerminalCancel(terminal)
             override fun viewingInstallBegin() = NativeBridge.viewingInstallBegin()
             override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.vaultViewingInstallPrepare(token, payload)
@@ -1847,8 +1843,7 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
         }
 
         override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
-        override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, beforeFinish: () -> Unit,
-            onPublished: () -> Unit) = record.prepareRoundSigning(lease, terminal, beforeFinish, onPublished)
+        override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit) = record.prepareRoundSigning(lease, beforeFinish)
         override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
         override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
         override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")

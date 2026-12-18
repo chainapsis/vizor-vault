@@ -146,8 +146,9 @@ pub(super) fn sign_response(
     let binding = snapshot.review_binding();
     drop(snapshot);
     finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         selection.payload.as_slice(),
+        NOW_MS,
     )
     .unwrap()
     .response

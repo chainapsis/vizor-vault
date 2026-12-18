@@ -42,8 +42,9 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
     let zero_binding = zero_snapshot.review_binding();
     drop(zero_snapshot);
     let response = finish(
-        approve(zero.review(), zero_binding).unwrap().lease,
+        approve(zero.review(), zero_binding, NOW_MS).unwrap().lease,
         selection.payload.as_slice(),
+        NOW_MS,
     )
     .unwrap()
     .response;
@@ -91,10 +92,10 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
             assert!(result.is_ok());
         }
     }
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     // The generic replacement handoff rotates only after its own verified review.
     let begun = prepare_next_request_through_intake(&request);
-    assert!(redisplay(&response).is_err());
+    assert!(redisplay(&response, NOW_MS).is_err());
     let snapshot = review(begun.review()).unwrap();
     let projected: Value = serde_json::from_slice(snapshot.review_json()).unwrap();
     let proof = {

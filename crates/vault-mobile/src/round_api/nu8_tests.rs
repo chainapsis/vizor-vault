@@ -76,8 +76,9 @@ fn sign_and_verify(
     let binding = snapshot.review_binding();
     drop(snapshot);
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     let response = {
@@ -440,8 +441,9 @@ fn quantum_safe_round_members_sign_only_after_the_seed_proves_each_claim() {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let finished = finish(
-                approve(begun.review(), binding).unwrap().lease,
+                approve(begun.review(), binding, NOW_MS).unwrap().lease,
                 selection.payload.as_slice(),
+                NOW_MS,
             );
             assert_eq!(
                 finished.as_ref().map(|_| ()).map_err(|status| *status),
@@ -449,7 +451,7 @@ fn quantum_safe_round_members_sign_only_after_the_seed_proves_each_claim() {
                 "{network:?} own {own_key} false {false_claim}"
             );
             if let Ok(finished) = finished {
-                assert!(redisplay(&finished.response).is_ok());
+                assert!(redisplay(&finished.response, NOW_MS).is_ok());
             }
             let _ = terminal_cancel(begun.terminal_cancel());
         }

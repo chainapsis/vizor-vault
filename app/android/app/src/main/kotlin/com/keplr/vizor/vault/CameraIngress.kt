@@ -58,7 +58,7 @@ internal fun MainActivity.isCameraActive(admission: CameraAdmission): Boolean =
 
 internal fun MainActivity.rejectSharedSpendCameraResource(admission: CameraAdmission): Boolean =
     admission.purpose == CameraPurpose.SHARED_SPEND && isCameraActive(admission) &&
-        sharedSpends.rejectResourceLimit(admission.handle)
+        sharedSpends.cancelHandle(admission.handle)
 
 internal fun MainActivity.dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
     if (admission.purpose != CameraPurpose.SHARED_SPEND || !isCameraActive(admission)) return null

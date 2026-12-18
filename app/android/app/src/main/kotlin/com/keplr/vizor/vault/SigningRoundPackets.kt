@@ -7,9 +7,8 @@ import java.nio.charset.CodingErrorAction
 import java.security.SecureRandom
 
 /**
- * Interprets native round packets on the adapter itself. Preparation records the
- * candidate on the original stage so the lifecycle can abort it even if a later
- * check fails. Only the lifecycle owns the active operation and cleanup fault.
+ * Interprets native round packets. A packet that contradicts Rust's contract
+ * latches the cleanup fault; only the owner holds the active operation.
  */
 internal sealed class SigningRoundPackets(
     protected val scheduler: VaultScheduler,
@@ -18,75 +17,48 @@ internal sealed class SigningRoundPackets(
 ) {
     protected abstract fun latchCleanupFault()
 
-    protected enum class Phase { SCANNING, STOPPING, STOPPED, PREPARING, REVIEW, AUTH, IDLE, CLOSING }
-    protected class Stage(
-        val alias: String,
-        val scan: ByteArray,
-        val replacementCandidate: Boolean,
-    ) {
-        var phase = Phase.SCANNING
-        var ownerCurrent: () -> Boolean = { true }
-        var capture: ScanCaptureRecord? = null
-        var captureBinding: SelectedScanBinding? = null
-        var unique = 0
-        var expected = 0
-        var hidden: ByteArray? = null
-        var workerRunning = false
-        var nativeClosed = false
-        var intakeCleanupStarted = false
-        var lateCleanup = false
-        @Volatile var candidate: ByteArray? = null
-        var commitStarted = false
-        var deferredPayload: PreparedReview? = null
-        var resumePreparation: (() -> Unit)? = null
-        var deferredCompletion: ((Result<Map<String, Any?>>) -> Unit)? = null
-        val cancelWaiters = mutableListOf<() -> Unit>()
-        val terminalWaiters = mutableListOf<(Result<Boolean>) -> Unit>()
-        fun erase() {
-            deferredPayload?.erase(); deferredPayload = null
-            resumePreparation = null; deferredCompletion = null
-            scan.fill(0); hidden?.fill(0); candidate?.fill(0)
-        }
-    }
     protected class Review(
-        val id: String, val handle: ByteArray, val retire: ByteArray,
-        val binding: ByteArray, val requestDigest: String,
+        val id: String, val handle: ByteArray, val binding: ByteArray, val requestDigest: String,
         val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
     ) {
-        fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
+        fun erase() { handle.fill(0); binding.fill(0) }
     }
-    protected class CommittedHandoff(
-        val originalId: String, val alias: String, val candidate: ByteArray,
-        val scan: ByteArray,
-    ) {
-        fun erase() { candidate.fill(0); scan.fill(0) }
-    }
+    /** A review Rust prepared, or with no [review] a replay of the response [pair]. */
     protected class PreparedReview(
-        val outcome: Int,
-        val candidate: ByteArray,
-        val terminal: ByteArray,
-        val pair: ByteArray,
-        val nativeId: String?,
-        val ownerId: String,
-        val review: Review?,
-        val reply: Map<String, Any?>?,
-        val handoff: CommittedHandoff?,
+        val candidate: ByteArray, val pair: ByteArray, val nativeId: String? = null, val ownerId: String? = null,
+        val review: Review? = null, val reply: Map<String, Any?> = emptyMap(),
     ) {
-        fun erase() {
-            candidate.fill(0); terminal.fill(0); pair.fill(0)
-            review?.erase(); handoff?.erase()
-        }
+        fun erase() { candidate.fill(0); pair.fill(0); review?.erase() }
     }
 
-    protected fun prepareReview(id: String, previousNativeId: String?, stage: Stage): PreparedReview {
+    /** The scan token, and whether a retained response makes this scan a replacement. */
+    protected fun beginScan(): Pair<ByteArray, Boolean> {
+        val packet = native.begin()
+        try {
+            fun malformed(): Nothing { latchCleanupFault(); fail(VaultFailureCode.STORAGE) }
+            if (packet.size != 48) malformed()
+            val value = ByteBuffer.wrap(packet)
+            val status = value.int
+            if (status != 0) {
+                if ((4 until packet.size).any { packet[it] != 0.toByte() }) malformed()
+                throw statusFailure(status, roundBeginFailure(status))
+            }
+            val token = ByteArray(32).also(value::get)
+            val unique = value.int; val expected = value.int; val state = value.int
+            if (token.all { it == 0.toByte() } || unique != 0 || expected != 0 || state !in setOf(0, 4)) {
+                token.fill(0); malformed()
+            }
+            return token to (state == 4)
+        } finally { packet.fill(0) }
+    }
+
+    protected fun prepareReview(id: String, previousNativeId: String?, scan: ByteArray, replacementCandidate: Boolean): PreparedReview {
         val candidate = ByteArray(32)
-        val retire = ByteArray(32)
-        val terminal = ByteArray(32)
         val binding = ByteArray(32)
         val pair = ByteArray(64)
         var transferred = false
         try {
-            val packet = native.prepareHidden(checkNotNull(stage.hidden)) ?: fail(VaultFailureCode.NATIVE)
+            val packet = native.prepareHidden(scan) ?: fail(VaultFailureCode.NATIVE)
             val outcome: Int
             val bytes: Int
             try {
@@ -94,105 +66,54 @@ internal sealed class SigningRoundPackets(
                 val input = ByteBuffer.wrap(packet)
                 input.int
                 outcome = input.int
-                input.get(candidate); input.get(retire); input.get(terminal)
+                input.get(candidate); input.position(input.position() + 64)
                 input.get(binding); bytes = input.int; input.get(pair)
-                if (outcome == 2) {
-                    if (candidate.any { it != 0.toByte() } || retire.any { it != 0.toByte() } ||
-                        terminal.any { it != 0.toByte() } || binding.any { it != 0.toByte() } || bytes != 0) {
-                        fail(VaultFailureCode.NATIVE)
-                    }
-                    requirePair(pair)
-                    transferred = true
-                    return PreparedReview(outcome, candidate, terminal, pair, null, id, null, null, null)
-                }
-                if (outcome !in setOf(1, 3)) fail(VaultFailureCode.NATIVE)
-                requireToken(candidate)
-                // Keep the exact capability even if later descriptor validation fails.
-                stage.candidate = candidate
-                if (outcome == 1 && stage.replacementCandidate ||
-                    outcome == 3 && !stage.replacementCandidate) fail(VaultFailureCode.NATIVE)
-                requireToken(retire); requireToken(terminal); requireToken(binding)
-                if (pair.any { it != 0.toByte() }) {
-                    fail(VaultFailureCode.NATIVE)
-                }
             } finally { packet.fill(0) }
+            if (outcome == 2) {
+                requirePair(pair)
+                return PreparedReview(candidate, pair).also { transferred = true }
+            }
+            if (outcome != if (replacementCandidate) 3 else 1) fail(VaultFailureCode.NATIVE)
+            requireToken(candidate); requireToken(binding)
             val snapshot = native.preparedReview(candidate) ?: fail(VaultFailureCode.NATIVE)
-            val (root, facts) = try {
+            val root = try {
                 if (snapshot.size < 68) fail(VaultFailureCode.NATIVE)
-                val snapshotStatus = ByteBuffer.wrap(snapshot).int
-                if (snapshotStatus != 0) {
-                    if (snapshot.size != 68 || (4 until snapshot.size).any { snapshot[it] != 0.toByte() }) {
-                        fail(VaultFailureCode.NATIVE)
-                    }
-                    // The candidate is aborted next, as on iOS; a read refusal is not a cleanup fault.
-                    throw statusFailure(snapshotStatus, roundReviewFailure(snapshotStatus), latch = false)
+                val status = ByteBuffer.wrap(snapshot).int
+                // The round rolls back next, as on iOS; a read refusal is not a cleanup fault.
+                if (status != 0) {
+                    if (snapshot.size != 68 || (4 until 68).any { snapshot[it] != 0.toByte() }) fail(VaultFailureCode.NATIVE)
+                    throw statusFailure(status, roundReviewFailure(status), latch = false)
                 }
-                if (snapshot.size != 68 + bytes) fail(VaultFailureCode.NATIVE)
-                if (!(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
+                if (snapshot.size != 68 + bytes || !(0 until 32).all { snapshot[it + 4] == candidate[it] } ||
                     !(0 until 32).all { snapshot[it + 36] == binding[it] }) fail(VaultFailureCode.NATIVE)
-                val decoded = decodeObject(snapshot.copyOfRange(68, snapshot.size))
-                decoded to (signingRoundReviewFacts(decoded) ?: fail(VaultFailureCode.NATIVE))
+                decodeObject(snapshot.copyOfRange(68, snapshot.size))
             } finally { snapshot.fill(0) }
-            val nativeId = facts.operationId
+            val facts = signingRoundReviewFacts(root) ?: fail(VaultFailureCode.NATIVE)
             val replacement = outcome == 3
-            if (replacement != (previousNativeId != null && previousNativeId != nativeId)) fail(VaultFailureCode.NATIVE)
+            if (replacement != (previousNativeId != null && previousNativeId != facts.operationId)) fail(VaultFailureCode.NATIVE)
             val nextId = if (replacement) randomId() else id
-            val review = Review(
-                randomId(), ByteArray(32), retire, binding, facts.requestDigest,
-                facts.memberCount, facts.canonicalBytes, facts.fragmentCount,
-            )
+            val review = Review(randomId(), ByteArray(32), binding, facts.requestDigest,
+                facts.memberCount, facts.canonicalBytes, facts.fragmentCount)
             val reply = mapOf("version" to 1, "outcome" to if (replacement) "replaced" else "reviewed",
                 "id" to id, "ownerId" to nextId, "phase" to "reviewing",
                 "reviewId" to review.id, "binding" to binding.hex(), "review" to root)
-            val handoff = CommittedHandoff(id, stage.alias, candidate.copyOf(), stage.scan.copyOf())
-            transferred = true
-            return PreparedReview(outcome, candidate, terminal, pair, nativeId, nextId, review, reply, handoff)
+            return PreparedReview(candidate, pair, facts.operationId, nextId, review, reply).also { transferred = true }
         } finally {
-            if (!transferred) {
-                if (stage.candidate !== candidate) candidate.fill(0)
-                retire.fill(0); terminal.fill(0); binding.fill(0); pair.fill(0)
-            } else if (retire.all { it == 0.toByte() }) {
-                // Replay owns no review or binding.
-                retire.fill(0); binding.fill(0)
-            }
+            if (!transferred) { candidate.fill(0); binding.fill(0); pair.fill(0) }
         }
     }
 
     protected fun commitReview(prepared: PreparedReview) {
-        val direct = runCatching { native.commitPrepared(prepared.candidate, checkNotNull(prepared.review).binding) }
-        var deliveryFailure = direct.exceptionOrNull()
-        var authoritativeFailure = direct.isFailure
-        if (direct.isSuccess) {
-            val packet = direct.getOrNull()
-            if (packet != null) {
-                try {
-                    val decoded = runCatching { readCommitted(packet, prepared) }
-                    if (decoded.isSuccess) return
-                    deliveryFailure = decoded.exceptionOrNull()
-                    authoritativeFailure = packet.size == 104 && ByteBuffer.wrap(packet).int != 0 &&
-                        (4 until packet.size).all { packet[it] == 0.toByte() }
-                } finally { packet.fill(0) }
-            }
-        }
-        // Query once after an ambiguous delivery; never resubmit the commit.
-        val query = native.preparedState(prepared.candidate) ?: fail(VaultFailureCode.NATIVE)
-        try {
-            readCommitted(query, prepared)
-            // An admission failure after native commit is cleanup, not adoption.
-            if (authoritativeFailure) throw checkNotNull(deliveryFailure)
-        } catch (error: Throwable) {
-            throw deliveryFailure ?: error
-        } finally { query.fill(0) }
-    }
-
-    private fun readCommitted(packet: ByteArray, prepared: PreparedReview) {
-        requireCanonicalPacket(packet, 104, ::roundCommitFailure)
-        if (ByteBuffer.wrap(packet, 4, 4).int != 2) fail(VaultFailureCode.NATIVE)
-        requireTokenAt(packet, 8)
         val review = checkNotNull(prepared.review)
-        if (!(0 until 32).all { packet[it + 40] == review.retire[it] } ||
-            !(0 until 32).all { packet[it + 72] == prepared.terminal[it] }) fail(VaultFailureCode.NATIVE)
-        packet.copyInto(review.handle, 0, 8, 40)
+        // Rust repeats the same receipt, so a reply lost in delivery is asked for once more.
+        val packet = native.commitPrepared(prepared.candidate, review.binding)
+            ?: native.commitPrepared(prepared.candidate, review.binding) ?: fail(VaultFailureCode.NATIVE)
+        try {
+            requireCanonicalPacket(packet, 104, ::roundCommitFailure)
+            if (ByteBuffer.wrap(packet, 4, 4).int != 2) fail(VaultFailureCode.NATIVE)
+            requireTokenAt(packet, 8)
+            packet.copyInto(review.handle, 0, 8, 40)
+        } finally { packet.fill(0) }
     }
 
     private fun requireCanonicalPacket(packet: ByteArray, size: Int, failure: (Int) -> VaultFailureCode) {
@@ -202,31 +123,13 @@ internal sealed class SigningRoundPackets(
         if (status != 0) throw statusFailure(status, failure(status))
     }
 
-    protected fun approveReview(review: Review, terminal: ByteArray): Pair<ByteArray, Long>? {
-        val packet = native.approve(review.handle, review.binding, terminal)
+    protected fun approveReview(review: Review): ByteArray {
+        val packet = native.approve(review.handle, review.binding)
         try {
-            requirePacket(packet, 40)
-            val value = ByteBuffer.wrap(packet); value.position(36)
-            // Validate the bounded action deadline before creating a lease owner.
+            requirePacket(packet, 36)
             requireTokenAt(packet, 4)
-            val deadline = protectedActionDeadline(scheduler.now(), value.int.toLong())
-                ?: fail(VaultFailureCode.NATIVE)
-            val lease = packet.copyOfRange(4, 36)
-            if (scheduler.now() >= deadline) {
-                try { rollbackApproval(lease) } finally { lease.fill(0) }
-                return null
-            }
-            return lease to deadline
+            return packet.copyOfRange(4, 36)
         } finally { packet.fill(0) }
-    }
-
-    protected fun rollbackApproval(lease: ByteArray) {
-        val packet = native.rollback(lease)
-        try {
-            requirePacket(packet, 4)
-        } finally {
-            packet.fill(0)
-        }
     }
 
     protected fun requirePacket(packet: ByteArray, size: Int) { if (packet.size != size) fail(VaultFailureCode.NATIVE); requireStatus(packet) }

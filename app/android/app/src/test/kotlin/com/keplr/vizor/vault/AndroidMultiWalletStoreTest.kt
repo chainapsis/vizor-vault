@@ -382,7 +382,7 @@ class AndroidMultiWalletStoreTest {
         val fixture = fixture()
         fixture.installRootAndDocument()
         fixture.wallet.credentialIdentity = ByteArray(0)
-        val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 }, ByteArray(32) { 0x52 }) {}
+        val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 })
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
         try {
@@ -1159,9 +1159,7 @@ class AndroidMultiWalletStoreTest {
             val reads = fixture.keys.protectedLoads
 
             expect(VaultFailureCode.CANCELLED) {
-                fixture.store.prepareRoundSigning(
-                    ByteArray(32) { 0x41 }, ByteArray(32) { 0x51 },
-                ) {}
+                fixture.store.prepareRoundSigning(ByteArray(32) { 0x41 })
             }
 
             assertEquals(reads, fixture.keys.protectedLoads)
@@ -1175,9 +1173,7 @@ class AndroidMultiWalletStoreTest {
     @Test fun roundSigningCannotBypassTheSelectedWalletPasscodePath() {
         val fixture = fixture()
         fixture.installRootAndDocument()
-        val prepared = fixture.store.prepareRoundSigning(
-            ByteArray(32) { 0x41 }, ByteArray(32) { 0x51 },
-        ) {}
+        val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x41 })
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
         expect(VaultFailureCode.INVALID_INPUT) { prepared.finish(null, lifetime, ticket) }
@@ -1193,9 +1189,7 @@ class AndroidMultiWalletStoreTest {
             fixture.native.signingStatus = 15
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
-            fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 }, ByteArray(32) { 0x52 }) {
-                fail("Stale signing must not publish a response")
-            }.use { prepared ->
+            fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 }).use { prepared ->
                 expect(VaultFailureCode.UNAVAILABLE) {
                     prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
                 }
@@ -1210,7 +1204,7 @@ class AndroidMultiWalletStoreTest {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val operation = ByteArray(32) { 0x42 }
-        val prepared = fixture.store.prepareRoundSigning(operation, ByteArray(32) { 0x52 }) {}
+        val prepared = fixture.store.prepareRoundSigning(operation)
         val lifetime = activeLifetime()
         val ticket = lifetime.reserve()
         expect(VaultFailureCode.PASSCODE_MISMATCH) {
@@ -1284,8 +1278,7 @@ class AndroidMultiWalletStoreTest {
                 coordinator.resume()
                 val results = mutableListOf<Result<ByteArray>>()
                 val invalidationsAtReply = mutableListOf<Int>()
-                coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-                    ByteArray(32) { 9 }, scheduler.now() + 120_000) {
+                coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }) {
                     invalidationsAtReply += fixture.native.viewingInvalidates
                     results += it
                 }
@@ -1321,7 +1314,7 @@ class AndroidMultiWalletStoreTest {
             val fixture = fixture()
             fixture.installRootAndDocument()
             fixture.native.signingStatus = status
-            val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 }, ByteArray(32) { 0x54 }) {}
+            val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 })
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
             try {
@@ -1570,10 +1563,7 @@ class AndroidMultiWalletStoreTest {
         val fixture = fixture()
         fixture.installRootAndDocument()
         val operation = ByteArray(32) { 0x43 }
-        fixture.store.prepareRoundSigning(
-            operation,
-            ByteArray(32) { 0x55 },
-        ) {}.close()
+        fixture.store.prepareRoundSigning(operation).close()
 
         assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
         assertEquals(0, fixture.wallet.authorizedSelectedReads)

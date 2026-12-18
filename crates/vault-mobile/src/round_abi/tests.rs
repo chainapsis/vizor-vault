@@ -1,5 +1,6 @@
 use super::*;
 use crate::SessionState;
+use crate::round_api::NOW_MS;
 use std::mem::{align_of, offset_of, size_of};
 use vault_protocol::signing_limits;
 
@@ -89,8 +90,7 @@ fn result_layouts_are_fixed_and_failure_payloads_are_zero() {
     assert_eq!(offset_of!(VaultRoundLeaseResult, status), 0);
     assert_eq!(offset_of!(VaultRoundLeaseResult, lease), 4);
 
-    assert_eq!(offset_of!(VaultRoundLeaseResult, action_remaining_ms), 36);
-    assert_eq!(size_of::<VaultRoundLeaseResult>(), 40);
+    assert_eq!(size_of::<VaultRoundLeaseResult>(), 36);
     assert_eq!(align_of::<VaultRoundResponseHandle>(), 1);
     assert_eq!(offset_of!(VaultRoundResponseHandle, display), 0);
     assert_eq!(offset_of!(VaultRoundResponseHandle, acknowledgement), 32);
@@ -146,7 +146,6 @@ fn result_layouts_are_fixed_and_failure_payloads_are_zero() {
     let lease = VaultRoundLeaseResult::error(VaultNativeStatus::InvalidInput);
     assert_eq!(lease.lease.bytes, [0; 32]);
 
-    assert_eq!(lease.action_remaining_ms, 0);
     let response = VaultRoundResponseResult::error(VaultNativeStatus::InvalidInput);
     assert_eq!(response.response.display.bytes, [0; 32]);
     assert_eq!(response.response.acknowledgement.bytes, [0; 32]);
@@ -178,7 +177,7 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "typedef struct VaultRoundHiddenResult { uint32_t status; VaultNativeToken hidden; } VaultRoundHiddenResult;",
         "typedef struct VaultRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */ VaultNativeToken review; VaultNativeToken request_retire; VaultNativeToken terminal_cancel; VaultRoundResponseHandle response; } VaultRoundHiddenAcknowledgeResult;",
         "typedef struct VaultRoundReviewResult { uint32_t status; VaultNativeToken review; uint8_t review_binding[32]; VaultMobileBuffer review_json; } VaultRoundReviewResult;",
-        "typedef struct VaultRoundLeaseResult { uint32_t status; VaultNativeToken lease; uint32_t action_remaining_ms; } VaultRoundLeaseResult;",
+        "typedef struct VaultRoundLeaseResult { uint32_t status; VaultNativeToken lease; } VaultRoundLeaseResult;",
         "typedef struct VaultRoundResponseHandle { VaultNativeToken display; VaultNativeToken acknowledgement; } VaultRoundResponseHandle;",
         "typedef struct VaultRoundResponseResult { uint32_t status; VaultRoundResponseHandle response; } VaultRoundResponseResult;",
         "typedef struct VaultRoundDisplayResult { uint32_t status; VaultMobileBuffer metadata_json; } VaultRoundDisplayResult;",
@@ -191,9 +190,9 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);",
         "uint32_t vault_round_cancel_intake(VaultNativeToken scan);",
         "VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);",
-        "VaultRoundLeaseResult vault_round_approve(VaultNativeToken review, const uint8_t *observed_binding, size_t observed_len);",
-        "VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease, const uint8_t *protected_record, size_t len);",
-        "VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response);",
+        "VaultRoundLeaseResult vault_round_approve(VaultNativeToken review, const uint8_t *observed_binding, size_t observed_len, uint64_t now_ms);",
+        "VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease, const uint8_t *protected_record, size_t len, uint64_t now_ms);",
+        "VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response, uint64_t now_ms);",
         "VaultRoundFrameResult vault_round_response_frame(VaultRoundResponseHandle response, uint32_t index);",
         "VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);",
         "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
@@ -673,6 +672,28 @@ fn c_scan_status_maps_all_five_native_phases_with_committed_progress() {
 }
 
 #[test]
+fn an_address_check_never_acquires_spending_authority() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (existing, _) = round_api::intake_tests::abi_begin_and_fragments();
+    assert_eq!(
+        vault_round_cancel_intake(token_from_scan(existing.scan)),
+        VaultNativeStatus::Ok
+    );
+    let address = crate::address_api::address_scan_begin();
+    assert_eq!(address.status, VaultNativeStatus::Ok);
+    let binding = [0; 32];
+    // SAFETY: the binding stays readable for its exact length during the call.
+    let denied =
+        unsafe { vault_round_approve(address.lease.clone(), binding.as_ptr(), 32, NOW_MS) };
+    assert_eq!(denied.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(denied.lease.bytes, [0; 32]);
+    assert_eq!(
+        crate::vault_native_cancel_handle(address.lease),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
 fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
     let _guard = crate::global_c_abi_test_guard();
     let (begun, record) = c_begin_to_review(false);
@@ -686,31 +707,47 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
     // SAFETY: ownership of this exact Rust allocation is released once.
     unsafe { crate::vault_mobile_free(reviewed.review_json) };
 
-    let null = unsafe { vault_round_approve(begun.review.clone(), std::ptr::null(), 32) };
+    let null = unsafe { vault_round_approve(begun.review.clone(), std::ptr::null(), 32, NOW_MS) };
     assert_eq!(null.status, VaultNativeStatus::InvalidInput);
     assert_eq!(null.lease.bytes, [0; 32]);
-    let short =
-        unsafe { vault_round_approve(begun.review.clone(), reviewed.review_binding.as_ptr(), 31) };
+    let short = unsafe {
+        vault_round_approve(
+            begun.review.clone(),
+            reviewed.review_binding.as_ptr(),
+            31,
+            NOW_MS,
+        )
+    };
     assert_eq!(short.status, VaultNativeStatus::InvalidInput);
-    let long =
-        unsafe { vault_round_approve(begun.review.clone(), reviewed.review_binding.as_ptr(), 33) };
+    let long = unsafe {
+        vault_round_approve(
+            begun.review.clone(),
+            reviewed.review_binding.as_ptr(),
+            33,
+            NOW_MS,
+        )
+    };
     assert_eq!(long.status, VaultNativeStatus::InvalidInput);
 
     let mut wrong_binding = reviewed.review_binding;
     wrong_binding[0] ^= 1;
-    let wrong = unsafe { vault_round_approve(begun.review.clone(), wrong_binding.as_ptr(), 32) };
+    let wrong =
+        unsafe { vault_round_approve(begun.review.clone(), wrong_binding.as_ptr(), 32, NOW_MS) };
     assert_eq!(wrong.status, VaultNativeStatus::BindingMismatch);
     assert_eq!(wrong.lease.bytes, [0; 32]);
 
     let approved =
-        unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
+        unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32, NOW_MS) };
     assert_eq!(approved.status, VaultNativeStatus::Ok);
     assert_ne!(approved.lease.bytes, [0; 32]);
 
-    assert!(approved.action_remaining_ms > 0);
-
     let invalid_record = unsafe {
-        vault_custody_round_finish(approved.lease.clone(), record.as_ptr(), record.len() - 1)
+        vault_custody_round_finish(
+            approved.lease.clone(),
+            record.as_ptr(),
+            record.len() - 1,
+            NOW_MS,
+        )
     };
     assert_eq!(invalid_record.status, VaultNativeStatus::InvalidInput);
     assert_eq!(invalid_record.response.display.bytes, [0; 32]);
@@ -720,18 +757,25 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
             approved.lease.clone(),
             std::ptr::null(),
             vault_store::native_vault::PAYLOAD_BYTES,
+            NOW_MS,
         )
     };
     assert_eq!(null_record.status, VaultNativeStatus::InvalidInput);
 
     let oversized = [0u8; vault_store::native_vault::PAYLOAD_BYTES + 1];
     let long_record = unsafe {
-        vault_custody_round_finish(approved.lease.clone(), oversized.as_ptr(), oversized.len())
+        vault_custody_round_finish(
+            approved.lease.clone(),
+            oversized.as_ptr(),
+            oversized.len(),
+            NOW_MS,
+        )
     };
     assert_eq!(long_record.status, VaultNativeStatus::InvalidInput);
 
-    let finished =
-        unsafe { vault_custody_round_finish(approved.lease, record.as_ptr(), record.len()) };
+    let finished = unsafe {
+        vault_custody_round_finish(approved.lease, record.as_ptr(), record.len(), NOW_MS)
+    };
     assert_eq!(finished.status, VaultNativeStatus::Ok);
     assert_ne!(finished.response.display.bytes, [0; 32]);
     assert_ne!(finished.response.acknowledgement.bytes, [0; 32]);
@@ -745,7 +789,7 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
         display: finished.response.acknowledgement.clone(),
         acknowledgement: finished.response.display.clone(),
     };
-    let swapped_display = vault_round_redisplay(swapped.clone());
+    let swapped_display = vault_round_redisplay(swapped.clone(), NOW_MS);
     assert_eq!(swapped_display.status, VaultNativeStatus::InvalidHandle);
     assert!(swapped_display.metadata_json.data.is_null());
     assert_eq!(swapped_display.metadata_json.len, 0);
@@ -755,10 +799,10 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
     assert_eq!(swapped_lost.delivery_state, 0);
 
     FAIL_RESPONSE_COPY.with(|fault| fault.set(true));
-    let failed_copy = vault_round_redisplay(finished.response.clone());
+    let failed_copy = vault_round_redisplay(finished.response.clone(), NOW_MS);
     assert_eq!(failed_copy.status, VaultNativeStatus::ResourceLimit);
     assert!(failed_copy.metadata_json.data.is_null());
-    let displayed = vault_round_redisplay(finished.response.clone());
+    let displayed = vault_round_redisplay(finished.response.clone(), NOW_MS);
     assert_eq!(displayed.status, VaultNativeStatus::Ok);
     assert!(!displayed.metadata_json.data.is_null());
     assert!(displayed.metadata_json.len > 0);
@@ -915,13 +959,20 @@ fn c_round_product_done_retains_the_exact_response_for_replay_intake() {
     assert_eq!(projected.status, VaultNativeStatus::Ok);
     // SAFETY: ownership of this exact Rust allocation is released once.
     unsafe { crate::vault_mobile_free(projected.review_json) };
-    let approved =
-        unsafe { vault_round_approve(reviewed.review, projected.review_binding.as_ptr(), 32) };
+    let approved = unsafe {
+        vault_round_approve(
+            reviewed.review,
+            projected.review_binding.as_ptr(),
+            32,
+            NOW_MS,
+        )
+    };
     assert_eq!(approved.status, VaultNativeStatus::Ok);
-    let finished =
-        unsafe { vault_custody_round_finish(approved.lease, record.as_ptr(), record.len()) };
+    let finished = unsafe {
+        vault_custody_round_finish(approved.lease, record.as_ptr(), record.len(), NOW_MS)
+    };
     assert_eq!(finished.status, VaultNativeStatus::Ok);
-    let displayed = vault_round_redisplay(finished.response.clone());
+    let displayed = vault_round_redisplay(finished.response.clone(), NOW_MS);
     assert_eq!(displayed.status, VaultNativeStatus::Ok);
     // Product Done hides its copied display bytes without changing native
     // delivery state; the exact request must remain replayable.
@@ -987,13 +1038,20 @@ fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
     assert!(first_review.review_json.len > 0);
     // SAFETY: ownership of this exact Rust allocation is released once.
     unsafe { crate::vault_mobile_free(first_review.review_json) };
-    let first_approved =
-        unsafe { vault_round_approve(first.review, first_review.review_binding.as_ptr(), 32) };
+    let first_approved = unsafe {
+        vault_round_approve(
+            first.review,
+            first_review.review_binding.as_ptr(),
+            32,
+            NOW_MS,
+        )
+    };
     assert_eq!(first_approved.status, VaultNativeStatus::Ok);
-    let first_finished =
-        unsafe { vault_custody_round_finish(first_approved.lease, record.as_ptr(), record.len()) };
+    let first_finished = unsafe {
+        vault_custody_round_finish(first_approved.lease, record.as_ptr(), record.len(), NOW_MS)
+    };
     assert_eq!(first_finished.status, VaultNativeStatus::Ok);
-    let first_display = vault_round_redisplay(first_finished.response.clone());
+    let first_display = vault_round_redisplay(first_finished.response.clone(), NOW_MS);
     assert_eq!(first_display.status, VaultNativeStatus::Ok);
     // Product Done releases only the copied display bytes.
     unsafe { crate::vault_mobile_free(first_display.metadata_json) };
@@ -1014,7 +1072,7 @@ fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
         VaultNativeStatus::InvalidHandle
     );
     assert_eq!(
-        vault_round_redisplay(first_finished.response).status,
+        vault_round_redisplay(first_finished.response, NOW_MS).status,
         VaultNativeStatus::ViewingStale
     );
     let second_review = vault_custody_round_review(second.review.clone());
@@ -1023,13 +1081,20 @@ fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
     assert!(second_review.review_json.len > 0);
     // SAFETY: ownership of this exact Rust allocation is released once.
     unsafe { crate::vault_mobile_free(second_review.review_json) };
-    let second_approved =
-        unsafe { vault_round_approve(second.review, second_review.review_binding.as_ptr(), 32) };
+    let second_approved = unsafe {
+        vault_round_approve(
+            second.review,
+            second_review.review_binding.as_ptr(),
+            32,
+            NOW_MS,
+        )
+    };
     assert_eq!(second_approved.status, VaultNativeStatus::Ok);
-    let second_finished =
-        unsafe { vault_custody_round_finish(second_approved.lease, record.as_ptr(), record.len()) };
+    let second_finished = unsafe {
+        vault_custody_round_finish(second_approved.lease, record.as_ptr(), record.len(), NOW_MS)
+    };
     assert_eq!(second_finished.status, VaultNativeStatus::Ok);
-    let second_display = vault_round_redisplay(second_finished.response);
+    let second_display = vault_round_redisplay(second_finished.response, NOW_MS);
     assert_eq!(second_display.status, VaultNativeStatus::Ok);
     assert!(!second_display.metadata_json.data.is_null());
     assert!(second_display.metadata_json.len > 0);
@@ -1048,13 +1113,14 @@ fn c_round_redisplay_worker_blocks_loss_retirement_until_exact_drain() {
     let reviewed = vault_custody_round_review(begun.review.clone());
     unsafe { crate::vault_mobile_free(reviewed.review_json) };
     let approved =
-        unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32) };
-    let finished =
-        unsafe { vault_custody_round_finish(approved.lease, record.as_ptr(), record.len()) };
+        unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32, NOW_MS) };
+    let finished = unsafe {
+        vault_custody_round_finish(approved.lease, record.as_ptr(), record.len(), NOW_MS)
+    };
     round_api::intake_tests::abi_arm_redisplay_pause();
     let response = finished.response.clone();
     let redisplay = std::thread::spawn(move || {
-        let value = vault_round_redisplay(response);
+        let value = vault_round_redisplay(response, NOW_MS);
         let result = (
             value.status,
             value.metadata_json.data.is_null(),
@@ -1117,7 +1183,7 @@ fn next_request_c_hidden_result_discriminates_replay_and_promotion() {
     assert_eq!(promoted.response.acknowledgement.bytes, [0; 32]);
 
     assert_eq!(
-        vault_round_redisplay(old_response.into()).status,
+        vault_round_redisplay(old_response.into(), NOW_MS).status,
         VaultNativeStatus::ViewingStale
     );
     assert_eq!(
@@ -1138,7 +1204,7 @@ fn next_request_c_hidden_result_discriminates_replay_and_promotion() {
         old_terminal.into_token().bytes
     );
     assert_ne!(
-        vault_round_redisplay(old_response.into()).status,
+        vault_round_redisplay(old_response.into(), NOW_MS).status,
         VaultNativeStatus::Ok
     );
     assert_eq!(

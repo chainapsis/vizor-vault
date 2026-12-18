@@ -408,7 +408,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private(set) lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
-  private(set) lazy var preparedRoundHandoff = makePreparedRoundHandoff()
   private(set) lazy var signingRounds = makeSigningRounds(privateWorkEffects: privateWorkEffects)
   private(set) lazy var addressScans = makeAddressScans(lifecycle: lifecycle, privateWorkEffects: privateWorkEffects)
   let scanPreviewPresentation = IOSScanPreviewPresentation()
@@ -530,6 +529,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func admitScanApproval() { credentialOperations.didAdmitSecurityOwner() }
   func refuseScanApproval() { credentialOperations.requireTerminalStartReply() }
   func protectScanRetirement() { privacyCover.require() }
+  func endSigningApproval(expired: Bool) {
+    if expired { selectedAuthorizationPresenter.expireSigningApproval() }
+    vault.endSigningApproval(expired ? .expired : .cancelled)
+  }
 
   enum ScanEvent: String {
     case privacyRevoked, selectedScanStateChanged, unifiedScanEvent, sharedSpendEvent
@@ -791,14 +794,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testCapacityReached: (() throws -> Bool)?
   private var testSelectedWalletReady: (() -> Bool)?
   private var testCapabilities: (() -> [String: Any])?
-  private(set) var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() -> Void)? {
     get { lifecycle.testBeforeLock }
     set { lifecycle.testBeforeLock = newValue }
   }
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   func testRequestLifecycleLock() { lifecycle.lockImmediately() }
-  var testPreparedSigningRoundHandoff: IOSSigningRoundCoordinator.PreparedHandoff { preparedRoundHandoff }
   func testReleaseTerminalSetupFlow() -> Bool {
     precondition(Thread.isMainThread)
     guard setupFlow?.isTerminal != false else { return false }
@@ -828,7 +829,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testCapacityReached: (() throws -> Bool)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
-       testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testSigningRounds: IOSSigningRoundCoordinator? = nil,
        testSessionSnapshot: IOSSessionSnapshot? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
@@ -843,7 +843,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testCapacityReached = testCapacityReached
     self.testSelectedWalletReady = testSelectedWalletReady
     self.testCapabilities = testCapabilities
-    self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
     if let testSessionSnapshot { sessionSnapshot = testSessionSnapshot }
     installAutoLockProtection()

@@ -221,8 +221,14 @@ impl Wallet {
     pub fn finish(&mut self, lease: VaultNativeToken) -> Result<VaultRoundResponseHandle> {
         let read = self.protected_read(3, &lease.bytes)?;
         // SAFETY: The lease's fresh protected record stays readable for this call only.
-        let signed =
-            unsafe { vault_custody_round_finish(lease, read.extra().as_ptr(), read.extra().len()) };
+        let signed = unsafe {
+            vault_custody_round_finish(
+                lease,
+                read.extra().as_ptr(),
+                read.extra().len(),
+                crate::device::now_ms(),
+            )
+        };
         check(signed.status)?;
         Ok(signed.response)
     }

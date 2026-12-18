@@ -22,13 +22,9 @@ class E2ERoundRuntimeDiagnosticTest {
             override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable =
                 error("No timeout in an unowned diagnostic")
         }
-        val protected = object : SharedSpendProtectedAccess {
-            override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
-                error("Diagnostics must not cancel an owner")
-            }
-        }
         val coordinator = AndroidSharedSpendCoordinator(
-            scheduler, protected, { true }, { false }, {}, {},
+            scheduler, { _, _, _ -> error("Diagnostics must not sign") }, { _, _, _ -> error("Diagnostics must not cancel an owner") },
+            { true }, { false }, {}, {},
         )
         MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
             .apply { isAccessible = true }.set(activity, lazyOf(coordinator))

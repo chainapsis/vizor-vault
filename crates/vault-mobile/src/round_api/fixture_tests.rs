@@ -115,19 +115,29 @@ pub(super) fn assert_review_authority_faults(
         ),
     ] {
         // SAFETY: Each exact 32-byte public binding remains immutable through the call.
-        let rejected =
-            unsafe { crate::vault_round_approve(handle, observed.as_ptr(), observed.len()) };
+        let rejected = unsafe {
+            crate::vault_round_approve(
+                handle,
+                observed.as_ptr(),
+                observed.len(),
+                crate::round_api::NOW_MS,
+            )
+        };
         assert_eq!(rejected.status, status);
         assert_eq!(rejected.lease.bytes, [0; 32]);
-        assert_eq!(rejected.action_remaining_ms, 0);
     }
     // A refused foreign capability/binding must not consume the current review.
     // SAFETY: The original exact binding remains readable and immutable for the call.
-    let approved =
-        unsafe { crate::vault_round_approve(review.clone(), binding.as_ptr(), binding.len()) };
+    let approved = unsafe {
+        crate::vault_round_approve(
+            review.clone(),
+            binding.as_ptr(),
+            binding.len(),
+            crate::round_api::NOW_MS,
+        )
+    };
     assert_eq!(approved.status, VaultNativeStatus::Ok);
     assert_ne!(approved.lease.bytes, [0; 32]);
-    assert!(approved.action_remaining_ms > 0);
     assert_eq!(
         crate::vault_round_rollback(approved.lease),
         VaultNativeStatus::Ok

@@ -241,9 +241,9 @@ internal fun testSessionReply(arguments: Array<out Any?>?, deliver: (() -> Unit)
         else -> error("Unexpected session command")
     }
 }): Any? {
-    val first = arguments!![0]
+    val first = (arguments ?: return null)[0] // lifecycleWake
     if (first is Int) return call(first, arguments[1] as Long)
     deliver { (first as (Int) -> Unit)(LifecycleReply.NOT_OPEN) }
     return null
 }
-internal val sessionMethods = setOf("sessionTransition", "closeHidden")
+internal val sessionMethods = setOf("sessionTransition", "closeHidden", "lifecycleWake")

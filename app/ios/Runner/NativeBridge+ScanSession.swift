@@ -6,31 +6,29 @@ import UIKit
 // The bridge keeps the lazy instances and their existing lifetime. These factories
 // wire the same storage owner, Rust queue and camera registry into every scan path.
 extension NativeBridge {
-  func makePreparedRoundHandoff() -> IOSSigningRoundCoordinator.PreparedHandoff {
-    IOSSigningRoundCoordinator.PreparedHandoff(
-      prepare: { [unowned self] hidden, completion in
-        let ticket = self.rustAdmission.ticket()
-        let handle = IOSNativeHandle(hidden)
-        self.rustQueue.async {
-          defer { handle.close() }
+  func makeSigningRounds(privateWorkEffects: IOSPrivateWorkEffects) -> IOSSigningRoundCoordinator {
+    IOSSigningRoundCoordinator(native: .init(
+      phase: vault_round_phase,
+      request: { [unowned self] event, arg, reply in
+        // Queued round calls are stale now. Never wait here for a running one.
+        if [VAULT_LIFECYCLE_ROUND_CANCEL, VAULT_LIFECYCLE_ROUND_END].contains(event) { rustAdmission.revoke() }
+        vault.lifecycleDriver.answer(vault.lifecycleDriver.send(event, arg), reply)
+      },
+      foreground: { [unowned self] in lifecycleGate.ticketIfActive() != nil && accountDisplayIsSafe },
+      prepare: { [unowned self] scan, completion in
+        let ticket = rustAdmission.ticket()
+        let handle = IOSNativeHandle(scan)
+        rustQueue.async {
           let result = self.rustAdmission.dispatch(ticket) {
             IOSNativeHandle(vault_round_prepare_hidden(handle.value))
-          }
+          } ?? IOSNativeHandle(VaultRoundPreparedResult(stale: ()))
+          handle.close()
           DispatchQueue.main.async {
-            defer { result?.close() }
-            if let result {
-              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-              IOSAppE2E.recordSigningRoundHiddenAcknowledgement(status: result.value.status, outcome: result.value.outcome)
-              #endif
-              completion(result.value)
-            }
-            else {
-              var failure = VaultRoundPreparedResult(); failure.status = 6
-              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-              IOSAppE2E.recordSigningRoundHiddenAcknowledgement(status: failure.status, outcome: failure.outcome)
-              #endif
-              completion(failure)
-            }
+            defer { result.close() }
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+            IOSAppE2E.recordSigningRoundHiddenAcknowledgement(status: result.value.status, outcome: result.value.outcome)
+            #endif
+            completion(result.value)
           }
         }
       },
@@ -38,171 +36,48 @@ extension NativeBridge {
         let expected = IOSPreparedRoundSnapshot(
           binding: withUnsafeBytes(of: prepared.review_binding) { Array($0) },
           byteCount: Int(prepared.review_bytes))
-        self.vault.withStorageOwner(owner) {
-          self.vault.reviewSigningRound(token: prepared.candidate, deadline: deadline,
+        vault.withStorageOwner(owner) {
+          vault.reviewSigningRound(token: prepared.candidate, deadline: deadline,
             completion: completion, prepared: expected)
         }
       },
-      commit: { [unowned self] candidate, binding, deadline, owner, completion in
-        let ticket = self.rustAdmission.ticket()
-        let lifecycle = self.lifecycleGate.ticketIfActive()
+      commit: { [unowned self] candidate, binding, completion in
+        let ticket = rustAdmission.ticket()
+        let lifecycle = lifecycleGate.ticketIfActive()
         let handle = IOSNativeHandle(candidate)
-        self.rustQueue.async {
-          defer { handle.close() }
+        rustQueue.async {
           let result = self.rustAdmission.dispatch(ticket) { () -> IOSNativeHandle<VaultRoundCommitResult>? in
             guard let lifecycle, self.lifecycleGate.isCurrent(lifecycle) else { return nil }
-            guard owner.isCurrent, IOSMonotonicClock.now() < deadline else {
-              var failure = VaultRoundCommitResult(); failure.status = 6
-              return IOSNativeHandle(failure)
-            }
             return binding.withUnsafeBufferPointer {
               IOSNativeHandle(vault_round_commit_prepared(handle.value, $0.baseAddress, $0.count))
             }
-          }
-          DispatchQueue.main.async {
-            guard let dispatched = result else {
-              var failure = VaultRoundCommitResult(); failure.status = 6
-              completion(failure); return
-            }
-            defer { dispatched?.close() }
-            completion(dispatched?.value)
-          }
-        }
-      },
-      state: { [unowned self] candidate, deadline, completion in
-        let handle = IOSNativeHandle(candidate)
-        self.settleRound({ admission, _ -> IOSNativeHandle<VaultRoundCommitResult>? in
-          var receipt = admission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
-          defer { withUnsafeMutableBytes(of: &receipt) { IOSSharedSpendBytes.erase($0) } }
-          let waiting = receipt.status == VaultStatusCode.pending && IOSMonotonicClock.now() < deadline
-          return waiting ? nil : IOSNativeHandle(receipt)
-        }) { handle.close(); defer { $0.close() }; completion($0.value) }
-      },
-      abort: { [unowned self] candidate, completion in
-        let handle = IOSNativeHandle(candidate)
-        self.settleRound({ admission, first -> VaultRoundAbortResult? in
-          let result = first ? admission.transition { vault_round_abort_prepared(handle.value) }
-            : admission.withPolicyBarrier { vault_round_abort_prepared(handle.value) }
-          return result.status == VaultStatusCode.pending ? nil : result
-        }) { handle.close(); completion($0) }
-      },
-      retire: { [unowned self] candidate, previous, completion in
-        let handles = ([candidate] + (previous.map { [$0] } ?? [])).map { IOSNativeHandle($0) }
-        var settled = 0, entered = -1
-        self.settleRound({ admission, _ -> UInt32? in
-          while settled < handles.count {
-            let handle = handles[settled], first = entered != settled
-            entered = settled
-            let status = first ? admission.transition { vault_round_terminal_cancel(handle.value) }
-              : admission.withPolicyBarrier { vault_round_terminal_cancel(handle.value) }
-            if status == VaultStatusCode.pending { return nil }
-            guard VaultNativeStatusTable.releasedStatuses.contains(status) else { return status }
-            settled += 1
-          }
-          return 0
-        }) { handles.forEach { $0.close() }; completion($0) }
-      }
-    )
-  }
-
-  func makeSigningRounds(privateWorkEffects: IOSPrivateWorkEffects) -> IOSSigningRoundCoordinator {
-    IOSSigningRoundCoordinator(
-      workEffects: privateWorkEffects, retireRoot: { [weak self] root in self?.retireScanRoot(root) },
-      foreground: { [unowned self] in
-        self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
-      },
-      acknowledge: { [unowned self] hidden, completion in
-        let ticket = self.rustAdmission.ticket()
-        let handle = IOSNativeHandle(hidden)
-        self.rustQueue.async {
-          let reply = self.rustAdmission.dispatch(ticket) {
-            var native = vault_round_acknowledge_hidden(handle.value)
-            defer { withUnsafeMutableBytes(of: &native) { IOSSharedSpendBytes.erase($0) } }
-            return IOSNativeHandle(native)
-          }
+          } ?? IOSNativeHandle(VaultRoundCommitResult(stale: ()))
           handle.close()
-          DispatchQueue.main.async {
-            if let reply {
-              defer { reply.close() }
-              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-              IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
-                status: reply.value.status, outcome: reply.value.outcome)
-              #endif
-              completion(reply.value)
-            }
-            else {
-              var failure = VaultRoundHiddenAcknowledgeResult()
-              failure.status = 6
-              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-              IOSAppE2E.recordSigningRoundHiddenAcknowledgement(
-                status: failure.status, outcome: failure.outcome)
-              #endif
-              completion(failure)
-            }
-          }
-        }
-      },
-      review: { [unowned self] token, deadline, owner, completion in
-        self.vault.withStorageOwner(owner) {
-          self.vault.reviewSigningRound(token: token, deadline: deadline, completion: completion)
+          DispatchQueue.main.async { defer { result?.close() }; completion(result?.value) }
         }
       },
       finish: { [unowned self] review, binding, owner, diagnostics, admitted, completion in
-        self.vault.withStorageOwner(owner) {
-          self.vault.finishSigningRound(
-            review: review, binding: binding,
+        vault.withStorageOwner(owner) {
+          vault.finishSigningRound(review: review, binding: binding,
             admitted: admitted, diagnostics: diagnostics, completion: completion)
         }
       },
-      redisplay: { [unowned self] response, deadline, owner, diagnostics, completion in
-        self.vault.withStorageOwner(owner) {
-          self.vault.redisplaySigningRound(
-            response: response, deadline: deadline,
-            diagnostics: diagnostics, completion: completion)
+      redisplay: { [unowned self] response, owner, diagnostics, completion in
+        vault.withStorageOwner(owner) {
+          vault.redisplaySigningRound(response: response, diagnostics: diagnostics, completion: completion)
         }
       },
       frame: { [unowned self] response, index, owner, fence, diagnostics, completion in
-        self.vault.withStorageOwner(owner) {
-          self.vault.signingRoundFrame(response: response, index: index, fence: fence,
+        vault.withStorageOwner(owner) {
+          vault.signingRoundFrame(response: response, index: index, fence: fence,
             diagnostics: diagnostics, completion: completion)
         }
       },
-      cancelIntake: { [unowned self] scan in
-        #if DEBUG
-        if let testSigningRoundCancelIntake { return testSigningRoundCancelIntake(scan) }
-        #endif
-        return self.rustAdmission.transition { vault_round_cancel_intake(scan) }
-      },
-      drainIntake: { [unowned self] scan, completion in
-        let handle = IOSNativeHandle(scan)
-        self.settleRound({ admission, first -> UInt32? in
-          let status = first ? admission.transition { vault_round_cancel_intake(handle.value) }
-            : admission.withPolicyBarrier { vault_round_cancel_intake(handle.value) }
-          return status == VaultStatusCode.pending ? nil : status
-        }) { handle.close(); completion($0) }
-      },
-      concealRequest: { [unowned self] token in
-        self.rustAdmission.transition { vault_round_conceal_request(token) }
-      },
-      terminalCancel: { [unowned self] token in
-        self.rustAdmission.transition { vault_round_terminal_cancel(token) }
-      },
-      cancelProtected: { [unowned self] completion in
-        self.vault.cancel { cleanup in
-          if case .success = cleanup { completion(true) } else { completion(false) }
-        }
-      },
-      clearCamera: { [unowned self] alias in
-        self.clearSigningRoundCamera(alias)
-      },
-      concealDisplay: { [unowned self] displayId in
-        self.concealScanResponse(displayId)
-      },
-      endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
-      event: { [unowned self] event in
-        self.handleSigningRoundEvent(event)
-      }, preparedHandoff: preparedRoundHandoff
-    )
+      clearCamera: { [unowned self] in clearSigningRoundCamera($0) },
+      concealDisplay: { [unowned self] in concealScanResponse($0) },
+      endKeepAwake: { [unowned self] in _ = requestKeepAwake.end(id: $0) },
+      event: { [unowned self] in handleSigningRoundEvent($0) }),
+      workEffects: privateWorkEffects, retireRoot: { [weak self] in self?.retireScanRoot($0) })
   }
 
   func makeAddressScans(lifecycle: IOSLifecycleDriver, privateWorkEffects: IOSPrivateWorkEffects) -> IOSVaultAddressScan {
@@ -377,20 +252,6 @@ extension NativeBridge {
         completion(closed)
       }
     }
-  }
-
-  /// The first step enters the admission as a transition, which invalidates
-  /// queued calls once. Repeats only serialize with other native work.
-  private func settleRound<Value>(
-    _ step: @escaping (_ admission: IOSRustAdmission, _ first: Bool) -> Value?,
-    completion: @escaping (Value) -> Void
-  ) {
-    let admission = rustAdmission
-    var first = true
-    IOSNativeSettlement.wait(on: rustQueue, step: {
-      defer { first = false }
-      return step(admission, first)
-    }, completion: completion)
   }
 
   private func clearSigningRoundCamera(_ alias: String) {
@@ -717,24 +578,12 @@ extension NativeBridge {
       guard scanPreviewPresentation.isAbsent(id: request.id) else {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
-      var protectedAdmitted = false
-      var approvalRefused = false
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding,
-        admitted: {
-          protectedAdmitted = true
-          self.admitScanApproval()
-        }, refused: {
-          approvalRefused = true
-          self.refuseScanApproval()
-        }) { completion in
+        admitted: admitScanApproval, refused: refuseScanApproval) { completion in
         switch completion {
         case .failure(let failure):
-          if failure == .expired, !protectedAdmitted, !approvalRefused {
-            result(Self.flutterError(code: "vault_expired", message: "Approval timed out. Slide to sign again."))
-          } else {
-            result(Self.sharedSpendError(id: request.id, failure: failure,
-              diagnostic: self.signingRounds.diagnostic(id: request.id)))
-          }
+          result(Self.sharedSpendError(id: request.id, failure: failure,
+            diagnostic: self.signingRounds.diagnostic(id: request.id)))
         case .success(let response):
           self.recordScanResponse(response)
           result(response)
@@ -815,9 +664,11 @@ extension NativeBridge {
       guard let request = IOSSigningRoundRequest.conceal(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response concealment.")); return
       }
-      switch signingRounds.concealResponse(id: request.id, displayId: request.displayId) {
-      case .success(let value): result(value)
-      case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+      signingRounds.concealResponse(id: request.id, displayId: request.displayId) { hidden in
+        switch hidden {
+        case .success(let value): result(value)
+        case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+        }
       }
     case "redisplaySharedSpendResponse":
       guard let id = IOSSigningRoundRequest.id(call.arguments) else {
@@ -855,3 +706,7 @@ extension NativeBridge {
     }
   }
 }
+
+// The queued call lost its admission before it ran, so Rust never saw it.
+extension VaultRoundPreparedResult { init(stale: Void) { self.init(); status = VaultStatusCode.viewingStale } }
+extension VaultRoundCommitResult { init(stale: Void) { self.init(); status = VaultStatusCode.viewingStale } }

@@ -109,26 +109,6 @@ final class IOSSigningRoundLeaseOwner {
     withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) }
     lock.unlock()
   }
-  private var rolledBack = false
-
-  func rollback(_ body: (VaultNativeToken) -> UInt32) -> Bool {
-    lock.lock()
-    // The keypad can roll back just before the action timer observes expiry.
-    // Reuse only that owner's cleanup receipt, never its lease.
-    guard !closed else {
-      let confirmed = rolledBack
-      lock.unlock()
-      return confirmed
-    }
-    var copy = token
-    closed = true
-    withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) }
-    lock.unlock()
-    defer { withUnsafeMutableBytes(of: &copy) { IOSSharedSpendBytes.erase($0) } }
-    let success = body(copy) == 0
-    lock.lock(); rolledBack = success; lock.unlock()
-    return success
-  }
 }
 
 final class IOSSharedSpendFrame {
@@ -310,9 +290,4 @@ final class IOSSigningRoundFrameBuffer {
   }
 }
 
-enum IOSSigningRoundFinishOutcome {
-  case success(VaultRoundResponseHandle)
-  case failure(IOSVaultFailure)
-  /// A successful, well-formed approval lease elapsed before protected admission.
-  case approvalLeaseExpired
-}
+typealias IOSSigningRoundFinishOutcome = Result<VaultRoundResponseHandle, IOSVaultFailure>

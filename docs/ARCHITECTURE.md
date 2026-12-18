@@ -68,8 +68,10 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
   registers the platform view, `QRFrameCoordinator` handles frames and
   `UnifiedScanInput` defines commands and frozen input.
 - `SigningRoundChannel` parses channel requests. `SigningRoundPackets` owns
-  native leases, review buffers and response frames for
-  `IOSSigningRoundCoordinator` in `SharedSpendCoordinator`.
+  native leases, review buffers and response frames.
+  `IOSSigningRoundCoordinator` in `SharedSpendCoordinator` keeps the aliases,
+  decoded review and display of the one round, and `SigningRoundHandoff` runs
+  its steps from scan to response.
 - `VaultStore` owns the protected queue, custody admission and network activation
   in `IOSVaultCoordinator`. Its `VaultProtectedRequests` extension admits and
   dispatches signing, export, passphrase, phrase and address requests.
@@ -111,9 +113,11 @@ file names below omit `.kt`.
 - `WalletAuthorizationPresenters` adapts passcode and biometric prompts.
   `BiometricConfigurationFlow` coordinates enrollment changes and
   `BiometricConfigurationAttempt` tracks each attempt.
-- `SigningRoundAdapter` uses `SigningRoundNative` for native calls and
-  `SigningRoundReview` to read the review identifiers and the response geometry
-  it bounds.
+- `AndroidSharedSpendCoordinator` in `SharedSpendCoordinator` owns approval and
+  response display of the one round. Its sealed bases `SigningRoundLifecycle`
+  and `SigningRoundPackets` handle the scan, review and closes, and read native
+  packets through `SigningRoundNative`. `SigningRoundReview` reads the review
+  identifiers and the response geometry it bounds.
 - `AndroidVaultStore` in `VaultStore` coordinates protected creation and reads.
   `VaultKeys` handles Android Keystore access, `VaultEnvelope` defines the encrypted
   record and `VaultBlobFiles` handles ciphertext files. `VaultPendingCreation`
@@ -197,6 +201,14 @@ flowchart TD
   the review it was published with and accepts no caller-supplied response
   kind. Scanning the exact same request again also replays that response. Any
   other scan is a new request that needs a new approval.
+- Rust owns the phase of the one round and orders every cancel, end, hide and
+  approval settlement. Native reports them through
+  [`vault_lifecycle_event`](#auto-lock-lifecycle), keeps the caller until the
+  answer arrives and reads the phase from `vault_round_phase`. Rust waits for
+  its running workers, then rolls back to the same review, keeps an earlier
+  response or ends the round. A stronger close joins a running one, and both
+  callers get its answer. Native keeps only app aliases, decoded values and the
+  display, and names no Rust token to close a round.
 - Native camera and response owners require actual capture stop, publication
   fences and rendered-hidden acknowledgements; see [QR transport](QR_TRANSPORT.md).
 - `ViewingOwner` owns selected identity and continuation authority;
@@ -405,11 +417,9 @@ Change Confirm uses Back. Setup Set Back returns lockChoice as above.
 #### Signing cleanup notice
 
 Native sends `sharedSpendEvent` with phase `cleanupDelayed` and an empty
-result when a signing cleanup is still draining at its notice deadline
-([Android](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/SigningCleanupWatch.kt),
-[iOS](../app/ios/Runner/SigningCleanupWatch.swift)). On Android a response hide
-waits behind a running frame worker and has the same notice; iOS replies to a
-hide without waiting.
+result when Rust reports that a signing cleanup is still draining at its notice
+deadline. On both platforms a response hide waits behind a running frame worker
+and has the same notice.
 It is non-terminal: the pending close reply still carries the only cleanup
 result. Dart records it only while a close or hide is waiting and clears it
 when that wait settles. It is delivered even while a unified scan holds the

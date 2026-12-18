@@ -44,6 +44,10 @@ final class IOSSelectedWalletAuthorizationPresenter {
       if case .protectedRead(let request) = self { return request.purpose == .phrase }
       return false
     }
+    var isSigning: Bool {
+      if case .protectedRead(let request) = self { return request.purpose == .signingRoundFinish }
+      return false
+    }
     var isCurrent: Bool {
       if case .verification(let request) = self { return request.isCurrent() }
       return true
@@ -135,8 +139,9 @@ final class IOSSelectedWalletAuthorizationPresenter {
           let host, host.selectedAuthorizationCanStart() else {
       completion(.failure(.busy)); return
     }
-    guard let deadline = request.deadline, deadline.isFinite,
-          IOSMonotonicClock.now() < deadline else {
+    // Rust owns the window of a signing approval and ends this prompt itself.
+    guard let deadline = request.deadline ?? (request.isSigning ? .infinity : nil),
+          request.isSigning || deadline.isFinite, IOSMonotonicClock.now() < deadline else {
       completion(.failure(.expired)); return
     }
     guard request.isCurrent else { completion(.failure(.cancelled)); return }
@@ -222,12 +227,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
       guard let self, let next, self.flow === next else { return }
       if !current() {
         self.currentnessWatch?.cancel(); self.currentnessWatch = nil
-        if case .protectedRead(let read) = request, read.purpose == .signingRoundFinish,
-           IOSMonotonicClock.now() >= deadline {
-          next.expireSigningApproval()
-        } else {
-          next.cancel()
-        }
+        next.cancel()
       }
     }
     watch.resume()
@@ -259,6 +259,12 @@ final class IOSSelectedWalletAuthorizationPresenter {
         completion(.failure(failure))
       }
     }
+  }
+
+  func expireSigningApproval() {
+    precondition(Thread.isMainThread)
+    currentnessWatch?.cancel(); currentnessWatch = nil
+    flow?.expireSigningApproval()
   }
 
   func cancel() {

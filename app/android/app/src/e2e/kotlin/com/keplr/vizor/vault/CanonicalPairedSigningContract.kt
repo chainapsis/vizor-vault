@@ -512,7 +512,7 @@ internal class CanonicalPairedSigningContract private constructor(
                                    retainedOwnerPhase: String, retainedResponsePresent: Boolean) {
         val index = checkNotNull(linkedPhaseIndex)
         val phase = checkNotNull(linkedOpen)
-        require(!linkedPhasePublished && retainedOwnerPhase == "IDLE" && retainedResponsePresent &&
+        require(!linkedPhasePublished && retainedOwnerPhase == "RESPONSE" && retainedResponsePresent &&
             shaPattern.matches(responseSha256) && request.runId == linkedRunId && request.roundIndex == 0 &&
             request.ownerRequestId == phase.getString("ownerRequestId") &&
             request.requestSha256 == phase.getString("requestSha256") &&

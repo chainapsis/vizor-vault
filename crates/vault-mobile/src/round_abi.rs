@@ -166,7 +166,6 @@ impl VaultRoundCommitResult {
 pub struct VaultRoundLeaseResult {
     pub status: VaultNativeStatus,
     pub lease: VaultNativeToken,
-    pub action_remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -201,6 +200,13 @@ pub struct VaultRoundFrameResult {
 pub struct VaultRoundDeliveryResult {
     pub status: VaultNativeStatus,
     pub delivery_state: u32,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_round_phase() -> u32 {
+    catch_result(round_api::flow::phase, || {
+        round_api::flow::ROUND_PHASE_CLOSING
+    })
 }
 
 fn empty_token() -> VaultNativeToken {
@@ -276,7 +282,6 @@ impl VaultRoundLeaseResult {
         Self {
             status,
             lease: empty_token(),
-            action_remaining_ms: 0,
         }
     }
 }

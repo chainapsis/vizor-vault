@@ -42,31 +42,16 @@ internal object NativeBridge {
     external fun unifiedScanAdoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
-    external fun roundScanStatus(scan: ByteArray): ByteArray
     external fun roundCameraStopped(scan: ByteArray): ByteArray
-    external fun roundAcknowledgeHidden(hidden: ByteArray): ByteArray
     external fun vaultRoundReview(review: ByteArray): ByteArray
     external fun roundPrepareHidden(hidden: ByteArray): ByteArray?
     external fun roundPreparedReview(candidate: ByteArray): ByteArray?
     external fun roundCommitPrepared(candidate: ByteArray, observedBinding: ByteArray): ByteArray?
-    external fun roundPreparedState(candidate: ByteArray): ByteArray?
-    external fun roundAbortPrepared(candidate: ByteArray): ByteArray?
-    external fun roundApproveObserved(
-        review: ByteArray,
-        observedBinding: ByteArray,
-        terminalCancel: ByteArray,
-    ): ByteArray
-    external fun roundRollback(lease: ByteArray): ByteArray
-    external fun vaultRoundFinish(
-        lease: ByteArray,
-        terminalCancel: ByteArray,
-        authenticated: ByteBuffer,
-    ): ByteArray
-    external fun roundRedisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
+    external fun roundApproveObserved(review: ByteArray, observedBinding: ByteArray, nowMs: Long): ByteArray
+    external fun vaultRoundFinish(lease: ByteArray, authenticated: ByteBuffer, nowMs: Long): ByteArray
+    external fun roundRedisplay(display: ByteArray, acknowledgement: ByteArray, nowMs: Long): ByteArray
     external fun roundResponseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
-    external fun roundCancelIntake(scan: ByteArray): Int
-    external fun roundConcealRequest(requestRetire: ByteArray): Int
-    external fun roundTerminalCancel(terminalCancel: ByteArray): Int
+    external fun roundPhase(): Int
     external fun vaultDictionary(): ByteArray
     external fun vaultCreate(): ByteArray
     external fun vaultRestore(words: ByteArray): ByteArray

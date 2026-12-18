@@ -10,7 +10,7 @@ internal sealed interface WalletPinAuthorizationDetail {
 }
 
 internal class WalletPasscodePresentationOwner(
-    val deadline: Long,
+    val deadline: Long?,
     val operation: CredentialOperationOwner?,
     val cancel: ((Result<Unit>) -> Unit) -> Unit,
     val current: () -> Boolean,

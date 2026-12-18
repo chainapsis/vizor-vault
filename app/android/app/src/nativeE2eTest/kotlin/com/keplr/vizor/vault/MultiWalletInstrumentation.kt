@@ -1104,7 +1104,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             keys,
             writer,
             native = object : VaultNativeAccess by DirectVaultNativeAccess {
-                override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray {
+                override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
                     selectedFinishDispatches++
                     return ByteBuffer.allocate(6)
                         .putInt(0)
@@ -1330,7 +1330,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
             record("production-selected-signing-retries-after-jni-passcode-mismatch") {
                 val operation = ByteArray(32) { 0x40 }
-                val prepared = store.prepareRoundSigning(operation, ByteArray(32) { 0x55 }) {}
+                val prepared = store.prepareRoundSigning(operation)
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
                 try {
@@ -1369,7 +1369,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             record("production-selected-read-requires-fresh-reauth-grant") {
                 val readsBefore = successfulSelectedPayloadReads
                 val grantsBefore = successfulReauthorizationGrants
-                val prepared = store.prepareRoundSigning(ByteArray(32) { 0x41 }, ByteArray(32) { 0x51 }) {}
+                val prepared = store.prepareRoundSigning(ByteArray(32) { 0x41 })
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
                 try {

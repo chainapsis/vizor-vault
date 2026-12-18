@@ -1,4 +1,4 @@
-//! Additive JNI handoff entries for the coordinated native cutover.
+//! Prepared review handoff over JNI.
 
 use super::*;
 use crate::round_abi::prepared_packets::{commit_bytes, deliver_prepared};
@@ -81,46 +81,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCommitPrepar
             }
             (Err(status), _) | (_, Err(status)) => VaultRoundCommitResult::error(status),
         };
-        // A failed allocation leaves the exact Rust receipt for reconciliation.
-        // It must never imply an uncommitted request or automatically rescan.
+        // A failed allocation leaves the exact Rust receipt. Repeating this call
+        // returns it; a lost packet never implies an uncommitted request.
         native_packet(&env, result.status, commit_bytes(&result).as_slice())
-            .unwrap_or(ptr::null_mut())
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundPreparedState<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    candidate: JByteArray<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let result = match native_token(&env, &candidate) {
-            Ok(candidate) => vault_round_prepared_state(candidate),
-            Err(status) => VaultRoundCommitResult::error(status),
-        };
-        native_packet(&env, result.status, commit_bytes(&result).as_slice())
-            .unwrap_or(ptr::null_mut())
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundAbortPrepared<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    candidate: JByteArray<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let result = match native_token(&env, &candidate) {
-            Ok(candidate) => vault_round_abort_prepared(candidate),
-            Err(status) => VaultRoundAbortResult {
-                status,
-                retained: 0,
-            },
-        };
-        native_packet(&env, result.status, &result.retained.to_be_bytes())
             .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
