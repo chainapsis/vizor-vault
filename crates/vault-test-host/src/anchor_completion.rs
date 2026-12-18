@@ -380,7 +380,8 @@ fn sign_child(child: LoadedNode) -> SigningResponse {
                 signature: actions[location.action_index as usize]
                     .spend()
                     .spend_auth_sig()
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
             }
         })
         .collect();
@@ -467,7 +468,7 @@ fn actual_consolidation_child_reuses_pre_anchor_signature_across_two_valid_ancho
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("pre-collected-signatures.json"),
-            serde_json::to_vec(&response.signatures.iter().map(|s| serde_json::json!({"pool":s.pool as u8,"index":s.action_index,"signature":hex::encode(s.signature)})).collect::<Vec<_>>()).unwrap(),
+            serde_json::to_vec(&response.signatures.iter().map(|s| serde_json::json!({"pool":s.pool as u8,"index":s.action_index,"signature":hex::encode(&s.signature)})).collect::<Vec<_>>()).unwrap(),
         )
         .unwrap();
     }
@@ -597,6 +598,7 @@ fn actual_request_shape_and_nullifier_assignment_substitutions_fail_closed() {
                     PoolId::Ironwood => ReviewPool::Ironwood,
                     PoolId::Transparent => ReviewPool::Transparent,
                     PoolId::Sapling => ReviewPool::Sapling,
+                    PoolId::QuantumSafe => ReviewPool::QuantumSafe,
                 },
                 action_index: signature.action_index,
             })

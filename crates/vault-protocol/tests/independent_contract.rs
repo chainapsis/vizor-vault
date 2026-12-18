@@ -34,7 +34,7 @@ fn sig(index: u32) -> ActionSignature {
     ActionSignature {
         pool: PoolId::Ironwood,
         action_index: index,
-        signature: [6; 64],
+        signature: [6; 64].into(),
     }
 }
 fn response(r: &SigningRoundRequest) -> SigningRoundResponse {

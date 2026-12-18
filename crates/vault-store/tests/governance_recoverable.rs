@@ -132,7 +132,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
                     &pczt::roles::signer::SpendAuthSignature::from_parts(
                         orchard::ValuePool::Ironwood,
                         0,
-                        child.signatures()[0].signature,
+                        child.signatures()[0].compact().unwrap(),
                     ),
                 )
                 .unwrap();

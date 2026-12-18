@@ -19,6 +19,8 @@
 mod keys;
 mod linked_tex;
 mod move_in;
+pub(crate) mod round;
+pub use round::sign_coin_member;
 mod preflight;
 mod shielding;
 mod transparent_key;
@@ -732,8 +734,6 @@ fn check_pq_coins(
         .map(funding)
         .collect::<Result<Vec<_>, _>>()?;
     let mut sources = Vec::new();
-    let mut claims = Vec::new();
-    let mut input_value = 0u64;
     for input in pczt.pq_transparent().inputs() {
         let source = *input.prevout_txid();
         if source.is_null() {
@@ -742,6 +742,30 @@ fn check_pq_coins(
         if !sources.contains(&source) {
             sources.push(source);
         }
+    }
+    // Exactly the transactions the coins come from, each once.
+    if !funding.iter().map(Transaction::txid).eq(sources) {
+        return Err(PqError::Funding);
+    }
+    pczt.verify_spent_coins(&funding)
+        .map_err(|_| PqError::Funding)?;
+
+    checked_coins(account, pczt, ironwood)
+}
+
+fn checked_coins(
+    account: &PqAccount,
+    pczt: &mut Pczt,
+    ironwood: Option<&[shielding::SealedNote<'_>; shielding::ACTIONS]>,
+) -> Result<Spent, PqError> {
+    let mut claims = Vec::new();
+    let mut input_value = 0u64;
+    for input in pczt.pq_transparent().inputs() {
+        let source = *input.prevout_txid();
+        if source.is_null() {
+            return Err(PqError::Outpoint);
+        }
+
         let coin = input.coin();
         // The one key that signs. Another seed's key cannot be signed for here.
         let mut origins = input.key_origins().values();
@@ -754,13 +778,6 @@ fn check_pq_coins(
             .checked_add(coin.value().into_u64())
             .ok_or(PqError::Amounts)?;
     }
-    // Exactly the transactions the coins come from, each once.
-    if !funding.iter().map(Transaction::txid).eq(sources) {
-        return Err(PqError::Funding);
-    }
-    pczt.verify_spent_coins(&funding)
-        .map_err(|_| PqError::Funding)?;
-
     let highest = claims.iter().map(|claim| claim.key.index).max();
     let (mut outputs, change) = outputs(pczt, account, highest.ok_or(PqError::InputCount)?)?;
     if let Some(notes) = ironwood {

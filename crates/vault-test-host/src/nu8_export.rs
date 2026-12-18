@@ -203,14 +203,15 @@ pub fn sign_prove_extract(
         let index = signature.action_index as usize;
         signature_pools.push(signature.pool);
         match signature.pool {
+            PoolId::QuantumSafe => return Err(anyhow!("unexpected Bonsai signature")),
             PoolId::Sapling => signing
-                .apply_sapling_signature(index, signature.signature.into())
+                .apply_sapling_signature(index, signature.compact()?.into())
                 .map_err(|e| anyhow!("{e:?}")),
             PoolId::Orchard => signing
-                .apply_orchard_signature(index, signature.signature.into())
+                .apply_orchard_signature(index, signature.compact()?.into())
                 .map_err(|e| anyhow!("{e:?}")),
             PoolId::Ironwood => signing
-                .apply_ironwood_signature(index, signature.signature.into())
+                .apply_ironwood_signature(index, signature.compact()?.into())
                 .map_err(|e| anyhow!("{e:?}")),
             PoolId::Transparent => {
                 let ecdsa = secp256k1::ecdsa::Signature::from_compact(&signature.signature)

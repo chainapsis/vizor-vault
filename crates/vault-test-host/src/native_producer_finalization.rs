@@ -153,7 +153,7 @@ pub fn verify_and_finalize_bound_proven_original(
         let value_pool = match signature.pool {
             PoolId::Orchard => orchard::ValuePool::Orchard,
             PoolId::Ironwood => orchard::ValuePool::Ironwood,
-            PoolId::Transparent | PoolId::Sapling => {
+            PoolId::QuantumSafe | PoolId::Transparent | PoolId::Sapling => {
                 anyhow::bail!("unsupported response signature pool")
             }
         };
@@ -161,7 +161,7 @@ pub fn verify_and_finalize_bound_proven_original(
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 value_pool,
                 usize::try_from(signature.action_index).context("signature action index")?,
-                signature.signature,
+                signature.compact()?,
             ))
             .map_err(|error| anyhow::anyhow!("invalid spend authorization: {error:?}"))?;
     }
@@ -322,13 +322,15 @@ fn protocol_signature_map(signatures: &[ActionSignature]) -> Result<SignatureMap
         let pool = match signature.pool {
             PoolId::Orchard => PoolId::Orchard as u8,
             PoolId::Ironwood => PoolId::Ironwood as u8,
-            PoolId::Transparent | PoolId::Sapling => anyhow::bail!("unsupported signature pool"),
+            PoolId::QuantumSafe | PoolId::Transparent | PoolId::Sapling => {
+                anyhow::bail!("unsupported signature pool")
+            }
         };
         ensure!(
             result
                 .insert(
                     (pool, usize::try_from(signature.action_index)?),
-                    signature.signature
+                    signature.compact()?
                 )
                 .is_none(),
             "duplicate response signature location"

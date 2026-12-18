@@ -65,7 +65,7 @@ fn signed_for(
                 (signature.pool, signature.action_index),
                 (PoolId::Transparent, index)
             );
-            signature.signature
+            signature.compact().unwrap()
         })
         .collect())
 }

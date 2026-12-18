@@ -616,7 +616,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         SigningRoundResponse::decode(&load_case("testnet/base-independent-two-round").responses[1])
             .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].signatures_mut()[0].signature = other.children()[0].signatures()[0].signature;
+    items[0].signatures_mut()[0].signature = other.children()[0].signatures()[0].signature.clone();
     let wrong_sighash_signature =
         SigningRoundResponse::new(&request, expected_review, into_items(items))
             .unwrap()
@@ -639,8 +639,9 @@ fn response_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].signatures_mut()[0].signature =
-        foreign_key_and_sighash.children()[0].signatures()[0].signature;
+    items[0].signatures_mut()[0].signature = foreign_key_and_sighash.children()[0].signatures()[0]
+        .signature
+        .clone();
     let foreign_key_and_sighash_signature =
         SigningRoundResponse::new(&request, expected_review, into_items(items))
             .unwrap()
@@ -703,7 +704,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         transparent_signature.action_index,
         transparent_fact.action_index
     );
-    transparent_signature.signature = foreign_signature;
+    transparent_signature.signature = foreign_signature.into();
     let wrong_key = SigningRoundResponse::new(&second_request, review, into_items(items))
         .unwrap()
         .encode()
@@ -726,7 +727,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
         .iter_mut()
         .find(|signature| signature.pool == vault_protocol::PoolId::Transparent)
         .unwrap();
-    transparent_signature.signature = to_high_s(transparent_signature.signature);
+    transparent_signature.signature = to_high_s(transparent_signature.compact().unwrap()).into();
     let high_s = SigningRoundResponse::new(&second_request, review, into_items(items))
         .unwrap()
         .encode()
@@ -960,6 +961,7 @@ fn review_pool_name(pool: vault_core::spend::ReviewPool) -> &'static str {
         vault_core::spend::ReviewPool::Orchard => "orchard",
         vault_core::spend::ReviewPool::Sapling => "sapling",
         vault_core::spend::ReviewPool::Ironwood => "ironwood",
+        vault_core::spend::ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 

@@ -148,6 +148,8 @@ pub enum ReviewPool {
     Sapling,
     Orchard,
     Ironwood,
+    /// Signature coordinate only. Coin values belong to Transparent.
+    QuantumSafe,
 }
 
 impl From<ReviewPool> for PoolId {
@@ -157,6 +159,7 @@ impl From<ReviewPool> for PoolId {
             ReviewPool::Sapling => Self::Sapling,
             ReviewPool::Orchard => Self::Orchard,
             ReviewPool::Ironwood => Self::Ironwood,
+            ReviewPool::QuantumSafe => Self::QuantumSafe,
         }
     }
 }
@@ -286,6 +289,18 @@ pub struct ResourceUsage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuantumSafeInput {
+    pub receiver_kind: ReceiverKind,
+    pub action_index: u32,
+    pub prevout_txid: [u8; 32],
+    pub prevout_index: u32,
+    pub value_zat: u64,
+    pub commitment: [u8; 32],
+    pub key_index: u32,
+    pub digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendReview {
     pub schema_version: u8,
     pub request_id: [u8; 32],
@@ -302,6 +317,7 @@ pub struct SpendReview {
     /// Outpoints and per-input sighashes are distinct from shielded nullifiers.
     /// Present only in the separately authorized schema-1 operation profile.
     pub transparent_inputs: Vec<ReviewedTransparentInput>,
+    pub quantum_safe_inputs: Vec<QuantumSafeInput>,
     pub outputs: Vec<SpendOutput>,
     pub opaque_zero_outputs: Vec<OpaqueZeroOutputCount>,
     pub pool_balances: Vec<PoolBalance>,
@@ -322,7 +338,7 @@ pub struct SpendReview {
 
 impl SpendReview {
     pub fn fee_above_standard(&self) -> bool {
-        fee_above_zip317_rev0(self.fee_zat, self.resource_usage.total_actions)
+        self.fee_zat > self.conventional_fee_zat
     }
 }
 
@@ -460,7 +476,7 @@ impl ValidatedSpend {
     pub fn is_v7(&self) -> bool {
         v7::is_v3(&self.exact_pczt)
     }
-    /// Own Quantum-Safe keys the outputs claim. Signing must prove every one from the
+    /// Own Quantum-Safe keys the inputs and outputs claim. Signing must prove every one from the
     /// seed before it signs.
     pub fn pq_own_key_claims(&self) -> &[crate::bonsai::PqOwnKeyClaim] {
         v7::claims(self)
@@ -531,7 +547,10 @@ pub(crate) fn verify_spend_response(
                         .rk()
                         .verify(
                             &validated.review.shielded_sighash,
-                            &signature.signature.into(),
+                            &signature
+                                .compact()
+                                .map_err(|_| pczt::roles::verifier::SaplingError::Custom(()))?
+                                .into(),
                         )
                         .map_err(|_| pczt::roles::verifier::SaplingError::Custom(()))?;
                 }
@@ -563,8 +582,11 @@ pub(crate) fn verify_spend_response(
                         pool: required.pool,
                         action_index: required.action_index,
                     })?;
-                verify_transparent_input_signature(reviewed, &signature.signature)
-                    .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
+                verify_transparent_input_signature(
+                    reviewed,
+                    &signature.compact().map_err(|_| SpendError::ReviewBinding)?,
+                )
+                .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
             }
             ReviewPool::Orchard | ReviewPool::Ironwood => {
                 let pool = match required.pool {
@@ -576,10 +598,11 @@ pub(crate) fn verify_spend_response(
                     .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                         pool,
                         usize::try_from(required.action_index).map_err(|_| SpendError::Overflow)?,
-                        signature.signature,
+                        signature.compact().map_err(|_| SpendError::ReviewBinding)?,
                     ))
                     .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
             }
+            ReviewPool::QuantumSafe => return Err(SpendError::ReviewBinding),
             ReviewPool::Sapling => {} // Non-mutating original-PCZT check above.
         }
     }
@@ -960,6 +983,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         shielded_sighash: sighash,
         inputs,
         transparent_inputs,
+        quantum_safe_inputs: Vec::new(),
         outputs,
         opaque_zero_outputs,
         pool_balances: vec![
@@ -1940,6 +1964,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             ReviewPool::Sapling => 1,
             ReviewPool::Orchard => 2,
             ReviewPool::Ironwood => 3,
+            ReviewPool::QuantumSafe => 4,
         }
     }
     fn network(value: ReviewNetwork) -> u8 {
@@ -2092,7 +2117,7 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
             .u32(review.resource_usage.required_signatures)?
             .u32(review.resource_usage.review_cbor_bytes)?;
         {
-            e.array(review.transparent_inputs.len() as u64)?;
+            e.array((review.transparent_inputs.len() + review.quantum_safe_inputs.len()) as u64)?;
             for input in &review.transparent_inputs {
                 use crate::transparent_inputs::TransparentInputScope;
                 e.array(9)?
@@ -2109,6 +2134,17 @@ fn encode_review_cbor(review: &SpendReview) -> Result<Vec<u8>, SpendError> {
                     .u32(input.child_index)?
                     .u8(input.sighash_type)?
                     .bytes(&input.sighash)?;
+            }
+            for input in &review.quantum_safe_inputs {
+                e.array(8)?
+                    .u8(receiver_kind(input.receiver_kind))?
+                    .u32(input.action_index)?
+                    .bytes(&input.prevout_txid)?
+                    .u32(input.prevout_index)?
+                    .u64(input.value_zat)?
+                    .bytes(&input.commitment)?
+                    .u32(input.key_index)?
+                    .bytes(&input.digest)?;
             }
         }
         Ok(())
@@ -2500,6 +2536,7 @@ mod tests {
         let pool = match external.pool {
             ReviewPool::Orchard => "orchard",
             ReviewPool::Ironwood => "ironwood",
+            ReviewPool::QuantumSafe => "quantum_safe",
             _ => unreachable!(),
         };
         json[pool]["actions"][external.action_index as usize]["output"]["user_address"] =
@@ -3001,7 +3038,7 @@ mod tests {
             .map(|location| vault_protocol::ActionSignature {
                 pool: location.pool.into(),
                 action_index: location.action_index,
-                signature: [0; 64],
+                signature: [0; 64].into(),
             })
             .collect();
         let response = SigningResponse::new(

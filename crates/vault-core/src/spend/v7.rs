@@ -1,5 +1,5 @@
-//! Version 7 payment members: Ironwood notes of the account that pay Quantum-Safe
-//! outputs, encoded as ZIP 374 PCZT version 3.
+//! Version 7 payment members funded by Ironwood notes, ordinary transparent
+//! coins or Quantum-Safe coins, encoded as ZIP 374 PCZT version 3.
 //!
 //! The member keeps the ordinary review schema. Its spends, Ironwood outputs, fee and
 //! signature locations are checked as for a version 5 or 6 member. Each Quantum-Safe
@@ -8,7 +8,7 @@
 //! still counts as leaving: review has no seed, so only signing can prove the key.
 //!
 //! Every version 7 signature signs its own digest. The review binds the transaction
-//! effects, from which each digest follows, and the Ironwood binding digest.
+//! effects, every coin digest and any Ironwood binding digest.
 
 use orchard::{Address, Note, keys::Scope, note::ExtractedNoteCommitment, value::NoteValue};
 use pczt::v3::Pczt as V3Pczt;
@@ -27,6 +27,27 @@ use zcash_protocol::{
 use super::*;
 use crate::bonsai::{self, PqAccount, PqError, PqOwnKeyClaim};
 
+#[path = "v7/coins.rs"]
+mod coins;
+struct MemberFacts {
+    effect_hash: [u8; 32],
+    shielded_sighash: [u8; 32],
+    inputs: Vec<SpendInput>,
+    transparent_inputs: Vec<ReviewedTransparentInput>,
+    quantum_safe_inputs: Vec<QuantumSafeInput>,
+    outputs: Vec<SpendOutput>,
+    input_dependencies: Vec<VerifiedShieldedInputFact>,
+    output_dependencies: Vec<VerifiedShieldedOutputFact>,
+    transparent_outputs: Vec<ReviewedTransparentOutput>,
+    pq_claims: Vec<PqOwnKeyClaim>,
+    required: Vec<SignatureLocation>,
+    input_zat: u64,
+    ironwood_output_zat: u64,
+    pq_output_zat: u64,
+    opaque_zero_outputs: u32,
+    action_count: usize,
+    change_index_unusual: bool,
+}
 const PCZT_VERSION_3: [u8; 4] = 3u32.to_le_bytes();
 /// Spends, outputs and cross-address transfers enabled, as upstream builds Ironwood.
 const IRONWOOD_FLAGS: u8 = 0b0000_0111;
@@ -79,6 +100,8 @@ impl Authorization for Effects {
 fn pq_error(error: PqError) -> SpendError {
     match error {
         PqError::WrongNetwork => SpendError::NetworkMismatch,
+        PqError::MultipleExternalRecipients => SpendError::MultipleExternalRecipients,
+        PqError::ReviewChanged => SpendError::ReviewBinding,
         PqError::WrongAccount => SpendError::AccountMismatch,
         PqError::ResourceLimit => SpendError::ResourceCollections,
         PqError::Amounts => SpendError::InvalidBalance,
@@ -140,7 +163,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     let target = params
         .activation_height(NetworkUpgrade::Nu8)
         .ok_or(SpendError::UnsupportedConsensusBranch)?;
-    let pczt = V3Pczt::parse(bytes, &params, target).map_err(|error| match error {
+    let mut pczt = V3Pczt::parse(bytes, &params, target).map_err(|error| match error {
         pczt::v3::Error::WrongNetwork => SpendError::NetworkMismatch,
         pczt::v3::Error::InvalidExpiryHeight => SpendError::ExpiryOutOfRange,
         pczt::v3::Error::Inactive => SpendError::ConsensusBranchExpiry,
@@ -177,9 +200,215 @@ pub(super) fn analyze<R: SpendRequestView>(
     if pczt.has_sapling_or_orchard() {
         return Err(SpendError::UnsupportedInputPool);
     }
-    if !pczt.transparent().inputs().is_empty() || !pczt.pq_transparent().inputs().is_empty() {
-        return Err(SpendError::UnsupportedInputPool);
+    let pq_account = PqAccount {
+        account_index: account.account_index(),
+        network: policy.network,
+        commitment: account.account_commitment(),
+        seed_fingerprint: transparent.seed_fingerprint(),
+        transparent_account: account.transparent_account_pubkey(),
+        orchard_viewing_key: account.orchard_fvk.to_bytes(),
+    };
+    let fee_zat = pczt
+        .fee()
+        .map_err(|_| SpendError::InvalidBalance)?
+        .into_u64();
+    let coin_funded =
+        !pczt.transparent().inputs().is_empty() || !pczt.pq_transparent().inputs().is_empty();
+    let MemberFacts {
+        effect_hash,
+        shielded_sighash,
+        inputs,
+        transparent_inputs,
+        quantum_safe_inputs,
+        outputs,
+        input_dependencies,
+        output_dependencies,
+        transparent_outputs,
+        pq_claims,
+        required,
+        input_zat,
+        ironwood_output_zat,
+        pq_output_zat,
+        opaque_zero_outputs,
+        action_count,
+        change_index_unusual,
+    } = if coin_funded {
+        coins::analyze(bytes, &pq_account, &mut pczt, fee_zat)?
+    } else {
+        ironwood_member(&pczt, account, &pq_account, policy, fee_zat)?
+    };
+    if required.is_empty() || input_zat == 0 {
+        return Err(SpendError::InvalidBalance);
     }
+    if required.len() > policy.max_required_signatures {
+        return Err(SpendError::ResourceSignatures);
+    }
+    if action_count > policy.max_actions_per_pool {
+        return Err(SpendError::ResourceActions);
+    }
+    if action_count > 0 && shielded_sighash == [0; 32] {
+        return Err(SpendError::ReviewBinding);
+    }
+    // Quantum-Safe payments pay one other wallet: an external Ironwood or
+    // Quantum-Safe recipient, never two, as for Quantum-Safe funds.
+    if outputs
+        .iter()
+        .filter(|output| output.role == OutputRole::ExternalPayment)
+        .count()
+        > 1
+    {
+        return Err(SpendError::MultipleExternalRecipients);
+    }
+
+    let total_output = ironwood_output_zat
+        .checked_add(pq_output_zat)
+        .ok_or(SpendError::Overflow)?;
+    ensure_money(input_zat)?;
+    ensure_money(total_output)?;
+    if input_zat.checked_sub(total_output) != Some(fee_zat) {
+        return Err(SpendError::InvalidBalance);
+    }
+
+    // The pinned NU8 fee rule over the same verified shapes. Its marginal fee fixes the
+    // logical action count that the review shows.
+    let conventional_fee_zat =
+        bonsai::conventional_round_fee(&pczt, &params, target, action_count).map_err(pq_error)?;
+    let total_actions = usize::try_from(conventional_fee_zat / ZIP317_REV0_MARGINAL_FEE_ZAT)
+        .map_err(|_| SpendError::Overflow)?;
+    if conventional_fee_zat % ZIP317_REV0_MARGINAL_FEE_ZAT != 0 || total_actions < action_count {
+        return Err(SpendError::UnsupportedShape("version 7 fee rule"));
+    }
+    // A Bonsai signature pays for its byte weight. That weight is not a
+    // collection of actions and cannot drive allocations or the action bound.
+    let total_actions = if quantum_safe_inputs.is_empty() {
+        total_actions
+    } else {
+        action_count
+            + quantum_safe_inputs
+                .len()
+                .max(pczt.transparent().outputs().len() + pczt.pq_transparent().outputs().len())
+    };
+    if total_actions > policy.max_total_actions {
+        return Err(SpendError::ResourceActions);
+    }
+    let transparent_actions = total_actions - action_count;
+    let review_items = action_count
+        .checked_mul(2)
+        .and_then(|v| v.checked_add(transparent_inputs.len() + quantum_safe_inputs.len()))
+        .and_then(|value| value.checked_add(outputs.len()))
+        .ok_or(SpendError::ResourceReviewItems)?;
+    if review_items > policy.max_review_items {
+        return Err(SpendError::ResourceReviewItems);
+    }
+
+    let external_payment_zat = outputs
+        .iter()
+        .filter(|output| {
+            matches!(
+                output.role,
+                OutputRole::ExternalPayment
+                    | OutputRole::OwnedExternalPayment
+                    | OutputRole::ClaimedOwnPayment
+            )
+        })
+        .try_fold(0u64, |sum, output| sum.checked_add(output.amount_zat))
+        .ok_or(SpendError::Overflow)?;
+    let external_debit_zat = outputs
+        .iter()
+        .filter(|output| output.role.leaves_account())
+        .try_fold(fee_zat, |sum, output| sum.checked_add(output.amount_zat))
+        .ok_or(SpendError::Overflow)?;
+
+    let mut review = SpendReview {
+        schema_version: SPEND_REVIEW_SCHEMA_VERSION,
+        request_id: *request_id.as_bytes(),
+        request_digest: *request_digest.as_bytes(),
+        network: policy.network.into(),
+        account_commitment: *account_commitment.as_bytes(),
+        transaction_version: V7_TX_VERSION,
+        consensus_branch_id: pczt.global().consensus_branch_id(),
+        expiry_height: pczt.global().expiry_height(),
+        scope,
+        effect_hash,
+        shielded_sighash,
+        inputs,
+        transparent_inputs,
+        quantum_safe_inputs,
+        outputs,
+        opaque_zero_outputs: (opaque_zero_outputs != 0)
+            .then_some(OpaqueZeroOutputCount {
+                pool: ReviewPool::Ironwood,
+                count: opaque_zero_outputs,
+            })
+            .into_iter()
+            .collect(),
+        pool_balances: vec![
+            pool_balance(ReviewPool::Orchard, 0, 0),
+            pool_balance(
+                ReviewPool::Ironwood,
+                if coin_funded { 0 } else { input_zat },
+                ironwood_output_zat,
+            ),
+            pool_balance(
+                ReviewPool::Transparent,
+                if coin_funded { input_zat } else { 0 },
+                pq_output_zat,
+            ),
+        ],
+        fee_zat,
+        conventional_fee_zat,
+        fee_overpay_zat: fee_zat.saturating_sub(conventional_fee_zat),
+        change_index_unusual,
+        external_payment_zat,
+        external_debit_zat,
+        required_signatures: required,
+        action_counts: vec![
+            ActionCount {
+                pool: ReviewPool::Transparent,
+                actions: transparent_actions as u32,
+            },
+            ActionCount {
+                pool: ReviewPool::Orchard,
+                actions: 0,
+            },
+            ActionCount {
+                pool: ReviewPool::Ironwood,
+                actions: action_count as u32,
+            },
+        ],
+        resource_usage: ResourceUsage {
+            signer_pczt_bytes: bytes
+                .len()
+                .try_into()
+                .map_err(|_| SpendError::ResourceBytes("length does not fit u32".to_owned()))?,
+            total_actions: total_actions as u32,
+            required_signatures: 0,
+            review_cbor_bytes: 0,
+        },
+    };
+    review.resource_usage.required_signatures = review.required_signatures.len() as u32;
+    let facts = VerifiedSpendFacts {
+        effect_hash,
+        shielded_sighash: review.shielded_sighash,
+        shielded_inputs: input_dependencies,
+        shielded_outputs: output_dependencies,
+        transparent_inputs: review.transparent_inputs.clone(),
+        transparent_outputs,
+    };
+    Ok(V7Analysis {
+        review,
+        facts,
+        pq_claims,
+    })
+}
+
+fn ironwood_member(
+    pczt: &V3Pczt,
+    account: &AccountContext,
+    pq_account: &PqAccount,
+    policy: SpendPolicy,
+    fee_zat: u64,
+) -> Result<MemberFacts, SpendError> {
     if !pczt.transparent().outputs().is_empty() || pczt.pq_transparent().outputs().is_empty() {
         return Err(SpendError::UnsupportedShape("version 7 outputs"));
     }
@@ -204,11 +433,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         return Err(invalid("Ironwood flags"));
     }
 
-    let fee_zat = pczt
-        .fee()
-        .map_err(|_| SpendError::InvalidBalance)?
-        .into_u64();
-    let effects = effects(&pczt, &bundle, fee_zat)?;
+    let effects = effects(pczt, &bundle, fee_zat)?;
     let effect_hash: [u8; 32] =
         *to_txid(TxVersion::V7, BranchId::Nu8, &effects.digest(TxIdDigester)).as_ref();
     let digests = V7SignatureHashes::new(&effects, &[])
@@ -220,6 +445,7 @@ pub(super) fn analyze<R: SpendRequestView>(
 
     let fvk = &account.orchard_fvk;
     let fvk_bytes = fvk.to_bytes();
+
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut required = Vec::new();
@@ -414,15 +640,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         return Err(SpendError::ResourceSignatures);
     }
 
-    let pq_account = PqAccount {
-        account_index: account.account_index(),
-        network: policy.network,
-        commitment: account.account_commitment(),
-        seed_fingerprint: transparent.seed_fingerprint(),
-        transparent_account: account.transparent_account_pubkey(),
-        orchard_viewing_key: fvk_bytes,
-    };
-    let (pq_outputs, pq_claims) = bonsai::round_pq_outputs(&pczt, &pq_account).map_err(pq_error)?;
+    let (pq_outputs, pq_claims) = bonsai::round_pq_outputs(pczt, pq_account).map_err(pq_error)?;
     let mut pq_output_zat = 0u64;
     for (index, output) in pq_outputs.into_iter().enumerate() {
         ensure_money(output.value)?;
@@ -447,137 +665,24 @@ pub(super) fn analyze<R: SpendRequestView>(
         });
     }
 
-    // Quantum-Safe payments pay one other wallet: an external Ironwood or
-    // Quantum-Safe recipient, never two, as for Quantum-Safe funds.
-    if outputs
-        .iter()
-        .filter(|output| output.role == OutputRole::ExternalPayment)
-        .count()
-        > 1
-    {
-        return Err(SpendError::MultipleExternalRecipients);
-    }
-
-    let total_output = ironwood_output_zat
-        .checked_add(pq_output_zat)
-        .ok_or(SpendError::Overflow)?;
-    ensure_money(input_zat)?;
-    ensure_money(total_output)?;
-    if input_zat.checked_sub(total_output) != Some(fee_zat) {
-        return Err(SpendError::InvalidBalance);
-    }
-
-    // The pinned NU8 fee rule over the same verified shapes. Its marginal fee fixes the
-    // logical action count that the review shows.
-    let conventional_fee_zat =
-        bonsai::conventional_round_fee(&pczt, &params, target, actions.len()).map_err(pq_error)?;
-    let total_actions = usize::try_from(conventional_fee_zat / ZIP317_REV0_MARGINAL_FEE_ZAT)
-        .map_err(|_| SpendError::Overflow)?;
-    if conventional_fee_zat % ZIP317_REV0_MARGINAL_FEE_ZAT != 0 || total_actions < actions.len() {
-        return Err(SpendError::UnsupportedShape("version 7 fee rule"));
-    }
-    if total_actions > policy.max_total_actions {
-        return Err(SpendError::ResourceActions);
-    }
-    let transparent_actions = total_actions - actions.len();
-    let review_items = actions
-        .len()
-        .checked_mul(2)
-        .and_then(|value| value.checked_add(outputs.len()))
-        .ok_or(SpendError::ResourceReviewItems)?;
-    if review_items > policy.max_review_items {
-        return Err(SpendError::ResourceReviewItems);
-    }
-
-    let external_payment_zat = outputs
-        .iter()
-        .filter(|output| {
-            matches!(
-                output.role,
-                OutputRole::ExternalPayment
-                    | OutputRole::OwnedExternalPayment
-                    | OutputRole::ClaimedOwnPayment
-            )
-        })
-        .try_fold(0u64, |sum, output| sum.checked_add(output.amount_zat))
-        .ok_or(SpendError::Overflow)?;
-    let external_debit_zat = outputs
-        .iter()
-        .filter(|output| output.role.leaves_account())
-        .try_fold(fee_zat, |sum, output| sum.checked_add(output.amount_zat))
-        .ok_or(SpendError::Overflow)?;
-
-    let mut review = SpendReview {
-        schema_version: SPEND_REVIEW_SCHEMA_VERSION,
-        request_id: *request_id.as_bytes(),
-        request_digest: *request_digest.as_bytes(),
-        network: policy.network.into(),
-        account_commitment: *account_commitment.as_bytes(),
-        transaction_version: V7_TX_VERSION,
-        consensus_branch_id: global.consensus_branch_id(),
-        expiry_height: global.expiry_height(),
-        scope,
+    Ok(MemberFacts {
         effect_hash,
         shielded_sighash: digests.binding(),
         inputs,
-        transparent_inputs: Vec::new(),
+        transparent_inputs: vec![],
+        quantum_safe_inputs: vec![],
         outputs,
-        opaque_zero_outputs: (opaque_zero_outputs != 0)
-            .then_some(OpaqueZeroOutputCount {
-                pool: ReviewPool::Ironwood,
-                count: opaque_zero_outputs,
-            })
-            .into_iter()
-            .collect(),
-        pool_balances: vec![
-            pool_balance(ReviewPool::Orchard, 0, 0),
-            pool_balance(ReviewPool::Ironwood, input_zat, ironwood_output_zat),
-            pool_balance(ReviewPool::Transparent, 0, pq_output_zat),
-        ],
-        fee_zat,
-        conventional_fee_zat,
-        fee_overpay_zat: fee_zat.saturating_sub(conventional_fee_zat),
-        change_index_unusual: false,
-        external_payment_zat,
-        external_debit_zat,
-        required_signatures: required,
-        action_counts: vec![
-            ActionCount {
-                pool: ReviewPool::Transparent,
-                actions: transparent_actions as u32,
-            },
-            ActionCount {
-                pool: ReviewPool::Orchard,
-                actions: 0,
-            },
-            ActionCount {
-                pool: ReviewPool::Ironwood,
-                actions: actions.len() as u32,
-            },
-        ],
-        resource_usage: ResourceUsage {
-            signer_pczt_bytes: bytes
-                .len()
-                .try_into()
-                .map_err(|_| SpendError::ResourceBytes("length does not fit u32".to_owned()))?,
-            total_actions: total_actions as u32,
-            required_signatures: 0,
-            review_cbor_bytes: 0,
-        },
-    };
-    review.resource_usage.required_signatures = review.required_signatures.len() as u32;
-    let facts = VerifiedSpendFacts {
-        effect_hash,
-        shielded_sighash: review.shielded_sighash,
-        shielded_inputs: input_dependencies,
-        shielded_outputs: output_dependencies,
-        transparent_inputs: Vec::new(),
-        transparent_outputs: Vec::new(),
-    };
-    Ok(V7Analysis {
-        review,
-        facts,
+        input_dependencies,
+        output_dependencies,
+        transparent_outputs: vec![],
         pq_claims,
+        required,
+        input_zat,
+        ironwood_output_zat,
+        pq_output_zat,
+        opaque_zero_outputs,
+        action_count: actions.len(),
+        change_index_unusual: false,
     })
 }
 
@@ -639,6 +744,29 @@ pub(super) fn verify_response(
         .ok_or(SpendError::UnsupportedConsensusBranch)?;
     let mut pczt = V3Pczt::parse(&validated.exact_pczt, &params, target)
         .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
+    if !validated.review.quantum_safe_inputs.is_empty() {
+        return bonsai::round::verify(
+            &mut pczt,
+            &validated.review.quantum_safe_inputs,
+            &response.signatures,
+        )
+        .map_err(pq_error);
+    }
+    if !validated.review.transparent_inputs.is_empty() {
+        for (input, signature) in validated
+            .review
+            .transparent_inputs
+            .iter()
+            .zip(&response.signatures)
+        {
+            verify_transparent_input_signature(
+                input,
+                &signature.compact().map_err(|_| SpendError::ReviewBinding)?,
+            )
+            .map_err(|_| SpendError::ReviewBinding)?;
+        }
+        return Ok(());
+    }
     for (signature, required) in response
         .signatures
         .iter()
@@ -648,8 +776,11 @@ pub(super) fn verify_response(
             return Err(SpendError::ReviewBinding);
         }
         let index = usize::try_from(required.action_index).map_err(|_| SpendError::Overflow)?;
-        pczt.apply_ironwood_signature(index, signature.signature)
-            .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+        pczt.apply_ironwood_signature(
+            index,
+            signature.compact().map_err(|_| SpendError::ReviewBinding)?,
+        )
+        .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
     }
     Ok(())
 }
@@ -745,7 +876,7 @@ mod tests {
                 ActionSignature {
                     pool: PoolId::Ironwood,
                     action_index: location.action_index,
-                    signature: *signature,
+                    signature: (*signature).into(),
                 }
             })
             .collect()
@@ -897,3 +1028,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "v7/coin_tests.rs"]
+mod coin_tests;

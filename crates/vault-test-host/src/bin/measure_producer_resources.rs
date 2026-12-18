@@ -762,7 +762,8 @@ fn measure_round(
                 Ok(ActionSignature {
                     pool: review_pool_id(location.pool)?,
                     action_index: location.action_index,
-                    signature: [0xA5; 64],
+                    signature: vec![0xA5; PoolId::from(location.pool).signature_bytes()]
+                        .into_boxed_slice(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -918,6 +919,7 @@ fn review_pool_id(pool: ReviewPool) -> Result<PoolId> {
         ReviewPool::Transparent => Ok(PoolId::Transparent),
         ReviewPool::Orchard => Ok(PoolId::Orchard),
         ReviewPool::Ironwood => Ok(PoolId::Ironwood),
+        ReviewPool::QuantumSafe => Ok(PoolId::QuantumSafe),
         ReviewPool::Sapling => anyhow::bail!("Sapling is unsupported"),
     }
 }
@@ -928,6 +930,7 @@ fn review_pool_name(pool: ReviewPool) -> &'static str {
         ReviewPool::Sapling => "Sapling",
         ReviewPool::Orchard => "Orchard",
         ReviewPool::Ironwood => "Ironwood",
+        ReviewPool::QuantumSafe => "Quantum-Safe",
     }
 }
 

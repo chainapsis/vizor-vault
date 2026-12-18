@@ -37,7 +37,7 @@ const RECEIVING_KEY: PqKeyIndex = PqKeyIndex::ZERO;
 
 /// One ordinary coin, proven ours, and what signs it.
 pub(super) struct Input {
-    key: Key,
+    pub(super) key: Key,
     digest: [u8; 32],
 }
 
@@ -55,6 +55,9 @@ pub(super) fn check(
     if request.funding().next().is_some() {
         return Err(PqError::Funding);
     }
+    checked_inputs(account, pczt)
+}
+pub(super) fn checked_inputs(account: &PqAccount, pczt: &Pczt) -> Result<Spent, PqError> {
     let keys = keys(account, pczt)?;
     let input_value = pczt
         .transparent()
@@ -81,7 +84,7 @@ pub(super) fn check(
 }
 
 /// Proves every input ours.
-fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
+pub(super) fn keys(account: &PqAccount, pczt: &Pczt) -> Result<Vec<Key>, PqError> {
     let mut keys = Vec::new();
     for input in pczt.transparent().inputs() {
         if input.prevout_txid().is_null() {
@@ -253,7 +256,7 @@ pub(super) fn sign(
         signatures.push(ActionSignature {
             pool: PoolId::Transparent,
             action_index,
-            signature: signature.serialize_compact(),
+            signature: signature.serialize_compact().into(),
         });
     }
     Ok(signatures)

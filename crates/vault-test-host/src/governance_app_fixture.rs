@@ -307,7 +307,7 @@ pub fn verify_response(case: &str, response: &[u8]) -> Result<CapturedSigningRou
                 &pczt::roles::signer::SpendAuthSignature::from_parts(
                     orchard::ValuePool::Ironwood,
                     0,
-                    signature.signature,
+                    signature.compact()?,
                 ),
             )
             .map_err(debug_error)?;

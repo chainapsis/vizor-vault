@@ -149,6 +149,7 @@ impl ValidatedSigningMember {
                     .len()
                     .checked_add(facts.shielded_outputs().len())?
                     .checked_add(facts.transparent_inputs().len())?
+                    .checked_add(value.review().quantum_safe_inputs.len())?
                     .checked_add(facts.transparent_outputs().len())
             }
             // Five reconstructed note pairs, the nominal spend/output and its context.

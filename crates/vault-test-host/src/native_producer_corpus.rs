@@ -557,7 +557,7 @@ fn apply_signatures(pczt: Pczt, signatures: &[ActionSignature]) -> Result<Pczt> 
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 pool,
                 usize::try_from(signature.action_index)?,
-                signature.signature,
+                signature.compact()?,
             ))
             .map_err(|error| anyhow::anyhow!("invalid spend authorization: {error:?}"))?;
     }
@@ -624,7 +624,7 @@ fn response_signature_map(signatures: &[ActionSignature]) -> Result<SignatureMap
             result
                 .insert(
                     (pool, usize::try_from(signature.action_index)?),
-                    signature.signature
+                    signature.compact()?
                 )
                 .is_none(),
             "duplicate response signature"

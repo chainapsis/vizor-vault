@@ -5,6 +5,7 @@
 //! application, producer-completion, or publication authority.
 
 use zeroize::Zeroize;
+mod coin_edges;
 mod review_binding;
 use review_binding::independent_review_binding;
 
@@ -473,7 +474,8 @@ impl PreparedRoundState {
                 signatures.push(ActionSignature {
                     pool: location.pool.into(),
                     action_index: location.action_index,
-                    signature: [0; 64],
+                    signature: vec![0; PoolId::from(location.pool).signature_bytes()]
+                        .into_boxed_slice(),
                 });
             }
             items.push(SigningRoundResponseItem::new(signatures));
@@ -659,6 +661,7 @@ pub(crate) fn compute_candidate_review(
                     GraphCheckError::GrowthOverflow => SigningRoundPrepareError::ResourceLimit,
                     _ => SigningRoundPrepareError::Graph,
                 })?;
+            coin_edges::check(&refs, &edges)?;
             aggregate_review(&graph, &edges, &refs)?
         }
         SigningMemberRef::VotingDelegation(_) => {
@@ -725,20 +728,27 @@ fn current_review_budget(
     let mut total_bytes = 0usize;
     let mut total_facts = 0usize;
     let mut total_signatures = 0usize;
+    let mut bonsai = 0usize;
     for (_, member) in members {
         let (facts, bytes, signatures) = match member {
             SigningMemberRef::Payment(m) => {
                 let f = m.verified_facts();
+                bonsai += m.review().quantum_safe_inputs.len();
+                if bonsai > vault_protocol::signing_limits::MAX_PQ_INPUTS {
+                    return Err(SigningRoundPrepareError::ResourceLimit);
+                }
                 let counts = [
                     f.shielded_inputs().len(),
                     f.shielded_outputs().len(),
                     f.transparent_inputs().len(),
+                    m.review().quantum_safe_inputs.len(),
                     f.transparent_outputs().len(),
                 ];
                 let sizes = [
                     size_of::<RetainedShieldedInput>(),
                     size_of::<RetainedShieldedOutput>(),
                     size_of::<RetainedTransparentInput>(),
+                    size_of::<crate::spend::QuantumSafeInput>(),
                     size_of::<RetainedTransparentOutput>(),
                 ];
                 let count = counts
@@ -846,6 +856,10 @@ fn aggregate_review(
         for input in facts.shielded_inputs() {
             let index = pool_index(input.pool().into())?;
             inputs[index] = add_money(inputs[index], input.value_zat())?;
+        }
+        for input in &member.validated.review().quantum_safe_inputs {
+            let index = pool_index(PoolId::Transparent)?;
+            inputs[index] = add_money(inputs[index], input.value_zat)?;
         }
         for input in facts.transparent_inputs() {
             let index = pool_index(PoolId::Transparent)?;
@@ -1006,6 +1020,7 @@ fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {
         PoolId::Sapling => Ok(1),
         PoolId::Orchard => Ok(2),
         PoolId::Ironwood => Ok(3),
+        PoolId::QuantumSafe => Err(SigningRoundPrepareError::Graph),
     }
 }
 

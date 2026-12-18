@@ -133,7 +133,7 @@ pub fn verify_dynamic_voting_response(
                 &pczt::roles::signer::SpendAuthSignature::from_parts(
                     orchard::ValuePool::Ironwood,
                     0,
-                    signature.signature,
+                    signature.compact()?,
                 ),
             )
             .map_err(debug_error)?;

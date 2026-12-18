@@ -80,7 +80,9 @@ fn one_approval_signs_both_transactions() {
             panic!("one signature for B")
         };
         assert_eq!(
-            pair.child.complete_coins(&[child.signature]).unwrap(),
+            pair.child
+                .complete_coins(&[child.compact().unwrap()])
+                .unwrap(),
             wallet.sign_coins_itself(&pair.child).unwrap().1
         );
 

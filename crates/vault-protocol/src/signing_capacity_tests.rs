@@ -168,7 +168,7 @@ fn exact_parent_envelopes_and_one_byte_overflow() {
 #[test]
 fn sensitive_response_limit_and_reordered_reassembly() {
     for (kind, limit, piece) in [
-        (UrMessageType::RoundResponse, 57_570, 225),
+        (UrMessageType::RoundResponse, 131_072, 512),
         (UrMessageType::PqResponse, 131_072, 512),
     ] {
         let encoder = UrFragmentEncoder::from_sensitive_envelope(
@@ -178,8 +178,11 @@ fn sensitive_response_limit_and_reordered_reassembly() {
         )
         .unwrap();
         assert_eq!(encoder.fragment_count(), 256);
-        let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION)
+        let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, kind.codec_limits())
             .with_family(kind);
+        if kind == UrMessageType::RoundResponse {
+            rx.pending_response = Some(UNIFIED_TRANSPORT);
+        }
         for seq in (1..=256).rev() {
             let frame = encoder.fragment_with_sequence(seq).unwrap();
             let result = rx
@@ -294,7 +297,7 @@ fn response(signatures: usize, high: usize) -> Result<SigningRoundResponse, Erro
             .map(|j| ActionSignature {
                 pool: [PoolId::Transparent, PoolId::Orchard, PoolId::Ironwood][j / 24],
                 action_index: (j % 24 + if start == 0 && j >= 64 - high { 24 } else { 0 }) as u32,
-                signature: [0; 64],
+                signature: [0; 64].into(),
             })
             .collect();
         items.push(SigningRoundResponseItem::new(actions));
@@ -326,7 +329,7 @@ fn widest_response_items(
                 .map(|j| ActionSignature {
                     pool: [PoolId::Sapling, PoolId::Orchard][j / 40],
                     action_index: (24 + j % 40) as u32,
-                    signature: [0; 64],
+                    signature: [0; 64].into(),
                 })
                 .collect();
             SigningRoundResponseItem::new(actions)
@@ -799,4 +802,47 @@ fn unified_profile_is_scoped_to_signing() {
         assert_eq!(limits.ingest_attempts, 512);
         assert_eq!(limits.cumulative_ur_bytes, 524_288);
     }
+}
+
+#[test]
+fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
+    let item = |pool, count: usize, len| {
+        SigningRoundResponseItem::new(
+            (0..count)
+                .map(|i| ActionSignature {
+                    pool,
+                    action_index: i as u32,
+                    signature: vec![0; len].into_boxed_slice(),
+                })
+                .collect(),
+        )
+    };
+    let build = |children: Vec<SigningRoundResponseItem>| {
+        SigningRoundResponse::new(
+            &ordinary(&vec![1; children.len()]).unwrap(),
+            ReviewHash::new([0; 32]),
+            children,
+        )
+    };
+    let pq = PoolId::QuantumSafe;
+    let size = signing_limits::PQ_SIGNATURE_BYTES;
+    for n in [64, size - 1, size + 1] {
+        assert!(build(vec![item(pq, 1, n)]).is_err());
+    }
+    assert!(build(vec![item(PoolId::Transparent, 1, size)]).is_err());
+    assert!(matches!(
+        build(vec![item(pq, 9, size), item(pq, 8, size)]),
+        Err(Error::ActionSignatureCount(17))
+    ));
+    let r = build(vec![item(pq, 16, size), item(PoolId::Transparent, 1, 64)]).unwrap();
+    assert_eq!(r.limit(), signing_limits::PQ_RESPONSE);
+    let encoded = r.encode_sensitive().unwrap();
+    assert_eq!(encoded.len(), 125304);
+    assert_eq!(SigningRoundResponse::decode(&encoded).unwrap(), r);
+    assert_eq!(
+        UrFragmentEncoder::for_signing_round_response(&r, 600)
+            .unwrap()
+            .fragment_count(),
+        209
+    );
 }
