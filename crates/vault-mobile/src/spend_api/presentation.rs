@@ -36,6 +36,7 @@ pub(super) fn member_coin_funding(review: &SpendReview) -> Option<CoinFunding> {
 pub(super) enum CoinWarning {
     Payment,
     BatchPayment,
+    BatchPaymentCrossPool,
     ShieldedRecipient,
     ShieldedRecipientPublicReturn,
     MixedRecipients,
@@ -102,6 +103,7 @@ pub(super) fn presentation(
 ) -> Result<Presentation, VaultNativeStatus> {
     let mut recipients = 0;
     let mut public_recipients = 0;
+    let mut moves_between_pools = false;
     let mut paid = 0;
     let mut outgoing = 0;
     let mut has_outgoing = false;
@@ -141,12 +143,16 @@ pub(super) fn presentation(
                         && o.role != OutputRole::OwnedInternal)
             });
         let (mut inputs, mut outputs) = (0, 0);
+        // Check each transaction before opposing flows can cancel in round totals.
+        let mut changed_pools = 0;
         for balance in &r.pool_balances {
+            changed_pools += usize::from(balance.net_zat != 0);
             if matches!(balance.pool, ReviewPool::Ironwood | ReviewPool::Orchard) {
                 add(&mut inputs, balance.input_zat)?;
                 add(&mut outputs, balance.output_zat)?;
             }
         }
+        moves_between_pools |= changed_pools > 1;
         let gain = outputs.saturating_sub(inputs);
         add(&mut shielded_gain, gain)?;
         shielding &= !self_sapling
@@ -222,6 +228,9 @@ pub(super) fn presentation(
     };
     let coin_warning = coin_funding.as_ref().map(|_| match action {
         // Coin inputs expose the vault even if all recipients are shielded.
+        Action::Send if members.len() > 1 && moves_between_pools => {
+            CoinWarning::BatchPaymentCrossPool
+        }
         Action::Send if members.len() > 1 => CoinWarning::BatchPayment,
         Action::Send if shielded_recipient && public_recipient => CoinWarning::MixedRecipients,
         Action::Send if shielded_recipient && public_output => {
@@ -238,8 +247,11 @@ pub(super) fn presentation(
     Ok(Presentation {
         action,
         coin_funding,
-        public_recipient_count: matches!(coin_warning, Some(CoinWarning::BatchPayment))
-            .then_some(public_recipients),
+        public_recipient_count: matches!(
+            coin_warning,
+            Some(CoinWarning::BatchPayment | CoinWarning::BatchPaymentCrossPool)
+        )
+        .then_some(public_recipients),
         coin_warning,
         headline_zat,
         recipient_count: recipients,

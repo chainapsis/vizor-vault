@@ -22,6 +22,17 @@
       }
     },
     {
+      "id": "send_and_shield",
+      "presentation": {
+        "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "batch_payment_cross_pool",
+        "headline_zat": 1450000,
+        "public_recipient_count": 2,
+        "recipient_count": 2
+      }
+    },
+    {
       "id": "move_out_send",
       "presentation": {
         "action": "send",
@@ -58,7 +69,7 @@
       "presentation": {
         "action": "send",
         "coin_funding": "quantum_safe",
-        "coin_warning": "batch_payment",
+        "coin_warning": "batch_payment_cross_pool",
         "headline_zat": 2890000,
         "public_recipient_count": 2,
         "recipient_count": 3

@@ -84,6 +84,22 @@ fn projection_facts<'a>(
 }
 
 #[test]
+fn round_projection_schema1_matches_test_host_coin_arrays_on_v5_and_v6() {
+    let (mut review, hash) = payment_review();
+    // Exercise serialization only. A version change does not produce a signable spend.
+    for version in [5, 6] {
+        review.transaction_version = version;
+        let native = serde_json::to_value(RoundMemberJson::new(&review, *hash.as_bytes())).unwrap();
+        let encoded =
+            vault_test_host::round_fixture::review_json(&review, hash.as_bytes()).unwrap();
+        let host: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(host["quantum_safe_inputs"], json!([]));
+        assert_eq!(host["transparent_inputs"], json!([]));
+        assert_eq!(host, native, "v{version}");
+    }
+}
+
+#[test]
 fn round_projection_schema1_preserves_empty_transparent_inputs() {
     let (review, hash) = payment_review();
     let aggregate = [0x11; 32];

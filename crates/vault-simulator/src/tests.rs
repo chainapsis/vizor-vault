@@ -57,6 +57,7 @@ fn review(s: &mut Session, pq: bool) -> Value {
             let again = send(s, json!({"op":"review"}), "reviewed");
             assert!(again["review_json"] == r["review_json"] && again["binding"] == r["binding"]);
             let review: Value = serde_json::from_str(r["review_json"].as_str().unwrap()).unwrap();
+            assert_eq!(r["purpose"], "payment");
             assert!(review["review_binding"] == r["binding"] && review["purpose"] == r["purpose"]);
             return r["binding"].clone();
         }

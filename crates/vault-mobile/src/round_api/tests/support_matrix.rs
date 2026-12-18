@@ -347,7 +347,7 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
         "move_out_send" => {
             coin_request(network, vec![move_out(&wallet).pczt, external_send().pczt])
         }
-        "batch_send" | "batch_shielding" | "mixed" | "mixed_recipients" => {
+        "batch_send" | "batch_shielding" | "mixed" | "mixed_recipients" | "send_and_shield" => {
             let mut first = if case == "batch_shielding" {
                 wallet.shield().unwrap()
             } else {
@@ -357,9 +357,11 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
             let second = if case == "mixed" {
                 move_in(&wallet)
             } else {
-                if case == "mixed_recipients" {
+                if matches!(case, "mixed_recipients" | "send_and_shield") {
                     first = wallet.shield().unwrap();
-                    first.outputs[0].to = Receiver::Ironwood;
+                    if case == "mixed_recipients" {
+                        first.outputs[0].to = Receiver::Ironwood;
+                    }
                 }
                 first.inputs[0].source = 1;
                 wallet.build(&first).unwrap()
@@ -1006,6 +1008,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
     for (name, action) in [
         ("send", "send"),
         ("batch_send", "send"),
+        ("send_and_shield", "send"),
         ("move_out_send", "send"),
         ("batch_shielding", "shielding"),
         ("mixed", "send"),
@@ -1021,7 +1024,11 @@ fn coin_round_adapter_contract_matches_live_owner() {
     ] {
         let request = if matches!(
             name,
-            "shielding" | "batch_shielding" | "external_ironwood" | "mixed_recipients"
+            "shielding"
+                | "batch_shielding"
+                | "external_ironwood"
+                | "mixed_recipients"
+                | "send_and_shield"
         ) {
             // Retain only randomized Ironwood requests.
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1069,6 +1076,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
         let counts = match name {
             "move_out_send" => Some((1, 1)),
             "batch_send" => Some((4, 4)),
+            "send_and_shield" => Some((2, 2)),
             "mixed" => Some((3, 3)),
             "mixed_recipients" => Some((3, 2)),
             _ => None,
@@ -1081,7 +1089,8 @@ fn coin_round_adapter_contract_matches_live_owner() {
             assert!(shown.get("public_recipient_count").is_none(), "{name}");
         }
         let warning = match name {
-            "batch_send" | "mixed" | "mixed_recipients" | "move_out_send" => "batch_payment",
+            "batch_send" | "mixed" | "move_out_send" => "batch_payment",
+            "mixed_recipients" | "send_and_shield" => "batch_payment_cross_pool",
             "external_ironwood" => "shielded_recipient",
             "batch_shielding" => "shielding",
             _ if action == "send" => "payment",
@@ -1097,6 +1106,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
             name,
             "send"
                 | "batch_send"
+                | "send_and_shield"
                 | "move_out_send"
                 | "batch_shielding"
                 | "mixed"
@@ -1199,6 +1209,24 @@ fn coin_round_refuses_foreign_input_on_finish() {
         Err(VaultNativeStatus::PqTransparentNotOwned)
     ));
     assert!(review(begun.review()).is_err());
+}
+
+#[test]
+fn coin_round_readback_rejects_an_omitted_pool_disclosure() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = select(network);
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let request = build_coin_case("send_and_shield", network);
+    crate::spend_api::mutate_next_round_projection(Box::new(|actual| {
+        let warning = &mut actual["content"]["presentation"]["coin_warning"];
+        assert_eq!(warning, "batch_payment_cross_pool");
+        *warning = serde_json::json!("batch_payment");
+    }));
+    assert!(matches!(
+        prepare_request(request, policy, limits()),
+        Err(VaultNativeStatus::BindingMismatch)
+    ));
 }
 
 #[test]

@@ -2361,9 +2361,14 @@ void main() {
 
   for (final (name, title, warning) in [
     (
+      'send_and_shield',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      'Transparent addresses and amounts for this vault and 2 recipients are public. Amounts moving between pools are public.',
+    ),
+    (
       'mixed_recipients',
       ScreenCopy.sendFromQuantumSafeFunds,
-      'Transparent addresses and amounts for this vault and 2 of 3 recipients are public.',
+      'Transparent addresses and amounts for this vault and 2 of 3 recipients are public. Amounts moving between pools are public.',
     ),
     (
       'move_out_send',
@@ -2581,7 +2586,13 @@ void main() {
 
     for (final viewport in [
       captureViewports[1],
-      if (name == 'mixed' || name == 'move_out_send') captureViewports[0],
+      if (const {
+        'mixed',
+        'move_out_send',
+        'mixed_recipients',
+        'send_and_shield',
+      }.contains(name))
+        captureViewports[0],
     ]) {
       testWidgets(
         'coin capture review and details $name ${viewport.name}',

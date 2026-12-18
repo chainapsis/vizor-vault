@@ -2,7 +2,7 @@ use super::*;
 use std::time::Duration;
 use vault_protocol::{ReceiveStatus, UrReassembler};
 
-const REVIEW_KEYS: [&str; 26] = [
+const REVIEW_KEYS: [&str; 28] = [
     "account_commitment",
     "action_counts",
     "change_index_unusual",
@@ -20,6 +20,7 @@ const REVIEW_KEYS: [&str; 26] = [
     "opaque_zero_outputs",
     "outputs",
     "pool_balances",
+    "quantum_safe_inputs",
     "request_digest",
     "request_id",
     "required_signatures",
@@ -29,6 +30,7 @@ const REVIEW_KEYS: [&str; 26] = [
     "scope",
     "shielded_sighash",
     "transaction_version",
+    "transparent_inputs",
 ];
 
 #[test]
@@ -181,6 +183,8 @@ fn native_corpus_request_fixtures_cover_all_eight_exact_inputs_and_reviews() {
             .map(String::as_str)
             .collect::<Vec<_>>();
         assert_eq!(keys, REVIEW_KEYS);
+        assert_eq!(review["quantum_safe_inputs"], json!([]));
+        assert_eq!(review["transparent_inputs"], json!([]));
         let validated = validate_case(case).unwrap();
         assert_eq!(review["schema_version"], 1);
         assert_eq!(review["network"], network(case.network()));

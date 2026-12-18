@@ -184,9 +184,8 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
 }
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
-/// A post-quantum message has the type of the round message in the same role:
-/// one native route carries both. Unknown protocol-namespace types return 8 for
-/// local update guidance.
+/// All payments use round headers. Unknown protocol-namespace types return 8
+/// for local update guidance (UnsupportedVersion, status 23).
 /// Other unknown or malformed headers return zero.
 ///
 /// # Safety
@@ -209,7 +208,7 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
 }
 
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
-    // Retired families are recognized only to preserve the native refusal code.
+    // Only the four flat signing headers retain their native refusal code.
     // No body from these headers is parsed or admitted.
     let header = &bytes[..bytes.len().min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES)];
     for (prefix, kind) in [

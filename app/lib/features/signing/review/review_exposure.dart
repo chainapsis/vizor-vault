@@ -17,9 +17,12 @@ String? reviewExposure(
         ScreenCopy.quantumSafeFundsMixedRecipientsNote,
       CoinWarning.texPayment => ScreenCopy.texPaymentNote,
       CoinWarning.payment => ScreenCopy.quantumSafeFundsPaymentNote,
-      CoinWarning.batchPayment => ScreenCopy.coinBatchPaymentNote(
+      CoinWarning.batchPayment ||
+      CoinWarning.batchPaymentCrossPool => ScreenCopy.coinBatchPaymentNote(
         round.presentation.publicRecipientCount!,
         round.presentation.recipientCount,
+        crossPool:
+            round.presentation.coinWarning == CoinWarning.batchPaymentCrossPool,
       ),
       CoinWarning.shielding => ScreenCopy.quantumSafeFundsShieldNote,
       CoinWarning.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
