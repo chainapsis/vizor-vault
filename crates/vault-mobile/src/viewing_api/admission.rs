@@ -50,7 +50,7 @@ pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
 pub const VAULT_FACT_STALE: u32 = 2048;
 /// The camera belongs to registered work, which still owes its exact stop.
 pub const VAULT_FACT_CAMERA_RETAINED: u32 = 8192;
-pub(super) const KNOWN_FACTS: u32 = (1 << 12) - 1 | VAULT_FACT_CAMERA_RETAINED;
+pub(super) const KNOWN_FACTS: u32 = ((1 << 12) - 1) | VAULT_FACT_CAMERA_RETAINED;
 
 pub(super) fn decide_start(owner: &ViewingOwner, facts: u32) -> u32 {
     decide(owner, VAULT_ADMIT_START, facts)

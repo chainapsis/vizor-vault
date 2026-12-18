@@ -800,7 +800,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
   var testCameraAuthorizationStatus: AVAuthorizationStatus?
-  var testRequestCameraAccess: (((Bool) -> Void) -> Void)?
+  var testRequestCameraAccess: ((@escaping (Bool) -> Void) -> Void)?
   private var testInventory: (() -> IOSVaultInventory)?
   private var testInventoryObservation: (() -> IOSVaultInventoryObservation)?
   private var testCapacityReached: (() throws -> Bool)?

@@ -879,13 +879,7 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
     );
     let ticket = vault_permission_snapshot(0).ticket;
     assert_eq!(
-        vault_lifecycle_event(
-            LIFECYCLE_EFFECTS_DONE,
-            1,
-            prompt,
-            ticket
-        )
-        .status,
+        vault_lifecycle_event(LIFECYCLE_EFFECTS_DONE, 1, prompt, ticket).status,
         VaultNativeStatus::Ok
     );
     // Background admits no root, so its reset waits for the return or a Lock.

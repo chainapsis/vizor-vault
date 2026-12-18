@@ -111,8 +111,8 @@ internal sealed class AndroidCameraSession(
                             ticket,
                         )
                     }
-                    override fun error(code: String, message: String?, details: Any?) = fail()
-                    override fun notImplemented() = fail()
+                    override fun error(code: String, message: String?, details: Any?) { fail() }
+                    override fun notImplemented() { fail() }
                 }
             )
         } catch (_: Exception) { fail() }

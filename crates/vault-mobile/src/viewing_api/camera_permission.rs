@@ -171,8 +171,8 @@ impl CameraPermission {
         if request.phase == VAULT_PERMISSION_PHASE_REVOKED {
             return false;
         }
-        let callback_outstanding = request.phase == VAULT_PERMISSION_PHASE_PROMPT
-            && request.os_outcome.is_none();
+        let callback_outstanding =
+            request.phase == VAULT_PERMISSION_PHASE_PROMPT && request.os_outcome.is_none();
         let ticket = request.ticket;
         request.outcome = outcome;
         request.clear_on_ack = !callback_outstanding;

@@ -20,7 +20,7 @@ import org.robolectric.util.ReflectionHelpers
 
 /** Real Activity permission callbacks over a scripted Rust snapshot contract. */
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35])
+@Config(manifest = Config.NONE, sdk = [34])
 class AndroidCameraPermissionBridgeTest {
     private class CaptureResult : MethodChannel.Result {
         var success: Any? = null
@@ -44,7 +44,7 @@ class AndroidCameraPermissionBridgeTest {
                     mapOf("version" to 1, "accepted" to armed()),
                 )
             } else StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(null)
-            callback.reply(envelope)
+            callback.reply(envelope.apply { flip() })
         }
         override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) {}
     }
