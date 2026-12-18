@@ -2139,6 +2139,7 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain {
       messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
       messenger.call("vaultInventory", arguments: nil) {
         XCTAssertEqual(($0 as? FlutterError)?.code, "vault_inactive")
         self.expectRemovalBlocked(gate, by: .busy); replied.fulfill()
@@ -2147,7 +2148,7 @@ final class VaultTests: XCTestCase {
     wait(for: [entered], timeout: 8)
     expectRemovalBlocked(gate, by: .busy)
     onMain { bridge.resetSensitiveState(); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
     release.signal(); wait(for: [replied], timeout: 8)
     let removal = try gate.reserveRemoval(); removal.close()
   }
@@ -5976,6 +5977,7 @@ final class VaultTests: XCTestCase {
       window.makeKeyAndVisible()
       messenger.configure(bridge, presenter: presenter)
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
     }
     defer {
       onMain {
@@ -6045,7 +6047,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.readPolicies.count, readsBeforeUnlock + 3)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
   }
 
   func testSimulatorKeychainReturnedAttributesValidateExactFalseSynchronization() throws {
@@ -6541,9 +6543,21 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       if fault < 2 { sessions.phraseWriteOverride = { output in output[0] = 255; return fault == 0 ? 0 : 5 } }
       if fault == 2 { sessions.cancelStatus = 99 }
-      _ = revealPhrase(coordinator, expected: fault < 2 ? .storage : nil)
+      let words = revealPhrase(coordinator, expected: fault == 1 ? .storage : nil)
+      if fault == 0 {
+        // Rust owns the index rule. The display still refuses a word outside the dictionary.
+        let words = try XCTUnwrap(words)
+        XCTAssertEqual(words.wordIndex(at: 0), 65_280)
+        XCTAssertThrowsError(try IOSWordDisplayPacket(
+          request: .init(id: "phrase", generation: nil, revision: nil),
+          dictionary: IOSRecoveryDictionary.load(), index: { words.wordIndex(at: $0) })) {
+          XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+        }
+        closePhrase(coordinator)
+        XCTAssertNil(words.wordIndex(at: 0))
+      }
       if fault == 2 { closePhrase(coordinator, expected: .storage) }
-      XCTAssertTrue(coordinator.hasCleanupFault); XCTAssertEqual(sessions.resets, 0)
+      XCTAssertEqual(coordinator.hasCleanupFault, fault != 0); XCTAssertEqual(sessions.resets, 0)
       // Test teardown owns the fixture process owner, never a product reset fallback.
       XCTAssertTrue(IOSNativeOwner.reset())
     }
@@ -6573,15 +6587,15 @@ final class VaultTests: XCTestCase {
   func testPhraseNativeAllocationIsUntimedAndZeroedOnExplicitCloseOrMalformedWriter() throws {
     let clock = VaultTestClock()
     for mode in 0..<3 {
+      clock.set(100)
       var pointer: UnsafeMutablePointer<UInt8>?
       let result = IOSPhraseWords.reveal(deadline: 220, now: clock.now) { output in
         pointer = output.baseAddress; output[47] = mode == 2 ? 255 : 102
         if mode == 2 { output[46] = 255 }
         return 0
       }
-      if mode == 2 { XCTAssertEqual(result.failure, .storage); continue }
       let words = try result.get()
-      XCTAssertEqual(words.wordIndex(at: 23), 102)
+      XCTAssertEqual(words.wordIndex(at: 23), mode == 2 ? 65_535 : 102)
       if mode == 1 {
         clock.set(220)
         XCTAssertEqual(words.wordIndex(at: 23), 102)
@@ -6896,6 +6910,7 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { safe }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
     create(coordinator)
     // This fixture creates custody outside the bridge. Observe its current
     // session before the messenger echoes context on the first wallet-data call.
@@ -6916,7 +6931,7 @@ final class VaultTests: XCTestCase {
         safe = true
       }
     }
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
   }
 
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() throws {
@@ -6925,6 +6940,7 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
     create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let id = String(repeating: "cd", count: 32), arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
@@ -6954,7 +6970,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", wrong) as? [String: Any])?["status"] as? String, "absent")
     XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
   }
 
   func testLivePreviewWorkResumesActualSceneCoverWhileClosingWorkStaysCovered() throws {
@@ -9637,6 +9653,9 @@ final class VaultTests: XCTestCase {
   }
 
   func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {
+    // The notice reaches the whole process. A bridge an earlier test left alive
+    // may still owe a resume, so let it take that before this test counts.
+    onMain { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
     for availableBeforeLock in [false, true] {
       for leavesBeforeAvailability in [false, true] {
         let (store, _, directory) = try actualMultiWalletStore()
@@ -12972,6 +12991,7 @@ final class VaultTests: XCTestCase {
   func testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether() throws {
     let context = try preparedBridgePhrase()
     defer { closeBridgePhrase(context) }
+    XCTAssertEqual(context.sessions.resets, 1, "The first activation resets the idle session")
     let replied = expectation(description: "background closes phrase operation and PIN owner")
     var response: Any?
     let setupReads = context.keychain.readPolicies.count
@@ -13000,7 +13020,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(context.coordinator.isBusy)
     XCTAssertEqual(context.sessions.phraseWrites, 0)
     XCTAssertEqual(context.sessions.cancellations, 1)
-    XCTAssertEqual(context.sessions.resets, 0)
+    XCTAssertEqual(context.sessions.resets, 1)
     XCTAssertEqual(context.keychain.readPolicies.count, setupReads,
       "Closing the presented PIN before submit must not attempt selected authorization")
     let latePIN = expectation(description: "background must not present a late PIN")

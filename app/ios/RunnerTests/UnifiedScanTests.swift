@@ -905,7 +905,8 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.awake, "Scanner admission acquires wake before any frame selects a request")
 
     XCTAssertTrue(rig.awake)
-    rig.awake = false // The bridge revokes every wake owner on inactivity.
+    rig.idle.revokePresentations() // The bridge does this for every wake owner on inactivity.
+    XCTAssertFalse(rig.awake)
     XCTAssertTrue(rig.coordinator.allowsCamera(response["handle"] as! String))
     XCTAssertEqual(rig.neutralCancels, 0)
     rig.coordinator.didBecomeActive()
@@ -929,7 +930,8 @@ final class UnifiedScanTests: XCTestCase {
   func testRetainedScannerRestoresWakeOnForegroundReturn() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id, purpose: .any).get()
-    rig.awake = false // The bridge revokes every wake owner on inactivity.
+    rig.idle.revokePresentations() // The bridge does this for every wake owner on inactivity.
+    XCTAssertFalse(rig.awake)
     rig.coordinator.didBecomeActive(); XCTAssertTrue(rig.awake)
     retireNewAdmission(rig, response: response)
   }
