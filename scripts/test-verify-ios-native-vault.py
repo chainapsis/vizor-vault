@@ -199,7 +199,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_partial_suite_cannot_pass_even_when_every_critical_selector_passes(self):
         summary, tree = self.inventory()
-        suite = "OneTimeAddressVerificationPreferenceTests"
+        suite = "BiometricSettingsTests"
         tree["testNodes"] = [row for row in tree["testNodes"] if not row["nodeIdentifier"].startswith(suite + "/")]
         summary["passedTests"] = len(tree["testNodes"])
         with self.assertRaisesRegex(AssertionError, "partial native suite"):
