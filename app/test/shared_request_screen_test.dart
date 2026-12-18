@@ -2363,12 +2363,12 @@ void main() {
     (
       'send_and_shield',
       ScreenCopy.sendFromQuantumSafeFunds,
-      'Transparent addresses and amounts for this vault and 2 recipients are public. Amounts moving between pools are public.',
+      'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
     ),
     (
       'mixed_recipients',
       ScreenCopy.sendFromQuantumSafeFunds,
-      'Transparent addresses and amounts for this vault and 2 of 3 recipients are public. Amounts moving between pools are public.',
+      'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
     ),
     (
       'move_out_send',
@@ -2542,6 +2542,9 @@ void main() {
       await tester.pump();
       await tester.tap(details);
       await tester.pumpAndSettle();
+      if (name == 'mixed_recipients' || name == 'send_and_shield') {
+        expect(find.text(warning, findRichText: true), findsOneWidget);
+      }
       if (name == 'linked_tex') {
         expect(find.byType(TexPaymentRoute), findsOneWidget);
       }
