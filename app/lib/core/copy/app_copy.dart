@@ -44,6 +44,8 @@ abstract final class AppCopy {
     AppMessage.passphraseUnavailable =>
       'Opening with an extra word is unavailable on this phone.',
     AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',
+    AppMessage.walletChangeBusy =>
+      'The wallet could not be changed. Try again.',
     AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
     AppMessage.vaultCredentialChangeFailed =>
       'Couldn’t change the vault PIN or password. Try again.',

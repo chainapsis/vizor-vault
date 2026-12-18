@@ -15,6 +15,7 @@ enum AppMessage {
   passphraseUnavailable,
   closeHiddenVaultFirst,
   walletChangeFailed,
+  walletChangeBusy,
   vaultCredentialChanged,
   vaultCredentialChangeFailed,
   vaultBiometricsChangeFailed,
