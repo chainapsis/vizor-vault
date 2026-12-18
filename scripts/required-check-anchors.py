@@ -11,7 +11,7 @@ import re
 # The two loops whose values are not a literal list in their own header.
 CORPUS_TEST = "test/review_display_fixture_test.dart"
 CORPUS_ROOT = "const _root = '../fixtures/review-display';"
-CORPUS_PREFIX = "const _linkedTexPrefix = 'pq/';"
+CORPUS_PREFIX = "const _linkedTexPrefix = 'coin/';"
 CORPUS_LISTING = """
     final files = Directory(_root).listSync(recursive: true).whereType<File>()
         .map((file) => file.path.substring(_root.length + 1)).toList()..sort();
@@ -241,7 +241,7 @@ class DartSource:
         if statements == squeeze(CORPUS_LISTING):
             return files if name == "files" else None
         if statements == squeeze(CORPUS_LISTING + CORPUS_SPLIT) and CORPUS_PREFIX in self.text:
-            linked = [path for path in files if path.startswith("pq/")]
+            linked = [path for path in files if path.startswith("coin/")]
             return {"files": [path for path in files if path not in linked],
                     "linkedTex": linked}.get(name)
         return None
@@ -412,7 +412,7 @@ FIXTURES = "fixtures/review-display"
 FLUTTER_ROW, RUST_ROW = "host.flutter", "host.test-vault-mobile"
 # By fixture prefix: the test title and the comparison it must run.
 COMPARISONS = {
-    "pq/": ("a linked TEX route presents the Rust review values",
+    "coin/": ("a linked TEX route presents the Rust review values",
             "expect(_linkedTex(review), file['display']);"),
     "": ("decoded review presents the Rust review values",
          "expect(_presented(review), file['display']);"),
@@ -462,11 +462,11 @@ def produces(root, fixture, path, body):
         return any(not loop_item or any(re.search(loop_item, header) for header in headers)
                    for headers in unconditional(code, text, body, statement))
 
-    linked = string_list(producers, "PQ_LINKED_TEX")
+    linked = string_list(producers, "COIN_LINKED_TEX")
     if fixture in linked:
         return (path == root / PRODUCERS and chain_holds(root, "linked")
                 and runs('write(path, json!({"review": shown, "display": display}));',
-                         rf"\(\s*PQ_LINKED_TEX\[{linked.index(fixture)}\]\s*,"))
+                         rf"\(\s*COIN_LINKED_TEX\[{linked.index(fixture)}\]\s*,"))
     embedded = string_list(producers, "EMBEDDED")
     if fixture in embedded:
         return (path == root / PRODUCERS and chain_holds(root, "embedded")
@@ -498,7 +498,7 @@ def uncovered_display_fixtures(root, rows):
              if any(name.endswith(suffix) for suffix in suffixes)]
     uncovered = []
     for fixture in fixtures:
-        title, comparison = COMPARISONS["pq/" if fixture.startswith("pq/") else ""]
+        title, comparison = COMPARISONS["coin/" if fixture.startswith("coin/") else ""]
         name = f"{title}: {fixture}"
         # The full name must be registered: a shorter prefix outlives one case.
         if f"{CORPUS_TEST}: {name}" not in anchors or not dart or not dart.compares(name, comparison):

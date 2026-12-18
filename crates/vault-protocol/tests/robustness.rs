@@ -37,7 +37,7 @@ fn response() -> Message {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: [15; 64],
+            signature: [15; 64].into(),
         }],
     )
 }
@@ -49,7 +49,7 @@ fn round_response() -> Message {
             .map(|index| ActionSignature {
                 pool: PoolId::Ironwood,
                 action_index: index,
-                signature: [15; 64],
+                signature: [15; 64].into(),
             })
             .collect(),
     )
@@ -114,7 +114,7 @@ fn top_keys_are_known(kind: UrMessageType, bytes: &[u8]) -> bool {
             UrMessageType::Account => (2..=6).contains(&key) || matches!(key, 21 | 22),
             UrMessageType::RoundRequest => matches!(key, 2 | 3 | 4 | 9),
             UrMessageType::RoundResponse => matches!(key, 2 | 3 | 4 | 7 | 8 | 10 | 11),
-            UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => false,
+            UrMessageType::Unknown => false,
         }
     })
 }

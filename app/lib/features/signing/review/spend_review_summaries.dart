@@ -83,6 +83,7 @@ class SpendReviewSummary extends StatelessWidget {
         .where((output) => output.ownership == VerifiedOutputOwnership.retained)
         .toList(growable: false);
     final publicSource =
+        review.quantumSafeInputs.isNotEmpty ||
         review.transparentInputs.isNotEmpty ||
         retained.any((output) => output.poolLabel == ScreenCopy.transparent);
     final crossPool = review.movesBetweenPools;

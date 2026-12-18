@@ -78,7 +78,7 @@ fn voting_response_checks_the_reviewed_sighash_with_a_valid_signature() {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: fixture.signatures[0].try_into().unwrap(),
+            signature: fixture.signatures[0].into(),
         }],
     )
     .unwrap();

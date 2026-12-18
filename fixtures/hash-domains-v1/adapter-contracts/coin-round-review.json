@@ -1,0 +1,79 @@
+{
+  "cases": [
+    {
+      "id": "send",
+      "presentation": {
+        "action": "send",
+        "headline_zat": 1450000,
+        "recipient_count": 2
+      }
+    },
+    {
+      "id": "move_in",
+      "presentation": {
+        "action": "move_in",
+        "headline_zat": 2485000,
+        "recipient_count": 1
+      }
+    },
+    {
+      "id": "move_in_external",
+      "presentation": {
+        "action": "send",
+        "headline_zat": 2990000,
+        "recipient_count": 1
+      }
+    },
+    {
+      "id": "linked_tex",
+      "presentation": {
+        "action": "tex_payment",
+        "headline_zat": 490000,
+        "recipient_count": 2
+      }
+    },
+    {
+      "id": "move_out",
+      "presentation": {
+        "action": "move_out",
+        "headline_zat": 1450000,
+        "recipient_count": 0
+      }
+    },
+    {
+      "id": "shielding",
+      "presentation": {
+        "action": "shielding",
+        "headline_zat": 1440000,
+        "recipient_count": 0
+      }
+    },
+    {
+      "id": "external_ironwood",
+      "presentation": {
+        "action": "send",
+        "headline_zat": 1440000,
+        "recipient_count": 1
+      }
+    },
+    {
+      "id": "external_quantum_safe",
+      "presentation": {
+        "action": "send",
+        "headline_zat": 1450000,
+        "recipient_count": 2
+      }
+    },
+    {
+      "id": "own_quantum_safe",
+      "presentation": {
+        "action": "send",
+        "headline_zat": 1450000,
+        "recipient_count": 1
+      }
+    }
+  ],
+  "normalized_fields": [],
+  "public_fixture": true,
+  "schema": "vault.coin-round-adapter-contract.v1"
+}

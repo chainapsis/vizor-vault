@@ -101,7 +101,7 @@ pub fn signing_round_capacity_fixture(
                     ActionSignature {
                         pool,
                         action_index: u32::try_from(action_index).expect("capacity action index"),
-                        signature: [0x5a; 64],
+                        signature: [0x5a; 64].into(),
                     }
                 })
                 .collect();

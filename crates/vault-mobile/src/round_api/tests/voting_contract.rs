@@ -175,9 +175,7 @@ fn capture_voting_with_authority_faults(
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing")
         };
-        let RoundPrepared::Round(prepared) = &reviewing.prepared else {
-            panic!("ordinary carrier")
-        };
+        let prepared = &reviewing.prepared.0;
         assert_eq!(reviewing.binding.request, identity);
         assert_eq!(
             snapshot.review_binding().as_bytes(),
@@ -354,7 +352,7 @@ fn voting_family_contract(index: usize) -> Value {
     }
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
+        json!(vault_protocol::signing_limits::PQ_RESPONSE.frames + 1);
     add("oversized_geometry", geometry);
     // Transport characterization only: the valid review did not produce MixedPurpose.
     cases.push(json!({"id": "status_30", "status": VaultNativeStatus::MixedPurpose as u32, "review": original}));

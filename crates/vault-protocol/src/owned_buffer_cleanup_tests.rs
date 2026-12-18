@@ -15,7 +15,7 @@ fn signature(action_index: u32, fill: u8) -> ActionSignature {
     ActionSignature {
         pool: PoolId::Orchard,
         action_index,
-        signature: [fill; 64],
+        signature: [fill; 64].into(),
     }
 }
 

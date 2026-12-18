@@ -1,18 +1,10 @@
-//! One experimental post-quantum transparent request inside the round owner; and
-//! the account QR with public keys, outside it.
-//!
-//! [`crate::round_api`] owns the scan, session, lease, lifetime and cleanup of
-//! this request, as it does for a signing round. This module supplies only what
-//! differs: admission, the review, and the signature.
-//!
 //! The account QR with keys takes no request. One protected read of the selected
 //! vault, made for that reveal, yields it once. Receive display uses only the
 //! prepared viewing identity through the separate export owner.
 
 use crate::{
-    MAX_OUTPUT_BYTES, VaultNativeFinishResult, VaultNativeStatus, display,
-    experimental_policy::Claim,
-    into_buffer, selected_network, vault_api, viewing_api,
+    MAX_OUTPUT_BYTES, VaultNativeFinishResult, VaultNativeStatus, display, into_buffer, vault_api,
+    viewing_api,
     viewing_api::wallet_selection::{self, WalletAction},
 };
 use sha2::{Digest as _, Sha256};
@@ -21,20 +13,9 @@ use std::{
     sync::Mutex,
     time::Instant,
 };
-use vault_core::bonsai::{PqError, PqReview, PqSpend};
-use vault_protocol::{
-    ActionSignature, Message, PoolId, ReviewHash,
-    pq_transparent::{
-        PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest, PqTransparentResponse,
-    },
-};
-use vault_store::{
-    native_operation::{NativePqOperation, PreparedPqOperation, SigningRoundApprovalError},
-    native_vault::{
-        PAYLOAD_BYTES, VaultMaterial, VaultProcessViewingIdentity, pq_transparent::VaultPqError,
-    },
-    passphrase::NativePassphrase,
-};
+use vault_core::bonsai::PqError;
+use vault_protocol::Message;
+use vault_store::native_vault::{PAYLOAD_BYTES, VaultMaterial, pq_transparent::VaultPqError};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -311,175 +292,8 @@ pub unsafe extern "C" fn vault_custody_pq_account_qr(
     .unwrap_or_else(VaultNativeFinishResult::failure)
 }
 
-/// The store binds the request to this identity at both review and finish.
-fn require_selected_network(
-    identity: &VaultProcessViewingIdentity,
-) -> Result<(), VaultNativeStatus> {
-    if identity.signing_account().account_context().network() != selected_network() {
-        return Err(VaultNativeStatus::NetworkMismatch);
-    }
-    Ok(())
-}
-
-/// One reviewed request. Only approved finish proves its ownership claims.
-pub(crate) struct PqPrepared {
-    operation: PreparedPqOperation,
-}
-
-impl PqPrepared {
-    /// Reviews a request without the seed or a signing-setting gate.
-    pub(crate) fn new(
-        identity: &VaultProcessViewingIdentity,
-        request: PqTransparentRequest,
-    ) -> Result<(Self, Claim), VaultNativeStatus> {
-        require_selected_network(identity)?;
-        let operation = identity
-            .prepare_pq_transparent(request)
-            .map_err(map_review)?;
-        Ok((Self { operation }, Claim::unrestricted()))
-    }
-
-    pub(crate) fn request(&self) -> &PqTransparentRequest {
-        self.operation.request()
-    }
-
-    pub(crate) fn review(&self) -> &PqReview {
-        self.operation.review()
-    }
-
-    /// Every response to a request has one size, known from what it spends.
-    pub(crate) fn projected_response_bytes(&self) -> Result<usize, VaultNativeStatus> {
-        let pq = |inputs: usize| -> Result<Vec<_>, _> {
-            (0..)
-                .take(inputs)
-                .map(|index| PqInputSignature::new(index, &[0; PQ_SIGNATURE_BYTES]))
-                .collect()
-        };
-        let transparent = |inputs: usize| -> Vec<_> {
-            (0..)
-                .take(inputs)
-                .map(|action_index| ActionSignature {
-                    pool: PoolId::Transparent,
-                    action_index,
-                    signature: [0; 64],
-                })
-                .collect()
-        };
-        match self.review().spend() {
-            PqSpend::PqCoins { inputs } => pq(inputs)
-                .and_then(|signatures| PqTransparentResponse::new(self.request(), signatures)),
-            PqSpend::LinkedTex { inputs } => pq(inputs).and_then(|parent| {
-                PqTransparentResponse::for_linked_tex(self.request(), parent, transparent(1))
-            }),
-            PqSpend::MoveIn { inputs } => {
-                PqTransparentResponse::for_transparent_inputs(self.request(), transparent(inputs))
-            }
-        }
-        .and_then(|response| response.encode())
-        .map(|canonical| canonical.len())
-        .map_err(|_| VaultNativeStatus::ResponseLimit)
-    }
-
-    pub(crate) fn approve(self, observed: ReviewHash) -> Result<PqApproved, VaultNativeStatus> {
-        let operation = self
-            .operation
-            .approve(observed)
-            .map_err(|error| match error {
-                SigningRoundApprovalError::BindingMismatch => VaultNativeStatus::BindingMismatch,
-                SigningRoundApprovalError::EntropyUnavailable => VaultNativeStatus::Unavailable,
-            })?;
-        Ok(PqApproved { operation })
-    }
-}
-
-pub(crate) struct PqApproved {
-    operation: NativePqOperation,
-}
-
-impl PqApproved {
-    pub(crate) fn lease_bytes(&self) -> &[u8; 32] {
-        self.operation.lease_bytes()
-    }
-
-    pub(crate) fn into_prepared(self) -> PqPrepared {
-        PqPrepared {
-            operation: self.operation.into_prepared(),
-        }
-    }
-
-    /// Signs the approved review after proving every ownership claim in it.
-    pub(crate) fn sign(
-        self,
-        material: VaultMaterial,
-        lease: &[u8; 32],
-        passphrase: Option<&NativePassphrase>,
-        identity: &VaultProcessViewingIdentity,
-    ) -> Result<PqSigned, VaultNativeStatus> {
-        require_selected_network(identity)?;
-        let review = self.operation.review_hash();
-        let response = material
-            .finish_pq_transparent_authorized(self.operation, lease, passphrase, identity)
-            .map_err(map_signing)?;
-        let canonical = response
-            .encode()
-            .map_err(|_| VaultNativeStatus::ResponseLimit)?;
-        Ok(PqSigned {
-            response,
-            canonical,
-            review,
-        })
-    }
-}
-
-/// One signed response and the review it was approved under.
-pub(crate) struct PqSigned {
-    response: PqTransparentResponse,
-    canonical: Zeroizing<Vec<u8>>,
-    review: ReviewHash,
-}
-
-impl PqSigned {
-    pub(crate) fn response(&self) -> &PqTransparentResponse {
-        &self.response
-    }
-
-    pub(crate) fn canonical(&self) -> &[u8] {
-        &self.canonical
-    }
-
-    pub(crate) fn review(&self) -> ReviewHash {
-        self.review
-    }
-}
-
-fn map_review(error: PqError) -> VaultNativeStatus {
-    match error {
-        PqError::WrongNetwork => VaultNativeStatus::NetworkMismatch,
-        PqError::WrongAccount
-        | PqError::Funding
-        | PqError::KeyOrigin
-        | PqError::NotOwned
-        | PqError::ReviewChanged => VaultNativeStatus::BindingMismatch,
-        PqError::MultipleExternalRecipients => VaultNativeStatus::MultipleExternalRecipients,
-        PqError::ResourceLimit => VaultNativeStatus::ResourceLimit,
-        PqError::Unsupported | PqError::InputCount => VaultNativeStatus::UnsupportedRequest,
-        PqError::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
-        PqError::ExpiresBeforeActivation => VaultNativeStatus::ConsensusBranchExpiry,
-        PqError::Malformed | PqError::Outpoint | PqError::Amounts => {
-            VaultNativeStatus::InvalidInput
-        }
-        PqError::Signing => VaultNativeStatus::SigningFailed,
-    }
-}
-
-/// After authorization, `BindingMismatch` means that the protected record is not
-/// the selected vault. A false claim in the request is not that fault.
-///
-/// Review already checked ordinary keys against the stored account key, so
-/// `NotOwned` here means the seed doesn't own a claimed post-quantum key.
 fn map_signing(error: VaultPqError) -> VaultNativeStatus {
     match error {
-        VaultPqError::LeaseMismatch => VaultNativeStatus::InvalidLease,
         VaultPqError::IdentityMismatch => VaultNativeStatus::BindingMismatch,
         VaultPqError::Request(PqError::WrongNetwork) => VaultNativeStatus::NetworkMismatch,
         VaultPqError::Request(PqError::NotOwned) => VaultNativeStatus::PqTransparentNotOwned,
@@ -487,22 +301,5 @@ fn map_signing(error: VaultPqError) -> VaultNativeStatus {
             VaultNativeStatus::MultipleExternalRecipients
         }
         VaultPqError::Material(_) | VaultPqError::Request(_) => VaultNativeStatus::SigningFailed,
-    }
-}
-
-#[cfg(test)]
-mod status_tests {
-    use super::*;
-
-    #[test]
-    fn review_and_signing_keep_the_multiple_recipient_refusal() {
-        assert_eq!(
-            map_review(PqError::MultipleExternalRecipients),
-            VaultNativeStatus::MultipleExternalRecipients
-        );
-        assert_eq!(
-            map_signing(VaultPqError::Request(PqError::MultipleExternalRecipients)),
-            VaultNativeStatus::MultipleExternalRecipients
-        );
     }
 }

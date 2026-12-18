@@ -7,12 +7,10 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 
 ## Accepted request intake
 
-- Signing admits `vv-round-request`, and `vv-pq-request` on
+- Signing admits `vv-round-request` on
   [both networks](SECURITY.md#experimental-post-quantum-transparent-signing).
-  Both use one owner and the rules below. Follow the [protocol exclusions](../crates/vault-protocol/PROTOCOL.md#vault-protocol-v1)
-  before adoption, review or protected retrieval. The retired standalone
-  linked-TEX family is distinct from TEX dependencies in ordinary rounds
-  and [linked TEX payments](../crates/vault-protocol/PROTOCOL.md#linked-tex-payment) inside `vv-pq-request`.
+  [Linked TEX payments](../crates/vault-protocol/PROTOCOL.md#linked-tex-payment)
+  use two members under one approval.
 - Round children retain exact request, account, network, policy and review
   bindings. A QR cannot select the native network or change the local account.
 - The bounded JSON bridge accepts only `reset`; it cannot replace a live round
@@ -199,7 +197,7 @@ The Wallet uses 300-byte fragments for Mobile (76,800 bytes maximum) and
 Vault enforces the [shared signing limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
 regardless of sender profile. The profile does not establish optical capacity.
 
-Exceeding the [PQ input limit](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
+Exceeding the [coin input limit](../crates/vault-protocol/PROTOCOL.md#coin-funded-version-7-members)
 requires a new proposal and review.
 
 ## Platform adapters and privacy
@@ -270,10 +268,9 @@ The Rust SDK exposes `vault_protocol::signing_limits`. Wallet plans use
 `ACCOUNTED_REVIEW_BYTES` covers the reservation, while `REVIEW_JSON_BYTES`
 bounds serialization. The SDK generates the [response limits](../fixtures/mobile/response-limits.json)
 and the Kotlin, Swift and Dart constants compiled into the app and test targets.
-The same [Rust generator](../crates/vault-mobile/src/display/limits_tests.rs)
-maps the emitted review purposes to these constants. Payment and voting
-delegation use ordinary limits. PQ transparent uses PQ limits. Unknown
-purposes fail closed. Unclassified response metadata keeps its structural ceilings.
+Rust applies the ordinary limit unless a verified input needs a Bonsai
+signature. Kotlin, Swift and Dart enforce the shared outer ceiling of
+131,072 bytes and 219 primary frames.
 The ABI and signing UI scripts read the same fixture. After a limit changes, run
 `VAULT_WRITE_RESPONSE_LIMITS_FIXTURE=1 cargo test -p vault-mobile response_limits_fixture_matches_rust`
 to regenerate all four files. The test fails on drift without the flag.

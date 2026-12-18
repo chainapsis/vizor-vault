@@ -108,9 +108,7 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing")
         };
-        let RoundPrepared::Round(prepared) = &reviewing.prepared else {
-            panic!("payment")
-        };
+        let prepared = &reviewing.prepared.0;
         let geometry = snapshot.projected_response_geometry();
         let projected_again = spend_api::encode_round_review_json(
             spend_api::RoundReviewProjectionFacts {
@@ -257,7 +255,7 @@ pub(super) fn batch_adapter_contract() -> Value {
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
+        json!(vault_protocol::signing_limits::PQ_RESPONSE.frames + 1);
     capture["cases"] = json!([
         {"id": "valid", "status": 0, "review": original},
         {"id": "wrong_member_schema", "status": 0, "review": schema},

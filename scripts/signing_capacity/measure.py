@@ -48,20 +48,18 @@ def ordinary_cases():
         yield f"compact{n}", [model.Child(n // 2), model.Child(n - n // 2)]
 
 
-def payment(n, parents):
-    request, response = vectors.pq_lengths(model.PQ_PCZT, parents, n)
-    if (request, response) != model.pq_sizes(model.PQ_PCZT, parents, n):
-        raise AssertionError("PQ CBOR")
-    row = dict(inputs=n, parents=len(parents), parentBytes=sum(parents),
-               request=request, response=response,
-               narrow=model.pq_fits(model.PQ_PCZT, parents, n, True),
-               wide=model.pq_fits(model.PQ_PCZT, parents, n))
+def payment(n, linked=False):
+    children = [model.coin_child(model.COIN_PCZT, n)]
+    if linked:
+        children.append(model.coin_child(model.COIN_PCZT, 1, move=True))
+    row = ordinary(children)
+    request, response = row["request"], row["response"]
     if row["wide"]:
         s = qr.response_schedule(response)
         row.update(wideParts=qr.ceil_div(request, qr.WIDE), responseParts=s.k,
                    primaryMs=s.k * qr.INTERVAL_MS, slots=s.slots, unique=s.unique,
                    attempts=2 * s.slots, spareAttempts=qr.ATTEMPTS - 2 * s.slots,
-                   twoLoopTextBound=2 * s.slots * qr.text_bound("vv-pq-response", response, s.k))
+                   twoLoopTextBound=2 * s.slots * qr.text_bound("vv-round-response", response, s.k))
         if row["narrow"]:
             row["narrowParts"] = qr.ceil_div(request, qr.MOBILE)
     return row
@@ -113,15 +111,14 @@ def main():
                           frameGuard=qr.FRAME_LIMIT, coarse=qr.COARSE, coarseLimit=qr.COARSE_LIMIT),
         "ordinary": {name: measure(lambda: ordinary(children))
                      for name, children in ordinary_cases()},
-        "payments": [payment(n, (1024,) * n) for n in range(1, 18)],
-        "sharedParent": payment(16, (1024,)),
-        "maxParents": payment(16, (model.PARENT,) * 16),
-        "payment16": measure(lambda: payment(16, (1024,) * 16)),
+        "payments": [payment(n) for n in range(1, 17)],
+        "linkedTex16": payment(16, linked=True),
+        "payment16": measure(lambda: payment(16)),
         "partition": compare_partitions(),
         "operation64": measure(worst_intervals),
         "sweep": qr.sweep(),
         "samples": {size: qr.response_schedule(size).sample()
-                    for size in (601, 12800, 23524, 24000, 76800, 125145, 131072)},
+                    for size in (601, 12800, 23524, 24000, 76800, 125234, 131072)},
     }
     report["elapsedNs"] = time.perf_counter_ns() - started
     print(json.dumps(report, indent=2, sort_keys=True))

@@ -33,7 +33,6 @@
 		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
 		F20261201000000100000001 /* HomePresentationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000001 /* HomePresentationEffects.swift */; };
 		7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5341504C00000200000001 /* sapling-self-only-native-review.json */; };
-		7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5051523600000200000001 /* pq-transparent-reviews.json */; };
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
@@ -114,7 +113,7 @@
 		19BE12D04B7E0ABF35DBE301 /* ordinary-send-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */; };
 		19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE402 /* batch-review.json */; };
 		19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE502 /* voting-review.json */; };
-		19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE602 /* pq-review.json */; };
+		19BE12D04B7E0ABF35DBE601 /* coin-linked_tex.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE602 /* coin-linked_tex.json */; };
 		19BE12D04B7E0ABF35DBE701 /* response-metadata.json in Resources */ = {isa = PBXBuildFile; fileRef = 19BE12D04B7E0ABF35DBE702 /* response-metadata.json */; };
 		7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D4F5449564B000200000001 /* one-time-mixed-round-review.json */; };
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
@@ -218,7 +217,6 @@
 		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
 		F20261201000000200000001 /* HomePresentationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffects.swift; sourceTree = "<group>"; };
 		7D5341504C00000200000001 /* sapling-self-only-native-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sapling-self-only-native-review.json"; path = "../../../fixtures/app/sapling-self-only-native-review.json"; sourceTree = "<group>"; };
-		7D5051523600000200000001 /* pq-transparent-reviews.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "pq-transparent-reviews.json"; path = "../../../fixtures/app/pq-transparent-reviews.json"; sourceTree = "<group>"; };
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
@@ -309,7 +307,7 @@
 		19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/ordinary-send-review.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE402 /* batch-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/batch-review.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE502 /* voting-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/voting-review.json"; sourceTree = SOURCE_ROOT; };
-		19BE12D04B7E0ABF35DBE602 /* pq-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json"; sourceTree = SOURCE_ROOT; };
+		19BE12D04B7E0ABF35DBE602 /* coin-linked_tex.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/coin-linked_tex.json"; sourceTree = SOURCE_ROOT; };
 		19BE12D04B7E0ABF35DBE702 /* response-metadata.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../fixtures/hash-domains-v1/adapter-contracts/response-metadata.json"; sourceTree = SOURCE_ROOT; };
 		7D4F5449564B000200000001 /* one-time-mixed-round-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "one-time-mixed-round-review.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
@@ -399,11 +397,10 @@
 				19BE12D04B7E0ABF35DBE302 /* ordinary-send-review.json */,
 				19BE12D04B7E0ABF35DBE402 /* batch-review.json */,
 				19BE12D04B7E0ABF35DBE502 /* voting-review.json */,
-				19BE12D04B7E0ABF35DBE602 /* pq-review.json */,
+				19BE12D04B7E0ABF35DBE602 /* coin-linked_tex.json */,
 				19BE12D04B7E0ABF35DBE702 /* response-metadata.json */,
 				7D4F5449564B000200000001 /* one-time-mixed-round-review.json */,
 				7D5341504C00000200000001 /* sapling-self-only-native-review.json */,
-				7D5051523600000200000001 /* pq-transparent-reviews.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				F202612030000000200000002 /* SetupFlowTests.swift */,
@@ -741,11 +738,10 @@
 				D20261214000000100000001 /* prepared-round-frames.json in Resources */,
 				19BE12D04B7E0ABF35DBE401 /* batch-review.json in Resources */,
 				19BE12D04B7E0ABF35DBE501 /* voting-review.json in Resources */,
-				19BE12D04B7E0ABF35DBE601 /* pq-review.json in Resources */,
+				19BE12D04B7E0ABF35DBE601 /* coin-linked_tex.json in Resources */,
 				19BE12D04B7E0ABF35DBE701 /* response-metadata.json in Resources */,
 				7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */,
 				7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */,
-				7D5051523600000100000001 /* pq-transparent-reviews.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

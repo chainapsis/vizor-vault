@@ -179,7 +179,9 @@ impl ValidatedVotingDelegation {
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 orchard::ValuePool::Ironwood,
                 0,
-                response.signatures[0].signature,
+                response.signatures[0]
+                    .compact()
+                    .map_err(|_| GovernanceValidationError::Request)?,
             ))
             .map_err(|_| GovernanceValidationError::Verification)?;
         Ok(())

@@ -1,7 +1,6 @@
 use super::*;
 use crate::{VaultMobileBuffer, VaultNativeToken};
 use serde_json::Value;
-use vault_protocol::pq_transparent::PqTransparentRequest;
 
 #[path = "lifecycle.rs"]
 mod lifecycle;
@@ -57,17 +56,12 @@ struct Setup {
 fn setup(case: PublicCase) -> Setup {
     if let PublicCase::Pq(family) = case {
         let selection = install_one_time_testnet_selection();
-        let raw = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/{family}.request.cbor"
-            )),
-        )
-        .unwrap();
-        let request = PqTransparentRequest::decode(&raw).unwrap();
-        assert_eq!(request.encode().unwrap().as_slice(), raw);
         return Setup {
             selection,
-            request: RoundRequest::Pq(request),
+            request: Box::new(super::support_matrix::build_coin_case(
+                family,
+                NetworkId::Testnet,
+            )),
             predecessor: None,
         };
     }
@@ -125,17 +119,13 @@ fn setup(case: PublicCase) -> Setup {
     };
     Setup {
         selection,
-        request: RoundRequest::Round(Box::new(request)),
+        request: Box::new(request),
         predecessor,
     }
 }
 
 fn fragments(request: &RoundRequest) -> Vec<String> {
-    let mut encoder = match request {
-        RoundRequest::Round(request) => UrFragmentEncoder::for_signing_round_request(request, 200),
-        RoundRequest::Pq(request) => UrFragmentEncoder::for_pq_transparent_request(request, 200),
-    }
-    .unwrap();
+    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 200).unwrap();
     let result = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
         .collect::<Vec<_>>();
@@ -263,7 +253,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
         for reverse in [false, true] {
             let _guard = crate::lock_process_owner_for_test();
             let setup = setup(case);
-            let expected = setup.request.identity().unwrap();
+            let expected = RoundRequestIdentity::from_request(&setup.request).unwrap();
             let reviewed = tolerant_intake(&setup, reverse);
             let review = crate::vault_custody_round_review(reviewed.review.clone());
             let bytes = Buffer(review.review_json);
@@ -432,22 +422,15 @@ fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
                 let foreign = match case {
                     PublicCase::Pq(family) => {
                         let other = if family == "send" { "move_in" } else { "send" };
-                        let raw = std::fs::read(
-                            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                                "../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/{other}.request.cbor"
-                            )),
-                        )
-                        .unwrap();
-                        RoundRequest::Pq(PqTransparentRequest::decode(&raw).unwrap())
+                        Box::new(super::support_matrix::build_coin_case(
+                            other,
+                            NetworkId::Testnet,
+                        ))
                     }
-                    PublicCase::Ordinary => {
-                        RoundRequest::Round(Box::new(crate::test_governance::recoverable::request(
-                            &crate::test_governance::recoverable::FIXTURES[0],
-                        )))
-                    }
-                    _ => RoundRequest::Round(Box::new(
-                        retained_round_fixture(RetainedRoundCase::Ordinary).request,
+                    PublicCase::Ordinary => Box::new(crate::test_governance::recoverable::request(
+                        &crate::test_governance::recoverable::FIXTURES[0],
                     )),
+                    _ => Box::new(retained_round_fixture(RetainedRoundCase::Ordinary).request),
                 };
                 self::fragments(&foreign)[0].clone()
             } else {

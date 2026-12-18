@@ -69,6 +69,7 @@ class SigningRoundReviewBody extends StatelessWidget {
     }
     final publicSource = review.members.any(
       (m) =>
+          m.review.review.quantumSafeInputs.isNotEmpty ||
           m.review.review.transparentInputs.isNotEmpty ||
           m.review.review.internalOutputs.any(
             (o) => o.pool == SpendPool.transparent,

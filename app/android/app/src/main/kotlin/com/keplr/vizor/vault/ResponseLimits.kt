@@ -9,23 +9,18 @@ object ResponseLimits {
     const val maximumFrames = 219
     const val maximumMembers = 64
     const val maximumMetadataBytes = 4096
+    const val maximumResponseBytes = 131072
     const val maximumResponseSlots = 512
     const val maximumReviewBytes = 551994
     const val maximumSide = 117
-    const val ordinaryResponseBytes = 57570
-    const val ordinaryResponseFrames = 96
-    const val pqResponseBytes = 131072
-    const val pqResponseFrames = 219
     const val repairSlotsPerFragment = 2
     const val requestSourceParts = 256
     const val requestUniqueFragments = 512
     const val responseUniqueFragments = 512
     const val votingUnitZat = 12500000
 
-    internal fun forReview(purpose: String?): Pair<Long, Long>? = when (purpose) {
-        "payment" -> ordinaryResponseBytes.toLong() to ordinaryResponseFrames.toLong()
-        "voting_delegation" -> ordinaryResponseBytes.toLong() to ordinaryResponseFrames.toLong()
-        "pq_transparent" -> pqResponseBytes.toLong() to pqResponseFrames.toLong()
-        else -> null
+    internal fun supportsPurpose(purpose: String?): Boolean = when (purpose) {
+        "payment", "voting_delegation" -> true
+        else -> false
     }
 }

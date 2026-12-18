@@ -357,19 +357,23 @@ fn a_group_just_over_the_request_bytes_cannot_form_one_request() {
     ));
 }
 
-/// Transactions of `cards` cards and `change` change outputs, each from its own
-/// note, added until one more would not form a request: the envelope, the
-/// PCZT budget or the member limit stops it.
+/// `first`, then transactions of `cards` cards and `change` change outputs,
+/// each from its own note, added until one more would not form a request: the
+/// envelope, the PCZT budget or the member limit stops it.
 fn packed_to_the_cap(
     account: AccountCommitment,
-    funding: GiftCardFunding,
-    cards: usize,
-    change: usize,
-    card_memo_bytes: usize,
+    branch: SupportedConsensusBranch,
+    first: Vec<SigningRequest>,
+    (funding, cards, change, card_memo_bytes): (GiftCardFunding, usize, usize, usize),
 ) -> SigningRoundRequest {
     let network = crate::selected_network();
-    let mut children = Vec::new();
-    for index in 0..=vault_protocol::MAX_SIGNING_ROUND_MEMBERS {
+    let operation = LogicalOperationId::new([0x9e; 32]);
+    let mut children: Vec<_> = first
+        .into_iter()
+        .enumerate()
+        .map(|(index, request)| SigningRoundRequestChild::new(index as u32, request))
+        .collect();
+    for index in children.len()..=vault_protocol::MAX_SIGNING_ROUND_MEMBERS {
         let transaction = GiftCardTransaction {
             funding,
             notes: 1,
@@ -380,12 +384,7 @@ fn packed_to_the_cap(
             first_note: index,
             card_memo_bytes,
         };
-        let group = build_gift_card_transaction(
-            network,
-            target(SupportedConsensusBranch::Nu7),
-            transaction,
-        )
-        .unwrap();
+        let group = build_gift_card_transaction(network, target(branch), transaction).unwrap();
         let child = SigningRequest::new(
             RequestId::new([index as u8 + 1; 32]),
             network,
@@ -394,13 +393,38 @@ fn packed_to_the_cap(
         )
         .unwrap();
         children.push(SigningRoundRequestChild::new(index as u32, child));
-        let operation = LogicalOperationId::new([0x9e; 32]);
         if SigningRoundRequest::new(operation, network, account, children.clone()).is_err() {
             children.pop();
             return SigningRoundRequest::new(operation, network, account, children).unwrap();
         }
     }
     unreachable!("the member limit stops a request")
+}
+
+/// Scans `request` and requires its review within every limit.
+fn expect_review(request: &SigningRoundRequest, name: &str) {
+    let pczt: usize = request
+        .children()
+        .iter()
+        .map(|child| child.request().pczt().len())
+        .sum();
+    let scan = product_begin();
+    feed(&scan, request);
+    let hidden = camera_stopped(&scan).unwrap().hidden;
+    let outcome = acknowledge_hidden(&hidden);
+    let Ok(RoundHiddenOutcome::Reviewed(begun)) = outcome else {
+        panic!("{name}: {:?}", outcome.err())
+    };
+    let snapshot = review(begun.review()).unwrap();
+    let json = snapshot.data.as_ref().unwrap().review_json.len();
+    println!(
+        "{name}: {} transactions, {pczt} PCZT bytes, round review JSON {json} of {}",
+        request.children().len(),
+        signing_limits::REVIEW_JSON_BYTES
+    );
+    assert!(json <= signing_limits::REVIEW_JSON_BYTES);
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
 }
 
 #[test]
@@ -424,32 +448,37 @@ fn a_request_at_the_transport_cap_always_fits_every_review_limit() {
         ),
     ] {
         let selection = install_base_selection();
-        let request = packed_to_the_cap(selection.account_commitment, funding, cards, change, memo);
-        let pczt: usize = request
-            .children()
-            .iter()
-            .map(|c| c.request().pczt().len())
-            .sum();
-        let scan = product_begin();
-        feed(&scan, &request);
-        let hidden = camera_stopped(&scan).unwrap().hidden;
-        let outcome = acknowledge_hidden(&hidden);
-        let Ok(RoundHiddenOutcome::Reviewed(begun)) = outcome else {
-            panic!(
-                "{funding:?} {cards}+{change} memo {memo}: {:?}",
-                outcome.err()
-            )
-        };
-        let snapshot = review(begun.review()).unwrap();
-        let json = snapshot.data.as_ref().unwrap().review_json.len();
-        println!(
-            "{funding:?} {cards} cards + {change} change, memo {memo}: {} transactions, \
-             {pczt} PCZT bytes, round review JSON {json} of {}",
-            request.children().len(),
-            signing_limits::REVIEW_JSON_BYTES
+        let request = packed_to_the_cap(
+            selection.account_commitment,
+            SupportedConsensusBranch::Nu7,
+            Vec::new(),
+            (funding, cards, change, memo),
         );
-        assert!(json <= signing_limits::REVIEW_JSON_BYTES);
-        drop(snapshot);
-        terminal_cancel(begun.terminal_cancel()).unwrap();
+        expect_review(
+            &request,
+            &format!("{funding:?} {cards} cards + {change} change, memo {memo}"),
+        );
     }
+    // A Quantum-Safe coin payment beside the transactions that expand most.
+    let selection = install_base_selection();
+    let network = crate::selected_network();
+    let wallet = vault_test_host::pq_wallet::PqWallet::public_on(network, "").unwrap();
+    let coins = wallet.build(&wallet.payment().unwrap()).unwrap();
+    let coin = SigningRequest::new(
+        RequestId::new([0xfe; 32]),
+        network,
+        selection.account_commitment,
+        coins.pczt,
+    )
+    .unwrap();
+    let request = packed_to_the_cap(
+        selection.account_commitment,
+        SupportedConsensusBranch::Nu8,
+        vec![coin],
+        (Ironwood, 1, 2, 0),
+    );
+    expect_review(
+        &request,
+        "Quantum-Safe coins, then Ironwood 1 card + 2 change",
+    );
 }

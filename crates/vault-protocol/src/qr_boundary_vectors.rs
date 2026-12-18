@@ -2,9 +2,6 @@
 //! PCZT filler is structural test data, not an admissible transaction or signature.
 #[path = "../../test-support/domain_vector.rs"]
 mod domain_vector;
-use crate::pq_transparent::{
-    PqTransparentReassembler, PqTransparentRequest, PqTransparentResponse,
-};
 use crate::signing_round::{
     SigningRoundRequest, SigningRoundRequestChild, SigningRoundRequestReassembler,
     SigningRoundResponseReassembler,
@@ -265,8 +262,6 @@ fn single_part_piece_data_boundaries() {
             UrMessageType::Account,
             UrMessageType::RoundRequest,
             UrMessageType::RoundResponse,
-            UrMessageType::PqRequest,
-            UrMessageType::PqResponse,
         ] {
             let frame = ur::encode(&payload, family.as_str());
             let mut receiver =
@@ -316,24 +311,6 @@ fn every_public_reassembler_rejects_oversize_single_part_data() {
         SigningRoundResponseReassembler::new_untimed()
             .receive(
                 &ur::encode(&bytes, UrMessageType::RoundResponse.as_str()),
-                Duration::ZERO
-            )
-            .unwrap_err(),
-        expected
-    );
-    assert_eq!(
-        PqTransparentReassembler::<PqTransparentRequest>::requests(ReassemblyLifetime::Untimed)
-            .receive(
-                &ur::encode(&bytes, UrMessageType::PqRequest.as_str()),
-                Duration::ZERO
-            )
-            .unwrap_err(),
-        expected
-    );
-    assert_eq!(
-        PqTransparentReassembler::<PqTransparentResponse>::responses(ReassemblyLifetime::Untimed)
-            .receive(
-                &ur::encode(&bytes, UrMessageType::PqResponse.as_str()),
                 Duration::ZERO
             )
             .unwrap_err(),

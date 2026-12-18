@@ -212,13 +212,6 @@ fn retired_headers_preserve_native_refusal_without_decoding_the_body() {
         unsupported_request_status("ur:vv-future/body"),
         VaultNativeStatus::UnsupportedVersion
     );
-    for (frame, expected) in [("ur:vv-pq-request/body", 4), ("ur:vv-pq-response/body", 5)] {
-        assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
-        assert_eq!(
-            unsupported_request_status(frame),
-            VaultNativeStatus::UnsupportedRequest
-        );
-    }
     for frame in [
         "ur:vv-sign-request",
         "ur:vv-SIGN-request/body",

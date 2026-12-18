@@ -317,9 +317,7 @@ fn capture_live_payment(
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing round")
         };
-        let RoundPrepared::Round(prepared) = &reviewing.prepared else {
-            panic!("ordinary round")
-        };
+        let prepared = &reviewing.prepared.0;
         assert_eq!(reviewing.generation, selected.generation);
         assert!(Arc::ptr_eq(
             review.data.as_ref().unwrap(),
@@ -529,7 +527,7 @@ fn ordinary_send_adapter_contract() -> serde_json::Value {
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
+        json!(vault_protocol::signing_limits::PQ_RESPONSE.frames + 1);
     json!({"schema": "vault.ordinary-send-adapter-contract.v1", "public_fixture": true,
     "producer": "vault_mobile::round_api::prepare_request/review", "normalized_fields": [],
     "binding_proof": captured.proof, "cases": [
@@ -949,7 +947,7 @@ fn closed_policy_bounds_review_reservation_before_publication() {
 #[test]
 fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
-    let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
+    let pq = display::BONSAI_RESPONSE_LIMIT;
     for (shape, expected_count) in [
         (SigningRoundCapacityShape::LowIndices, 12),
         (SigningRoundCapacityShape::HighIndices, 12),
@@ -983,7 +981,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 #[test]
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
-    let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
+    let pq = display::BONSAI_RESPONSE_LIMIT;
     for (limit, bytes, frames) in [(ordinary, 57_570, 96), (pq, 131_072, 219)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),
@@ -1328,6 +1326,7 @@ fn protocol_signature_locations(
                 vault_core::spend::ReviewPool::Sapling => PoolId::Sapling,
                 vault_core::spend::ReviewPool::Orchard => PoolId::Orchard,
                 vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,
+                vault_core::spend::ReviewPool::QuantumSafe => PoolId::QuantumSafe,
             };
             (pool, location.action_index)
         })
@@ -1389,7 +1388,7 @@ fn assert_response_locations(
         child
             .signatures()
             .iter()
-            .all(|signature| signature.signature != [0; 64])
+            .all(|signature| signature.signature.as_ref() != [0; 64])
     );
 }
 

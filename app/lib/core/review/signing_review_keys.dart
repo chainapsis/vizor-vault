@@ -26,6 +26,7 @@ const paymentReviewContentKeys = <String>{
   'fee_zat',
   'members',
   'pools',
+  'presentation',
   'total_leaving_zat',
   'verified_intermediates',
 };

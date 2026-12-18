@@ -161,6 +161,10 @@ final class NativeSpendReview {
         'shielded_sighash': shieldedSighash,
         'inputs': _list(native['inputs']).map(_input).toList(growable: false),
         if (expectedSchemaVersion == _roundMemberSchemaVersion)
+          'quantum_safe_inputs': _list(native['quantum_safe_inputs'])
+              .map(_coinInput)
+              .toList(growable: false),
+        if (expectedSchemaVersion == _roundMemberSchemaVersion)
           'transparent_inputs': _list(native['transparent_inputs'])
               .map(_transparentInput)
               .toList(growable: false),
@@ -272,6 +276,7 @@ final class NativeSpendReview {
   };
   static const _roundMemberTopLevelKeys = {
     ..._topLevelKeys,
+    'quantum_safe_inputs',
     'transparent_inputs',
   };
 }
@@ -295,6 +300,15 @@ Map<String, dynamic> _input(Object? value) {
     'randomized_key': _hexBytes(map['randomized_key'], exactBytes: 32),
     'authorization': map['authorization'],
     'address_source': map['address_source'],
+  };
+}
+
+Map<String, dynamic> _coinInput(Object? value) {
+  final row = _object(value);
+  return {
+    ...row,
+    for (final key in ['prevout_txid', 'commitment', 'digest'])
+      key: _hexBytes(row[key], exactBytes: 32),
   };
 }
 

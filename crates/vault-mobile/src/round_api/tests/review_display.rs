@@ -36,11 +36,6 @@ const EMBEDDED: [&str; 5] = [
     "orchard-to-ironwood-migration.json",
 ];
 
-/// Linked TEX payments, from the typed Rust review: the TEX route shows these
-/// values and derives no fee. The second pays B one zatoshi, all the rest of
-/// the intermediate being B's fee; one zatoshi less is refused.
-const PQ_LINKED_TEX: [&str; 2] = ["pq/linked-tex.json", "pq/linked-tex-fee-limit.json"];
-
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-display")
 }
@@ -80,6 +75,7 @@ fn pool_name(pool: ReviewPool) -> &'static str {
         ReviewPool::Sapling => "sapling",
         ReviewPool::Orchard => "orchard",
         ReviewPool::Ironwood => "ironwood",
+        ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -317,6 +313,7 @@ fn orchard_to_ironwood(review: &vault_core::spend::SpendReview) -> Option<u64> {
             ReviewPool::Ironwood => {
                 balance.input_zat == 0 && balance.output_zat == destination.amount_zat
             }
+            ReviewPool::QuantumSafe => false,
             ReviewPool::Transparent | ReviewPool::Sapling => {
                 balance.input_zat == 0 && balance.output_zat == 0
             }
@@ -478,92 +475,62 @@ fn orchard_to_ironwood_migration_display_matches_live_owner() {
     check_embedded(EMBEDDED[4], &capture);
 }
 
-fn pq_account(network: NetworkId) -> vault_core::bonsai::PqAccount {
-    let wallet = vault_test_host::pq_wallet::PqWallet::public_on(network, "").unwrap();
-    let export = vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
-    let context = vault_core::AccountContext::from_account_export(&export).unwrap();
-    vault_core::bonsai::PqAccount {
-        account_index: context.account_index(),
-        network,
-        commitment: export.account_commitment,
-        seed_fingerprint: *export.seed_fingerprint.as_bytes(),
-        transparent_account: context.transparent_account_pubkey(),
-        orchard_viewing_key: context.orchard_fvk_bytes(),
-    }
-}
-
-fn linked_tex_display(review: &vault_core::bonsai::PqReview) -> Value {
-    let fees = review.linked_tex().expect("typed linked TEX fees");
-    let outputs = review.outputs();
-    let (temporary, rest) = outputs.split_first().unwrap();
-    let (recipient, own) = rest.split_last().unwrap();
-    json!({
-        "temporary_address": temporary.address(),
-        "temporary_zat": fees.intermediate(),
-        "recipient_address": recipient.address(),
-        "recipient_zat": review.headline_value(),
-        "transfer_fee_zat": fees.transfer_fee(),
-        "payment_fee_zat": fees.payment_fee(),
-        "network_fee_zat": review.fee(),
-        "fee_above_standard": review.fee_above_standard(),
-        "total_leaving_zat": review.total_leaving(),
-        "own_payments": own
-            .iter()
-            .map(|output| json!({"address": output.address(), "amount_zat": output.value()}))
-            .collect::<Vec<_>>(),
-    })
-}
+const COIN_LINKED_TEX: [&str; 2] = ["coin/linked-tex.json", "coin/linked-tex-fee-limit.json"];
 
 #[test]
 fn linked_tex_display_matches_live_owner() {
     use crate::round_api::pq_tests;
     let _guard = crate::lock_process_owner_for_test();
-    let _selection = pq_tests::install_on(NetworkId::Testnet);
+    let network = NetworkId::Testnet;
+    let _selection = pq_tests::install_on(network);
     let wallet = pq_tests::wallet();
     let pair = wallet.linked_tex(true).unwrap();
-    let account = pq_tests::testnet_account(None);
     let intermediate = pair.payment.coins[0].value;
     let at_limit = wallet
         .tex_child(&pair.payment, pair.recipient, intermediate - 1)
         .unwrap();
+    let request = |child: &Vec<u8>| {
+        support_matrix::coin_request(network, vec![pair.parent.pczt.clone(), child.clone()])
+    };
+    let policy =
+        || SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
     for (path, child) in [
-        (PQ_LINKED_TEX[0], &pair.child.pczt),
-        (PQ_LINKED_TEX[1], &at_limit.pczt),
+        (COIN_LINKED_TEX[0], &pair.child.pczt),
+        (COIN_LINKED_TEX[1], &at_limit.pczt),
     ] {
-        let request = pair.request(NetworkId::Testnet, account, child);
-        let typed = vault_core::bonsai::review(pq_account(NetworkId::Testnet), &request).unwrap();
-        let display = linked_tex_display(&typed);
-        let reviewed = pq_tests::review(&request).unwrap();
-        let (shown, _) = reviewed.shown().unwrap();
-        // The native review carries the same typed facts.
-        let carried = &shown["content"]["linked_tex"];
-        assert_eq!(carried["intermediate_zat"], display["temporary_zat"]);
-        assert_eq!(carried["transfer_fee_zat"], display["transfer_fee_zat"]);
-        assert_eq!(carried["payment_fee_zat"], display["payment_fee_zat"]);
+        let request = request(child);
+        let begun = prepare_request(request.clone(), policy(), limits()).unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let capture = capture_live_payment(&request, &snapshot);
+        let shown = capture.parsed;
+        let typed = capture.display;
+        let a = &typed["members"][0];
+        let b = &typed["members"][1];
+        let destination = &b["recipients"][0];
         assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
-            VaultNativeStatus::Ok
+            destination["amount_zat"].as_u64().unwrap() + b["fee_zat"].as_u64().unwrap(),
+            intermediate
         );
-        pq_tests::assert_retired();
+        let display = json!({
+            "temporary_address": shown["content"]["members"][0]["review"]["outputs"][0]["address"],
+            "temporary_zat": intermediate,
+            "recipient_address": destination["address"],
+            "recipient_zat": destination["amount_zat"],
+            "transfer_fee_zat": a["fee_zat"],
+            "payment_fee_zat": b["fee_zat"],
+            "network_fee_zat": typed["fee_zat"],
+            "fee_above_standard": typed["fee_above_standard"],
+            "total_leaving_zat": typed["total_leaving_zat"],
+            "own_payments": [{"address":a["recipients"][0]["address"], "amount_zat":a["recipients"][0]["amount_zat"]}],
+        });
         write(path, json!({"review": shown, "display": display}));
+        drop(snapshot);
+        terminal_cancel(begun.terminal_cancel()).unwrap();
     }
-    assert_eq!(
-        linked_tex_display(
-            &vault_core::bonsai::review(
-                pq_account(NetworkId::Testnet),
-                &pair.request(NetworkId::Testnet, account, &at_limit.pczt)
-            )
-            .unwrap()
-        )["recipient_zat"],
-        1
-    );
-    // B's fee may not take the whole intermediate.
     let over = wallet
         .tex_child(&pair.payment, pair.recipient, intermediate)
         .unwrap();
-    let refused = pq_tests::review(&pair.request(NetworkId::Testnet, account, &over.pczt));
-    assert_eq!(refused.err(), Some(VaultNativeStatus::InvalidInput));
-    pq_tests::assert_retired();
+    assert!(prepare_request(request(&over.pczt), policy(), limits()).is_err());
 }
 
 #[test]
@@ -590,7 +557,7 @@ fn review_display_directory_lists_only_generated_cases() {
     let mut expected: Vec<String> = REFERENCED
         .iter()
         .chain(EMBEDDED.iter())
-        .chain(PQ_LINKED_TEX.iter())
+        .chain(COIN_LINKED_TEX.iter())
         .map(|path| (*path).to_owned())
         .collect();
     expected.sort();

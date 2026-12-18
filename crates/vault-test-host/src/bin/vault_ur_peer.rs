@@ -1,7 +1,6 @@
 //! Test-only stdin peer for Vizor Wallet's end-to-end tests. It signs with a
-//! synthetic restored test account, and only: exact public vectors, an
-//! independently rebuilt Quantum-Safe payment, and Wallet's parity cases,
-//! whose review facts each case pins (see `parity`).
+//! synthetic restored test account and accepts exact public vectors and
+//! Wallet parity cases with pinned review facts (see `parity`).
 use serde::Deserialize;
 use std::{
     io::{self, BufRead, Read, Write},
@@ -11,24 +10,18 @@ use vault_core::{
     SupportedConsensusBranch, signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
 use vault_protocol::{
-    Message, NetworkId, ReassemblyLifetime, UrFragmentEncoder as Encoder, pq_transparent::*,
-    signing_limits::*, signing_round::*,
+    Message, NetworkId, UrFragmentEncoder as Encoder, signing_limits::*, signing_round::*,
 };
 use vault_store::{
-    native_operation::{PreparedPqOperation, PreparedSigningRound},
+    native_operation::PreparedSigningRound,
     native_vault::{VaultDraft, VaultMaterial},
     passphrase::NativePassphrase,
 };
 use zeroize::Zeroizing;
-#[path = "vault_ur_peer/dynamic.rs"]
-mod dynamic;
 #[path = "vault_ur_peer/parity.rs"]
 mod parity;
 const PAY: &[u8] = include_bytes!(
     "../../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
-);
-const PQ: &[u8] = include_bytes!(
-    "../../../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/send.request.cbor"
 );
 const N: NetworkId = NetworkId::Testnet;
 const SIZE: usize = RESPONSE_FRAGMENT_BYTES;
@@ -73,7 +66,6 @@ fn signer_on(network: NetworkId) -> R<VaultMaterial> {
 }
 enum Prepared {
     Pay(Box<PreparedSigningRound>),
-    Pq(Box<PreparedPqOperation>),
 }
 enum State {
     Start,
@@ -94,7 +86,6 @@ struct Peer {
     parity: Option<(parity::Case, u32)>,
     clock: Instant,
     pay: SigningRoundRequestReassembler,
-    pq: PqTransparentReassembler<PqTransparentRequest>,
 }
 impl Peer {
     fn network(&self) -> NetworkId {
@@ -118,12 +109,7 @@ impl Peer {
         }
         .map_err(|_| INTERNAL)?;
         let mut a = id.account_export().map_err(|_| INTERNAL)?;
-        if self.parity.is_some()
-            || matches!(
-                self.case.as_str(),
-                "acct-keys" | "acct-wrong" | "pq-dynamic"
-            )
-        {
+        if self.parity.is_some() || matches!(self.case.as_str(), "acct-keys" | "acct-wrong") {
             a = a.with_pq_keys(Some(
                 s.pq_account_keys(pass.as_ref(), &id)
                     .map_err(|_| INTERNAL)?,
@@ -196,96 +182,7 @@ impl Peer {
                     Prepared::Pay(Box::new(p)),
                     g.canonical_bytes(),
                     g.fragment_count(),
-                    ORDINARY_RESPONSE,
-                )
-            }
-            "pq-small" | "pq-wallet" | "pq-dynamic" => {
-                let PqTransparentReceiveStatus::Complete(req) = self
-                    .pq
-                    .receive(ur, self.clock.elapsed())
-                    .map_err(|_| FRAME)?
-                else {
-                    return Ok("progress");
-                };
-                let id = signer()?.process_viewing_identity().map_err(|_| INTERNAL)?;
-                let fixed = PqTransparentRequest::decode(PQ).map_err(|_| DENY)?;
-                // Derive only from the compiled vector, never from incoming funding.
-                let mut dynamic_fee = None;
-                let reference = if self.case == "pq-dynamic" {
-                    let (expected, fee) = dynamic::reference(req.request_id())?;
-                    dynamic_fee = Some(fee);
-                    expected
-                } else if self.case == "pq-wallet" {
-                    let raw = fixed.funding().next().ok_or(DENY)?;
-                    let (_, unsigned) =
-                        vault_test_host::pq_wallet::without_signatures(raw).map_err(|_| DENY)?;
-                    if raw == unsigned || fixed.funding().len() != 1 {
-                        return Err(DENY);
-                    }
-                    PqTransparentRequest::new(
-                        fixed.request_id(),
-                        N,
-                        fixed.account_commitment(),
-                        fixed.pczt(),
-                        &[&unsigned],
-                    )
-                    .map_err(|_| DENY)?
-                } else {
-                    fixed
-                };
-                if req.network() != N
-                    || req.encode().map_err(|_| FRAME)? != reference.encode().map_err(|_| DENY)?
-                {
-                    return Err(DENY);
-                }
-                let binding = id
-                    .review_pq_transparent(&reference)
-                    .map_err(|_| REVIEW)?
-                    .hash();
-                let p = id.prepare_pq_transparent(req).map_err(|_| REVIEW)?;
-                let reviews: serde_json::Value = serde_json::from_slice(include_bytes!(
-                    "../../../../fixtures/hash-domains-v1/adapter-contracts/pq-review.json"
-                ))
-                .map_err(|_| DENY)?;
-                let expected = &reviews["families"][0]["cases"][0]["review"];
-                if let Some(fee) = dynamic_fee {
-                    if binding != p.review().hash()
-                        || p.review().input_value() != 1_000_000
-                        || p.review().fee() != fee
-                        // Scope 0 is an own-address payment, not verified return.
-                        || p.review().total_leaving() != 1_000_000
-                        || p.review().recipient_count() != 2
-                        || p.review().outputs().len()!=2
-                        || p.review().outputs()[0].value()!=100_000
-                        || p.review().outputs()[0].is_claimed_own_key()
-                        || !p.review().outputs()[1].is_claimed_own_key()
-                        || p.review().outputs()[1].value()!=900_000-fee
-                    {
-                        return Err(DENY);
-                    }
-                } else if binding != p.review().hash()
-                    || (self.case == "pq-small"
-                        && expected["review_binding"] != hex::encode(p.review().hash().as_bytes()))
-                    || expected["content"]["input_zat"] != p.review().input_value()
-                    || expected["content"]["expiry_height"] != p.review().expiry_height()
-                    || expected["content"]["fee_zat"] != p.review().fee()
-                    || expected["content"]["total_leaving_zat"] != p.review().total_leaving()
-                {
-                    return Err(("fixture", "binding", 20));
-                }
-                let sig = PqInputSignature::new(0, &[0; PQ_SIGNATURE_BYTES]).map_err(|_| LIMIT)?;
-                let len = PqTransparentResponse::new(p.request(), vec![sig])
-                    .and_then(|r| r.encode())
-                    .map_err(|_| LIMIT)?
-                    .len();
-                if expected["projected_response_geometry"]["canonical_bytes"] != len {
-                    return Err(LIMIT);
-                }
-                (
-                    Prepared::Pq(Box::new(p)),
-                    len,
-                    len.div_ceil(SIZE),
-                    PQ_RESPONSE,
+                    g.limit(),
                 )
             }
             _ => return Err(DENY),
@@ -305,60 +202,39 @@ impl Peer {
         let id = signer_on(network)?
             .process_viewing_identity()
             .map_err(|_| INTERNAL)?;
-        let (prepared, projected) = match case.family {
-            parity::Family::Round => {
-                let SigningRoundRequestReceiveStatus::Complete(req) = self
-                    .pay
-                    .receive(ur, self.clock.elapsed())
-                    .map_err(|_| FRAME)?
-                else {
-                    return Ok("progress");
-                };
-                if req.network() != network {
-                    return Err(DENY);
-                }
-                let first = req.children().first().ok_or(DENY)?;
-                let branch = SupportedConsensusBranch::from_pczt(
-                    first.request().pczt(),
-                    vault_core::MAX_PCZT_BYTES,
+        let (prepared, projected) = {
+            let SigningRoundRequestReceiveStatus::Complete(req) = self
+                .pay
+                .receive(ur, self.clock.elapsed())
+                .map_err(|_| FRAME)?
+            else {
+                return Ok("progress");
+            };
+            if req.network() != network {
+                return Err(DENY);
+            }
+            let first = req.children().first().ok_or(DENY)?;
+            let branch = SupportedConsensusBranch::from_pczt(
+                first.request().pczt(),
+                vault_core::MAX_PCZT_BYTES,
+            )
+            .map_err(|_| REVIEW)?;
+            let p = id
+                .prepare_signing_request(
+                    SpendPolicy::provisional_exact(network, branch),
+                    *req,
+                    SigningRoundLimits::for_signing_request().map_err(|_| REVIEW)?,
                 )
                 .map_err(|_| REVIEW)?;
-                let p = id
-                    .prepare_signing_request(
-                        SpendPolicy::provisional_exact(network, branch),
-                        *req,
-                        SigningRoundLimits::for_signing_request().map_err(|_| REVIEW)?,
-                    )
-                    .map_err(|_| REVIEW)?;
-                parity::check_round(case, &p)?;
-                let g = p.response_projection(SIZE).map_err(|_| LIMIT)?;
-                if g.canonical_bytes() > ORDINARY_RESPONSE.bytes
-                    || g.fragment_count() > ORDINARY_RESPONSE.frames
-                {
-                    return Err(LIMIT);
-                }
-                (
-                    Prepared::Pay(Box::new(p)),
-                    Some((g.canonical_bytes(), g.fragment_count())),
-                )
+            parity::check_round(case, &p)?;
+            let g = p.response_projection(SIZE).map_err(|_| LIMIT)?;
+            if g.canonical_bytes() > g.limit().bytes || g.fragment_count() > g.limit().frames {
+                return Err(LIMIT);
             }
-            parity::Family::Pq => {
-                let PqTransparentReceiveStatus::Complete(req) = self
-                    .pq
-                    .receive(ur, self.clock.elapsed())
-                    .map_err(|_| FRAME)?
-                else {
-                    return Ok("progress");
-                };
-                if req.network() != network {
-                    return Err(DENY);
-                }
-                let p = id.prepare_pq_transparent(req).map_err(|_| REVIEW)?;
-                parity::check_pq(case, p.review())?;
-                // The response's size depends on how many coins of each kind
-                // the request spends; `approve` bounds the actual response.
-                (Prepared::Pq(Box::new(p)), None)
-            }
+            (
+                Prepared::Pay(Box::new(p)),
+                Some((g.canonical_bytes(), g.fragment_count())),
+            )
         };
         self.state = State::ParityReview(seq, prepared, projected);
         Ok("reviewed")
@@ -367,10 +243,7 @@ impl Peer {
         if self.parity.is_some() {
             return self.approve_parity(n);
         }
-        if !matches!(
-            self.case.as_str(),
-            "pay-one" | "pq-small" | "pq-wallet" | "pq-dynamic"
-        ) {
+        if !matches!(self.case.as_str(), "pay-one") {
             return Err(DENY);
         }
         let State::Review(seq, p, len, count) = std::mem::replace(&mut self.state, State::Done)
@@ -424,9 +297,6 @@ impl Peer {
                         | "acct-a-return"
                         | "acct-wrong"
                         | "pay-one"
-                        | "pq-small"
-                        | "pq-wallet"
-                        | "pq-dynamic"
                         | "ordinary-review"
                         | "tex-review"
                 ) {
@@ -481,7 +351,6 @@ impl Peer {
                 None,
             ) => {
                 self.pay.cancel();
-                self.pq.cancel();
                 self.state = Done;
                 "cancelled"
             }
@@ -509,20 +378,7 @@ fn sign(
             (
                 Encoder::for_signing_round_response(r.response(), SIZE).map_err(|_| LIMIT)?,
                 r.canonical_response().len(),
-                ORDINARY_RESPONSE,
-            )
-        }
-        Prepared::Pq(p) => {
-            let b = p.review().hash();
-            let op = p.approve(b).map_err(|_| INTERNAL)?;
-            let lease = Zeroizing::new(*op.lease_bytes());
-            let r = s
-                .finish_pq_transparent_authorized(op, &lease, None, id)
-                .map_err(|_| INTERNAL)?;
-            (
-                Encoder::for_pq_transparent_response(&r, SIZE).map_err(|_| LIMIT)?,
-                r.encode().map_err(|_| LIMIT)?.len(),
-                PQ_RESPONSE,
+                r.response().limit(),
             )
         }
     })
@@ -534,7 +390,6 @@ fn fresh() -> Peer {
         parity: None,
         clock: Instant::now(),
         pay: SigningRoundRequestReassembler::new_untimed(),
-        pq: PqTransparentReassembler::requests(ReassemblyLifetime::Untimed),
     }
 }
 
@@ -602,34 +457,13 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     #[test]
-    fn reject_another_valid_public_request() {
-        let bytes = include_bytes!(
-            "../../../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/move_in.request.cbor"
-        );
-        let req = PqTransparentRequest::decode(bytes).unwrap();
-        let mut e = Encoder::for_pq_transparent_request(&req, 300).unwrap();
-        let mut p = fresh();
-        p.case = "pq-small".into();
-        for n in 1..=e.fragment_count() {
-            let result = p.feed(n as u32, &e.next_fragment().unwrap());
-            if n == e.fragment_count() {
-                assert_eq!(result, Err(DENY))
-            } else {
-                assert_eq!(result, Ok("progress"))
-            }
-        }
-    }
-    #[test]
     fn review_public_requests() {
-        for id in ["pay-one", "pq-small"] {
+        {
             let mut p = fresh();
-            p.case = id.into();
-            let mut e = if id == "pay-one" {
+            p.case = "pay-one".into();
+            let mut e =
                 Encoder::for_signing_round_request(&SigningRoundRequest::decode(PAY).unwrap(), 300)
-            } else {
-                Encoder::for_pq_transparent_request(&PqTransparentRequest::decode(PQ).unwrap(), 300)
-            }
-            .unwrap();
+                    .unwrap();
             for n in 1..=e.fragment_count() {
                 let result = p.feed(n as u32, &e.next_fragment().unwrap());
                 assert_eq!(
@@ -639,7 +473,7 @@ mod tests {
                     } else {
                         "progress"
                     }),
-                    "{id}"
+                    "pay-one"
                 );
             }
         }

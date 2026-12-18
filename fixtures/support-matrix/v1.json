@@ -23,7 +23,7 @@
       "own_quantum_safe": "the selected account's own Quantum-Safe address"
     },
     "mode": {
-      "ordinary": "one payment request, including a linked TEX round and a vv-pq-request",
+      "ordinary": "one payment request, including linked TEX or coin-funded members",
       "batch": "one round of independent payment members",
       "voting": "one round of voting delegation members"
     },
@@ -31,7 +31,6 @@
     "known_gap": "a row where Wallet and Vault disagree; wallet_creates is whether Wallet builds the row's request as Vault reviews it, so a request Vault reviews as another kind does not count",
     "total_rule": {
       "payment_external_plus_fee": "total leaving is the external output value of every pool plus the fee",
-      "pq_input_less_kept": "total leaving is the input value less proven returns; the headline is the sum of headline outputs",
       "voting_delegated_sum": "the delegated amount is the sum of the members' delegated amounts; there is no fee or total leaving"
     }
   },
@@ -184,8 +183,8 @@
       "id": "ordinary-transparent-quantum-safe",
       "mode": "ordinary", "funding": "transparent", "recipient": "quantum_safe", "output_pool": "quantum_safe",
       "shape": "P2PKH coins to another wallet's Quantum-Safe address, without a key origin of this seed",
-      "networks": ["mainnet", "testnet"], "sample": "pq:move_in_external",
-      "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:move_in_external",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
@@ -216,16 +215,16 @@
       "id": "ordinary-transparent-own-quantum-safe",
       "mode": "ordinary", "funding": "transparent", "recipient": "own_quantum_safe", "output_pool": "quantum_safe",
       "shape": "Move-in: P2PKH coins to the account's first Quantum-Safe key",
-      "networks": ["mainnet", "testnet"], "sample": "pq:move_in",
-      "vault": {"processes": true, "review": "pq_transparent:move_in", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:move_in",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-transparent",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "transparent", "output_pool": "transparent",
       "shape": "Quantum-Safe coin to an external P2PKH address, change to the spent key",
-      "networks": ["mainnet", "testnet"], "sample": "pq:send",
-      "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:send",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
@@ -248,48 +247,48 @@
       "id": "ordinary-quantum-safe-tex",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "tex", "output_pool": "transparent",
       "shape": "Linked Bonsai payment: Quantum-Safe coin to an ephemeral coin, then to the TEX script, in one request",
-      "networks": ["mainnet", "testnet"], "sample": "pq:linked_tex",
-      "vault": {"processes": true, "review": "pq_transparent:tex_payment", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:linked_tex",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-quantum-safe",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "quantum_safe", "output_pool": "quantum_safe",
       "shape": "Quantum-Safe coin to another wallet's Quantum-Safe address, change to the spent key",
-      "networks": ["mainnet", "testnet"], "sample": "pq:external_quantum_safe",
-      "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:external_quantum_safe",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-own-quantum-safe",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "own_quantum_safe", "output_pool": "quantum_safe",
       "shape": "Quantum-Safe coin to the account's own first Quantum-Safe key",
-      "networks": ["mainnet", "testnet"], "sample": "pq:own_quantum_safe",
-      "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:own_quantum_safe",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-own-transparent",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "own_transparent", "output_pool": "transparent",
       "shape": "Move-out: Quantum-Safe coin to the account's own P2PKH address with its path",
-      "networks": ["mainnet", "testnet"], "sample": "pq:move_out",
-      "vault": {"processes": true, "review": "pq_transparent:move_out", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:move_out",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-own-shielded",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "own_shielded", "output_pool": "ironwood",
       "shape": "Shielding: Quantum-Safe coin to the account's own internal Ironwood address",
-      "networks": ["mainnet", "testnet"], "sample": "pq:shielding",
-      "vault": {"processes": true, "review": "pq_transparent:shielding", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:shielding",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
       "id": "ordinary-quantum-safe-shielded-ua",
       "mode": "ordinary", "funding": "quantum_safe", "recipient": "shielded_ua", "output_pool": "ironwood",
       "shape": "Quantum-Safe coin to another wallet's Ironwood receiver",
-      "networks": ["mainnet", "testnet"], "sample": "pq:external_ironwood",
-      "vault": {"processes": true, "review": "pq_transparent:send", "total_rule": "pq_input_less_kept", "refusal": null},
+      "networks": ["mainnet", "testnet"], "sample": "round_coins:external_ironwood",
+      "vault": {"processes": true, "review": "payment", "total_rule": "payment_external_plus_fee", "refusal": null},
       "known_gap": null
     },
     {
@@ -324,7 +323,7 @@
     },
     {
       "network": ["mainnet", "testnet"], "mode": ["batch"], "funding": ["quantum_safe"], "recipient": ["shielded_ua", "transparent", "tex", "quantum_safe", "own_shielded", "own_transparent", "own_quantum_safe"],
-      "reason": "not a request shape: a vv-pq-request carries one payment"
+      "reason": "no public batch sample; each batch member follows its ordinary row"
     },
     {
       "network": ["mainnet", "testnet"], "mode": ["voting"], "funding": ["orchard"], "recipient": ["transparent", "tex", "quantum_safe", "own_shielded", "own_transparent", "own_quantum_safe"],

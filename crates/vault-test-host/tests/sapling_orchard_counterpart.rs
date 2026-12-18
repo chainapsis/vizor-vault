@@ -588,13 +588,13 @@ fn apply_original_response(original: Pczt, response: &SigningRoundResponse) -> P
         match signature.pool {
             PoolId::Sapling => signing.apply_sapling_signature(
                 signature.action_index as usize,
-                signature.signature.into(),
+                signature.compact().unwrap().into(),
             ),
             PoolId::Orchard => signing.apply_orchard_signature(
                 signature.action_index as usize,
-                signature.signature.into(),
+                signature.compact().unwrap().into(),
             ),
-            PoolId::Ironwood | PoolId::Transparent => {
+            PoolId::QuantumSafe | PoolId::Ironwood | PoolId::Transparent => {
                 panic!("unexpected counterpart response pool")
             }
         }

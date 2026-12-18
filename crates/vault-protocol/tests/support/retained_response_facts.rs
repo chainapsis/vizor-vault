@@ -20,7 +20,7 @@ pub fn structural_response(body: &[u8], request: &SigningRoundRequest) -> Signin
                         signatures.push(ActionSignature {
                             pool: PoolId::try_from(d.u8().unwrap()).unwrap(),
                             action_index: d.u32().unwrap(),
-                            signature: d.bytes().unwrap().try_into().unwrap(),
+                            signature: d.bytes().unwrap().into(),
                         });
                     }
                     members.push(SigningRoundResponseItem::new(signatures));

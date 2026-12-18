@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import '../qr/response_limits.dart';
 import 'native_spend_review.dart';
-import 'pq_review_keys.dart';
 import 'signing_review_keys.dart';
 import 'spend_review.dart';
 import 'review_projection_failure.dart';
@@ -12,11 +11,10 @@ part 'round_codes.dart';
 const _maximumMoney = ResponseLimits.maximumMoney;
 const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
 const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
-const _maximumPqOutputs = ResponseLimits.maximumPqOutputs;
 const _maximumBallots = ResponseLimits.maximumBallots;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
-enum NativeSigningRoundPurpose { payment, votingDelegation, pqTransparent }
+enum NativeSigningRoundPurpose { payment, votingDelegation }
 
 final class NativeSigningRoundPool {
   const NativeSigningRoundPool._({
@@ -135,101 +133,6 @@ final class NativeVotingRoundContent extends NativeSigningRoundContent {
   final List<NativeVotingRoundMember> members;
 }
 
-enum NativePqTransparentOutputKind {
-  ephemeral,
-  transparent,
-  quantumSafe,
-
-  /// Returns to a transparent address that native code proved ours.
-  transparentChange,
-
-  /// Becomes a shielded note that native code proved ours.
-  shielded,
-  shieldedPayment,
-}
-
-enum PqReviewAction { send, moveIn, moveOut, shielding, texPayment }
-
-enum PqInputKind { transparent, quantumSafe }
-
-enum PqOutputRole { recipient, ownAddressPayment, verifiedReturn, intermediate }
-
-final class NativePqTransparentOutput {
-  const NativePqTransparentOutput._({
-    required this.kind,
-    required this.address,
-    required this.amountZat,
-    required this.role,
-    required this.headline,
-  });
-  final NativePqTransparentOutputKind kind;
-  final String address;
-  final int amountZat;
-  final PqOutputRole role;
-  final bool headline;
-
-  bool get isQuantumSafe => kind == NativePqTransparentOutputKind.quantumSafe;
-  bool get isShielded =>
-      kind == NativePqTransparentOutputKind.shielded ||
-      kind == NativePqTransparentOutputKind.shieldedPayment;
-}
-
-/// Rust's verified fees of a linked TEX payment. B spends the intermediate in
-/// full; display reads these values and derives none of them.
-final class NativePqLinkedTexFees {
-  const NativePqLinkedTexFees._({
-    required this.intermediateZat,
-    required this.transferFeeZat,
-    required this.paymentFeeZat,
-  });
-  final int intermediateZat;
-  final int transferFeeZat;
-  final int paymentFeeZat;
-}
-
-final class NativePqTransparentContent extends NativeSigningRoundContent {
-  const NativePqTransparentContent._({
-    required super.network,
-    required super.accountCommitmentHex,
-    required this.action,
-    required this.inputKind,
-    required this.inputZat,
-    required this.headlineZat,
-    required this.recipientCount,
-    required this.feeZat,
-    required this.feeAboveStandard,
-    required this.changeIndexUnusual,
-    required this.totalLeavingZat,
-    required this.keptZat,
-    required this.expiryHeight,
-    required this.linkedTexFees,
-    required this.outputs,
-  });
-
-  final PqReviewAction action;
-
-  /// A Bonsai payment and the linked TEX payment that spends its
-  /// intermediate output, approved together.
-  bool get linkedTex => action == PqReviewAction.texPayment;
-
-  /// Both fees of a linked TEX payment, as Rust verified them; null for every
-  /// other action. Rust also fixes the outputs: the intermediate first, then
-  /// own-key payments, then the TEX payment last.
-  final NativePqLinkedTexFees? linkedTexFees;
-
-  final PqInputKind inputKind;
-  final int inputZat;
-  final int headlineZat;
-  final int recipientCount;
-  final int feeZat;
-  final bool feeAboveStandard;
-  final bool changeIndexUnusual;
-  final int totalLeavingZat;
-  final int keptZat;
-  final int expiryHeight;
-  final List<NativePqTransparentOutput> outputs;
-}
-
 final class NativeSigningRoundReview {
   factory NativeSigningRoundReview.fromNative(
     Object? value, {
@@ -256,9 +159,8 @@ final class NativeSigningRoundReview {
         map['member_count'],
         ResponseLimits.maximumMembers,
       );
-      final (maximumBytes, maximumFrames) = ResponseLimits.forReview(
-        map['purpose'],
-      );
+      const maximumBytes = ResponseLimits.maximumResponseBytes;
+      const maximumFrames = ResponseLimits.maximumFrames;
       final geometry = _object(map['projected_response_geometry']);
       _keys(geometry, projectedResponseGeometryKeys);
       final projectedBytes = _uint(geometry['canonical_bytes'], maximumBytes);
@@ -281,7 +183,6 @@ final class NativeSigningRoundReview {
           envelopeBytes: byteCount,
         ),
         NativeSigningRoundPurpose.votingDelegation => _voting(content),
-        NativeSigningRoundPurpose.pqTransparent => _pqTransparent(content),
       };
       if (parsed.network != network ||
           parsed.accountCommitmentHex != accountCommitment) {
@@ -323,7 +224,6 @@ final class NativeSigningRoundReview {
   NativeSigningRoundPurpose get purpose => switch (content) {
     _PaymentContent() => NativeSigningRoundPurpose.payment,
     NativeVotingRoundContent() => NativeSigningRoundPurpose.votingDelegation,
-    NativePqTransparentContent() => NativeSigningRoundPurpose.pqTransparent,
   };
   SpendNetwork get network => content.network;
   String get accountCommitmentHex => content.accountCommitmentHex;
@@ -331,18 +231,14 @@ final class NativeSigningRoundReview {
   NativeVotingRoundContent? get voting => content is NativeVotingRoundContent
       ? content as NativeVotingRoundContent
       : null;
-  NativePqTransparentContent? get pqTransparent =>
-      content is NativePqTransparentContent
-      ? content as NativePqTransparentContent
-      : null;
 
   bool get isPayment => purpose == NativeSigningRoundPurpose.payment;
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
+  PaymentPresentation get presentation => _paymentContent.presentation;
   int get feeZat => _paymentContent.feeZat;
   bool get feeAboveStandard => _paymentContent.feeAboveStandard;
   bool get changeIndexUnusual => _paymentContent.changeIndexUnusual;
-  int get totalLeavingZat =>
-      pqTransparent?.totalLeavingZat ?? _paymentContent.totalLeavingZat;
+  int get totalLeavingZat => _paymentContent.totalLeavingZat;
   List<NativeSigningRoundPool> get pools => _paymentContent.pools;
   List<NativeSigningRoundMember> get members => _paymentContent.members;
   List<NativeSigningRoundIntermediate> get intermediates =>
@@ -399,22 +295,17 @@ final class NativeSigningRoundReview {
                 ),
           ));
 
-  /// Whether every member is a verified transparent-to-shielded transfer.
   bool get allMembersShielding =>
+      isPayment && presentation.action == PaymentAction.shielding;
+
+  bool get hasCoinFunding =>
+      isPayment && members.any((member) => member.review.review.isCoinFundedV7);
+
+  bool get hasQuantumSafeInputs =>
       isPayment &&
-      members.isNotEmpty &&
-      members.every((member) {
-        final review = member.review.review;
-        return !review.isShieldedSaplingMove &&
-            review.transparentInputs.any((input) => input.valueZat > 0) &&
-            review.shieldedValueIncreaseZat > 0 &&
-            review.paymentDestinations.isEmpty &&
-            review.internalOutputs.any(
-              (output) =>
-                  output.pool == SpendPool.orchard ||
-                  output.pool == SpendPool.ironwood,
-            );
-      });
+      members.any(
+        (member) => member.review.review.quantumSafeInputs.isNotEmpty,
+      );
 
   /// Canonical round responses include key 11 exactly for Sapling signatures.
   /// This uses the immutable approval-bound review's required signature set.
@@ -422,7 +313,7 @@ final class NativeSigningRoundReview {
       isPayment &&
       members.any(
         (member) => member.review.review.requiredSignatures.any(
-          (signature) => signature.pool == SpendPool.sapling,
+          (signature) => signature.pool == SpendSignaturePool.sapling,
         ),
       );
 
@@ -432,16 +323,15 @@ final class NativeSigningRoundReview {
     (sum, member) => sum + member.review.review.shieldedValueIncreaseZat,
   );
 
-  /// Whether every member is an internal transfer with no payment output.
   bool get allMembersInternalMove =>
       isPayment &&
-      members.isNotEmpty &&
-      members.every((member) {
-        final review = member.review.review;
-        return review.isShieldedSaplingMove ||
-            (review.paymentDestinations.isEmpty &&
-                review.internalOutputs.isNotEmpty);
-      });
+      switch (presentation.action) {
+        PaymentAction.move ||
+        PaymentAction.moveIn ||
+        PaymentAction.moveOut ||
+        PaymentAction.shielding => true,
+        _ => false,
+      };
 
   /// Verified owned internal output value summed across all round members.
   int get internalOutputZat => members.fold(
@@ -465,8 +355,42 @@ final class NativeSigningRoundReview {
   );
 }
 
+enum PaymentAction { send, move, moveIn, moveOut, shielding, texPayment }
+
+final class PaymentPresentation {
+  const PaymentPresentation._(
+    this.action,
+    this.headlineZat,
+    this.recipientCount,
+  );
+
+  final PaymentAction action;
+  final int headlineZat;
+  final int recipientCount;
+
+  factory PaymentPresentation._decode(Object? raw) {
+    final value = _object(raw);
+    _keys(value, const {'action', 'headline_zat', 'recipient_count'});
+    return PaymentPresentation._(
+      switch (value['action']) {
+        'send' => PaymentAction.send,
+        'move' => PaymentAction.move,
+        'move_in' => PaymentAction.moveIn,
+        'move_out' => PaymentAction.moveOut,
+        'shielding' => PaymentAction.shielding,
+        'tex_payment' => PaymentAction.texPayment,
+        _ => throw const FormatException(),
+      },
+      _uint(value['headline_zat'], _maximumMoney),
+      _uint(value['recipient_count'], 0xffffffff),
+    );
+  }
+}
+
 final class _PaymentContent extends NativeSigningRoundContent {
+  final PaymentPresentation presentation;
   const _PaymentContent({
+    required this.presentation,
     required super.network,
     required super.accountCommitmentHex,
     required this.feeZat,
@@ -573,6 +497,7 @@ _PaymentContent _payment(
     );
   }
   return _PaymentContent(
+    presentation: PaymentPresentation._decode(content['presentation']),
     feeZat: fee,
     feeAboveStandard: feeAboveStandard,
     changeIndexUnusual: changeIndexUnusual,
@@ -661,72 +586,6 @@ NativeVotingRoundContent _voting(Map<String, dynamic> content) {
     members: List.unmodifiable(members),
     network: members.first.network,
     accountCommitmentHex: members.first.accountCommitmentHex,
-  );
-}
-
-/// Rust admits requests and projects every amount, output role and warning.
-/// Decode the closed presentation here without reclassifying the transaction.
-NativePqTransparentContent _pqTransparent(Map<String, dynamic> content) {
-  _keys(content, pqReviewContentKeys);
-  final network = decodeSpendNetwork(content['network']);
-  final outputs = _list(content['outputs'], _maximumPqOutputs);
-  if (outputs.isEmpty) {
-    throw const FormatException();
-  }
-  final review = NativePqTransparentContent._(
-    network: network,
-    accountCommitmentHex: _hex(content['account_commitment'], 32),
-    expiryHeight: _positiveUint(content['expiry_height'], 0xffffffff),
-    inputKind: _pqInputKind(content['input_kind']),
-    inputZat: _positiveMoney(content['input_zat']),
-    action: _pqAction(content['action']),
-    headlineZat: _positiveMoney(content['headline_zat']),
-    recipientCount: _uint(content['recipient_count'], _maximumPqOutputs),
-    feeZat: _uint(content['fee_zat'], _maximumMoney),
-    feeAboveStandard: content['fee_above_standard'] as bool,
-    changeIndexUnusual: content['change_index_unusual'] as bool,
-    totalLeavingZat: _uint(content['total_leaving_zat'], _maximumMoney),
-    keptZat: _uint(content['kept_zat'], _maximumMoney),
-    linkedTexFees: _linkedTexFees(content['linked_tex']),
-    outputs: List.unmodifiable(outputs.map(_pqOutput)),
-  );
-  // Rust owns the fees, order and roles. The route reads the fees, so a
-  // linked TEX payment must carry them and no other review may.
-  if (review.linkedTex != (review.linkedTexFees != null) ||
-      (review.linkedTex && review.outputs.length < 2)) {
-    throw const FormatException();
-  }
-  return review;
-}
-
-NativePqLinkedTexFees? _linkedTexFees(Object? value) {
-  if (value == null) return null;
-  final fees = _object(value);
-  _keys(fees, const {
-    'intermediate_zat',
-    'transfer_fee_zat',
-    'payment_fee_zat',
-  });
-  return NativePqLinkedTexFees._(
-    intermediateZat: _positiveMoney(fees['intermediate_zat']),
-    transferFeeZat: _uint(fees['transfer_fee_zat'], _maximumMoney),
-    paymentFeeZat: _uint(fees['payment_fee_zat'], _maximumMoney),
-  );
-}
-
-NativePqTransparentOutput _pqOutput(Object? value) {
-  final output = _object(value);
-  _keys(output, const {'kind', 'address', 'amount_zat', 'role', 'headline'});
-  final address = _boundedText(output['address'], _maximumAddressBytes);
-  if (address.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e)) {
-    throw const FormatException();
-  }
-  return NativePqTransparentOutput._(
-    kind: _pqOutputKind(output['kind']),
-    address: address,
-    amountZat: _positiveMoney(output['amount_zat']),
-    role: _pqOutputRole(output['role']),
-    headline: output['headline'] as bool,
   );
 }
 

@@ -129,7 +129,7 @@ pub(super) fn sign_prepared(
                 signatures.push(ActionSignature {
                     pool: PoolId::Sapling,
                     action_index: fact.action_index(),
-                    signature: (*signature).into(),
+                    signature: <[u8; 64]>::from(*signature).into(),
                 });
             }
             Ok(())

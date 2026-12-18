@@ -633,7 +633,7 @@ Quantum-Safe keys require a fresh credential for the exact selected vault.
 Signing and both account disclosure choices follow the per-vault
 authorization policy below; recovery-phrase viewing still requires any enrolled
 biometric check. Bind one intent—signing request completion (read purpose 3 for
-ordinary, shared, ordered, voting and PQ finishes), phrase viewing (4),
+ordinary, shared, ordered and voting finishes), phrase viewing (4),
 account QR with Quantum-Safe keys (6) or verification-only account
 disclosure (kind 8)—to the existing
 immutable operation token, vault ID, slot generation, document generation,
@@ -1337,50 +1337,33 @@ shares Testnet's coin type, so a Regtest request is reviewed and signed as Testn
 its coins are not Testnet coins. The same signing owner enforces session,
 lease, expiry, cancellation, privacy cover, cleanup and response rules.
 
-The PQ review in [`encode_single_round`](../crates/vault-mobile/src/spend_api/pq_transparent.rs)
-uses the signing request envelope with purpose `pq_transparent` and
-`member_count` 1. Its [closed content](../fixtures/hash-domains-v1/adapter-contracts/pq-review.json)
-carries the input kind, amounts, warnings and outputs directly, without a
-member array or round ordinals. Android, iOS and Flutter check that the
-content matches the envelope's network and account commitment. iOS also
-checks the fee and total leaving for the PIN prompt. Flutter maps the
-action and output roles to screen copy. Rust alone admits the transaction.
-`vault-protocol` defines the public post-quantum request, response and
-account-key formats. `vault_core::bonsai` keeps its upstream cryptographic types
-private. `vault-store` and `vault-mobile` use the vault crates' own types
-for custody and signing.
+Quantum-Safe payments use the same payment review and approval as every
+other round. Hreview binds the member reviews, ordered effects, dependency
+edges, values kept and total leaving. A spent Quantum-Safe coin contributes
+to the Transparent pool. Its review row includes the input index, outpoint,
+value, key commitment, key index and exact Bonsai digest. The child hash
+binds the PCZT. Ordinary outputs occupy the first Transparent coordinates,
+followed by Quantum-Safe outputs in consensus order.
+
+[Rust](../crates/vault-mobile/src/spend_api/presentation.rs) derives the action,
+headline and recipient count from reviewed roles and amounts and checks them
+again when reading the review. These three display fields are outside the hash.
+Native adapters forward the payment review and Flutter displays these facts.
+At most 16 Bonsai signatures fit in one round. Rust selects the response
+budget from verified inputs. A response cannot raise the pending receiver limit.
 
 #### Linked Bonsai payment to TEX
 
-A [linked TEX payment](../crates/vault-protocol/PROTOCOL.md#linked-tex-payment)
-is one request carrying the Bonsai payment A and the transparent payment B
-that spends its intermediate. It requires one review, one independent lease
-and fresh protected access, and returns both transactions' signatures in one
-response, as the members of an ordinary linked-TEX round do. Vault keeps no
-continuation, receipt or authority between scans.
-
-Review runs the same transparent dependency check as an ordinary linked
-round, and the edge is mandatory here. Reconstruct A's ID from its v7
-effects. Require a single scope-2 output and the same owned child key,
-script, outpoint, value and expiry. Reject unrelated inputs, additional
-payees and shielded bundles. Derive the canonical network TEX address from
-B's sole P2PKH script and require exact agreement with its declaration.
-B's signing digest is computed during review, and the review hash commits
-to A's Bonsai digests followed by it, so the approval covers exactly the
-pair that was shown. Signing repeats every check, proves every ownership
-claim, signs and verifies both transactions, and returns nothing unless
-both succeed. A changed link, expiry or recipient declaration is a binding
-mismatch (3); a different but valid B is a different review that the
-earlier approval cannot sign. Unsupported shapes use 22 and bounds use 13.
-
-The review uses the whole route's PQ input, final TEX amount and combined
-fee. The intermediate has its own role and never counts as kept or as a
-recipient. Preserve own-address PQ payments in the recipient count and
-total leaving. Warn if either fee exceeds its standard. Wallet must refuse a
-response to a linked request that lacks B's signature, and must not present
-an unrelated ordinary spend of the intermediate as part of this payment. An
-independently approved ordinary spend of an owned transparent coin remains
-possible, as it is outside this flow.
+One round contains the transfer A and payment B as separate v7 members.
+A's scope-2 P2PKH output must be output zero and must be consumed by B.
+B has one ordinary input naming A's v7 transaction ID and output zero and
+one TEX output. Verify the account path, address and amount of the edge.
+Only this output is intermediate. Claimed Quantum-Safe payments on A still
+count as leaving. The review shows the final TEX recipient and both fees.
+Revalidate both members and prove every input and output claim before the
+first signature. The same lease covers the Bonsai signatures and B's low-S
+SIGHASH_ALL signature. No partial response is released. Wallet checks B
+against the signed A before broadcast.
 
 #### Quantum-Safe account and output ownership
 
@@ -1430,13 +1413,9 @@ the seed before the review would mean authenticating twice. Instead:
   post-quantum address is reviewed as a payment, and its headline counts every
   recipient and own-address payment. The full address is shown for every output. Review warns when a
   returning transparent output's index is unusually high.
-- The version 1 approved review hash commits to the whole request, spend kind,
-  input value, fee, expiry, each output's kind, role, value and address, and the
-  derived action, headline amount, recipient count, value kept and total
-  leaving. `vault_core::bonsai` derives these facts; the host cannot supply them
-  independently. Total leaving is the input value less proven returns, so
-  own-address post-quantum payments and the fee both count. A review approved
-  under the previous own-key accounting policy cannot authorize signing.
+- The approved round binds the exact request, input values, fees, expiry
+  and each output's kind, role, value and address. The fee and own-address
+  Quantum-Safe payments both count toward total leaving.
 - Signing, after authentication, repeats every check, requires the same hash,
   and re-derives the key of every spent post-quantum coin and of every claimed
   output. One false claim refuses the request before any signature exists, with
@@ -1482,8 +1461,8 @@ proof. Review ignores outputs proven to hold nothing, which only pad the bundle.
 
 #### Transparent-funded Quantum-Safe payments
 
-A move-in spends ordinary transparent coins without the checks of an ordinary
-payment. Review proves from the account's public key that every input is ours and that
+A move-in spends ordinary transparent coins. Review proves from the
+account's public key that every input is ours and that
 every transparent output returns to the address of an input, so no transparent output
 pays anyone else. A post-quantum output may pay another wallet. One that carries a key
 origin of this seed must name the account's first key, and signing proves each such
@@ -1493,23 +1472,18 @@ review shows its full Quantum-Safe address and amount, labels it a recipient and
 counts it as leaving. Every input signs with SIGHASH_ALL, so each signature commits to
 every output and pays only what review showed.
 
-Amounts are assured differently. A payment carries the transactions that created its
-coins, so the value and fee shown are true. Their signatures may be missing, because the
-transaction ID that a coin names covers the outputs without them. A move-in carries none, as an ordinary
-payment carries none: requiring them would put a parser for every old transaction
-version before untrusted bytes. So a signature can exist for a move-in review that
-showed a false input value, and with it a false fee. It cannot be mined: each signature
-commits to the value and script of every ordinary coin spent and to the fee, so the
-network refuses it for the real coins. An external post-quantum payment does not
-change this: its address and amount are in the signed transaction, and a misstated
-input value yields signatures that cannot be mined.
+Vault receives no funding transactions for either kind of coin. Wallet keeps
+`verify_spent_coins` locally before broadcast. A dishonest request can show a
+false input value and fee and can obtain a signature for that review. The v7
+signature commits to the spent amounts and scripts. It fails verification
+against the actual coins. Vault does not independently attest to their values.
 
 #### One external recipient per Quantum-Safe payment
 
 A transaction that spends Quantum-Safe coins or pays a Quantum-Safe output pays
 at most one other wallet. The rule covers every such path:
 
-- a `vv-pq-request` payment from Quantum-Safe coins, whether it pays a
+- a round member spending Quantum-Safe coins, whether it pays a
   transparent address, another wallet's Quantum-Safe address or an external
   Ironwood receiver;
 - a transparent-funded move-in, where each Quantum-Safe output without a claim
@@ -1520,10 +1494,8 @@ at most one other wallet. The rule covers every such path:
 Count outputs even when addresses repeat. Verified returns, dummy padding and
 own-key claims do not use this allowance; signing still proves every claim. A
 second external output refuses review with `MultipleExternalRecipients` (`34`).
-A `vv-pq-request` repeats every review check at signing and refuses with the
-same status. A version 7 round member is refused while the round is prepared,
-so no review or approval exists for it. Ordinary version 5 and 6 rounds, which
-pay no Quantum-Safe output, keep their multi-recipient payments.
+The round fails before approval. Ordinary version 5 and 6 payments keep
+their multi-recipient policy.
 
 #### Shielded payment to a Quantum-Safe address
 
@@ -1531,8 +1503,7 @@ An ordinary [`vv-round-request`](../crates/vault-protocol/PROTOCOL.md#quantum-sa
 member may be a version 7 transaction that spends the selected account's
 Ironwood notes and pays Quantum-Safe outputs. It keeps the ordinary credential,
 lease, fresh protected read, revalidation and response rules, and the ordinary
-review schema. `vv-pq-request` still refuses every shielded spend; this path
-does not widen it.
+review schema.
 
 Review verifies every Ironwood spend, output and dummy as for an ordinary
 member and shows each Quantum-Safe output with its full address and amount. An

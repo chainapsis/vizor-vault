@@ -299,6 +299,17 @@ impl FreshVaultSigningContext {
         vault_core::bonsai::prove_own_keys(seed.as_slice(), &account, claims)
     }
 
+    pub(crate) fn sign_coin_member(
+        &self,
+        payment: vault_core::spend::ValidatedSpend,
+    ) -> Result<Vec<vault_protocol::ActionSignature>, vault_core::bonsai::PqError> {
+        let seed = self
+            .seed
+            .as_ref()
+            .ok_or(vault_core::bonsai::PqError::Signing)?;
+        vault_core::bonsai::sign_coin_member(payment, seed.as_slice())
+    }
+
     pub(crate) fn prepare_signing_keys(
         &mut self,
         children: BTreeSet<TransparentChildId>,

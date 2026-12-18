@@ -17,8 +17,9 @@
 //! before it signs, so no signature exists for a review that showed a false claim.
 
 mod keys;
-mod linked_tex;
 mod move_in;
+pub(crate) mod round;
+pub use round::sign_coin_member;
 mod preflight;
 mod shielding;
 mod transparent_key;
@@ -30,18 +31,14 @@ pub use keys::{account_keys, receive_address};
 pub(crate) use preflight::round_payment;
 
 use crate::consensus_parameters::network_parameters;
-use crate::signing_round_verification::SigningRoundVerifiedIntermediate;
 use pczt::v3::Pczt;
-use secrecy::{ExposeSecret as _, SecretVec};
-use sha2::{Digest as _, Sha256};
+use secrecy::SecretVec;
+
 use transparent::{
     address::{Script, TransparentAddress},
     pq::{ParameterSet, single_key},
 };
-use vault_protocol::{
-    AccountCommitment, NetworkId, ReviewHash,
-    pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
-};
+use vault_protocol::{AccountCommitment, ActionSignature, NetworkId, PoolId};
 use zakura_pq_keys::{
     PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
 };
@@ -50,7 +47,6 @@ use zcash_address::{
     unified::{PqReceiver, PqScheme, pq_lookup},
 };
 use zcash_primitives::transaction::{
-    Transaction,
     fees::{FeeRule as _, transparent::InputSize, zip317::FeeRule},
     pq::{
         pczt::{KeyOrigin, Output as PqOutput, ParseError},
@@ -58,9 +54,8 @@ use zcash_primitives::transaction::{
     },
     v7::PqTxOut,
 };
-use zcash_protocol::{
-    consensus::{BlockHeight, BranchId, Network, NetworkConstants, NetworkUpgrade, Parameters},
-    constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
+use zcash_protocol::consensus::{
+    BlockHeight, Network, NetworkConstants, NetworkUpgrade, Parameters,
 };
 use zeroize::{Zeroize as _, Zeroizing};
 #[cfg(test)]
@@ -88,8 +83,7 @@ pub enum PqError {
     MultipleExternalRecipients,
     #[error("the spent outpoint is null or duplicated")]
     Outpoint,
-    #[error("the funding transactions are not those that created the spent coins")]
-    Funding,
+
     #[error("a key origin is missing or foreign")]
     KeyOrigin,
     #[error("a claimed key does not own its coin")]
@@ -125,19 +119,6 @@ impl PqAccount {
     }
 }
 
-/// What a request spends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PqSpend {
-    /// Post-quantum coins.
-    PqCoins { inputs: usize },
-    /// Ordinary coins of the account, paying its own external PQ key, another
-    /// wallet's PQ address, or both.
-    MoveIn { inputs: usize },
-    /// Post-quantum coins of A, then the one ordinary input of the linked TEX
-    /// payment B that spends A's intermediate output.
-    LinkedTex { inputs: usize },
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PqOutputKind {
@@ -153,37 +134,8 @@ pub enum PqOutputKind {
     ShieldedPayment = 6,
 }
 
-/// What the user approves. A transparent-funded request moves in unless it pays
-/// another wallet, when it sends; a payment to an own external PQ key still sends
-/// value in the conservative review total.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum PqAction {
-    // Stable tags in the version 2 review hash, independent of declaration order.
-    Send = 0,
-    MoveIn = 1,
-    MoveOut = 2,
-    Shielding = 3,
-    /// A Bonsai payment through an owned intermediate to a TEX address.
-    TexPayment = 4,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum PqOutputRole {
-    // Stable tags in the version 2 review hash, independent of declaration order.
-    Recipient = 0,
-    /// An external own-key payment. Only signing proves the ownership claim;
-    /// scope 0 is never internal change and its value counts as leaving.
-    OwnAddressPayment = 1,
-    /// Review proved ownership using the viewing identity.
-    VerifiedReturn = 2,
-    /// Review proved that B spends this output of A in full.
-    Intermediate = 3,
-}
-
 /// One output, described only by what the transaction itself commits to.
-pub struct PqReviewOutput {
+pub struct CoinOutput {
     kind: PqOutputKind,
     address: String,
     value: u64,
@@ -191,7 +143,7 @@ pub struct PqReviewOutput {
     unusual_index: bool,
 }
 
-impl PqReviewOutput {
+impl CoinOutput {
     pub const fn kind(&self) -> PqOutputKind {
         self.kind
     }
@@ -210,247 +162,11 @@ impl PqReviewOutput {
     pub const fn is_claimed_own_key(&self) -> bool {
         self.claimed_own_key
     }
-
-    pub const fn role(&self) -> PqOutputRole {
-        if self.claimed_own_key {
-            PqOutputRole::OwnAddressPayment
-        } else {
-            match self.kind {
-                PqOutputKind::Ephemeral => PqOutputRole::Intermediate,
-                PqOutputKind::TransparentChange | PqOutputKind::Shielded => {
-                    PqOutputRole::VerifiedReturn
-                }
-                PqOutputKind::Transparent
-                | PqOutputKind::PqTransparent
-                | PqOutputKind::ShieldedPayment => PqOutputRole::Recipient,
-            }
-        }
-    }
-
-    pub const fn stays_in_account(&self) -> bool {
-        matches!(self.role(), PqOutputRole::VerifiedReturn)
-    }
-
-    /// Whether the headline counts this output and shows it first.
-    pub fn in_headline(&self, action: PqAction) -> bool {
-        match action {
-            PqAction::TexPayment => self.role() == PqOutputRole::Recipient,
-            PqAction::Send => matches!(
-                self.role(),
-                PqOutputRole::Recipient | PqOutputRole::OwnAddressPayment
-            ),
-            PqAction::MoveIn => self.role() == PqOutputRole::OwnAddressPayment,
-            PqAction::MoveOut | PqAction::Shielding => self.role() == PqOutputRole::VerifiedReturn,
-        }
-    }
 }
 
-impl Drop for PqReviewOutput {
+impl Drop for CoinOutput {
     fn drop(&mut self) {
         self.address.zeroize();
-    }
-}
-
-/// The two fees of a linked TEX payment, from the verified transactions. B spends
-/// all of A's intermediate output: B's payment plus its fee equals that output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PqLinkedTexFees {
-    intermediate: u64,
-    transfer_fee: u64,
-    payment_fee: u64,
-}
-
-impl PqLinkedTexFees {
-    /// A's intermediate output, which B spends in full.
-    pub const fn intermediate(&self) -> u64 {
-        self.intermediate
-    }
-
-    /// A's fee, for the Bonsai transfer to the intermediate.
-    pub const fn transfer_fee(&self) -> u64 {
-        self.transfer_fee
-    }
-
-    /// B's fee, for the payment to the TEX address.
-    pub const fn payment_fee(&self) -> u64 {
-        self.payment_fee
-    }
-}
-
-/// Everything the user approves. Amounts are in zatoshis.
-pub struct PqReview {
-    spend: PqSpend,
-    input_value: u64,
-    outputs: Vec<PqReviewOutput>,
-    fee: u64,
-    fee_above_standard: bool,
-    intermediate: Option<SigningRoundVerifiedIntermediate>,
-    linked_tex: Option<PqLinkedTexFees>,
-    expiry_height: u32,
-    hash: ReviewHash,
-}
-
-// Addresses and amounts stay out of diagnostic output.
-impl std::fmt::Debug for PqReview {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PqReview").finish_non_exhaustive()
-    }
-}
-
-impl PqReview {
-    pub const fn intermediate(&self) -> Option<SigningRoundVerifiedIntermediate> {
-        self.intermediate
-    }
-
-    /// Both fees of a linked TEX payment; `None` for every other action. Its
-    /// outputs are A's intermediate first, then A's own-key payments, then B's
-    /// TEX payment last.
-    pub const fn linked_tex(&self) -> Option<PqLinkedTexFees> {
-        self.linked_tex
-    }
-
-    pub const fn spend(&self) -> PqSpend {
-        self.spend
-    }
-
-    pub const fn input_value(&self) -> u64 {
-        self.input_value
-    }
-
-    /// Every output in transaction order, change included.
-    pub fn outputs(&self) -> &[PqReviewOutput] {
-        &self.outputs
-    }
-
-    pub fn recipient_count(&self) -> usize {
-        self.outputs
-            .iter()
-            .filter(|output| {
-                matches!(
-                    output.role(),
-                    PqOutputRole::Recipient | PqOutputRole::OwnAddressPayment
-                )
-            })
-            .count()
-    }
-
-    pub fn action(&self) -> PqAction {
-        let pays_another_wallet = self
-            .outputs
-            .iter()
-            .any(|output| output.role() == PqOutputRole::Recipient);
-        if matches!(self.spend, PqSpend::LinkedTex { .. }) {
-            PqAction::TexPayment
-        } else if matches!(self.spend, PqSpend::MoveIn { .. }) && !pays_another_wallet {
-            // A move-in that also pays another wallet is a payment, and its
-            // headline counts that recipient too.
-            PqAction::MoveIn
-        } else if self.recipient_count() != 0 {
-            PqAction::Send
-        } else if self
-            .outputs
-            .iter()
-            .any(|output| output.kind == PqOutputKind::TransparentChange)
-        {
-            PqAction::MoveOut
-        } else if self
-            .outputs
-            .iter()
-            .any(|output| output.kind == PqOutputKind::Shielded)
-        {
-            PqAction::Shielding
-        } else {
-            PqAction::MoveIn
-        }
-    }
-
-    // Review subtracts each output from the input with checked_sub before
-    // constructing PqReview. Every subset sum is bounded by input_value.
-    pub fn headline_value(&self) -> u64 {
-        let action = self.action();
-        self.outputs
-            .iter()
-            .filter(|output| output.in_headline(action))
-            .map(PqReviewOutput::value)
-            .sum()
-    }
-
-    pub fn kept_value(&self) -> u64 {
-        self.outputs
-            .iter()
-            .filter(|output| output.stays_in_account())
-            .map(PqReviewOutput::value)
-            .sum()
-    }
-
-    /// Fees and payments, including own scope-0 PQ payments, count as leaving.
-    pub fn total_leaving(&self) -> u64 {
-        self.input_value - self.kept_value()
-    }
-
-    /// The spent value less every output.
-    pub const fn fee(&self) -> u64 {
-        self.fee
-    }
-
-    /// Display-only; never refuses a request.
-    pub fn fee_above_standard(&self) -> bool {
-        self.fee_above_standard
-    }
-
-    /// Display-only: an own transparent address is so far along that a restored wallet
-    /// may not look there.
-    pub fn change_index_unusual(&self) -> bool {
-        self.outputs.iter().any(|output| output.unusual_index)
-    }
-
-    pub const fn expiry_height(&self) -> u32 {
-        self.expiry_height
-    }
-
-    /// Commits to the whole request and to every fact above.
-    pub const fn hash(&self) -> ReviewHash {
-        self.hash
-    }
-}
-
-/// Checks a request without the seed and describes it for approval.
-pub fn review(account: PqAccount, request: &PqTransparentRequest) -> Result<PqReview, PqError> {
-    Ok(check(&account, request)?.review)
-}
-
-/// Repeats every check, requires the result to be the approved review, proves
-/// every ownership claim in it, then signs. Every signature is verified before any
-/// is returned.
-pub fn sign(
-    seed: &[u8],
-    account: PqAccount,
-    request: &PqTransparentRequest,
-    approved: ReviewHash,
-) -> Result<PqTransparentResponse, PqError> {
-    let checked = check(&account, request)?;
-    if checked.review.hash != approved {
-        return Err(PqError::ReviewChanged);
-    }
-    let seed = SecretVec::new(seed.to_vec());
-    prove_ownership(&seed, &account, &checked.claims)?;
-    match checked.signing {
-        Signing::PqCoins(coins) => {
-            let signatures = sign_pq_coins(&seed, account.params(), &coins)?;
-            PqTransparentResponse::new(request, signatures).map_err(|_| PqError::Signing)
-        }
-        // Both transactions are signed and every signature verified, or nothing is returned.
-        Signing::LinkedTex(coins, child) => {
-            let parent = sign_pq_coins(&seed, account.params(), &coins)?;
-            let child = move_in::sign(seed.expose_secret(), &account, &[*child])?;
-            PqTransparentResponse::for_linked_tex(request, parent, child)
-                .map_err(|_| PqError::Signing)
-        }
-        Signing::MoveIn(inputs) => {
-            let signatures = move_in::sign(seed.expose_secret(), &account, &inputs)?;
-            PqTransparentResponse::for_transparent_inputs(request, signatures)
-                .map_err(|_| PqError::Signing)
-        }
     }
 }
 
@@ -458,7 +174,7 @@ fn sign_pq_coins(
     seed: &SecretVec<u8>,
     params: Network,
     coins: &[PqCoin],
-) -> Result<Vec<PqInputSignature>, PqError> {
+) -> Result<Vec<ActionSignature>, PqError> {
     let requests: Vec<_> = coins
         .iter()
         .map(|PqCoin { key, message }| PqSignRequest {
@@ -479,7 +195,11 @@ fn sign_pq_coins(
     let mut signatures = Vec::with_capacity(coins.len());
     for (index, (PqCoin { message, .. }, signature)) in (0..).zip(coins.iter().zip(&signed)) {
         verify_signature_result(message, signature)?;
-        signatures.push(PqInputSignature::new(index, signature).map_err(|_| PqError::Signing)?);
+        signatures.push(ActionSignature {
+            pool: PoolId::QuantumSafe,
+            action_index: index,
+            signature: signature.to_vec().into(),
+        });
     }
     Ok(signatures)
 }
@@ -498,23 +218,6 @@ fn verify_signature_result(message: &SigningMessage, signature: &[u8]) -> Result
     }
 }
 
-/// Runs before any transaction byte is read.
-fn admit(
-    account: &PqAccount,
-    network: NetworkId,
-    commitment: AccountCommitment,
-) -> Result<(), PqError> {
-    if account.network != network {
-        return Err(PqError::WrongNetwork);
-    }
-    if commitment != account.commitment {
-        return Err(PqError::WrongAccount);
-    }
-    Ok(())
-}
-
-/// The offline signer has no chain tip. Use the first height of the signing era
-/// on the selected network.
 fn nu8_target(params: Network) -> Result<BlockHeight, PqError> {
     params
         .activation_height(NetworkUpgrade::Nu8)
@@ -548,16 +251,22 @@ struct Claim {
 enum Signing {
     PqCoins(Vec<PqCoin>),
     MoveIn(Vec<move_in::Input>),
-    /// A's post-quantum coins and B's one ordinary input.
-    LinkedTex(Vec<PqCoin>, Box<move_in::Input>),
 }
 
 /// Count outputs, even when two pay the same address. Own-key claims
 /// count as leaving but signing must prove them before any signature.
-fn require_single_external(outputs: &[PqReviewOutput]) -> Result<(), PqError> {
+fn require_single_external(outputs: &[CoinOutput]) -> Result<(), PqError> {
     if outputs
         .iter()
-        .filter(|output| output.role() == PqOutputRole::Recipient)
+        .filter(|output| {
+            !output.claimed_own_key
+                && matches!(
+                    output.kind,
+                    PqOutputKind::Transparent
+                        | PqOutputKind::PqTransparent
+                        | PqOutputKind::ShieldedPayment
+                )
+        })
         .count()
         > 1
     {
@@ -569,94 +278,9 @@ fn require_single_external(outputs: &[PqReviewOutput]) -> Result<(), PqError> {
 /// One kind of spend, checked except for its fee.
 struct Spent {
     input_value: u64,
-    outputs: Vec<PqReviewOutput>,
+    outputs: Vec<CoinOutput>,
     claims: Vec<Claim>,
     signing: Signing,
-}
-
-struct Checked {
-    review: PqReview,
-    /// Every claim the review shows or relies on.
-    claims: Vec<Claim>,
-    signing: Signing,
-}
-
-fn check(account: &PqAccount, request: &PqTransparentRequest) -> Result<Checked, PqError> {
-    admit(account, request.network(), request.account_commitment())?;
-    let params = account.params();
-    let preflight = preflight::pczt(request.pczt(), params.network_type().coin_type())?;
-    let target = nu8_target(params)?;
-    // Upstream allows expiry 0, a transaction that never expires; a request must expire.
-    // The parser refuses an expiry above the node's maximum or before NU8's activation
-    // (`map_parse`), so neither bound is repeated here.
-    if preflight.expiry_height == 0 {
-        return Err(PqError::ExpiryOutOfRange);
-    }
-    let mut pczt = Pczt::parse(request.pczt(), &params, target).map_err(map_parse)?;
-    // One transaction has one encoding, so the parsed fields are all the bytes.
-    if *Zeroizing::new(pczt.serialize()) != request.pczt() {
-        return Err(PqError::Malformed);
-    }
-    // Preflight admits post-quantum inputs or ordinary inputs, never both.
-    let Spent {
-        input_value,
-        outputs,
-        claims,
-        mut signing,
-    } = if pczt.transparent().inputs().is_empty() {
-        check_pq_coins(account, request, &mut pczt, preflight.ironwood.as_ref())?
-    } else {
-        move_in::check(account, request, &pczt)?
-    };
-    let fee = outputs
-        .iter()
-        .try_fold(input_value, |left, output| left.checked_sub(output.value))
-        .ok_or(PqError::Amounts)?;
-    if pczt.fee().map_err(|_| PqError::Amounts)?.into_u64() != fee {
-        return Err(PqError::Amounts);
-    }
-    let mut review = PqReview {
-        spend: match &signing {
-            Signing::PqCoins(coins) => PqSpend::PqCoins {
-                inputs: coins.len(),
-            },
-            Signing::MoveIn(inputs) => PqSpend::MoveIn {
-                inputs: inputs.len(),
-            },
-            Signing::LinkedTex(..) => return Err(PqError::Unsupported),
-        },
-        input_value,
-        outputs,
-        fee,
-        intermediate: None,
-        linked_tex: None,
-        fee_above_standard: fee
-            > conventional_fee(
-                &pczt,
-                params,
-                target,
-                preflight.ironwood.as_ref().map_or(0, |notes| notes.len()),
-            )?,
-        expiry_height: u32::from(pczt.expiry_height()),
-        hash: ReviewHash::new([0; 32]),
-    };
-    if let Some(child) = request.tex_child() {
-        // Only a Bonsai payment funds a linked TEX payment.
-        let Signing::PqCoins(coins) = signing else {
-            return Err(PqError::Unsupported);
-        };
-        let input = linked_tex::check(account, &pczt, child, &mut review)?;
-        review.spend = PqSpend::LinkedTex {
-            inputs: coins.len(),
-        };
-        signing = Signing::LinkedTex(coins, Box::new(input));
-    }
-    review.hash = review_hash(request, &review, &signing)?;
-    Ok(Checked {
-        review,
-        claims,
-        signing,
-    })
 }
 
 /// The pinned NU8 fee rule for an ordinary round payment's verified shapes.
@@ -720,18 +344,11 @@ fn conventional_fee(
         .map_err(|_| PqError::Amounts)
 }
 
-/// Checks each post-quantum coin against the transaction that created it.
-fn check_pq_coins(
+fn checked_coins(
     account: &PqAccount,
-    request: &PqTransparentRequest,
     pczt: &mut Pczt,
     ironwood: Option<&[shielding::SealedNote<'_>; shielding::ACTIONS]>,
 ) -> Result<Spent, PqError> {
-    let funding = request
-        .funding()
-        .map(funding)
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut sources = Vec::new();
     let mut claims = Vec::new();
     let mut input_value = 0u64;
     for input in pczt.pq_transparent().inputs() {
@@ -739,9 +356,7 @@ fn check_pq_coins(
         if source.is_null() {
             return Err(PqError::Outpoint);
         }
-        if !sources.contains(&source) {
-            sources.push(source);
-        }
+
         let coin = input.coin();
         // The one key that signs. Another seed's key cannot be signed for here.
         let mut origins = input.key_origins().values();
@@ -754,13 +369,6 @@ fn check_pq_coins(
             .checked_add(coin.value().into_u64())
             .ok_or(PqError::Amounts)?;
     }
-    // Exactly the transactions the coins come from, each once.
-    if !funding.iter().map(Transaction::txid).eq(sources) {
-        return Err(PqError::Funding);
-    }
-    pczt.verify_spent_coins(&funding)
-        .map_err(|_| PqError::Funding)?;
-
     let highest = claims.iter().map(|claim| claim.key.index).max();
     let (mut outputs, change) = outputs(pczt, account, highest.ok_or(PqError::InputCount)?)?;
     if let Some(notes) = ironwood {
@@ -807,8 +415,7 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         Error::InvalidPq(ParseError::InvalidKeyOrigin) | Error::UnsupportedKeyScope => {
             PqError::KeyOrigin
         }
-        // Raised by `verify_spent_coins`, whose every refusal is a funding error.
-        Error::CoinbaseTransparentOutput => PqError::Funding,
+        Error::CoinbaseTransparentOutput => PqError::Unsupported,
         Error::InvalidAmounts => PqError::Amounts,
         Error::InvalidVersion
         | Error::UnsupportedLockTime
@@ -826,28 +433,6 @@ fn map_parse(error: pczt::v3::Error) -> PqError {
         | Error::InvalidSignature
         | Error::Unfinalized => PqError::Malformed,
     }
-}
-
-/// Parses a funding transaction. Its size is already bounded, and the upstream
-/// reader grows each collection only as it reads bytes for it.
-fn funding(bytes: &[u8]) -> Result<Transaction, PqError> {
-    // Only a v7 transaction can create a post-quantum coin.
-    let overwintered = (1 << 31) | V7_TX_VERSION;
-    let header = [
-        overwintered.to_le_bytes(),
-        V7_VERSION_GROUP_ID.to_le_bytes(),
-    ]
-    .concat();
-    if !bytes.starts_with(&header) {
-        return Err(PqError::Funding);
-    }
-    let mut rest = bytes;
-    let transaction =
-        Transaction::read(&mut rest, BranchId::Nu8).map_err(|_| PqError::Malformed)?;
-    if !rest.is_empty() {
-        return Err(PqError::Malformed);
-    }
-    Ok(transaction)
 }
 
 fn commitment(public_key: &[u8]) -> Result<[u8; 32], PqError> {
@@ -988,7 +573,7 @@ fn outputs(
     pczt: &Pczt,
     account: &PqAccount,
     highest_spent: PqKeyIndex,
-) -> Result<(Vec<PqReviewOutput>, Vec<Claim>), PqError> {
+) -> Result<(Vec<CoinOutput>, Vec<Claim>), PqError> {
     let network = account.params().network_type();
     let (mut reviewed, mut change) = (Vec::new(), Vec::new());
     for output in pczt.transparent().outputs() {
@@ -1021,7 +606,7 @@ fn outputs(
                 &script,
             )?)
         };
-        reviewed.push(PqReviewOutput {
+        reviewed.push(CoinOutput {
             kind: match own_key {
                 Some(_) => PqOutputKind::TransparentChange,
                 None => PqOutputKind::Transparent,
@@ -1045,7 +630,7 @@ fn outputs(
             }
             change.push(claim);
         }
-        reviewed.push(PqReviewOutput {
+        reviewed.push(CoinOutput {
             kind: PqOutputKind::PqTransparent,
             address: pq_lookup::encode(
                 network,
@@ -1098,52 +683,6 @@ fn signing_messages(pczt: &mut Pczt) -> Result<Vec<SigningMessage>, PqError> {
     })
     .map_err(|_| PqError::Malformed)?;
     Ok(messages)
-}
-
-fn review_hash(
-    request: &PqTransparentRequest,
-    review: &PqReview,
-    signing: &Signing,
-) -> Result<ReviewHash, PqError> {
-    let length = |value: usize| u32::try_from(value).map_err(|_| PqError::ResourceLimit);
-    let mut hash = Sha256::new();
-    hash.update(vault_protocol::hash_domains::PQ_REVIEW);
-    hash.update(request.request_digest().as_bytes());
-    let (spend_kind, digests): (u8, Vec<_>) = match signing {
-        Signing::PqCoins(coins) => (1, coins.iter().map(|coin| coin.message.digest).collect()),
-        Signing::MoveIn(inputs) => (2, inputs.iter().map(move_in::Input::digest).collect()),
-        // One approval covers what both transactions sign: A's inputs, then B's.
-        Signing::LinkedTex(coins, child) => (
-            3,
-            coins
-                .iter()
-                .map(|coin| coin.message.digest)
-                .chain([child.digest()])
-                .collect(),
-        ),
-    };
-    hash.update([spend_kind]);
-    hash.update(length(digests.len())?.to_be_bytes());
-    for digest in &digests {
-        hash.update(digest);
-    }
-    hash.update(review.input_value.to_be_bytes());
-    hash.update(review.fee.to_be_bytes());
-    hash.update(review.expiry_height.to_be_bytes());
-    // Bind the display policy as well as the underlying request and origins.
-    hash.update([review.action() as u8]);
-    hash.update(review.headline_value().to_be_bytes());
-    hash.update(length(review.recipient_count())?.to_be_bytes());
-    hash.update(review.kept_value().to_be_bytes());
-    hash.update(review.total_leaving().to_be_bytes());
-    hash.update(length(review.outputs.len())?.to_be_bytes());
-    for output in &review.outputs {
-        hash.update([output.kind as u8, output.role() as u8]);
-        hash.update(output.value.to_be_bytes());
-        hash.update(length(output.address.len())?.to_be_bytes());
-        hash.update(output.address.as_bytes());
-    }
-    Ok(ReviewHash::new(hash.finalize().into()))
 }
 
 #[cfg(test)]

@@ -294,7 +294,9 @@ fn mixed_inputs_are_verified_and_sign_the_exact_original_with_the_base_ask() {
                     .rk()
                     .verify(
                         &original_sighash,
-                        &orchard::primitives::redpallas::Signature::from(signature.signature),
+                        &orchard::primitives::redpallas::Signature::from(
+                            signature.compact().unwrap(),
+                        ),
                     )
                     .unwrap();
             }

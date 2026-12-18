@@ -216,7 +216,7 @@ fn native_mainnet_voting_round_signs_and_verifies_each_original_producer_pczt() 
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 orchard::ValuePool::Ironwood,
                 0,
-                signatures[0].signature,
+                signatures[0].compact().unwrap(),
             ))
             .unwrap();
     }

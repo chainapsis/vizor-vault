@@ -51,7 +51,7 @@ fn response(scopes: &[Scope]) -> SigningRoundResponse {
         vec![SigningRoundResponseItem::new(vec![ActionSignature {
             pool: PoolId::Sapling,
             action_index: 0,
-            signature: [0x88; 64],
+            signature: [0x88; 64].into(),
         }])],
         keys(scopes),
     )
@@ -66,7 +66,7 @@ fn scoped_field_has_exact_cost_closed_shape_and_no_plain_or_bulk_export() {
         vec![SigningRoundResponseItem::new(vec![ActionSignature {
             pool: PoolId::Orchard,
             action_index: 0,
-            signature: [0x88; 64],
+            signature: [0x88; 64].into(),
         }])],
     )
     .unwrap()
@@ -148,7 +148,7 @@ fn missing_extra_duplicate_reversed_unknown_or_malformed_entries_are_refused() {
             vec![SigningRoundResponseItem::new(vec![ActionSignature {
                 pool: PoolId::Sapling,
                 action_index: 0,
-                signature: [3; 64],
+                signature: [3; 64].into(),
             }])],
             keys(&scopes),
         );
@@ -194,7 +194,7 @@ fn wide_indices_and_both_scopes_fit_at_every_density() {
                             PoolId::Ironwood
                         },
                         action_index: u32::MAX - (count - 1 - index),
-                        signature: [0x5a; 64],
+                        signature: [0x5a; 64].into(),
                     })
                     .collect(),
             )

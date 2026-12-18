@@ -512,19 +512,19 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     if (not isinstance(frame_manifest, dict)
             or set(frame_manifest) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
             or frame_manifest["schema"] != "vault.signing-round-app-e2e-frames.v1"
-            or frame_manifest["message"] != ("PqTransparentRequest" if case == "pq16" else "SigningRoundRequest")
-            or frame_manifest["urType"] != ("vv-pq-request" if case == "pq16" else ur_types["roundRequest"])
+            or frame_manifest["message"] != "SigningRoundRequest"
+            or frame_manifest["urType"] != ur_types["roundRequest"]
             or type(frame_manifest["fragmentDataBytes"]) is not int
             or not 1 <= frame_manifest["fragmentDataBytes"] <= 1536
             or not isinstance(frame_manifest["frames"], list)
             or not frame_manifest["frames"]
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{'vv-pq-request' if case == 'pq16' else ur_types['roundRequest']}/")
+                   or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
                    or len(frame.encode()) > 4096 for frame in frame_manifest["frames"])):
         raise AdapterError("installed app APK request-frame fixture changed")
     request_count = len(frame_manifest["frames"])
-    if case == "pq16" and request_count != 23:
-        raise AdapterError("expected 23 PQ16 request frames")
+    if case == "pq16" and request_count != 18:
+        raise AdapterError("expected 18 PQ16 request frames")
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
             or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
@@ -546,7 +546,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     decoded = value["decodedResponseFrames"]
     if (not isinstance(decoded, list) or not (len(decoded) == 209 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
             or any(not isinstance(frame, str)
-                   or not frame.startswith(f"ur:{'vv-pq-response' if case == 'pq16' else ur_types['roundResponse']}/")
+                   or not frame.startswith(f"ur:{ur_types['roundResponse']}/")
                    or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
         raise AdapterError("Android decoded response frames are invalid")
     matrices = value["responseMatrices"]

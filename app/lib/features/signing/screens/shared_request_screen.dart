@@ -35,8 +35,6 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
-import '../review/pq_transparent_details_screen.dart';
-import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
 import '../../scanning/widgets/qr_camera.dart';
@@ -223,9 +221,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       return _openPaymentDetails(
         frozen,
         review,
-        moveZat: kind == SpecialRequestKind.shielding
-            ? round.shieldedValueIncreaseZat
-            : round.internalOutputZat,
+        moveZat: round.presentation.headlineZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
             : kind == SpecialRequestKind.saplingConsolidation
@@ -683,7 +679,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
-      final pqTransparent = roundReview?.pqTransparent;
+      final payment = roundReview?.isPayment == true
+          ? roundReview!.presentation
+          : null;
+      final coinPayment =
+          roundReview?.hasCoinFunding == true &&
+          (roundReview!.members.length == 1 ||
+              payment?.action == PaymentAction.texPayment);
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -699,13 +701,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   singleRoundReview.paymentDestinations.single.pool ==
                       SpendPool.transparent));
       final collection =
-          roundReview?.isPayment == true &&
-              reviewProvesOwnedDestinations(
-                roundReview!.members.map((member) => member.review.review),
-              )
+          coinPayment ||
+              roundReview?.isPayment == true &&
+                  reviewProvesOwnedDestinations(
+                    roundReview!.members.map((member) => member.review.review),
+                  )
           ? null
           : CollectionReviewKind.fromRound(roundReview);
-      final specialReview = SpecialRequestKind.fromRound(roundReview);
+      final specialReview = coinPayment
+          ? null
+          : SpecialRequestKind.fromRound(roundReview);
       final fidelityReview =
           fidelitySinglePayment || collection != null || specialReview != null;
       final designedReview =
@@ -726,7 +731,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          (pqTransparent != null || roundReview?.isPayment == true);
+          roundReview?.isPayment == true;
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
@@ -743,38 +748,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final showingReview = frozen != null && response == null;
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
-      final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding =
-          roundShielding || pqTransparent?.action == PqReviewAction.shielding;
+      final shielding = roundReview?.allMembersShielding ?? false;
+      final internalMove = roundReview?.allMembersInternalMove ?? false;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove = pqTransparent != null
-          ? !pqTransparent.linkedTex &&
-                pqTransparent.action != PqReviewAction.send
-          : roundReview?.allMembersInternalMove ?? false;
-      final linkedInternalMove =
-          roundReview?.isPayment == true &&
-          roundReview!.intermediates.isNotEmpty &&
-          roundReview.members.every(
-            (member) => member.review.review.paymentDestinations.every(
-              (output) =>
-                  roundReview.isIntermediateOutput(member.ordinal, output),
-            ),
-          );
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
-          votingRound?.delegatedAmountZat ??
-          pqTransparent?.headlineZat ??
-          (roundReview?.isPayment == true
-              ? roundShielding
-                    ? roundReview!.shieldedValueIncreaseZat
-                    : internalMove || linkedInternalMove
-                    ? roundReview!.internalOutputZat
-                    : collection != null && roundReview!.hasExternalPayment
-                    ? roundReview.externalOutgoingZat
-                    : roundReview!.paymentOutputZat
-              : null) ??
-          0;
+          votingRound?.delegatedAmountZat ?? payment?.headlineZat ?? 0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final unit = roundReview == null ? null : reviewUnit(roundReview.network);
       final approvalAction = votingRound != null
@@ -806,15 +786,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
-              (batchRound
-                  ? roundReview.members.fold<int>(
-                      0,
-                      (sum, member) =>
-                          sum + member.review.review.paymentDestinations.length,
-                    )
-                  : pqTransparent?.recipientCount ??
-                        presentationReview?.paymentDestinations.length ??
-                        1),
+              payment?.recipientCount ?? 1,
               unit: unit,
             );
       final contentIdentity = showingReview
@@ -847,18 +819,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
-                : pqTransparent != null
-                ? switch (pqTransparent.action) {
-                    // A transparent-funded move-in that pays another wallet.
-                    PqReviewAction.send
-                        when pqTransparent.inputKind ==
-                            PqInputKind.transparent =>
+                : coinPayment
+                ? switch (payment!.action) {
+                    PaymentAction.send when !roundReview.hasQuantumSafeInputs =>
                       ScreenCopy.sendFromTransparentFunds,
-                    PqReviewAction.send || PqReviewAction.texPayment =>
-                      ScreenCopy.sendFromQuantumSafeFunds,
-                    PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
-                    PqReviewAction.moveOut || PqReviewAction.shielding =>
+                    PaymentAction.texPayment ||
+                    PaymentAction.send => ScreenCopy.sendFromQuantumSafeFunds,
+                    PaymentAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
+                    PaymentAction.moveOut || PaymentAction.shielding =>
                       ScreenCopy.withdrawFromQuantumSafeFunds,
+                    PaymentAction.move => ScreenCopy.reviewInternalMove,
                   }
                 : collection != null
                 ? collection.title(roundReview!)
@@ -1121,29 +1091,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 ),
                                               ),
                                             )
-                                          else if (pqTransparent != null)
-                                            PqTransparentReview(
-                                              review: pqTransparent,
-                                              isPassphraseWallet:
-                                                  widget.isPassphraseWallet,
-                                              connectionWarning:
-                                                  widget.connectionWarning,
-                                              onOpenDetails: () => unawaited(
-                                                _openBoundReviewPage(
-                                                  frozen,
-                                                  (
-                                                    back,
-                                                  ) => PqTransparentDetailsScreen(
-                                                    review: pqTransparent,
-                                                    walletName:
-                                                        _reviewWalletName,
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    onBack: back,
-                                                  ),
-                                                ),
-                                              ),
-                                            )
                                           else if (collection != null)
                                             PaymentCollectionReview(
                                               accountName: widget.accountName,
@@ -1239,7 +1186,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                               roundReview
                                                                   .allMembersInternalMove
                                                               ? roundReview
-                                                                    .internalOutputZat
+                                                                    .presentation
+                                                                    .headlineZat
                                                               : null,
                                                           kindLabel:
                                                               roundReview

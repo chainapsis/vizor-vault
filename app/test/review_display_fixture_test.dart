@@ -15,7 +15,7 @@ import 'support/independent_native_review_fixtures.dart';
 // topology or arithmetic, so this test ties every presented value to Rust.
 const _root = '../fixtures/review-display';
 const _referencedPrefix = 'independent-native-reviews/';
-const _linkedTexPrefix = 'pq/';
+const _linkedTexPrefix = 'coin/';
 
 String _snake(String name) => name.replaceAllMapped(
   RegExp('[A-Z]'),
@@ -77,8 +77,8 @@ Map<String, Object?> _presented(NativeSigningRoundReview review) => {
 };
 
 /// What the TEX route shows, read from Rust's typed fees and output order.
-Map<String, Object?> _linkedTex(NativePqTransparentContent review) {
-  final route = TexPaymentRoute.bonsai(review);
+Map<String, Object?> _linkedTex(NativeSigningRoundReview review) {
+  final route = TexPaymentRoute.forRound(review)!;
   return {
     'temporary_address': route.temporaryAddress,
     'temporary_zat': route.temporaryZat,
@@ -90,8 +90,7 @@ Map<String, Object?> _linkedTex(NativePqTransparentContent review) {
     'fee_above_standard': review.feeAboveStandard,
     'total_leaving_zat': route.totalLeavingZat,
     'own_payments': [
-      for (final output
-          in review.outputs.skip(1).take(review.outputs.length - 2))
+      for (final output in review.members.first.review.review.outputs.skip(1))
         {'address': output.address, 'amount_zat': output.amountZat},
     ],
   };
@@ -114,7 +113,10 @@ void main() {
 
   test('review display corpus covers referenced and warning rounds', () {
     expect(files, isNotEmpty);
-    expect(linkedTex, ['pq/linked-tex-fee-limit.json', 'pq/linked-tex.json']);
+    expect(linkedTex, [
+      'coin/linked-tex-fee-limit.json',
+      'coin/linked-tex.json',
+    ]);
     final referenced = <String>{};
     var intermediates = 0;
     var unusualChangeIndexes = 0;
@@ -179,8 +181,8 @@ void main() {
       final review = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: source['review_binding'] as String,
-      ).pqTransparent!;
-      expect(review.linkedTex, isTrue);
+      );
+      expect(review.members, hasLength(2));
       expect(_linkedTex(review), file['display']);
     });
   }

@@ -217,6 +217,7 @@ fn assert_complete_response(
                         ReviewPool::Transparent => PoolId::Transparent,
                         ReviewPool::Orchard => PoolId::Orchard,
                         ReviewPool::Ironwood => PoolId::Ironwood,
+                        ReviewPool::QuantumSafe => PoolId::QuantumSafe,
                         ReviewPool::Sapling => panic!("Sapling is not admitted"),
                     };
                     (pool, location.action_index)
@@ -249,7 +250,7 @@ fn assert_complete_response(
             child
                 .signatures()
                 .iter()
-                .all(|signature| signature.signature != [0; 64])
+                .all(|signature| signature.signature.as_ref() != [0; 64])
         );
     }
     completed

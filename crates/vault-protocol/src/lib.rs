@@ -16,7 +16,6 @@ pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
 pub mod pq_keys;
-pub mod pq_transparent;
 mod resource_policy;
 mod sapling_proof_key;
 mod sensitive;
@@ -221,8 +220,11 @@ pub mod signing_limits {
 
     pub use super::{
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
-        pq_transparent::MAX_PQ_INPUTS,
     };
+    pub const MAX_PQ_INPUTS: usize = 16;
+    pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
+    pub const MAX_PQ_PCZT_BYTES: usize = 8 * 1024;
+    pub const PQ_SIGNATURE_BYTES: usize = 7_812;
     /// All originals in a Wallet plan, possibly split across multiple requests.
     pub const MAX_PLAN_ORIGINALS: usize = 64;
     const _: () = assert!(MEMBERS <= MAX_PLAN_ORIGINALS);
@@ -236,7 +238,7 @@ pub mod signing_limits {
     // PCZT byte measured through the mobile adapter over Gift Card
     // transactions of 1 to 60 cards with 1 to 4 change outputs, from either
     // pool, with empty and 512-byte memos, packed up to the envelope: JSON
-    // 3.698 (one card and one change output, the most fixed review per byte)
+    // 3.718 (one card and one change output, the most fixed review per byte)
     // and CBOR 1.342. Each factor is rounded up, then given an eighth more.
     const REVIEW_JSON_PER_PCZT_BYTE: (usize, usize) = (15, 4);
     const REVIEW_CBOR_PER_PCZT_BYTE: (usize, usize) = (11, 8);
@@ -256,11 +258,6 @@ pub mod signing_limits {
     pub const MEMBER_JSON_BYTES: usize =
         review_budget(super::MAX_PCZT_BYTES, REVIEW_JSON_PER_PCZT_BYTE);
 
-    pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
-    pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
-    pub const PQ_UNIQUE_FRAGMENTS: usize = super::UNIFIED_TRANSPORT.unique_fragments;
-    pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
-    pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
     pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
     pub const ORDINARY_RESPONSE: ResponseLimit = super::ORDINARY_RESPONSE;
     pub const PQ_RESPONSE: ResponseLimit = PQ_RESPONSE_LIMIT;
@@ -321,9 +318,18 @@ pub fn signing_response_repair_budget(primary: usize, coarser: &[usize]) -> Resu
 }
 
 impl UrMessageType {
+    // Typed decoding and encoding enforce the content-dependent bound after
+    // checking the signature coordinates. Unbound receivers stay narrow.
+    fn codec_limits(self) -> UrAdmissionLimits {
+        if self == Self::RoundResponse {
+            UNIFIED_TRANSPORT
+        } else {
+            self.admission()
+        }
+    }
     fn admission(self) -> UrAdmissionLimits {
         match self {
-            Self::RoundRequest | Self::PqRequest | Self::PqResponse => UNIFIED_TRANSPORT,
+            Self::RoundRequest => UNIFIED_TRANSPORT,
             Self::RoundResponse => ROUND_RESPONSE_TRANSPORT,
             Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
         }
@@ -705,6 +711,16 @@ pub enum PoolId {
     Sapling = 2,
     Orchard = 3,
     Ironwood = 4,
+    QuantumSafe = 5,
+}
+
+impl PoolId {
+    pub const fn signature_bytes(self) -> usize {
+        match self {
+            Self::QuantumSafe => signing_limits::PQ_SIGNATURE_BYTES,
+            Self::Transparent | Self::Sapling | Self::Orchard | Self::Ironwood => 64,
+        }
+    }
 }
 
 impl TryFrom<u8> for PoolId {
@@ -716,6 +732,7 @@ impl TryFrom<u8> for PoolId {
             2 => Ok(Self::Sapling),
             3 => Ok(Self::Orchard),
             4 => Ok(Self::Ironwood),
+            5 => Ok(Self::QuantumSafe),
             _ => Err(Error::UnsupportedPool(value)),
         }
     }
@@ -725,7 +742,16 @@ impl TryFrom<u8> for PoolId {
 pub struct ActionSignature {
     pub pool: PoolId,
     pub action_index: u32,
-    pub signature: [u8; 64],
+    pub signature: Box<[u8]>,
+}
+
+impl ActionSignature {
+    pub fn compact(&self) -> Result<[u8; 64], Error> {
+        self.signature
+            .as_ref()
+            .try_into()
+            .map_err(|_| Error::CborShape)
+    }
 }
 
 // Signature bytes stay out of diagnostic output.
@@ -778,14 +804,7 @@ impl SigningResponse {
             return Err(Error::ActionSignatureCount(signatures.len()));
         }
         signatures.sort_unstable_by_key(|signature| (signature.pool as u8, signature.action_index));
-        for pair in signatures.windows(2) {
-            if (pair[0].pool, pair[0].action_index) == (pair[1].pool, pair[1].action_index) {
-                return Err(Error::DuplicateActionSignature {
-                    pool: pair[0].pool,
-                    action_index: pair[0].action_index,
-                });
-            }
-        }
+        validate_action_signatures(&signatures)?;
         Ok(Self {
             request_id,
             account_commitment,
@@ -848,7 +867,11 @@ impl Message {
         let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
         map_codec::encode(self, &mut counter)?;
         let length = counter.into_writer().len();
-        if length > self.message_type().admission().envelope_bytes
+        if length
+            > match self {
+                Self::SigningRoundResponse(r) => r.limit().bytes,
+                _ => self.message_type().admission().envelope_bytes,
+            }
             || (matches!(self, Self::AccountExport(_)) && length > 2048)
         {
             return Err(Error::EnvelopeTooLarge(length));
@@ -888,6 +911,12 @@ impl Message {
 pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Result<(), Error> {
     if signatures.is_empty() || signatures.len() > MAX_ACTION_SIGNATURES {
         return Err(Error::ActionSignatureCount(signatures.len()));
+    }
+    if signatures
+        .iter()
+        .any(|s| s.signature.len() != s.pool.signature_bytes())
+    {
+        return Err(Error::CborShape);
     }
     for pair in signatures.windows(2) {
         let left = (pair[0].pool as u8, pair[0].action_index);
@@ -993,14 +1022,6 @@ fn validate_ufvk(ufvk: &str) -> Result<(), Error> {
         return Err(Error::InvalidCanonicalUfvk);
     }
     Ok(())
-}
-
-fn read_fixed<const N: usize>(decoder: &mut minicbor::Decoder<'_>) -> Result<[u8; N], Error> {
-    decoder
-        .bytes()
-        .map_err(|_| Error::CborDecode)?
-        .try_into()
-        .map_err(|_| Error::InvalidFixedLength { expected: N })
 }
 
 pub struct UrFragmentEncoder {
@@ -1290,7 +1311,7 @@ impl SensitiveEncoder {
         fragment_data_bytes: usize,
         ur_type: &'static str,
     ) -> Result<Self, Error> {
-        let limits = UrMessageType::from_ur_type(ur_type).admission();
+        let limits = UrMessageType::from_ur_type(ur_type).codec_limits();
         if payload.is_empty() || payload.len() > limits.envelope_bytes {
             return Err(Error::EnvelopeTooLarge(payload.len()));
         }
@@ -1673,6 +1694,7 @@ pub struct UrReassembler {
 struct BoundedUrReassembler {
     family: Option<UrMessageType>,
     expected_family: Option<UrMessageType>,
+    pending_response: Option<UrAdmissionLimits>,
     decoder: ur::Decoder,
     lifetime: ReassemblyLifetime,
     limits: UrAdmissionLimits,
@@ -1756,10 +1778,7 @@ impl UrReassembler {
 
     pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
         let kind = ur_message_type(fragment);
-        if kind == UrMessageType::Unknown
-            || kind.is_pq_transparent()
-            || (self.requests_only && !kind.is_request())
-        {
+        if kind == UrMessageType::Unknown || (self.requests_only && !kind.is_request()) {
             self.reset();
             return Err(Error::UnsupportedRequest);
         }
@@ -1792,6 +1811,7 @@ impl BoundedUrReassembler {
         Self {
             family: None,
             expected_family: None,
+            pending_response: None,
             decoder: ur::Decoder::default(),
             lifetime,
             limits,
@@ -1813,9 +1833,11 @@ impl BoundedUrReassembler {
         self
     }
     fn reset(&mut self) {
+        let pending_response = self.pending_response;
         let expected = self.expected_family;
         *self = Self::new(self.lifetime, self.initial_limits);
         self.expected_family = expected;
+        self.pending_response = pending_response;
     }
 
     fn receive<T>(
@@ -1851,7 +1873,7 @@ impl BoundedUrReassembler {
             return Err(Error::MixedSession);
         }
         if self.family.is_none() {
-            self.limits = family.admission();
+            self.limits = self.pending_response.unwrap_or_else(|| family.admission());
             self.family = Some(family);
         }
         if self.last_observed_at.is_some_and(|last| now < last) {
@@ -2185,12 +2207,19 @@ mod boundary_tests {
             let frame = Zeroizing::new(encoder.next_fragment().unwrap());
             let parsed = preflight(&frame, ROUND_RESPONSE_TRANSPORT).unwrap();
             assert_eq!(parsed.metadata.unwrap().message_length as usize, bytes);
-            let expected = if piece == 600 {
-                Error::EnvelopeTooLarge(bytes + 1)
+            if piece == 600 {
+                // The transport can carry a Bonsai round, but an ordinary pending
+                // request still rejects its first oversized header.
+                let over = encode(bytes + 1).unwrap().next_fragment().unwrap();
+                assert!(
+                    matches!(preflight(&over,ROUND_RESPONSE_TRANSPORT), Err(Error::ClaimedMessageLength(n)) if n as usize==bytes+1)
+                );
             } else {
-                Error::FragmentCountLimit(257)
-            };
-            assert_eq!(encode(bytes + 1).map(|_| ()), Err(expected));
+                assert_eq!(
+                    encode(bytes + 1).map(|_| ()),
+                    Err(Error::FragmentCountLimit(257))
+                );
+            }
         }
     }
 
@@ -2199,7 +2228,7 @@ mod boundary_tests {
         let body: Vec<u8> = (0..7_890_u32)
             .map(|value| (value * 31 % 251) as u8)
             .collect();
-        let kind = UrMessageType::PqResponse.as_str();
+        let kind = UrMessageType::RoundResponse.as_str();
         let encoder =
             UrFragmentEncoder::from_sensitive_envelope(Zeroizing::new(body.clone()), 600, kind)
                 .unwrap();
@@ -2461,7 +2490,7 @@ mod boundary_tests {
         let response = owned_buffer_cleanup_tests::round_response(vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: [1; 64],
+            signature: [1; 64].into(),
         }]);
         let mut encoder = UrFragmentEncoder::new(&response, 100).unwrap();
         let fragments: Vec<_> = (0..encoder.fragment_count())

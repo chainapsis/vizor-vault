@@ -828,6 +828,7 @@ fn verify_transparent_signatures(
                 ReviewPool::Orchard => PoolId::Orchard,
                 ReviewPool::Ironwood => PoolId::Ironwood,
                 ReviewPool::Sapling => PoolId::Sapling,
+                ReviewPool::QuantumSafe => PoolId::QuantumSafe,
             };
             (pool, location.action_index)
         })
@@ -952,7 +953,7 @@ fn verify_shielded_signatures(
         .map(|signature| {
             (
                 (signature.pool as u8, signature.action_index),
-                signature.signature,
+                signature.signature.as_ref(),
             )
         })
         .collect::<BTreeMap<_, _>>();
@@ -980,7 +981,7 @@ fn verify_shielded_signatures(
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 pool,
                 usize::try_from(signature.action_index)?,
-                signature.signature,
+                signature.compact()?,
             ))
             .map_err(|e| anyhow::anyhow!("shielded signature: {e:?}"))?;
     }
@@ -1003,7 +1004,9 @@ fn verify_shielded_signatures(
     let mut expected_map = baseline_map;
     for (location, signature) in response_map {
         ensure!(
-            expected_map.insert(location, signature).is_none(),
+            expected_map
+                .insert(location, signature.try_into()?)
+                .is_none(),
             "shielded signature replacement"
         );
     }

@@ -7,8 +7,7 @@ use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
-    Message, NetworkId, RequestDigest, RequestId, ReviewHash, UrFragmentEncoder, UrMessageType,
-    pq_transparent::PqTransparentResponse, signing_round::SigningRoundResponse,
+    Message, NetworkId, UrFragmentEncoder, UrMessageType, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -22,15 +21,14 @@ pub(crate) use vault_protocol::ResponseLimit;
 use vault_protocol::signing_limits::COARSER_PIECE_BYTES;
 pub(crate) use vault_protocol::signing_limits::{
     MAX_RESPONSE_METADATA_BYTES, MAX_SIDE, ORDINARY_RESPONSE as SIGNING_ROUND_RESPONSE_LIMIT,
-    PQ_RESPONSE as PQ_TRANSPARENT_RESPONSE_LIMIT,
-    RESPONSE_FRAGMENT_BYTES as SPEND_RESPONSE_FRAGMENT_BYTES,
+    PQ_RESPONSE as BONSAI_RESPONSE_LIMIT, RESPONSE_FRAGMENT_BYTES as SPEND_RESPONSE_FRAGMENT_BYTES,
 };
 const ACCOUNT_DENSITY_FRAME_COUNTS: [usize; 3] = [2, 4, 8];
 const MAX_ACCOUNT_FRAMES: usize = 8;
 pub(crate) const MAX_PLAYBACK_FRAMES: usize = {
     let coarse = vault_protocol::MAX_FRAGMENT_COUNT as usize;
     let primary = SIGNING_ROUND_RESPONSE_LIMIT.frames;
-    let pq = PQ_TRANSPARENT_RESPONSE_LIMIT.frames;
+    let pq = BONSAI_RESPONSE_LIMIT.frames;
     let larger = if primary > pq { primary } else { pq };
     if larger > coarse { larger } else { coarse }
 };
@@ -313,21 +311,8 @@ pub(crate) fn signing_round_response_geometry(
         .map_err(|_| StableError::TransportLimit)?;
     let canonical_bytes = canonical.len();
     drop(canonical);
-    response_geometry(canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT, &|size| {
+    response_geometry(canonical_bytes, response.limit(), &|size| {
         UrFragmentEncoder::for_signing_round_response(response, size)
-    })
-}
-
-/// Geometry of a post-quantum response, under its own display limit.
-pub(crate) fn pq_transparent_response_geometry(
-    response: &PqTransparentResponse,
-) -> Result<SigningRoundResponseGeometry, StableError> {
-    let canonical_bytes = response
-        .encode()
-        .map_err(|_| StableError::TransportLimit)?
-        .len();
-    response_geometry(canonical_bytes, PQ_TRANSPARENT_RESPONSE_LIMIT, &|size| {
-        UrFragmentEncoder::for_pq_transparent_response(response, size)
     })
 }
 
@@ -402,33 +387,6 @@ pub(crate) fn signing_round_response_display(
         request_digest: hex::encode(response.round_digest().as_bytes()),
         aggregate_review_hash: hex::encode(response.aggregate_review_hash().as_bytes()),
         item_count: response.children().len(),
-        canonical_bytes: geometry.canonical_bytes,
-        frame_count: geometry.fragment_count,
-        max_side: geometry.max_side,
-        coarser_frame_counts: schedule.coarser_frame_counts().collect(),
-        repair_frame_count: schedule.repair_frame_count(),
-    };
-    let bytes = bounded_output_with_limit(&display, MAX_RESPONSE_METADATA_BYTES)?;
-    Ok(Zeroizing::new(bytes))
-}
-
-/// Describes a post-quantum response as the one round of its own operation.
-pub(crate) fn pq_response_display(
-    request_id: RequestId,
-    request_digest: RequestDigest,
-    review: ReviewHash,
-    geometry: SigningRoundResponseGeometry,
-) -> Result<Zeroizing<Vec<u8>>, StableError> {
-    let request_digest = hex::encode(request_digest.as_bytes());
-    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
-    let display = SigningRoundResponseDisplay {
-        ok: true,
-        kind: "signingRoundResponse",
-        protocol_version: NATIVE_DISPLAY_SCHEMA_VERSION,
-        operation_id: hex::encode(request_id.as_bytes()),
-        request_digest,
-        aggregate_review_hash: hex::encode(review.as_bytes()),
-        item_count: 1,
         canonical_bytes: geometry.canonical_bytes,
         frame_count: geometry.fragment_count,
         max_side: geometry.max_side,
@@ -534,16 +492,6 @@ pub(crate) fn signing_round_response_frame(
 ) -> Result<SigningRoundQrFrame, StableError> {
     response_frame(expected, index, &|size| {
         UrFragmentEncoder::for_signing_round_response(response, size)
-    })
-}
-
-pub(crate) fn pq_transparent_response_frame(
-    response: &PqTransparentResponse,
-    expected: SigningRoundResponseGeometry,
-    index: usize,
-) -> Result<SigningRoundQrFrame, StableError> {
-    response_frame(expected, index, &|size| {
-        UrFragmentEncoder::for_pq_transparent_response(response, size)
     })
 }
 

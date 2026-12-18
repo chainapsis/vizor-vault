@@ -16,7 +16,7 @@ use zcash_protocol::{
     memo::MemoBytes,
 };
 
-use super::{PqAccount, PqError, PqOutputKind, PqReviewOutput, map_parse};
+use super::{CoinOutput, PqAccount, PqError, PqOutputKind, map_parse};
 
 /// The actions of an Ironwood bundle. Upstream pads to two.
 pub(super) const ACTIONS: usize = 2;
@@ -65,7 +65,7 @@ pub(super) fn check(
     account: &PqAccount,
     pczt: &Pczt,
     notes: &[SealedNote<'_>; ACTIONS],
-) -> Result<Vec<PqReviewOutput>, PqError> {
+) -> Result<Vec<CoinOutput>, PqError> {
     if pczt.spends_ironwood_notes().map_err(map_parse)? {
         return Err(PqError::InputCount);
     }
@@ -148,11 +148,11 @@ fn reviewed(
     output: &IronwoodOutput,
     network: NetworkType,
     kind: PqOutputKind,
-) -> Result<PqReviewOutput, PqError> {
+) -> Result<CoinOutput, PqError> {
     let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
     let address = unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
         .map_err(|_| PqError::Unsupported)?;
-    Ok(PqReviewOutput {
+    Ok(CoinOutput {
         kind,
         address: address.encode(&network),
         value: output.value.into_u64(),

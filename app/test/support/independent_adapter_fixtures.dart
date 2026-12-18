@@ -35,3 +35,9 @@ Map<String, dynamic> firstPaymentMember(String name) {
   final members = review['content']['members'] as List;
   return members.first['review'] as Map<String, dynamic>;
 }
+
+/// Unmodified payment envelope from the public Rust signing fixture.
+Map<String, dynamic> coinRoundCapture(String name) => jsonDecode(
+  File('../fixtures/hash-domains-v1/adapter-contracts/coin-$name.json')
+      .readAsStringSync(),
+) as Map<String, dynamic>;

@@ -1,9 +1,6 @@
 //! Generate decoder vocabularies using the same label functions as the review projection.
 use super::*;
-use vault_core::{
-    bonsai::{PqAction, PqOutputKind, PqOutputRole},
-    spend::AddressSource,
-};
+use vault_core::spend::AddressSource;
 use vault_protocol::NetworkId;
 
 const HEADER: &str =
@@ -14,10 +11,7 @@ fn decoder(out: &mut String, ty: &str, function: &str, labels: &[&str]) {
         "\n{ty} {function}(Object? value) => switch (value) {{\n"
     ));
     for label in labels {
-        let variant = match *label {
-            "pq_transparent" if ty != "NativeSigningRoundPurpose" => "quantumSafe".to_owned(),
-            _ => crate::native_api::status_table::camel(label),
-        };
+        let variant = crate::native_api::status_table::camel(label);
         out.push_str(&format!("  '{label}' => {ty}.{variant},\n"));
     }
     out.push_str("  _ => throw const FormatException(),\n};\n");
@@ -48,6 +42,13 @@ pub(crate) fn check(root: &std::path::Path) {
     let mut spend = format!("{HEADER}part of 'spend_review.dart';\n");
     decoder(&mut spend, "SpendNetwork", "decodeSpendNetwork", &networks);
     decoder(&mut spend, "SpendPool", "decodeSpendPool", &pools);
+    let signature_pools = [pools.as_slice(), &[pool(ReviewPool::QuantumSafe)]].concat();
+    decoder(
+        &mut spend,
+        "SpendSignaturePool",
+        "_signaturePool",
+        &signature_pools,
+    );
     decoder(
         &mut spend,
         "SpendInputAddressSource",
@@ -118,52 +119,7 @@ pub(crate) fn check(root: &std::path::Path) {
         &mut round,
         "NativeSigningRoundPurpose",
         "_roundPurpose",
-        &[PAYMENT_PURPOSE, VOTING_PURPOSE, PQ_PURPOSE],
-    );
-    decoder(
-        &mut round,
-        "PqInputKind",
-        "_pqInputKind",
-        &[pool(ReviewPool::Transparent), PQ_PURPOSE],
-    );
-    decoder(
-        &mut round,
-        "PqReviewAction",
-        "_pqAction",
-        &[
-            PqAction::TexPayment,
-            PqAction::Send,
-            PqAction::MoveIn,
-            PqAction::MoveOut,
-            PqAction::Shielding,
-        ]
-        .map(pq_transparent::action_label),
-    );
-    decoder(
-        &mut round,
-        "NativePqTransparentOutputKind",
-        "_pqOutputKind",
-        &[
-            PqOutputKind::PqTransparent,
-            PqOutputKind::Transparent,
-            PqOutputKind::Ephemeral,
-            PqOutputKind::TransparentChange,
-            PqOutputKind::Shielded,
-            PqOutputKind::ShieldedPayment,
-        ]
-        .map(pq_transparent::kind_label),
-    );
-    decoder(
-        &mut round,
-        "PqOutputRole",
-        "_pqOutputRole",
-        &[
-            PqOutputRole::Intermediate,
-            PqOutputRole::Recipient,
-            PqOutputRole::OwnAddressPayment,
-            PqOutputRole::VerifiedReturn,
-        ]
-        .map(pq_transparent::role_label),
+        &[PAYMENT_PURPOSE, VOTING_PURPOSE],
     );
     check_file(
         &app.join("lib/core/review/round_codes.dart"),

@@ -25,7 +25,7 @@ fn response(request: &SigningRequest) -> SigningResponse {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: [0x88; 64],
+            signature: [0x88; 64].into(),
         }],
     )
     .unwrap()
@@ -167,7 +167,7 @@ fn response_rejects_duplicate_actions_and_checks_all_bindings() {
     let signature = ActionSignature {
         pool: PoolId::Ironwood,
         action_index: 0,
-        signature: [4; 64],
+        signature: [4; 64].into(),
     };
     assert!(matches!(
         SigningResponse::new(
@@ -251,7 +251,7 @@ fn request_only_receiver_rejects_response_families_before_decode() {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: [0x88; 64],
+            signature: [0x88; 64].into(),
         }],
     );
     let fragment = encode_ur_fragments(&response).unwrap().remove(0);

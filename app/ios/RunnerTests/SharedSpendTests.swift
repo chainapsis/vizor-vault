@@ -171,7 +171,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "faf0cf3e22c7f9dbc872d2dc43da4ae856f62d2841586bc27616dfd61795dd5e"
+          hash(data) == "7267fb3d6705400de7d8fe83410593513a2ca92f3a966b1700590eae5c48cd93"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
@@ -373,7 +373,7 @@ enum NativePaymentFixtures {
       changed[key] = value
       try expectRefused(changed)
     }
-    for (key, value) in [("canonical_bytes", IOSSigningRoundLimits.ordinaryResponseBytes + 1), ("fragment_count", IOSSigningRoundLimits.ordinaryResponseFrames + 1)] {
+    for (key, value) in [("canonical_bytes", IOSSigningRoundLimits.maximumResponseBytes + 1), ("fragment_count", IOSSigningRoundLimits.maximumFrames + 1)] {
       var changed = raw
       var geometry = try XCTUnwrap(raw["projected_response_geometry"] as? Object)
       geometry[key] = value
@@ -475,40 +475,6 @@ enum VotingReviewAdapterContract {
   }
 }
 
-enum PqReviewAdapterContract {
-  static func load() throws -> [(name: String, cases: [[String: Any]], binding: [UInt8])] {
-    let corpus = try IndependentAdapterCaptures.load("pq-review")
-    XCTAssertEqual(corpus["schema"] as? String, "vault.pq-review-adapter-contract.v1")
-    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
-    XCTAssertEqual(corpus["normalized_fields"] as? [String], [])
-    let families = try XCTUnwrap(corpus["families"] as? [[String: Any]])
-    // The last two are transparent coins paying another wallet's Quantum-Safe address.
-    XCTAssertEqual(families.compactMap { $0["family"] as? String }, [
-      "send", "move_in", "move_out", "shielding", "transparent_send", "transparent_mixed_send",
-    ])
-    return try families.map { family in
-      let name = try XCTUnwrap(family["family"] as? String)
-      let cases = try XCTUnwrap(family["cases"] as? [[String: Any]])
-      var ids = Set(["valid", "wrong_schema", "wrong_binding", "unknown_content_field", "member_count",
-        "obsolete_role", "unknown_output_field", "total_leaving_conflict", "headline_conflict",
-        "wrong_fee_type", "oversized_outputs", "oversized_geometry", "status_32", "status_33"])
-      if ["send", "move_in", "transparent_mixed_send"].contains(name) { ids.insert("own_role_conflict") }
-      XCTAssertEqual(cases.count, ids.count)
-      XCTAssertEqual(Set(cases.compactMap { $0["id"] as? String }), ids)
-      let proof = try XCTUnwrap(family["binding_proof"] as? [String: Any])
-      XCTAssertEqual(proof["review_hash_version"] as? Int, 1)
-      let hex = try XCTUnwrap(proof["review_binding"] as? String)
-      let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
-        let start = hex.index(hex.startIndex, offsetBy: offset)
-        let end = hex.index(start, offsetBy: 2)
-        return try XCTUnwrap(UInt8(hex[start..<end], radix: 16))
-      }
-      XCTAssertEqual(binding.count, 32)
-      return (name, cases, binding)
-    }
-  }
-}
-
 final class SharedSpendTests: XCTestCase {
   func testIndependentNativeReviewBundleMatchesPinnedManifest() throws {
     try NativePaymentFixtures.checkInventory()
@@ -582,7 +548,6 @@ final class SharedSpendTests: XCTestCase {
       ("batch", batch.cases, batch.binding),
     ]
     families += try VotingReviewAdapterContract.load().map { ("voting/\($0.name)", $0.cases, $0.binding) }
-    families += try PqReviewAdapterContract.load().map { ("pq/\($0.name)", $0.cases, $0.binding) }
     for family in families {
       let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
       let raw = try XCTUnwrap(valid["review"] as? [String: Any])
@@ -672,7 +637,6 @@ final class SharedSpendTests: XCTestCase {
       ("batch", batch.cases, batch.binding),
     ]
     families += try VotingReviewAdapterContract.load().map { ("voting/\($0.name)", $0.cases, $0.binding) }
-    families += try PqReviewAdapterContract.load().map { ("pq/\($0.name)", $0.cases, $0.binding) }
     for family in families {
       let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
       let raw = try XCTUnwrap(valid["review"] as? [String: Any])
@@ -749,23 +713,6 @@ final class SharedSpendTests: XCTestCase {
     return true
   }
 
-  func testActualPqAdapterMutations() throws {
-    for family in try PqReviewAdapterContract.load() {
-      for item in family.cases {
-        if try isRefusal(item) { continue }
-        let id = try XCTUnwrap(item["id"] as? String)
-        let review = try XCTUnwrap(item["review"] as? [String: Any])
-        let parsed = parseRequestReview(review, binding: family.binding)
-        // Rust owns the review contract; Swift refuses only the response QR geometry.
-        XCTAssertEqual(parsed != nil, id != "oversized_geometry", "\(family.name):\(id)")
-        if let parsed {
-          XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
-          XCTAssertEqual(parsed.binding, family.binding)
-        }
-      }
-    }
-  }
-
   func testResponseGeometryRequiresExactlyTheGeneratedKeys() throws {
     func check(_ cases: [[String: Any]], binding: [UInt8]) throws {
       let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
@@ -790,7 +737,7 @@ final class SharedSpendTests: XCTestCase {
     for payment in [try OrdinarySendAdapterContract.load(), try BatchReviewAdapterContract.load()] {
       try check(payment.cases, binding: payment.binding)
     }
-    for family in try VotingReviewAdapterContract.load() + PqReviewAdapterContract.load() {
+    for family in try VotingReviewAdapterContract.load() {
       try check(family.cases, binding: family.binding)
     }
   }
@@ -1127,15 +1074,15 @@ final class SharedSpendTests: XCTestCase {
     var derivedAtLimit = fixture.review
     var geometry = derivedAtLimit["projected_response_geometry"] as! [String: Any]
     // Synthetic adapter cap control, not a new producer/encoder capture.
-    geometry["canonical_bytes"] = IOSSigningRoundLimits.ordinaryResponseBytes
-    geometry["fragment_count"] = IOSSigningRoundLimits.ordinaryResponseFrames
+    geometry["canonical_bytes"] = IOSSigningRoundLimits.maximumResponseBytes
+    geometry["fragment_count"] = IOSSigningRoundLimits.maximumFrames
     derivedAtLimit["projected_response_geometry"] = geometry
     let reviewAtLimit = try! XCTUnwrap(
       parseRequestReview(derivedAtLimit, binding: fixture.binding)
     )
 
     var finalAtLimit = roundFrameEnvelope(
-      frameCount: IOSSigningRoundLimits.ordinaryResponseFrames, maxSide: IOSSigningRoundLimits.maximumSide, canonicalBytes: geometry["canonical_bytes"] as! Int
+      frameCount: IOSSigningRoundLimits.maximumFrames, maxSide: IOSSigningRoundLimits.maximumSide, canonicalBytes: geometry["canonical_bytes"] as! Int
     )
     finalAtLimit["operationId"] = derivedAtLimit["operation_id"]
     finalAtLimit["aggregateReviewHash"] = derivedAtLimit["review_binding"]
@@ -1144,15 +1091,17 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertTrue(metadataAtLimit.matches(reviewAtLimit))
 
     var derivedOneOver = derivedAtLimit
-    geometry["fragment_count"] = IOSSigningRoundLimits.ordinaryResponseFrames + 1
+    geometry["fragment_count"] = IOSSigningRoundLimits.maximumFrames + 1
     derivedOneOver["projected_response_geometry"] = geometry
     XCTAssertNil(parseRequestReview(derivedOneOver, binding: fixture.binding))
 
     var wrongProjection = finalAtLimit
-    wrongProjection["frameCount"] = IOSSigningRoundLimits.ordinaryResponseFrames - 1
+    wrongProjection["frameCount"] = IOSSigningRoundLimits.maximumFrames - 1
     XCTAssertFalse(try! XCTUnwrap(parseRoundFrames(wrongProjection)).matches(reviewAtLimit))
     wrongProjection = finalAtLimit
-    wrongProjection["canonicalBytes"] = (geometry["canonical_bytes"] as! Int) + 1
+    wrongProjection["canonicalBytes"] = IOSSigningRoundLimits.maximumResponseBytes + 1
+    XCTAssertNil(parseRoundFrames(wrongProjection))
+    wrongProjection["canonicalBytes"] = (geometry["canonical_bytes"] as! Int) - 1
     XCTAssertFalse(try! XCTUnwrap(parseRoundFrames(wrongProjection)).matches(reviewAtLimit))
 
     var wrongSide = finalAtLimit
@@ -1215,27 +1164,19 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testUnknownPurposeHasNoResponseLimits() {
-    for purpose in ["", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting"] {
-      XCTAssertNil(IOSSigningRoundLimits.forReview(purpose))
+    for purpose in ["", "unknown", "payment ", "PAYMENT", "voting"] {
+      XCTAssertFalse(IOSSigningRoundLimits.supportsPurpose(purpose))
     }
   }
 
   func testPaymentResponseFamilyByteAndFrameBoundaries() throws {
     let fixture = currentPaymentFixture()
-    try assertResponseFamilyBounds(fixture.review, binding: fixture.binding, bytes: IOSSigningRoundLimits.ordinaryResponseBytes, frames: IOSSigningRoundLimits.ordinaryResponseFrames)
+    try assertResponseFamilyBounds(fixture.review, binding: fixture.binding, bytes: IOSSigningRoundLimits.maximumResponseBytes, frames: IOSSigningRoundLimits.maximumFrames)
   }
 
   func testVotingResponseFamilyByteAndFrameBoundaries() throws {
     try assertResponseFamilyBounds(votingRoundProjection(),
-      binding: [UInt8](repeating: 0x12, count: 32), bytes: IOSSigningRoundLimits.ordinaryResponseBytes, frames: IOSSigningRoundLimits.ordinaryResponseFrames)
-  }
-
-  func testSyntheticPqResponseFamilyByteAndFrameBoundaries() throws {
-    let family = try XCTUnwrap(PqReviewAdapterContract.load().first { $0.name == "move_in" })
-    let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
-    let value = try XCTUnwrap(valid["review"] as? [String: Any])
-    try assertResponseFamilyBounds(value, binding: family.binding,
-      bytes: IOSSigningRoundLimits.pqResponseBytes, frames: IOSSigningRoundLimits.pqResponseFrames)
+      binding: [UInt8](repeating: 0x12, count: 32), bytes: IOSSigningRoundLimits.maximumResponseBytes, frames: IOSSigningRoundLimits.maximumFrames)
   }
 
   func testResponseMetadataMatchesRust() throws {
@@ -1255,7 +1196,7 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertEqual(parsed.identity.repairFrameCount, raw["repairFrameCount"] as? Int)
       }
     }
-    XCTAssertEqual(accepted, ["ordinary", "pq"])
+    XCTAssertEqual(accepted, ["ordinary", "bonsai"])
   }
 
   func testSigningRoundIndexedCFrameChecksASCIIShapeAndDisposesOnce() {
@@ -1568,8 +1509,8 @@ final class SharedSpendTests: XCTestCase {
   func testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity() {
     var value = votingRoundProjection()
     var geometry = value["projected_response_geometry"] as! [String: Any]
-    geometry["canonical_bytes"] = IOSSigningRoundLimits.ordinaryResponseBytes
-    geometry["fragment_count"] = IOSSigningRoundLimits.ordinaryResponseFrames
+    geometry["canonical_bytes"] = IOSSigningRoundLimits.maximumResponseBytes
+    geometry["fragment_count"] = IOSSigningRoundLimits.maximumFrames
     value["projected_response_geometry"] = geometry
     let parsed = parseVotingRound(value)
     XCTAssertEqual(parsed?.review["purpose"] as? String, "voting_delegation")
@@ -1624,7 +1565,7 @@ final class SharedSpendTests: XCTestCase {
 
     var oversizedCanonical = votingRoundProjection()
     var geometry = oversizedCanonical["projected_response_geometry"] as! [String: Any]
-    geometry["canonical_bytes"] = IOSSigningRoundLimits.ordinaryResponseBytes + 1
+    geometry["canonical_bytes"] = IOSSigningRoundLimits.maximumResponseBytes + 1
     oversizedCanonical["projected_response_geometry"] = geometry
     XCTAssertNil(parseVotingRound(oversizedCanonical))
   }
@@ -1843,14 +1784,22 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNotNil(parse([["pool": "ironwood", "count": 0], ["pool": "orchard", "count": 1]]))
   }
 
-  func testRustPqReviewsAreForwardedWithOneMember() throws {
-    for family in try PqReviewAdapterContract.load() {
-      let valid = try XCTUnwrap(family.cases.first { $0["id"] as? String == "valid" })
-      let review = try XCTUnwrap(valid["review"] as? [String: Any])
-      let accepted = try XCTUnwrap(parseRequestReview(review, binding: family.binding), family.name)
-      XCTAssertEqual(accepted.memberCount, 1, family.name)
-      XCTAssertEqual(NSDictionary(dictionary: accepted.review), NSDictionary(dictionary: review), family.name)
+  func testRustCoinRoundForwardsBothTexMembers() throws {
+    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "coin-linked_tex", withExtension: "json"
+    ))
+    let data = try Data(contentsOf: url)
+    let review = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let hex = try XCTUnwrap(review["review_binding"] as? String)
+    let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+      let start = hex.index(hex.startIndex, offsetBy: offset)
+      let end = hex.index(start, offsetBy: 2)
+      return try XCTUnwrap(UInt8(hex[start..<end], radix: 16))
     }
+    let accepted = try XCTUnwrap(parseRequestReview(review, binding: binding))
+    XCTAssertEqual(accepted.memberCount, 2)
+    XCTAssertEqual(NSDictionary(dictionary: accepted.review), NSDictionary(dictionary: review))
+    XCTAssertNil(parseRequestReview(review, binding: Array(repeating: 0, count: 32)))
   }
 
   func testAQuantumStorageKeyTheSeedDoesNotOwnEndsTheRoundWithItsCause() {

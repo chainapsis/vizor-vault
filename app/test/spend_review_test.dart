@@ -185,6 +185,7 @@ Map<String, dynamic> _reviewWithOpaqueZero() {
 Map<String, dynamic> _shieldingReview() {
   final value = _review();
   value['schema_version'] = 1;
+  value['quantum_safe_inputs'] = <Object>[];
   value['transparent_inputs'] = [
     {
       'action_index': 0,
@@ -307,6 +308,7 @@ void main() {
         final baseline = _review();
         if (schema == 1) {
           baseline['schema_version'] = 1;
+          baseline['quantum_safe_inputs'] = <Object>[];
           baseline['transparent_inputs'] = <Object>[];
         }
         expect(

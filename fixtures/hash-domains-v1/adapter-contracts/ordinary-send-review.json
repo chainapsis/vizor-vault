@@ -148,6 +148,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -200,6 +201,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },
@@ -353,6 +359,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -405,6 +412,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },
@@ -558,6 +570,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -610,6 +623,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },
@@ -762,6 +780,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -814,6 +833,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },
@@ -967,6 +991,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -1019,6 +1044,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },
@@ -1172,6 +1202,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -1224,6 +1255,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },
@@ -1233,7 +1269,7 @@
         "profile": "signing_request",
         "projected_response_geometry": {
           "canonical_bytes": 284,
-          "fragment_count": 97,
+          "fragment_count": 220,
           "max_qr_side": null,
           "qr_payload_bytes": null
         },
@@ -1377,6 +1413,7 @@
                     "pool": "transparent"
                   }
                 ],
+                "quantum_safe_inputs": [],
                 "request_digest": "0c2d5dd326b8a16b47b77995f1d8aa82b21b7b86a68dd55d35ed254e4f8140e3",
                 "request_id": "f34c63477b0bec0e1a869591003c0c81c08c4073f7492f6717ce681ddcf2a866",
                 "required_signatures": [
@@ -1429,6 +1466,11 @@
               "pool": "ironwood"
             }
           ],
+          "presentation": {
+            "action": "send",
+            "headline_zat": 10000,
+            "recipient_count": 1
+          },
           "total_leaving_zat": 30000,
           "verified_intermediates": []
         },

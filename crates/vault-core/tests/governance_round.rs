@@ -82,7 +82,7 @@ fn response(
                         signatures: vec![ActionSignature {
                             pool: PoolId::Ironwood,
                             action_index: 0,
-                            signature: f.signatures[ordinal as usize].try_into().unwrap(),
+                            signature: f.signatures[ordinal as usize].into(),
                         }],
                     })
                     .signatures,
