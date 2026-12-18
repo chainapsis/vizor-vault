@@ -556,7 +556,13 @@ radius and a 3-point stroke.
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
   Verified payments and ordered reviews with external destinations retain the
-  figure, recipient cards, grouped facts and quiet details entry. When every
+  figure, recipient cards, grouped facts and quiet details entry. Where one
+  review lists several recipients, or linked or Quantum-Safe funds need more
+  context, each recipient has one card with its full address, amount and memo,
+  and public exposure uses the filled caution card. Several transactions show
+  one Total fees row; each fee stays in Transaction details. A single
+  transaction that pays someone else always shows Change. A single move that
+  pays no one else is titled Review internal move. When every
   output is explicitly native-verified as owned by this vault, with no opaque
   outputs, internal and pool moves instead use one card below the figure:
   Stays in, Tx fee and Total leaving. Keep Moves for pool changes and explicitly
@@ -570,7 +576,8 @@ radius and a 3-point stroke.
   unverified output, and voting, keeps its existing presentation. Privacy warnings take precedence
   over a generic within-vault reassurance. Keep arbitrary memo
   data as a data marker, with exact bytes in plain Transaction details rows.
-  Keep hidden-vault badges in Details under Signing with, not on review pages.
+  Keep Signing with and hidden-vault badges in Details, not on review pages.
+  Details show the vault name with its Vault ID.
   Request m of n uses the response Signed label's centered headline size and
   weight, with ordinary ink and no check icon. Omit the linked-sequence sentence;
   leave voting labels unchanged. Internal-move figures use 24-point vertical

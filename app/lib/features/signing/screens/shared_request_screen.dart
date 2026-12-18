@@ -250,14 +250,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (!current()) return;
 
     final navigator = Navigator.of(context);
+    // The vault identity sits below the navigator, so a pushed page needs it.
+    final themes = InheritedTheme.capture(from: context, to: navigator.context);
     final route = PageRouteBuilder<void>(
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
-      pageBuilder: (context, _, _) => ListenableBuilder(
-        listenable: owner,
-        builder: (context, _) => current()
-            ? page(() => Navigator.of(context).pop())
-            : const Scaffold(),
+      pageBuilder: (context, _, _) => themes.wrap(
+        ListenableBuilder(
+          listenable: owner,
+          builder: (context, _) => current()
+              ? page(() => Navigator.of(context).pop())
+              : const Scaffold(),
+        ),
       ),
     );
     void retire() {
@@ -717,7 +721,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
       final shielding = roundReview?.allMembersShielding ?? false;
-      final internalMove = roundReview?.allMembersInternalMove ?? false;
+      // A single transaction that pays no one else is a move, even when Rust
+      // projects its owned destination as a payment.
+      final internalMove =
+          (roundReview?.allMembersInternalMove ?? false) ||
+          (singleRoundReview != null && !roundReview!.hasExternalPayment);
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final authorizing = controller.phase == RequestPhase.authorizing;

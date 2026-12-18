@@ -2992,7 +2992,7 @@ void main() {
       (
         'payment-owned-transparent',
         'payments/owned-transparent.json',
-        'Review payment',
+        'Review internal move',
         '0.01985',
         false,
       ),
@@ -3338,7 +3338,9 @@ void main() {
             }
             expect(
               tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-              'Slide to send $amount TAZ',
+              scenario == 'payment-owned-transparent'
+                  ? 'Slide to move $amount TAZ'
+                  : 'Slide to send $amount TAZ',
             );
             await captureDesignSurface(
               tester,
@@ -4985,7 +4987,7 @@ void main() {
     expect(round.members.single.amounts.destinationZat, amount);
     expect(
       tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount)).action,
-      ScreenCopy.youSend,
+      ScreenCopy.youMove,
     );
     expect(
       tester.widget<AmountHero>(find.byType(AmountHero)).amount,
@@ -4993,7 +4995,7 @@ void main() {
     );
     expect(find.textContaining(ScreenCopy.crossPoolAmounts), findsOneWidget);
     expect(round.network, SpendNetwork.mainnet);
-    final approvalLabel = 'Slide to send 0.0001 ZEC';
+    final approvalLabel = 'Slide to move 0.0001 ZEC';
     expect(tester.widget<AmountHero>(find.byType(AmountHero)).unit, 'ZEC');
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,

@@ -9,7 +9,6 @@ import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
@@ -22,6 +21,7 @@ import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/product_review_harness.dart';
+import 'support/independent_native_review_fixtures.dart';
 
 import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
@@ -180,66 +180,56 @@ void main() {
     expect(file.readAsStringSync(), source);
   });
 
-  for (final sourceMessage in [false, true]) {
-    testWidgets(
-      'RTL memo preserves numeric group paint order and exact semantic text sourceMessage=$sourceMessage',
-      (tester) async {
-        const memo = 'שלום 123 456';
-        final semantics = tester.ensureSemantics();
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              home: Directionality(
-                textDirection: TextDirection.rtl,
-                child: Scaffold(
-                  body: SizedBox(
-                    width: 390,
-                    child: sourceMessage
-                        ? const ReviewMessageRow(value: memo)
-                        : const IntentSummaryRow(
-                            label: ScreenCopy.memo,
-                            value: memo,
-                          ),
-                  ),
+  testWidgets(
+    'RTL memo preserves numeric group paint order and exact semantic text',
+    (tester) async {
+      const memo = 'שלום 123 456';
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(
+                body: SizedBox(
+                  width: 390,
+                  child: const ReviewMessageRow(value: memo),
                 ),
               ),
             ),
-          );
-          final field = find.byWidgetPredicate(
-            (w) => w is Text && w.semanticsLabel == memo,
-          );
-          expect(field, findsOneWidget);
-          final text = tester.widget<Text>(field).data!;
-          final paragraph = tester.renderObject<RenderParagraph>(
-            find.descendant(of: field, matching: find.byType(RichText)),
-          );
-          final first = paragraph.getBoxesForSelection(
-            TextSelection(
-              baseOffset: text.indexOf('123'),
-              extentOffset: text.indexOf('123') + 3,
-            ),
-          );
-          final second = paragraph.getBoxesForSelection(
-            TextSelection(
-              baseOffset: text.indexOf('456'),
-              extentOffset: text.indexOf('456') + 3,
-            ),
-          );
-          expect(first.single.left, lessThan(second.single.left));
-          expect(tester.widget<Text>(field).semanticsLabel, memo);
-          // MergeSemantics embeds the LTR message within the RTL page.
-          expect(
-            tester.getSemantics(field).label,
-            sourceMessage ? 'Memo\n\u202a$memo\u202c' : memo,
-          );
-          expect(tester.takeException(), isNull);
-        } finally {
-          semantics.dispose();
-        }
-      },
-    );
-  }
+          ),
+        );
+        final field = find.byWidgetPredicate(
+          (w) => w is Text && w.semanticsLabel == memo,
+        );
+        expect(field, findsOneWidget);
+        final text = tester.widget<Text>(field).data!;
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: field, matching: find.byType(RichText)),
+        );
+        final first = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: text.indexOf('123'),
+            extentOffset: text.indexOf('123') + 3,
+          ),
+        );
+        final second = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: text.indexOf('456'),
+            extentOffset: text.indexOf('456') + 3,
+          ),
+        );
+        expect(first.single.left, lessThan(second.single.left));
+        expect(tester.widget<Text>(field).semanticsLabel, memo);
+        // MergeSemantics embeds the LTR message within the RTL page.
+        expect(tester.getSemantics(field).label, 'Memo\n\u202a$memo\u202c');
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -289,68 +279,143 @@ void main() {
     );
   }
 
-  testWidgets('a linked round discloses each transaction in place', (
+  for (final (name, source) in [
+    ('tex', coinRoundCapture('linked_tex')),
+    (
+      'transparent parent',
+      (jsonDecode(
+            File('../fixtures/review-display/linked-transparent-parent.json')
+                .readAsStringSync(),
+          ) as Map<String, dynamic>)['review']
+          as Map<String, dynamic>,
+    ),
+  ]) {
+    testWidgets(
+      'a linked round totals its fees and lists each in details $name',
+      (tester) async {
+        tester.view
+          ..physicalSize = const Size(390, 4000)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final (:round, controller: _, :service) = await pumpProductReview(
+          tester,
+          source,
+        );
+        String fee(NativeSigningRoundMember member) =>
+            round.network.amount(member.review.review.feeZat);
+        expect(
+          detailRow(tester, 'Total fees').value,
+          round.network.amount(round.feeZat),
+        );
+        expect(
+          detailRow(tester, 'Total leaving').value,
+          round.network.amount(round.totalLeavingZat),
+        );
+        expect(find.text('Tx fee'), findsNothing);
+        expect(find.textContaining('Transaction 1'), findsNothing);
+        await openProductReviewDetails(tester);
+        for (final (index, member) in round.members.indexed) {
+          // The TEX route shows each fee between its steps, without headings.
+          if (name != 'tex') {
+            expect(
+              find.text(
+                ScreenCopy.transactionOf(index + 1, round.members.length),
+              ),
+              findsWidgets,
+            );
+          }
+          expect(find.text(fee(member)), findsWidgets);
+        }
+        expect(service.approvals, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('each recipient keeps its address amount and memo in one card', (
     tester,
   ) async {
-    configureCaptureViewport(tester, (
-      name: 'linked',
-      size: const Size(390, 844),
-      textScale: 1,
-      brightness: Brightness.light,
-    ), safeArea: true);
-    final (:round, controller: _, :service) = await pumpProductReview(
+    tester.view
+      ..physicalSize = const Size(390, 4000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final (:round, controller: _, service: _) = await pumpProductReview(
       tester,
-      coinRoundCapture('linked_tex'),
+      coinRoundCapture('send'),
     );
-    for (final (index, member) in round.members.indexed) {
-      final disclosure = find.byKey(
-        ValueKey('review-transaction-details-${member.ordinal}'),
-      );
-      final row = find.descendant(
-        of: disclosure,
-        matching: find.text(
-          ScreenCopy.transactionOf(index + 1, round.members.length),
-        ),
-      );
-      await tester.ensureVisible(row);
-      await tester.tap(row);
-      await tester.pumpAndSettle();
+    final payments = round.members.single.review.review.payments.toList();
+    final cards = find.byType(PayeeCard);
+    expect(cards, findsNWidgets(payments.length));
+    for (final (index, payment) in payments.indexed) {
+      Finder inCard(Finder finder) =>
+          find.descendant(of: cards.at(index), matching: finder);
+      expect(inCard(fullAddress(payment.address)), findsOneWidget);
       expect(
-        tester
-            .widgetList<VaultAmountText>(
-              find.descendant(
-                of: disclosure,
-                matching: find.byType(VaultAmountText),
-              ),
-            )
-            .map((amount) => amount.amount),
-        contains(member.review.review.feeZat),
+        inCard(find.text(round.network.amount(payment.amountZat))),
+        findsOneWidget,
       );
-      expect(
-        tester
-            .widgetList<VaultChunkedValue>(
-              find.descendant(
-                of: disclosure,
-                matching: find.byType(VaultChunkedValue),
-              ),
-            )
-            .map((value) => value.value),
-        [
-          for (final output in member.review.review.outputs)
-            if (!round.isIntermediateOutput(member.ordinal, output))
-              output.address,
-        ],
-      );
-      await tester.ensureVisible(row);
-      await tester.tap(row);
-      await tester.pumpAndSettle();
+      expect(inCard(find.text(ScreenCopy.memo)), findsOneWidget);
     }
+    expect(find.byType(VaultCautionCard), findsOneWidget);
+    expect(find.text(ScreenCopy.signingWith), findsNothing);
     expect(
-      detailRow(tester, 'Total leaving').value,
-      round.network.amount(round.totalLeavingZat),
+      detailRow(tester, ScreenCopy.networkLabel).value,
+      ScreenCopy.zcashTestnet,
     );
-    expect(service.approvals, isEmpty);
-    expect(tester.takeException(), isNull);
+    // A payment to someone else states its change even when there is none.
+    expect(detailRow(tester, ScreenCopy.change).value, round.network.amount(0));
+  });
+
+  for (final path in [
+    'owned-external.json',
+    'payments/owned-transparent.json',
+  ]) {
+    testWidgets('a single move to this vault is titled as a move $path', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final (:round, controller: _, service: _) = await pumpProductReview(
+        tester,
+        independentNativeReview(path).review,
+      );
+      expect(round.hasExternalPayment, isFalse);
+      expect(find.text(ScreenCopy.reviewInternalMove), findsOneWidget);
+      expect(find.text(ScreenCopy.reviewPayment), findsNothing);
+      expect(
+        tester
+            .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+            .action,
+        ScreenCopy.youMove,
+      );
+      expect(
+        find.text(ScreenCopy.networkLabel),
+        round.network == SpendNetwork.mainnet ? findsNothing : findsOneWidget,
+      );
+      semantics.dispose();
+    });
+  }
+
+  testWidgets('a payment to someone else is not titled as a move', (
+    tester,
+  ) async {
+    await pumpProductReview(
+      tester,
+      independentNativeReview('mixed.json').review,
+    );
+    expect(find.text(ScreenCopy.reviewPayment), findsOneWidget);
+    expect(find.text(ScreenCopy.reviewInternalMove), findsNothing);
+  });
+
+  testWidgets('details show the vault name with its Vault ID', (tester) async {
+    await pumpProductReview(
+      tester,
+      productSpendRound('ordinary'),
+      vaultName: 'Daily vault',
+      shortId: 'AB CD',
+    );
+    await openProductReviewDetails(tester);
+    expect(find.text('Daily vault'), findsOneWidget);
+    expect(find.text('AB CD'), findsOneWidget);
   });
 
   for (final scale in [1.0, 2.0]) {
@@ -594,108 +659,6 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  for (final scale in [1.0, 2.0]) {
-    testWidgets(
-      'summary rows keep exact values, reading size and stacking $scale',
-      (tester) async {
-        configureCaptureViewport(tester, (
-          name: 'summary',
-          size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
-          textScale: scale,
-          brightness: Brightness.light,
-        ));
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: Scaffold(
-              body: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: const IntentSummaryRow(
-                  label: ScreenCopy.networkFee,
-                  amountZat: 115000,
-                ),
-              ),
-            ),
-          ),
-        );
-        final label = find.text(ScreenCopy.networkFee);
-        final value = find.byType(VaultAmountText);
-        expect(tester.widget<VaultAmountText>(value).amount, 115000);
-        if (scale == 2) {
-          expect(
-            tester.getTopLeft(value).dy - tester.getBottomLeft(label).dy,
-            closeTo(4, .01),
-          );
-          expect(tester.getTopLeft(value).dx, tester.getTopLeft(label).dx);
-          expect(
-            tester.widget<VaultAmountText>(value).textAlign,
-            TextAlign.start,
-          );
-        } else {
-          expect(tester.getTopLeft(value).dy, tester.getTopLeft(label).dy);
-          expect(
-            tester.getTopLeft(value).dx,
-            greaterThan(tester.getTopLeft(label).dx),
-          );
-          expect(
-            tester.widget<VaultAmountText>(value).textAlign,
-            TextAlign.end,
-          );
-        }
-        const memo =
-            'A complete memo remains readable at the selected text size.';
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: const Scaffold(
-              body: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: IntentSummaryRow(label: ScreenCopy.memo, value: memo),
-              ),
-            ),
-          ),
-        );
-        final memoLabel = find.text(ScreenCopy.memo);
-        final memoValue = find.text(memo);
-        expect(memoValue, findsOneWidget);
-        expect(tester.widget<Text>(memoLabel).style?.fontSize, 16);
-        // Large text uses the existing two-line disclosure preview role.
-        expect(
-          tester.widget<Text>(memoValue).style?.fontSize,
-          scale == 2 ? 16 : 17,
-        );
-        expect(tester.widget<Text>(memoValue).semanticsLabel, memo);
-        if (scale == 2) {
-          expect(
-            tester.getTopLeft(memoValue).dy -
-                tester.getBottomLeft(memoLabel).dy,
-            closeTo(4, .01),
-          );
-          expect(
-            tester.getTopLeft(memoValue).dx,
-            tester.getTopLeft(memoLabel).dx,
-          );
-          expect(tester.widget<Text>(memoValue).textAlign, TextAlign.start);
-          expect(find.byType(VaultDisclosureRow), findsOneWidget);
-          expect(tester.widget<Text>(memoValue).maxLines, 2);
-          expect(
-            tester.widget<Text>(memoValue).overflow,
-            TextOverflow.ellipsis,
-          );
-          await tester.tap(memoLabel);
-          await tester.pumpAndSettle();
-          final fullMemo = tester.widget<Text>(find.text(memo));
-          expect(fullMemo.data, memo);
-          expect(fullMemo.semanticsLabel, memo);
-          expect(fullMemo.maxLines, isNull);
-          expect(fullMemo.overflow, isNull);
-        } else {
-          expect(find.byType(VaultDisclosureRow), findsNothing);
-        }
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
   for (final (count, scale) in [(2, 1.0), (3, 1.0), (3, 2.0)]) {
     testWidgets('$count-member shielding keeps its count and warning $scale', (
       tester,

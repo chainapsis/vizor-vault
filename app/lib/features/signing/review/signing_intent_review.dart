@@ -8,11 +8,9 @@ import '../../wallet/state/account_display_name_controller.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_memo.dart';
 import '../../../core/review/spend_review.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
-import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart'
@@ -28,7 +26,6 @@ import 'verified_value_flow.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
 
-part 'round_payment_details.dart';
 part 'signing_intent_rows.dart';
 
 // Owned zero-value padding remains in the frozen facts and details, but is
@@ -434,22 +431,16 @@ class SigningIntentReview extends StatelessWidget {
       ),
       warnings: [
         ?connectionWarning,
-        if (exposure != null || internalOnly) ...[
-          Note(
-            exposure ?? privacy,
-            tone: exposure != null ? NoteTone.warn : NoteTone.info,
-          ),
+        if (connectionWarning == null) const SizedBox(height: 24),
+        if (exposure != null) ...[
+          VaultCautionCard(text: exposure),
+          sectionGap,
+        ] else if (internalOnly) ...[
+          Note(privacy),
           sectionGap,
         ],
       ],
       keyRows: [
-        if (round != null && round.isPayment && round.members.length > 1) ...[
-          _RoundPaymentDetails(
-            key: ValueKey(round.reviewBinding),
-            round: round,
-          ),
-          sectionGap,
-        ],
         for (final (index, recipient) in recipients.indexed) ...[
           VaultIdentifiedSemantics(
             key: ValueKey('verified-value-output-summary-$index'),
@@ -472,13 +463,9 @@ class SigningIntentReview extends StatelessWidget {
               quantumSafe:
                   recipient.addressKind == SpendAddressKind.quantumSafe,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
-            ),
-          ),
-          sectionGap,
-          Section(
-            children: [
-              if (recipient.amountZat case final value?)
-                DetailRow(
+              amount: switch (recipient.amountZat) {
+                null => null,
+                final value => DetailRow(
                   label: recipient.owned
                       ? ScreenCopy.backToYou
                       : recipient.claimedOwn
@@ -486,36 +473,33 @@ class SigningIntentReview extends StatelessWidget {
                       : ScreenCopy.toRecipient,
                   value: network.amount(value),
                 ),
-              ReviewMessageRow(
+              },
+              message: ReviewMessageRow(
                 value: recipient.memo?.kind == ReviewMemoKind.arbitrary
                     ? ScreenCopy.memoDataDetails
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
-            ],
+            ),
           ),
           sectionGap,
         ],
         Section(
           children: [
-            DetailRow(
-              label: ScreenCopy.signingWith,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              valueContent: VaultIdentityValue(
-                inheritNameStyle: true,
-                fallbackName: walletName ?? accountName.signingLabel,
+            if ((round?.network ?? review!.network) == SpendNetwork.testnet)
+              const DetailRow(
+                label: ScreenCopy.networkLabel,
+                value: ScreenCopy.zcashTestnet,
               ),
-            ),
-            DetailRow(
-              label: ScreenCopy.networkLabel,
-              value: (round?.network ?? review!.network) == SpendNetwork.testnet
-                  ? ScreenCopy.zcashTestnet
-                  : ScreenCopy.zcashMainnet,
-            ),
             ReviewFactWithWarning(
-              fact: DetailRow(label: 'Tx fee', value: network.amount(fee)),
+              fact: DetailRow(
+                label: spends.length > 1 ? 'Total fees' : 'Tx fee',
+                value: network.amount(fee),
+              ),
               warning: feeAboveStandard ? const NetworkFeeWarning() : null,
             ),
-            if (internalChange > 0 || changeIndexUnusual)
+            if (internalChange > 0 ||
+                changeIndexUnusual ||
+                (spends.length == 1 && !internalOnly))
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.change,
