@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/distribution/android_distribution.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
@@ -18,17 +19,18 @@ class OfflineUpdateScreen extends StatelessWidget {
     super.key,
     required this.onDone,
     this.handlesSystemBack = false,
+    this.android = buildAndroidDistribution,
   });
 
   final VoidCallback onDone;
   final bool handlesSystemBack;
+  final AndroidDistribution android;
 
   @override
   Widget build(BuildContext context) {
     final ios = Theme.of(context).platform == TargetPlatform.iOS;
-    final steps = ios
-        ? ScreenCopy.iosOfflineUpdateSteps
-        : ScreenCopy.androidOfflineUpdateSteps;
+    final copy = ScreenCopy.updateCopy(ios: ios, android: android);
+    final steps = copy.steps;
     final page = VaultIdentifiedSemantics(
       identifier: VaultSemanticIds.screenOfflineUpdate,
       child: StepScaffold(
@@ -41,9 +43,7 @@ class OfflineUpdateScreen extends StatelessWidget {
               const Center(child: VaultAppIcon(size: LogoSize.lm)),
               const SizedBox(height: 16),
               Text(
-                ios
-                    ? ScreenCopy.iosOfflineUpdateSource
-                    : ScreenCopy.androidOfflineUpdateSource,
+                copy.source,
                 textAlign: TextAlign.center,
                 style: context.type.footnote.copyWith(
                   color: context.colors.inkSecondary,
@@ -63,9 +63,7 @@ class OfflineUpdateScreen extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               BalancedText(
-                ios
-                    ? ScreenCopy.iosOfflineUpdateSummary
-                    : ScreenCopy.androidOfflineUpdateSummary,
+                copy.summary,
                 textAlign: TextAlign.center,
                 style: context.type.callout.copyWith(
                   color: context.colors.inkSecondary,

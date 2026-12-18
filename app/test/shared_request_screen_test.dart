@@ -1197,7 +1197,7 @@ void main() {
     (
       'unsupported_version',
       ScreenCopy.updateRequestRefusal,
-      ScreenCopy.androidUpdateRequestRefusalDetail,
+      ScreenCopy.googlePlayUpdate.refusalDetail,
     ),
   ]) {
     testWidgets('split refusal keeps $code and its actions together', (
@@ -1269,10 +1269,7 @@ void main() {
       if (code == 'unsupported_version') {
         await tester.tap(guide);
         await tester.pumpAndSettle();
-        expect(
-          find.text(ScreenCopy.androidOfflineUpdateSource),
-          findsOneWidget,
-        );
+        expect(find.text(ScreenCopy.googlePlayUpdate.source), findsOneWidget);
         final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
         expect(tester.getRect(done).right, lessThanOrEqualTo(420));
         expect(find.byType(VaultTaskFrame), findsOneWidget);
@@ -1417,7 +1414,7 @@ void main() {
     (
       'unsupported_version',
       ScreenCopy.updateRequestRefusal,
-      ScreenCopy.androidUpdateRequestRefusalDetail,
+      ScreenCopy.googlePlayUpdate.refusalDetail,
       false,
     ),
     (
@@ -1905,10 +1902,7 @@ void main() {
         if (scenario == 'unsupported-version') {
           await tester.tap(find.text(ScreenCopy.howToUpdate));
           await tester.pumpAndSettle();
-          expect(
-            find.text(ScreenCopy.androidOfflineUpdateSource),
-            findsOneWidget,
-          );
+          expect(find.text(ScreenCopy.googlePlayUpdate.source), findsOneWidget);
           await tester.tap(vaultControl(VaultSemanticIds.offlineUpdateDone));
           await tester.pumpAndSettle();
         }

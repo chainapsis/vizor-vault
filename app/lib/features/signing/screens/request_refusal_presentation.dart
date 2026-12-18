@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/distribution/android_distribution.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_logo.dart';
@@ -47,6 +48,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
   String? walletName,
   String? walletNetwork,
   required bool ios,
+  AndroidDistribution android = buildAndroidDistribution,
 }) => switch (message?.code) {
   ControllerMessageCode.requestMixedPurpose => _refusal(
     ScreenCopy.requestVerificationFailed,
@@ -80,9 +82,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
   ControllerMessageCode.unsupportedRequestVersion => _refusal(
     ScreenCopy.updateRequestRefusal,
     ResultTone.danger,
-    detail: ios
-        ? ScreenCopy.iosUpdateRequestRefusalDetail
-        : ScreenCopy.androidUpdateRequestRefusalDetail,
+    detail: ScreenCopy.updateCopy(ios: ios, android: android).refusalDetail,
     action: RefusalAction.update,
     homeActions: true,
   ),

@@ -1,5 +1,6 @@
 import java.io.File
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.Properties
 import groovy.json.JsonSlurper
 
@@ -8,6 +9,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Flutter forwards each dart-define as base64. Dart reads this one switch to
+// name Google Play (default) or the direct APK in update guidance. Dart treats
+// any other spelling as false, so reject it here.
+val vizorDegoogled = providers.gradleProperty("dart-defines").orNull.orEmpty().split(",")
+    .filter { it.isNotBlank() }
+    .map { String(Base64.getDecoder().decode(it.trim()), Charsets.UTF_8) }
+    .lastOrNull { it.startsWith("VIZOR_DEGOOGLED=") }
+    ?.substringAfter("=") ?: "false"
+require(vizorDegoogled == "true" || vizorDegoogled == "false") {
+    "VIZOR_DEGOOGLED must be true or false."
 }
 
 val nativeE2e = providers.gradleProperty("vaultNativeE2e").map { it == "true" }.orElse(false)
