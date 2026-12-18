@@ -220,6 +220,13 @@ fn temporary_inactivity_never_starts_or_cancels_grace() {
 }
 
 #[test]
+fn inactivity_with_an_unsafe_device_locks() {
+    let mut machine = AutoLock::default();
+    let off = machine.apply(AutoLockEvent::Inactive, 0, false, false);
+    assert!(off.lock && off.request && !off.admitted);
+}
+
+#[test]
 fn each_background_captures_its_own_preference() {
     let mut machine = AutoLock::default();
     machine.step(background(30), 0, true);

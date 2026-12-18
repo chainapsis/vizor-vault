@@ -161,18 +161,18 @@ class PresentationPreferencesTest {
 
     @Test fun qrLeaseIsExactIdempotentAndStaleEndCannotRestoreReplacement() {
         val effects = FakeEffects()
-        val controller = QrPresentationController(effects)
+        val controller = qrController(effects)
         val first = "a".repeat(64)
         val second = "b".repeat(64)
-        assertTrue(controller.begin(first, true) { it == first })
-        assertTrue(controller.begin(first, false) { it == first })
+        assertTrue(controller.begin(first, QrDisplay.RESPONSE))
+        assertTrue(controller.begin(first, QrDisplay.RESPONSE))
         assertEquals(1, effects.begins)
-        assertFalse(controller.begin(second, true) { true })
+        assertFalse(controller.begin(second, QrDisplay.RESPONSE))
         assertFalse(controller.end(second))
         assertEquals(0, effects.ends)
         assertTrue(controller.end(first))
         assertEquals(1, effects.ends)
-        assertTrue(controller.begin(second, false) { true })
+        assertTrue(controller.begin(second, QrDisplay.RESPONSE))
         assertFalse(controller.end(first))
         assertEquals(1, effects.ends)
         controller.revokeAll()
@@ -210,9 +210,9 @@ class PresentationPreferencesTest {
             val clock = IdleScheduler()
             val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
             val effects = FakeEffects(idle)
-            val qr = QrPresentationController(effects)
+            val qr = qrController(effects)
             clock.advance(121_000)
-            assertTrue(qr.begin(id, false) { true })
+            assertTrue(qr.begin(id, QrDisplay.RESPONSE))
             clock.advance(600_000)
             assertTrue(awake)
             assertEquals(0, effects.ends)
@@ -262,13 +262,15 @@ class PresentationPreferencesTest {
             var awake = prior
             val clock = IdleScheduler()
             val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, clock)
-            val qr = QrPresentationController(FakeEffects(idle))
-            assertTrue(qr.begin(id, false) { true })
+            var answer = QrDisplay.SHOW
+            val qr = qrController(FakeEffects(idle)) { answer }
+            assertTrue(qr.begin(id, QrDisplay.RESPONSE))
             clock.advance(121_000)
             assertTrue(awake)
             qr.revokeAll()
             assertEquals(prior, awake)
-            assertFalse(qr.begin(id, false) { false })
+            answer = 0
+            assertFalse(qr.begin(id, QrDisplay.RESPONSE))
             assertEquals(prior, awake)
         }
     }
@@ -306,20 +308,31 @@ class PresentationPreferencesTest {
         }
     }
 
-    @Test fun nativeAccountRoleCannotElevateBrightnessButResponseStillCan() {
-        val effects = FakeEffects()
-        val qr = QrPresentationController(effects)
-        assertTrue(qr.begin("account", true, "account") { it == "account" })
+    @Test fun onlyRustsAnswerShowsAnIdAndRaisesBrightness() {
+        val effects = FakeEffects(); val asked = mutableListOf<Int>(); var answer = 0
+        val qr = qrController(effects) { asked += it; answer }
+        assertFalse(qr.begin("account", QrDisplay.ACCOUNT))
+        assertEquals(0, effects.begins)
+        answer = QrDisplay.SHOW
+        assertTrue(qr.begin("account", QrDisplay.ACCOUNT or QrDisplay.BOOST))
+        assertTrue(qr.begin("account", QrDisplay.ACCOUNT))
         assertEquals(listOf(false), effects.brightness)
-        assertTrue(qr.begin("account", true, "account") { true })
-        assertEquals(1, effects.begins)
+        answer = 0
+        assertFalse(qr.begin("response", QrDisplay.RESPONSE))
+        assertEquals("Another holder is a fact for Rust", QrDisplay.RESPONSE or QrDisplay.HELD, asked.last())
         qr.end("account")
-        assertTrue(qr.begin("response", true, "account") { it == "response" })
+        answer = QrDisplay.SHOW or QrDisplay.BRIGHT
+        assertTrue(qr.begin("response", QrDisplay.RESPONSE or QrDisplay.BOOST))
+        assertEquals(QrDisplay.RESPONSE or QrDisplay.BOOST, asked.last())
         assertEquals(listOf(false, true), effects.brightness)
         assertFalse(qr.end("account"))
         qr.revokeAll()
         assertEquals(2, effects.ends)
     }
+
+    /** The JVM has no library. By default a free display shows and a held one does not. */
+    private fun qrController(effects: QrPresentationEffects,
+        decide: (Int) -> Int = { if (it and QrDisplay.HELD == 0) QrDisplay.SHOW else 0 }) = QrPresentationController(effects, decide)
 
     private class IdleScheduler : VaultScheduler {
         data class Task(val at: Long, val body: () -> Unit, var cancelled: Boolean = false)

@@ -2,8 +2,6 @@ package com.keplr.vizor.vault
 
 import org.json.JSONObject
 
-internal const val MAX_NATIVE_BYTES = 256 * 1024
-
 internal fun MainActivity.reserveCamera(viewId: Int, handle: String): CameraAdmission? {
     if (!cameraAllowed(handle)) return null
     return cameraAdmissions.reserve(viewId, handle)

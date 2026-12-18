@@ -50,6 +50,8 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     var lockStep: () -> Boolean? = { true }
     /** Events that find the grace period over. */
     var expires: (event: Int) -> Boolean = { false }
+    /** Whether registered work survives the event; vault-mobile owns the real registry. */
+    var live: () -> Boolean = { AndroidVaultStorageGate.process.currentOwner?.privateWork?.live == true }
     val events = mutableListOf<Int>()
     private var serial = 0L
     private var fenced = false
@@ -60,6 +62,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     private var drained: Boolean? = null
     private var requested = false
     private var background = false
+    private var foreground = false
     private val permits = mutableSetOf<Long>()
 
     override fun admission(purpose: Int, facts: Int) =
@@ -84,13 +87,12 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
         events += event
         // A held step must not hold the owner, so it runs outside its monitor.
         val step = if (event == LifecycleEvent.DRAIN && owner.call(SessionCommand.STATE, 0).lockPending) lockStep() else false
-        return synchronized(owner) { owner.apply(event, facts, arg, step, onFence, expires) }
+        return synchronized(owner) { owner.apply(event, facts, arg, step, this) }
     }
 
-    private fun apply(event: Int, facts: Int, arg: Long, step: Boolean?, onFence: () -> Unit,
-        expires: (Int) -> Boolean): LifecycleResult {
+    private fun apply(event: Int, facts: Int, arg: Long, step: Boolean?, script: TestSessionDriver): LifecycleResult {
         val lockEffects = LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.PUBLISH
-        fun fence(): Int { fenced = true; failed = false; drained = null; ticket = ++serial; onFence(); return LifecycleFlag.DRAIN }
+        fun fence(): Int { fenced = true; failed = false; drained = null; ticket = ++serial; script.onFence(); return LifecycleFlag.DRAIN }
         fun seen(flags: Int = 0) = flags or if (!requested && !background) LifecycleFlag.ADMITTED else 0
         return when (event) {
             LifecycleEvent.USER_LOCK -> {
@@ -131,16 +133,33 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
                 val again = fenced && !failed
                 LifecycleResult(effects, reply, seen(if (again) LifecycleFlag.DRAIN else 0), wakeMs = if (again) 10 else 0)
             }
+            LifecycleEvent.DETACHED -> LifecycleResult(LifecycleEffect.END_OWNERS or if (arg == 0L) 0 else
+                LifecycleEffect.RETIRE or LifecycleEffect.STOP or LifecycleEffect.RELEASE_CAMERA)
             else -> {
-                if (event == LifecycleEvent.ACTIVE) background = false
-                if (event == LifecycleEvent.BACKGROUND) background = true
-                val lock = event == LifecycleEvent.LOCK_NOW || expires(event) ||
-                    event != LifecycleEvent.INACTIVE && facts and AdmissionFact.DEVICE_SAFE == 0
+                val safe = facts and AdmissionFact.DEVICE_SAFE != 0
+                val entered = event == LifecycleEvent.BACKGROUND && !background
+                if (event == LifecycleEvent.ACTIVE) { background = false; foreground = safe }
+                if (event == LifecycleEvent.INACTIVE) foreground = false
+                if (event == LifecycleEvent.BACKGROUND) { background = true; foreground = false }
+                val lock = event == LifecycleEvent.LOCK_NOW || script.expires(event) || !safe
                 val retry = fenced && failed && event in setOf(LifecycleEvent.ACTIVE, LifecycleEvent.LOCK_NOW)
                 val flags = if (lock && !fenced || retry) fence() else 0
                 if (lock) requested = true
                 else if (!fenced && !background && event != LifecycleEvent.INACTIVE) requested = false
-                LifecycleResult(if (flags != 0 && !retry) lockEffects else 0, flags = seen(flags))
+                val inactive = event == LifecycleEvent.INACTIVE
+                val idle = scriptedAdmission(Admit.START.raw, facts or AdmissionFact.FOREGROUND, call(SessionCommand.STATE, 0)) == 0
+                var effects = if (flags != 0 && !retry) lockEffects else 0
+                if (inactive || entered || lock && event in setOf(LifecycleEvent.ACTIVE, LifecycleEvent.LOCK_NOW)) {
+                    effects = effects or LifecycleEffect.RETIRE
+                    if (lock) effects = effects or LifecycleEffect.COVER
+                    if (facts and AdmissionFact.CAMERA_RETAINED == 0) effects = effects or LifecycleEffect.RELEASE_CAMERA
+                    val prompt = inactive && !lock && facts and AdmissionFact.PERMISSION_PROMPT != 0
+                    val stays = event == LifecycleEvent.LOCK_NOW && arg == 0L && safe && foreground
+                    if ((lock || !script.live()) && !prompt && !stays) effects = effects or LifecycleEffect.STOP or
+                        if (inactive && !lock && idle) LifecycleEffect.IDLE_RESET else 0
+                } else if (event == LifecycleEvent.ACTIVE && idle && facts and AdmissionFact.FOREGROUND != 0 &&
+                    seen() != 0) effects = effects or LifecycleEffect.IDLE_RESET
+                LifecycleResult(effects, flags = seen(flags))
             }
         }
     }

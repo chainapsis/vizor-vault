@@ -305,11 +305,6 @@ final class IOSUnifiedScanCoordinator {
   }
 
   /// Transient inactive keeps the exact owner.
-  func didBecomeInactive() {
-    precondition(Thread.isMainThread)
-    if let current = operation { keepAwake(current.id, false) }
-  }
-
   func didBecomeActive() {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault, let current = operation, current.phase == .scanning,

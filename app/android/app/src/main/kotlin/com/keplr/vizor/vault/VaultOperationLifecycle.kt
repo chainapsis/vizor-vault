@@ -169,22 +169,9 @@ internal sealed class VaultOperationLifecycle(
         closeReplies != 0 || sessionState().closePending || pendingReviewScan != null
 
     fun resume() { scheduler.requireMain(); lifetime.resume() }
-    fun pause() {
-        scheduler.requireMain()
-        lifetime.pause()
-        cancelKeyless()
-        cancel()
-    }
-
     fun stop() {
         scheduler.requireMain()
         lifetime.background()
-        retireForInactivity()
-    }
-
-    internal fun retireForInactivity() {
-        scheduler.requireMain()
-        requestContextClose(null)
         cancelKeyless()
         cancel()
     }
@@ -443,7 +430,7 @@ internal sealed class VaultOperationLifecycle(
         }
     }
 
-    private fun cancelKeyless() {
+    protected fun cancelKeyless() {
         keylessGeneration++
         pendingReviewScan?.let { handle ->
             if (runCatching { nativeAccess.cancelHandle(handle) }.getOrNull() !in releasedStatuses) {

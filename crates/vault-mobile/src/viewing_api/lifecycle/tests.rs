@@ -66,7 +66,6 @@ pub(crate) struct AutoLockReport {
     pub(crate) status: VaultNativeStatus,
     pub(crate) lock: u32,
     pub(crate) admitted: u32,
-    pub(crate) entered: u32,
     pub(crate) timer_ms: u64,
 }
 
@@ -82,7 +81,6 @@ pub(crate) fn auto_lock_event(event: u32, now: u64, safe: u32, delay: u32) -> Au
         status: result.status,
         lock: (result.effects & LOCK_EFFECTS == LOCK_EFFECTS).into(),
         admitted: (result.flags & LIFECYCLE_FLAG_ADMITTED != 0).into(),
-        entered: (result.flags & LIFECYCLE_FLAG_ENTERED != 0).into(),
         timer_ms: result.wake_ms,
     }
 }
@@ -91,16 +89,16 @@ pub(crate) fn auto_lock_event(event: u32, now: u64, safe: u32, delay: u32) -> Au
 fn c_abi_rejects_unknown_input_and_fails_closed() {
     let _global = crate::global_c_abi_test_guard();
     auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
-    let refused = [auto_lock_event(0, 0, 1, 0), auto_lock_event(11, 0, 1, 0)];
+    let refused = [auto_lock_event(0, 0, 1, 0), auto_lock_event(12, 0, 1, 0)];
     for (index, result) in refused.iter().enumerate() {
         assert_eq!(result.status, VaultNativeStatus::InvalidInput);
-        assert_eq!((result.admitted, result.entered), (0, 1));
+        assert_eq!(result.admitted, 0);
         assert_eq!(result.lock, u32::from(index == 0), "one Lock per failure");
     }
 
     let started = auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);
     assert_eq!(started.status, VaultNativeStatus::Ok);
-    assert_eq!((started.lock, started.admitted, started.entered), (0, 0, 1));
+    assert_eq!((started.lock, started.admitted), (0, 0));
     assert_eq!(started.timer_ms, 30_000);
     let fired = auto_lock_event(LIFECYCLE_WAKE, 31_000, 1, 0);
     assert_eq!((fired.status, fired.lock), (VaultNativeStatus::Ok, 1));
@@ -617,16 +615,20 @@ fn one_wake_serves_the_grace_period_and_the_close_inside_it() {
     crate::install_viewing_for_test(&payload);
     open_hidden(&payload);
     let away = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
-    assert_eq!(away.wake_ms, 30_000);
+    assert_eq!(away.wake_ms, 50, "the close it began holds the process");
+    // A user who asked just before joins that close.
     let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
     assert!(close.wake_ms <= BUDGET);
     let answer = settle_at(5, close.ticket);
     assert_eq!(answer.reply, LIFECYCLE_REPLY_CLOSED);
     assert_eq!(answer.wake_ms, 29_995, "the one timer returns to grace");
     let expired = wake_at(30_000, 0);
-    assert_eq!(expired.effects, LOCK_EFFECTS);
+    assert_eq!(expired.effects, LOCK_EFFECTS | LIFECYCLE_EFFECT_HOLD);
     assert!(drains(&expired));
-    assert_eq!(settle_at(30_000, 0).effects, REFRESHED);
+    assert_eq!(
+        settle_at(30_000, 0).effects,
+        REFRESHED | LIFECYCLE_EFFECT_RELEASE
+    );
 }
 
 #[test]
@@ -671,11 +673,243 @@ fn a_later_lock_request_retries_a_failed_lifecycle_lock_without_a_host() {
     release_locks(permit);
     // The last host is gone: no facts and no foreground, only the request.
     let asked = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, BUDGET + 1, 0, 0);
-    assert_eq!((asked.effects, drains(&asked)), (0, true));
+    assert_eq!((asked.effects, drains(&asked)), (LEAVE_EFFECTS, true));
     for _ in 0..4 {
         drain_at(BUDGET + 2);
         vault_lifecycle_event(LIFECYCLE_WAKE, BUDGET + 2, 0, 0);
     }
+    assert!(!lock_fence());
+}
+
+const IDLE_LEAVE: u32 =
+    LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_RELEASE_CAMERA;
+
+fn effects_at(event: u32, now: u64, facts: u32, arg: u64) -> u32 {
+    vault_lifecycle_event(event, now, facts, arg).effects
+}
+
+#[test]
+fn temporary_inactivity_resets_only_a_session_nothing_owns() {
+    let _global = crate::global_c_abi_test_guard();
+    let idle = IDLE_LEAVE | LIFECYCLE_EFFECT_IDLE_RESET;
+    let safe = VAULT_FACT_DEVICE_SAFE;
+    assert_eq!(effects_at(LIFECYCLE_INACTIVE, 0, safe, 0), idle);
+    assert_eq!(
+        effects_at(LIFECYCLE_INACTIVE, 0, safe, 0),
+        IDLE_LEAVE,
+        "one inactive interval resets once"
+    );
+    // Each native owner alone keeps the session; none of them keeps itself.
+    for owned in [
+        VAULT_FACT_CLEANUP_FAULT,
+        VAULT_FACT_ROOT,
+        VAULT_FACT_OPERATION,
+        VAULT_FACT_CAMERA_OWNER,
+        VAULT_FACT_PRESENTATION,
+    ] {
+        effects_at(LIFECYCLE_ACTIVE, 0, safe, 0);
+        let effects = effects_at(LIFECYCLE_INACTIVE, 0, safe | owned, 0);
+        assert_eq!(effects, IDLE_LEAVE, "fact {owned}");
+    }
+    // The permission prompt caused this inactivity, so its request survives.
+    effects_at(LIFECYCLE_ACTIVE, 0, safe, 0);
+    let prompt = safe | VAULT_FACT_ROOT | VAULT_FACT_PERMISSION_PROMPT;
+    assert_eq!(
+        effects_at(LIFECYCLE_INACTIVE, 0, prompt, 0),
+        LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_RELEASE_CAMERA
+    );
+    // A real background ends it.
+    assert_eq!(
+        effects_at(LIFECYCLE_BACKGROUND, 1, prompt, 30) & !LIFECYCLE_EFFECT_HOLD,
+        IDLE_LEAVE
+    );
+    // Background admits no root, so its reset waits for the return or a Lock.
+    effects_at(LIFECYCLE_ACTIVE, 2, safe, 0);
+    assert_eq!(
+        effects_at(LIFECYCLE_BACKGROUND, 3, safe, 30) & !LIFECYCLE_EFFECT_HOLD,
+        IDLE_LEAVE
+    );
+}
+
+#[test]
+fn live_work_keeps_its_operation_and_camera_until_background() {
+    let _global = crate::global_c_abi_test_guard();
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    let facts = VAULT_FACT_DEVICE_SAFE
+        | VAULT_FACT_ROOT
+        | VAULT_FACT_CAMERA_OWNER
+        | VAULT_FACT_CAMERA_RETAINED;
+    assert_eq!(
+        effects_at(LIFECYCLE_INACTIVE, 0, facts, 0),
+        LIFECYCLE_EFFECT_RETIRE
+    );
+    let left = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 1, facts, 30);
+    // The retired round still owes the exact stop of its camera.
+    assert_eq!(
+        left.effects,
+        LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_HOLD
+    );
+    assert_eq!(
+        effects_at(LIFECYCLE_BACKGROUND, 2, facts, 30),
+        0,
+        "a duplicate OS callback repeats nothing"
+    );
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn inactivity_with_the_screen_off_locks_and_stops_everything() {
+    let _global = crate::global_c_abi_test_guard();
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    let off = vault_lifecycle_event(LIFECYCLE_INACTIVE, 0, VAULT_FACT_PERMISSION_PROMPT, 0);
+    assert_eq!(off.effects, LOCK_EFFECTS | LEAVE_EFFECTS);
+    assert!(drains(&off));
+    assert_eq!(vault_work_retirement(round), VAULT_WORK_RETIRE_LOCK);
+    // The broadcast that follows still stops what began meanwhile.
+    assert_eq!(effects_at(LIFECYCLE_LOCK_NOW, 1, 0, 0), LEAVE_EFFECTS);
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn a_lock_stops_native_owners_only_when_the_screen_is_gone() {
+    let _global = crate::global_c_abi_test_guard();
+    let stays = LOCK_EFFECTS | LIFECYCLE_EFFECT_RELEASE_CAMERA;
+    for (facts, arg, effects) in [
+        (FRONT, 0, stays),
+        (FRONT, 1, stays | LIFECYCLE_EFFECT_STOP),
+        (VAULT_FACT_FOREGROUND, 0, stays | LIFECYCLE_EFFECT_STOP),
+    ] {
+        auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
+        assert_eq!(effects_at(LIFECYCLE_LOCK_NOW, 0, facts, arg), effects);
+        settle_at(0, 0);
+    }
+    vault_lifecycle_event(LIFECYCLE_ACTIVE, 1, FRONT, 0);
+    vault_lifecycle_event(LIFECYCLE_INACTIVE, 1, FRONT, 0);
+    assert_ne!(
+        effects_at(LIFECYCLE_LOCK_NOW, 2, FRONT, 0) & LIFECYCLE_EFFECT_STOP,
+        0
+    );
+}
+
+#[test]
+fn a_foreground_return_resets_an_idle_session_once_it_is_admitted() {
+    let _global = crate::global_c_abi_test_guard();
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    // The host starts before it is on screen.
+    assert_eq!(
+        effects_at(LIFECYCLE_ACTIVE, 1, VAULT_FACT_DEVICE_SAFE, 0),
+        0
+    );
+    assert_eq!(
+        effects_at(LIFECYCLE_ACTIVE, 1, FRONT, 0),
+        LIFECYCLE_EFFECT_IDLE_RESET
+    );
+    // A permission request returning from its prompt still holds the root.
+    assert_eq!(
+        effects_at(LIFECYCLE_ACTIVE, 1, FRONT | VAULT_FACT_ROOT, 0),
+        0
+    );
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_eq!(effects_at(LIFECYCLE_ACTIVE, 1, FRONT, 0), 0);
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+    // An expired grace locks instead.
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2, FRONT, 0);
+    assert_eq!(
+        effects_at(LIFECYCLE_ACTIVE, 3, FRONT, 0) & LIFECYCLE_EFFECT_IDLE_RESET,
+        0
+    );
+}
+
+#[test]
+fn background_holds_the_process_only_while_something_is_owed() {
+    let _global = crate::global_c_abi_test_guard();
+    let hold = LIFECYCLE_EFFECT_HOLD | LIFECYCLE_EFFECT_RELEASE;
+    // An idle grace period owes nothing, so its one timer is the deadline.
+    let idle = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    assert_eq!((idle.effects & hold, idle.wake_ms), (0, 30_000));
+    vault_lifecycle_event(LIFECYCLE_ACTIVE, 1, FRONT, 0);
+
+    let reveal = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
+    let busy = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2, FRONT, 30);
+    assert_eq!(
+        (busy.effects & hold, busy.wake_ms),
+        (LIFECYCLE_EFFECT_HOLD, 50)
+    );
+    let wake = |now, facts| vault_lifecycle_event(LIFECYCLE_WAKE, now, facts, 0);
+    assert_eq!((wake(52, FRONT).effects, wake(52, FRONT).wake_ms), (0, 50));
+    assert_eq!(vault_work_end(reveal), VaultNativeStatus::Ok);
+    // Native cleanup that holds no registration is owed too.
+    assert_eq!(wake(102, FRONT | VAULT_FACT_OPERATION).effects, 0);
+    let done = wake(152, FRONT);
+    assert_eq!(
+        (done.effects, done.wake_ms),
+        (LIFECYCLE_EFFECT_RELEASE, 29_850)
+    );
+    assert_eq!(wake(202, FRONT).effects, 0, "released once");
+}
+
+#[test]
+fn a_process_hold_ends_at_its_budget_or_on_return() {
+    let _global = crate::global_c_abi_test_guard();
+    let reveal = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 60);
+    assert_eq!(effects_at(LIFECYCLE_WAKE, 29_999, FRONT, 0), 0);
+    let spent = vault_lifecycle_event(LIFECYCLE_WAKE, 30_000, FRONT, 0);
+    assert_eq!(
+        (spent.effects, spent.wake_ms),
+        (LIFECYCLE_EFFECT_RELEASE, 30_000)
+    );
+    vault_lifecycle_event(LIFECYCLE_ACTIVE, 30_001, FRONT, 0);
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 30_002, FRONT, 60);
+    assert_eq!(
+        effects_at(LIFECYCLE_ACTIVE, 30_003, FRONT, 0),
+        LIFECYCLE_EFFECT_RELEASE
+    );
+    assert_eq!(vault_work_end(reveal), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn an_immediate_background_lock_holds_the_process_until_it_drains() {
+    let _global = crate::global_c_abi_test_guard();
+    let left = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, u64::MAX);
+    assert_eq!(
+        left.effects,
+        LOCK_EFFECTS | LEAVE_EFFECTS | LIFECYCLE_EFFECT_HOLD
+    );
+    let settled = settle_at(1, 0);
+    assert_eq!(settled.effects, REFRESHED | LIFECYCLE_EFFECT_RELEASE);
+}
+
+#[test]
+fn background_closes_the_extra_word_vault_during_grace() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload);
+    let left = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    assert_eq!(left.effects, IDLE_LEAVE | LIFECYCLE_EFFECT_HOLD);
+    assert!(drains(&left));
+    assert!(!lock_fence(), "grace keeps the base wallet");
+    for _ in 0..8 {
+        drain_at(1);
+        if wake_at(1, 0).effects & LIFECYCLE_EFFECT_RELEASE != 0 {
+            let owner = owner().lock().unwrap();
+            assert!(owner.active_hidden.is_none() && owner.closing_hidden.is_none());
+            return;
+        }
+    }
+    panic!("the close never settled");
+}
+
+#[test]
+fn a_detached_screen_ends_its_owners_and_a_destroyed_one_leaves_nothing() {
+    let _global = crate::global_c_abi_test_guard();
+    let replaced = LIFECYCLE_EFFECT_END_OWNERS;
+    assert_eq!(effects_at(LIFECYCLE_DETACHED, 0, FRONT, 0), replaced);
+    assert_eq!(
+        effects_at(LIFECYCLE_DETACHED, 0, FRONT, 1),
+        replaced | IDLE_LEAVE
+    );
     assert!(!lock_fence());
 }
 
@@ -846,7 +1080,10 @@ fn a_return_between_the_drain_and_its_wake_starts_no_second_lock() {
     drain_fence(0);
     for _ in 0..2 {
         let back = vault_lifecycle_event(LIFECYCLE_ACTIVE, 1, FRONT, 0);
-        assert_eq!((back.effects, drains(&back)), (0, false));
+        assert_eq!(
+            (back.effects, drains(&back)),
+            (LIFECYCLE_EFFECT_IDLE_RESET, false)
+        );
     }
     assert_eq!(wake_at(1, 0).effects, REFRESHED);
     let idle = wake_at(2, 0);
@@ -860,7 +1097,10 @@ fn a_lifecycle_lock_after_an_uncollected_user_answer_drains_by_itself() {
     drain_fence(0);
     // Native has not heard the user's answer when the app locks again.
     let next = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1, FRONT, 0);
-    assert_eq!((next.effects, drains(&next)), (LOCK_EFFECTS, true));
+    assert_eq!(
+        (next.effects, drains(&next)),
+        (LOCK_EFFECTS | LIFECYCLE_EFFECT_RELEASE_CAMERA, true)
+    );
     assert!(lock_fence());
     assert_eq!(
         wake_at(1, user.ticket).reply,

@@ -83,13 +83,20 @@ enum {
 #define VAULT_LIFECYCLE_USER_LOCK 8u
 #define VAULT_LIFECYCLE_CLOSE_HIDDEN 9u
 #define VAULT_LIFECYCLE_SETTLE 10u
+#define VAULT_LIFECYCLE_DETACHED 11u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
-#define VAULT_LIFECYCLE_EFFECT_PUBLISH 4u
-#define VAULT_LIFECYCLE_EFFECT_RESUME 8u
-#define VAULT_LIFECYCLE_EFFECT_REFRESH_COVER 16u
-#define VAULT_LIFECYCLE_EFFECT_KEEP_FRAME 32u
-#define VAULT_LIFECYCLE_EFFECT_LOCK_FAILED 64u
+#define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
+#define VAULT_LIFECYCLE_EFFECT_STOP 8u
+#define VAULT_LIFECYCLE_EFFECT_RELEASE_CAMERA 16u
+#define VAULT_LIFECYCLE_EFFECT_IDLE_RESET 32u
+#define VAULT_LIFECYCLE_EFFECT_PUBLISH 64u
+#define VAULT_LIFECYCLE_EFFECT_HOLD 128u
+#define VAULT_LIFECYCLE_EFFECT_RELEASE 256u
+#define VAULT_LIFECYCLE_EFFECT_RESUME 512u
+#define VAULT_LIFECYCLE_EFFECT_REFRESH_COVER 1024u
+#define VAULT_LIFECYCLE_EFFECT_KEEP_FRAME 2048u
+#define VAULT_LIFECYCLE_EFFECT_LOCK_FAILED 4096u
 #define VAULT_LIFECYCLE_REPLY_LOCKED 1u
 #define VAULT_LIFECYCLE_REPLY_BUSY 2u
 #define VAULT_LIFECYCLE_REPLY_STORAGE 3u
@@ -98,8 +105,7 @@ enum {
 #define VAULT_LIFECYCLE_REPLY_NOT_OPEN 6u
 #define VAULT_LIFECYCLE_REPLY_SETTLED 7u
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
-#define VAULT_LIFECYCLE_FLAG_ENTERED 2u
-#define VAULT_LIFECYCLE_FLAG_DRAIN 4u
+#define VAULT_LIFECYCLE_FLAG_DRAIN 2u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -152,10 +158,18 @@ enum {
 #define VAULT_FACT_UNCOVERED 512u
 #define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_FACT_STALE 2048u
+#define VAULT_FACT_PERMISSION_PROMPT 4096u
+#define VAULT_FACT_CAMERA_RETAINED 8192u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
 #define VAULT_ADMISSION_BUSY 3u
+#define VAULT_QR_ACCOUNT 1u
+#define VAULT_QR_RESPONSE 2u
+#define VAULT_QR_BOOST 4u
+#define VAULT_QR_HELD 8u
+#define VAULT_QR_SHOW 1u
+#define VAULT_QR_BRIGHT 2u
 #define VAULT_RETAIN_CLOSING 1u
 #define VAULT_RETAIN_ROOT_LOST 2u
 #define VAULT_WORK_ADDRESS_SCAN 1u
@@ -274,6 +288,12 @@ uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 /* One while the registered round or scan may keep its display and continue.
  * Native names the exact work and reports only its own cleanup and root. */
 uint32_t vault_work_retained(uint64_t ticket, uint32_t facts);
+
+/* Whether an id may hold the one QR display and raise brightness. Native names
+ * what the id is now with VAULT_QR_ACCOUNT, RESPONSE, BOOST and HELD, and keeps
+ * only the lease and the brightness to restore. Answers VAULT_QR_SHOW and
+ * VAULT_QR_BRIGHT bits; zero shows nothing. */
+uint32_t vault_qr_display(uint32_t facts);
 
 /* Session state, the short admission permit and the cleanup-fault report. Lock
  * and hidden close belong to vault_lifecycle_event. ADMISSION_BEGIN grants an
@@ -656,8 +676,9 @@ uint32_t vault_viewing_status(void);
  * order, waiting, retry and every answer.
  * now_ms is the sleep-inclusive monotonic clock. arg is the Auto-lock delay in
  * seconds for BACKGROUND (any value but 0, 30 or 60 is unreadable), a ticket
- * that still owes a reply or 0 for WAKE, and 1 for USER_LOCK when the public
- * frame is already painted. Call it on the main thread, except ADMISSION, which
+ * that still owes a reply or 0 for WAKE, 1 for USER_LOCK when the public frame
+ * is already painted, 1 for LOCK_NOW when the screen can no longer show private
+ * work, and 1 for DETACHED when the screen is destroyed, not replaced. Call it on the main thread, except ADMISSION, which
  * any thread may ask, and DRAIN, which the native worker runs. Any status but 0
  * admits nothing. */
 typedef struct VaultLifecycleResult {

@@ -266,7 +266,7 @@ class VaultCipherAuthenticationTest {
                 f.store.prepareCreation(AndroidVaultProfile.TEE).use { creation ->
                     gate.bind(creation.cipher)
                     gate.authenticate(creation.cipher)
-                    if (expired) f.now = 101 else f.lifetime.pause()
+                    if (expired) f.now = 101 else f.lifetime.background()
                     fails(if (expired) VaultFailureCode.EXPIRED else VaultFailureCode.CANCELLED) {
                         creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), f.lifetime, f.ticket)
                     }
@@ -285,7 +285,7 @@ class VaultCipherAuthenticationTest {
                 f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
                     gate.bind(read.cipher)
                     gate.authenticate(read.cipher)
-                    if (expired) f.now = 101 else f.lifetime.pause()
+                    if (expired) f.now = 101 else f.lifetime.background()
                     fails(if (expired) VaultFailureCode.EXPIRED else VaultFailureCode.CANCELLED) {
                         read.finish(read.cipher, f.lifetime, f.ticket)
                     }

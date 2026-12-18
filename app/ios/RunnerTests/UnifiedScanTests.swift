@@ -926,8 +926,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.awake, "Scanner admission acquires wake before any frame selects a request")
 
     XCTAssertTrue(rig.awake)
-    rig.coordinator.didBecomeInactive()
-    XCTAssertFalse(rig.awake)
+    rig.awake = false // The bridge revokes every wake owner on inactivity.
     XCTAssertTrue(rig.coordinator.allowsCamera(response["handle"] as! String))
     XCTAssertEqual(rig.neutralCancels, 0)
     rig.coordinator.didBecomeActive()
@@ -951,7 +950,7 @@ final class UnifiedScanTests: XCTestCase {
   func testRetainedScannerRestoresWakeOnForegroundReturn() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id, purpose: .any).get()
-    rig.coordinator.didBecomeInactive(); XCTAssertFalse(rig.awake)
+    rig.awake = false // The bridge revokes every wake owner on inactivity.
     rig.coordinator.didBecomeActive(); XCTAssertTrue(rig.awake)
     retireNewAdmission(rig, response: response)
   }
@@ -1024,13 +1023,12 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.selectedCancels, 1)
   }
 
-  func testUnsupportedResultIsPublishedOnceAndInactiveDoesNotRetireOwner() throws {
+  func testUnsupportedResultIsPublishedOnceAndDoesNotRetireOwner() throws {
     let rig = Rig(begin: begin(), validateAddress: { _ in false })
     let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "not supported"), .unsupported)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "still unsupported"), .unsupported)
-    rig.coordinator.didBecomeInactive()
     XCTAssertTrue(rig.coordinator.hasOwner)
     XCTAssertEqual(rig.events.count, 1)
     XCTAssertEqual(rig.events.first?["phase"] as? String, "unsupported")

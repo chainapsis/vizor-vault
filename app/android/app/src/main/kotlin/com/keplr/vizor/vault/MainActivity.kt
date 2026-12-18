@@ -23,7 +23,6 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.platform.PlatformViewFactory
-import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -166,7 +165,7 @@ open class MainActivity : FlutterActivity() {
     private val autoLockSettings by lazy {
         AndroidAutoLockSettings({ AndroidAutoLock.read(presentationStore) },
             { AndroidAutoLock.write(presentationStore, it) }, { isForeground },
-            { cancelCredentialForScreenOff(leavingForeground = false) })
+            { lifecycleDriver.lockImmediately() })
     }
     private val oneTimeVerification by lazy {
         experimentalSettings(ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION,
@@ -192,11 +191,7 @@ open class MainActivity : FlutterActivity() {
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                requestKeepAwake.revokeAll()
-                qrPresentation.revokeAll()
-                cancelCredentialForScreenOff()
-            }
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) lifecycleDriver.lockImmediately(screenLost = true)
         }
     }
     // Read the current Activity fields even in callbacks delivered after a transition.
@@ -241,8 +236,6 @@ open class MainActivity : FlutterActivity() {
         override var launchInventoryObserved: Boolean by activity::launchInventoryObserved
         override val appPrivacyCover: AppPrivacyCover get() = activity.appPrivacyCover
         override val walletSettings: WalletSettingsChannel get() = activity.walletSettings
-        override fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) =
-            activity.retirePrivateForInactivity(preserveNativeVault, stopped)
         override fun coverReviewDisplay() =
             activity.coverReviewDisplay()
         override fun cancelBiometricConfigurationForLifecycle() =
@@ -271,24 +264,14 @@ open class MainActivity : FlutterActivity() {
 
     private fun screenIsInteractive(): Boolean =
         AndroidAutoLock.deviceSafe(this)
-    private fun cancelCredentialForScreenOff(leavingForeground: Boolean = true) {
-        appPrivacyCover.protectForOsTransition()
-        lifecycleDriver.lockImmediately()
-        if (leavingForeground || !screenIsInteractive()) isForeground = false
+
+    /** Ends protected work that Rust no longer lets this screen keep. */
+    internal fun stopProtectedWork() {
+        isForeground = false
         cameraPermission.background()
         vaultInspectEpoch += 1
-        frozenPreview.clearAll()
-        qrPresentation.revokeAll()
-        privateWorkEffects.applyRetirements()
-        addressScans.applyRetirements()
-        val capture = scanSession.currentCapture
-        val scope = nativeScope
-        // Retirement posted the exact stop; preserve its closed/never-started
-        // admission until that resource receipt and root cleanup actually drain.
-        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
-            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
-        if (!retainedCapture) cameraAdmissions.invalidate()?.invoke()
-        nativeVault.retireForInactivity()
+        cancelBiometricConfigurationForLifecycle()
+        nativeVault.stop()
     }
 
     private val idlePreferences = AndroidIdlePreferenceController(
@@ -782,9 +765,9 @@ open class MainActivity : FlutterActivity() {
                         when {
                             request == null -> result.error("invalid_argument", "Invalid QR presentation request.", null)
                             !isForeground -> result.error("vault_inactive", "QR presentation is unavailable now.", null)
-                            !qrPresentation.begin(request.first, request.second, accountDisplayId) { id ->
-                                id == accountDisplayId || id == scanSession.sharedDisplayId
-                            } -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
+                            !qrPresentation.begin(request.first, (if (request.first == accountDisplayId) QrDisplay.ACCOUNT else 0) or
+                                (if (request.first == scanSession.sharedDisplayId) QrDisplay.RESPONSE else 0) or
+                                (if (request.second) QrDisplay.BOOST else 0)) -> result.error("vault_unavailable", "QR presentation has no current native owner.", null)
                             else -> result.success(mapOf("version" to 1, "id" to request.first, "status" to "active"))
                         }
                     }
@@ -805,10 +788,6 @@ open class MainActivity : FlutterActivity() {
                     "vaultInspect" -> {
                         if (!VaultInspectContract.accepts(call.arguments)) result.error("invalid_argument", "Invalid vault inspection request.", null)
                         else inspectVaultWithViewing(result)
-                    }
-                    "nativeCall" -> {
-                        val payload = call.arguments as? ByteArray
-                        result.success(nativeCall(payload))
                     }
                     else -> result.notImplemented()
                 }
@@ -831,9 +810,7 @@ open class MainActivity : FlutterActivity() {
             // Terminal children no longer reserve registry work, but their exact parent may still
             // retain a Current grant or an idle setup draft. Engine replacement must retire both.
             credentialFlutterEngine = null
-            walletFlow?.close()
-            setupSession.interruptSetupFlow()
-            wordDisplay?.interrupt()
+            lifecycleDriver.replaceScreen(walletSession)
             credentialOperationChannel?.close()
             credentialOperationChannel = null
             credentialOperations = null
@@ -887,7 +864,6 @@ open class MainActivity : FlutterActivity() {
 
     private fun resumeIfAdmitted() {
         val admitted = lifecycleDriver.active()
-        if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
         isForeground = admitted
         protectTransientOsCover()
         if (!admitted) return
@@ -900,10 +876,7 @@ open class MainActivity : FlutterActivity() {
         // retained scan that is still live; its original deadline is unchanged.
         unifiedScans.restoreKeepAwake()
         sharedSpends.restoreKeepAwake()
-        val cameraPermissionReturn = cameraPermission.resumeFromSystemPrompt()
-        // A retained review, scan or input owner keeps custody busy; otherwise
-        // reset the idle generic session.
-        if (!cameraPermissionReturn && admissionRefusal(Admit.READ) == null) resetNativeSession()
+        cameraPermission.resumeFromSystemPrompt()
         restoreInputKeepAwakeIfSafe()
     }
 
@@ -920,10 +893,8 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects?.pause()
         protectTransientOsCover()
         isForeground = false
-        lifecycleDriver.pause()
-        val cameraPermissionTransition = cameraPermission.pauseForSystemPrompt()
-        if (!cameraPermissionTransition) cameraPermission.background()
-        retirePrivateForInactivity(cameraPermissionTransition, stopped = false)
+        cameraPermission.pauseForSystemPrompt()
+        lifecycleDriver.pause(walletSession)
         super.onPause()
     }
 
@@ -936,37 +907,8 @@ open class MainActivity : FlutterActivity() {
             }
         }
         lifecycleDriver.stop(walletSession)
-        retirePrivateForInactivity(preserveNativeVault = false, stopped = true)
-        cameraPermission.background()
         super.onStop()
     }
-
-    private fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean) {
-        if (!stopped) protectTransientOsCover() else appPrivacyCover.protectForOsTransition()
-        isForeground = false
-        frozenPreview.clearAll()
-        requestKeepAwake.revokeAll()
-        qrPresentation.revokeAll()
-        if (!screenIsInteractive()) cancelCredentialForScreenOff()
-        privateWorkEffects.applyRetirements()
-        addressScans.applyRetirements()
-        // Rust reports which exact owners remain live. Native only pauses their
-        // OS resources and keeps their original cleanup owners.
-        val liveWork = privateWorkEffects.hasLiveWork
-        if (!liveWork) cancelBiometricConfigurationForLifecycle()
-        if (!preserveNativeVault && !liveWork) {
-            vaultInspectEpoch += 1
-            if (stopped) nativeVault.stop() else nativeVault.pause()
-        }
-        val capture = scanSession.currentCapture
-        val scope = nativeScope
-        // Retired work still owns its exact stopped/never-started receipt until
-        // cleanup drains. Clearing admission here can erase a queued stop's proof.
-        val retainedCapture = scope != null && privateWorkEffects.ownsRoot(scope.owner) &&
-            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
-        if (retainedCapture) capture?.pauseTorch()
-        else cameraAdmissions.invalidate()?.invoke()
-        if (!liveWork && nativeScope == null && !preserveNativeVault) resetNativeSession()    }
 
     /**
      * A focus-only interval, such as a notification shade that does not pause the
@@ -992,9 +934,6 @@ open class MainActivity : FlutterActivity() {
         protectTransientOsCover()
         isForeground = false
         cameraPermission.background()
-        frozenPreview.clearAll()
-        requestKeepAwake.revokeAll()
-        qrPresentation.revokeAll()
         // onPause/onStop report the actual OS event to Rust.
         super.onUserLeaveHint()
     }
@@ -1013,25 +952,13 @@ open class MainActivity : FlutterActivity() {
         credentialFlutterEngine = null
         homePresentationEffects?.dispose()
         homePresentationEffects = null
-        isForeground = false
-        vaultInspectEpoch += 1
-        frozenPreview.clearAll()
         if (screenOffReceiverRegistered) {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
         }
         lifecycleDriver.detach(walletSession)
-        walletFlow?.close()
-        qrPresentation.revokeAll()
-        setupSession.interruptSetupFlow()
-        recoveryOwner?.interrupt()
         if (!isChangingConfigurations) pendingSetupInterruption = null
-        wordDisplay?.interrupt()
-        extraWordInput?.close()
-        scanSession.interruptScanOwners()
-        nativeVault.stop()
         cameraPermission.destroy()
-        cameraAdmissions.invalidate()?.invoke()
         nativeScope?.takeUnless { it.kind == ScopeKind.RECOVERY && setupFlow != null ||
             it === biometricConfiguration?.scope }?.let { scope ->
             if (scope.committed) scope.owner.abandon() else scope.owner.close()
@@ -1073,46 +1000,6 @@ open class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         scanSession.completePermission(requestCode, permissions, grantResults)
-    }
-
-    private fun nativeCall(payload: ByteArray?): ByteArray {
-        if (payload == null || payload.size > MAX_NATIVE_BYTES) return INVALID_INPUT
-        val command = payload.decodeJsonOrNull() ?: return INVALID_INPUT
-        val op = command.optString("op")
-        if (command.length() != 1 || command.opt("op") !is String || op != "reset") return INVALID_INPUT
-        val existing = nativeScope
-        // A read ignores the root, which here is this session's own.
-        when (admissionRefusal(if (existing?.kind == ScopeKind.GENERIC) Admit.READ else Admit.START)) {
-            null -> Unit
-            VaultFailureCode.INACTIVE -> return SESSION_INACTIVE
-            VaultFailureCode.BUSY -> return SESSION_PENDING
-            else -> return NATIVE_UNAVAILABLE
-        }
-        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED) }
-            catch (_: Exception) { return SESSION_PENDING }
-        return try {
-            scope.owner.acquireUse().use {
-                rustAdmission.dispatch(rustAdmission.ticket()) {
-                    if (!isForeground || nativeScope !== scope || !scope.owner.isCurrent) return@dispatch SESSION_INACTIVE
-                    scope.committed = true
-                    val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
-                    val ok = response.decodeJsonOrNull()?.optBoolean("ok", false) == true
-                    if (ok) {
-                        cameraAdmissions.invalidate()?.invoke()
-                        finishScope(scope, true)
-                    } else if (existing == null) {
-                        val reset = NativeBridge.resetOwner()
-                        finishScope(scope, reset)
-                    }
-                    response
-                } ?: SESSION_INACTIVE
-            }
-        } catch (_: Throwable) {
-            finishScope(scope, false)
-            NATIVE_UNAVAILABLE
-        } finally {
-            if (existing == null && !scope.committed) finishScope(scope, true)
-        }
     }
 
     private val walletSettings = WalletSettingsChannel(
@@ -1348,19 +1235,13 @@ open class MainActivity : FlutterActivity() {
     internal fun canDeliverCameraPreflight() = scanSession.canDeliverCameraPreflight()
     internal fun cameraAllowed(handle: String) = scanSession.cameraAllowed(handle)
 
-    private fun ByteArray.decodeJsonOrNull(): JSONObject? =
-        runCatching { JSONObject(toString(Charsets.UTF_8)) }.getOrNull()
-
-    private fun resetNativeSession() {
-        if (custodyFault || AndroidVaultStorageGate.process.removalPending) return
-        val existing = nativeScope
-        if (existing != null && existing.kind != ScopeKind.GENERIC) return
-        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED, preserveSetupInterruption = true) }
+    /** Rust found nothing that owns the session. The root still proves it. */
+    internal fun resetIdleSession() {
+        val scope = try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED, preserveSetupInterruption = true) }
             catch (_: Exception) { return }
         val reset = runCatching {
             scope.owner.acquireUse().use {
                 rustAdmission.transition {
-                    cameraAdmissions.invalidate()?.invoke()
                     scope.committed = true
                     NativeBridge.resetOwner()
                 }
@@ -1399,14 +1280,6 @@ open class MainActivity : FlutterActivity() {
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"
         const val MAX_CAMERA_RESULT_BYTES = 128 * 1024
-        val INVALID_INPUT = "{\"ok\":false,\"error\":\"invalid_input\"}".encodeToByteArray()
-        val SESSION_INACTIVE =
-            "{\"ok\":false,\"error\":\"session_inactive\"}".encodeToByteArray()
-        val SESSION_PENDING =
-            "{\"ok\":false,\"error\":\"session_pending\"}".encodeToByteArray()
-        val INTERNAL_ERROR = "{\"ok\":false,\"error\":\"internal_error\"}".encodeToByteArray()
-        val NATIVE_UNAVAILABLE =
-            "{\"ok\":false,\"error\":\"native_unavailable\"}".encodeToByteArray()
         val CAMERA_NATIVE_ERROR =
             "{\"ok\":false,\"error\":\"camera_native\"}".encodeToByteArray()
     }

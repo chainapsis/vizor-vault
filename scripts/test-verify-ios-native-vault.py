@@ -265,7 +265,6 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_every_required_selector_exists_in_the_current_test_sources(self):
         self.assertFalse(set(MODULE.REQUIRED_TESTS) - self.selectors)
-        self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testRustCoinRoundForwardsBothTexMembers()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)

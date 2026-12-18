@@ -76,11 +76,12 @@ impl AutoLock {
                 lock
             }
             AutoLockEvent::Inactive => {
-                // Temporary inactivity never starts or cancels grace.
+                // Temporary inactivity never starts or cancels grace. The screen
+                // turning off also arrives as inactivity, and it locks.
                 if self.presence == Presence::Foreground {
                     self.presence = Presence::Inactive;
                 }
-                false
+                !device_safe
             }
             AutoLockEvent::Background { delay_seconds } => {
                 if self.is_background() {
@@ -142,7 +143,7 @@ impl AutoLock {
         self.presence == Presence::Foreground
     }
 
-    fn is_background(&self) -> bool {
+    pub(super) fn is_background(&self) -> bool {
         matches!(self.presence, Presence::Background { .. })
     }
 
