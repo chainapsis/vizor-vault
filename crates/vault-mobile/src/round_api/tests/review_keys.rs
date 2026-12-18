@@ -49,6 +49,9 @@ fn agreed_keys<'a>(
 struct KeySet {
     name: &'static str,
     swift_name: &'static str,
+    /// Kotlin and Swift read only the projected response geometry; the other
+    /// sets are emitted for the Dart decoder alone.
+    native: bool,
     keys: BTreeSet<String>,
 }
 
@@ -85,11 +88,13 @@ fn review_keys() -> [KeySet; 5] {
         KeySet {
             name: "signingReviewEnvelopeKeys",
             swift_name: "envelope",
+            native: false,
             keys: agreed_keys(reviews.clone(), 11, "review envelope"),
         },
         KeySet {
             name: "projectedResponseGeometryKeys",
             swift_name: "projectedResponseGeometry",
+            native: true,
             keys: agreed_keys(
                 reviews.map(|r| &r["projected_response_geometry"]),
                 4,
@@ -99,16 +104,19 @@ fn review_keys() -> [KeySet; 5] {
         KeySet {
             name: "paymentReviewContentKeys",
             swift_name: "paymentContent",
+            native: false,
             keys: agreed_keys(payments.map(|r| &r["content"]), 7, "payment content"),
         },
         KeySet {
             name: "votingReviewContentKeys",
             swift_name: "votingContent",
+            native: false,
             keys: agreed_keys(votes.iter().map(|r| &r["content"]), 9, "voting content"),
         },
         KeySet {
             name: "votingMemberReviewKeys",
             swift_name: "votingMember",
+            native: false,
             keys: agreed_keys(voting_members, 19, "voting member"),
         },
     ]
@@ -128,21 +136,27 @@ fn review_key_sources(sets: &[KeySet]) -> [String; 3] {
     for KeySet {
         name,
         swift_name,
+        native,
         keys,
     } in sets
     {
+        dart.push_str(&format!("\nconst {name} = <String>{{\n"));
+        for key in keys {
+            dart.push_str(&format!("  '{key}',\n"));
+        }
+        dart.push_str("};\n");
+        if !native {
+            continue;
+        }
         kotlin.push_str(&format!("\ninternal val {name} = setOf(\n"));
         swift.push_str(&format!("  static let {swift_name}: Set<String> = [\n"));
-        dart.push_str(&format!("\nconst {name} = <String>{{\n"));
         for key in keys {
             let field = format!("    \"{key}\",\n");
             kotlin.push_str(&field);
             swift.push_str(&field);
-            dart.push_str(&format!("  '{key}',\n"));
         }
         kotlin.push_str(")\n");
         swift.push_str("  ]\n");
-        dart.push_str("};\n");
     }
     swift.push_str("}\n");
     [kotlin, swift, dart]
@@ -171,8 +185,13 @@ fn review_key_sources_reject_an_unregenerated_rust_field() {
             .zip(&live)
             .zip(review_key_sources(&grown))
         {
-            assert_ne!(live, &source, "{path} does not pin {}", sets[index].name);
-            assert!(source.contains("unregenerated_field"), "{path}");
+            // Dart pins every set; native sources pin only the sets they read.
+            if path.ends_with(".dart") || sets[index].native {
+                assert_ne!(live, &source, "{path} does not pin {}", sets[index].name);
+                assert!(source.contains("unregenerated_field"), "{path}");
+            } else {
+                assert_eq!(live, &source, "{path} emits unread {}", sets[index].name);
+            }
         }
     }
 }

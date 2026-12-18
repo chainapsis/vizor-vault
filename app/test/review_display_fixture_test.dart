@@ -83,12 +83,21 @@ void main() {
           .toList()
         ..sort();
 
-  test('review display corpus covers referenced and intermediate rounds', () {
+  test('review display corpus covers referenced and warning rounds', () {
     expect(files, isNotEmpty);
     final referenced = <String>{};
     var intermediates = 0;
+    var unusualChangeIndexes = 0;
+    var migrations = 0;
     for (final path in files) {
       final file = jsonDecode(File('$_root/$path').readAsStringSync()) as Map;
+      final display = file['display'] as Map;
+      if (display['change_index_unusual'] == true) unusualChangeIndexes++;
+      if ((display['members'] as List).any(
+        (member) => (member as Map)['orchard_to_ironwood_zat'] != null,
+      )) {
+        migrations++;
+      }
       final reviewPath = file['review_path'] as String?;
       if (reviewPath != null) referenced.add(reviewPath);
       final review = file['review'] as Map?;
@@ -103,6 +112,8 @@ void main() {
         '$_referencedPrefix$path',
     });
     expect(intermediates, greaterThan(0));
+    expect(unusualChangeIndexes, greaterThan(0));
+    expect(migrations, greaterThan(0));
   });
 
   for (final path in files) {

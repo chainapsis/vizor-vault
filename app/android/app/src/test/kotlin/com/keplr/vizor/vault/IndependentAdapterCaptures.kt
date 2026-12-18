@@ -23,13 +23,3 @@ internal object IndependentAdapterCaptures {
         return IndependentNativeReviews.fields(row.getJSONObject("review"))
     }
 }
-
-/** Only the existing signer-network JNI query is shadowed, never review decoding. */
-@org.robolectric.annotation.Implements(NativeBridge::class)
-class IndependentPqNetworkBridge {
-    @org.robolectric.annotation.Implementation fun signerNetwork(): Int = 2
-    companion object {
-        @JvmStatic @org.robolectric.annotation.Implementation fun __staticInitializer__() =
-            LockTestDictionaryBridge.__staticInitializer__()
-    }
-}
