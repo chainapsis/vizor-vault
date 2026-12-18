@@ -114,7 +114,7 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_budget_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "6c9770da964f4883c366f5f245b8ff8ee8c932a6f13754b8531bdc309e20e798")
+                         "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedError"] for case in manifest["failureCases"]],

@@ -21,9 +21,9 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = 'd3e57fd2f461083d62ddeaf08b4d29817fe7db554351bffb103f54c31dde4f01'
-BOUNDARY_REVIEW_SHA256 = '5e3b2c44772dc7c59d6d83adc03060285533caca33a2f116447edec718019dce'
-RECOVERY_REVIEW_SHA256 = '091b635e6477ad1c7e194787e5aff869a7a97a1914d963cd349508f3224b19bc'
+MANIFEST_SHA256 = '0709f802639578630bbd8e9831742f7c2a319894b66fb9a07cb83710391a3ffd'
+BOUNDARY_REVIEW_SHA256 = 'ec226db698319c75d2cbd36c5aa8999d7325cae0061d3e39259615c4b6e64448'
+RECOVERY_REVIEW_SHA256 = '4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa'
 REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
     "acceptedAttempts", "acceptedCumulativeBytes", "canonicalProtocolMessage",
@@ -50,7 +50,7 @@ CASES = ({'id': 'pczt-at-limit',
   'category': 'review',
   'terminal': 'preflightComplete',
   'protocolTerminal': None,
-  'reviewSha256': '5e3b2c44772dc7c59d6d83adc03060285533caca33a2f116447edec718019dce',
+  'reviewSha256': 'ec226db698319c75d2cbd36c5aa8999d7325cae0061d3e39259615c4b6e64448',
   'sourceRelation': 'metadata-only mutation of test-immediate-17'},
  {'id': 'pczt-over-limit',
   'sourceParts': 65,
@@ -129,7 +129,7 @@ RECOVERY = {'id': 'recovery-request',
  'category': 'review',
  'terminal': 'preflightComplete',
  'protocolTerminal': None,
- 'reviewSha256': '091b635e6477ad1c7e194787e5aff869a7a97a1914d963cd349508f3224b19bc',
+ 'reviewSha256': '4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa',
  'sourceRelation': 'exact unchanged test-immediate-17 producer request'}
 
 sha256 = COMMON["sha256"]
@@ -200,7 +200,7 @@ def _validate_record(root, record, spec):
     review = None
     if spec["reviewSha256"]:
         review_data = regular_bytes(root / record["expectedReview"], 16 * 1024)
-        if len(review_data) != 8344 or sha256(review_data) != spec["reviewSha256"]:
+        if len(review_data) != 8393 or sha256(review_data) != spec["reviewSha256"]:
             raise RuntimeError(f"Byte-boundary review changed for {spec['id']}")
         review = json.loads(review_data)
         if (not isinstance(review, dict) or review.get("network") != "testnet"
