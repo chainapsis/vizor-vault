@@ -337,8 +337,7 @@ extension IOSSigningRoundCoordinator {
            Self.nonzero(native.terminal_cancel) {
           current.terminalCancel = IOSNativeHandle(native.terminal_cancel)
         }
-        _ = self.round.terminateNow(current)
-        completion(.failure(.cancelled))
+        self.round.terminateNow(current); completion(.failure(.cancelled))
         return
       }
       guard native.status == 0 else {
@@ -387,8 +386,7 @@ extension IOSSigningRoundCoordinator {
           }
           if current.lifecycleTerminating {
             if case .success(let metadata) = result { metadata.close() }
-            _ = self.round.terminateNow(current)
-            completion(.failure(.cancelled))
+            self.round.terminateNow(current); completion(.failure(.cancelled))
             return
           }
           switch result {
@@ -410,11 +408,8 @@ extension IOSSigningRoundCoordinator {
               handle: IOSNativeHandle(predecessor.handle.value), metadata: metadata, displayId: displayId,
               diagnostics: predecessor.diagnostics)
             current.stage = nil
-            if let pending = current.pendingTermination {
-              current.pendingTermination = nil
-              let outcome = self.round.terminateNow(current)
-              pending.completion(outcome)
-              completion(.failure(.cancelled))
+            if current.pendingTermination != nil {
+              self.round.terminateNow(current); completion(.failure(.cancelled))
               return
             }
             var descriptor = self.responseDescriptor(
@@ -489,20 +484,14 @@ extension IOSSigningRoundCoordinator {
           current.response?.frameFence.close(); current.response?.metadata?.close()
           current.response = nil
           stage.review = review; stage.reviewId = reviewId
-          if let pending = current.pendingTermination {
+          if let pending = current.pendingTermination, pending.requestedId != current.id {
             current.pendingTermination = nil
-            if pending.requestedId != current.id {
-              pending.completion(.success(["version": 1, "id": pending.requestedId, "status": "absent"]))
-              self.round.settleCleanupWatchIfIdle()
-            } else {
-              let outcome = self.round.terminateNow(current)
-              pending.completion(outcome)
-              completion(.failure(.cancelled))
-              return
-            }
+            pending.completion(.success(["version": 1, "id": pending.requestedId, "status": "absent"]))
+            self.round.settleCleanupWatchIfIdle()
           }
-          if current.lifecycleTerminating {
-            _ = self.round.terminateNow(current); completion(.failure(.cancelled)); return
+          if current.lifecycleTerminating || current.pendingTermination != nil {
+            self.round.terminateNow(current); completion(.failure(.cancelled))
+            return
           }
 
           completion(.success([
@@ -719,8 +708,13 @@ extension IOSSigningRoundCoordinator {
   func finish(id: String, reviewId: String, binding: String,
               admitted: @escaping () -> Void = {},
               refused: @escaping () -> Void = {},
-              completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
+              completion reply: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
+    var replied = false
+    func completion(_ result: Result<[String: Any], IOSVaultFailure>) {
+      guard !replied else { return }
+      replied = true; reply(result)
+    }
     guard let current = round.operation, current.id == id, let stage = current.stage,
           stage.phase == .reviewing, stage.reviewId == reviewId,
           let review = stage.review, review.bindingHex == binding,
@@ -746,11 +740,16 @@ extension IOSSigningRoundCoordinator {
       admitted()
     }) { result in
       guard self.round.operation === current, current.stage === stage,
-            stage.phase == (protectedAdmitted ? .authorizing : .reviewing) else { return }
+            stage.phase == (protectedAdmitted ? .authorizing : .reviewing) else {
+        // A close may settle before this worker's callback reaches main.
+        if self.round.operation !== current { completion(.failure(.cancelled)) }
+        return
+      }
       // Select the legacy terminal reply without granting a protected read.
       if !protectedAdmitted, case .failure = result { refused() }
       if current.lifecycleTerminating {
-        _ = self.round.terminateNow(current); completion(.failure(.cancelled)); return
+        self.round.terminateNow(current); completion(.failure(.cancelled))
+        return
       }
       if !protectedAdmitted {
         if case .approvalLeaseExpired = result {
@@ -787,11 +786,13 @@ extension IOSSigningRoundCoordinator {
         self.round.redisplayProtected(response, redisplayDeadline, current.storageOwner, diagnostics) { displayed in
           guard self.round.operation === current, current.stage === stage else {
             if case .success(let frames) = displayed { frames.close() }
+            if self.round.operation !== current { completion(.failure(.cancelled)) }
             return
           }
           if current.lifecycleTerminating {
             if case .success(let metadata) = displayed { metadata.close() }
-            _ = self.round.terminateNow(current); completion(.failure(.cancelled)); return
+            self.round.terminateNow(current); completion(.failure(.cancelled))
+            return
           }
           switch displayed {
           case .failure(let failure):
@@ -849,9 +850,7 @@ extension IOSSigningRoundCoordinator {
       defer {
         response.framePending = false
         if current.lifecycleTerminating, self.round.operation === current {
-          let pending = current.pendingTermination; current.pendingTermination = nil
-          let closed = self.round.terminateNow(current)
-          pending?.completion(closed)
+          self.round.terminateNow(current)
         }
       }
       if case .failure(.storage) = result, self.round.operation === current, current.response === response {

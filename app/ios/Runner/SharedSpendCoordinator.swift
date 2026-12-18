@@ -110,6 +110,8 @@ final class IOSSigningRoundCoordinator {
     }
     var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
+    /// The terminal native close answered Pending and is draining.
+    var releasing = false
     var privacyRevocationSent = false
     var retained: Bool {
       !lifecycleTerminating && !privacyRevocationSent && pendingTermination == nil &&
@@ -190,9 +192,9 @@ final class IOSSigningRoundCoordinator {
     ) -> Bool {
       owner.rollbackStage(current, stage: stage, failure: failure, drainAsynchronously: drainAsynchronously)
     }
-    func terminateNow(_ current: Operation) -> Result<[String: Any], IOSVaultFailure> {
-      owner.terminateNow(current)
-    }
+    func terminateNow(
+      _ current: Operation, completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)? = nil
+    ) { owner.terminateNow(current, completion: completion) }
     func markCleanupFault() { owner.hasCleanupFault = true }
     func settleCleanupWatchIfIdle() { owner.settleCleanupWatchIfIdle() }
     func terminateCurrent(_ failure: IOSVaultFailure) { owner.terminateCurrent(failure) }
@@ -251,13 +253,13 @@ final class IOSSigningRoundCoordinator {
   #endif
   func canStart(id: String) -> Bool {
     guard let current = operation else { return true }
-    guard current.storageOwner.privateWork?.live == true else { return false }
+    guard !current.releasing, current.storageOwner.privateWork?.live == true else { return false }
     return current.response?.framePending != true && current.id == id && current.stage == nil &&
       current.response != nil
   }
   func reusableStorageOwner(id: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.id == id, current.stage == nil,
-          current.response != nil,
+          current.response != nil, !current.releasing,
           current.storageOwner.isCurrent else { return nil }
     return current.storageOwner
   }
@@ -368,6 +370,13 @@ final class IOSSigningRoundCoordinator {
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
     guard !stage.cleanupFailed else { completion(.failure(.storage)); return }
+    if current.releasing {
+      terminateNow(current) { closed in
+        completion(closed.map { _ in ["version": 1, "id": id, "status": "revoked", "retained": false] })
+      }
+      joinCleanup(current)
+      return
+    }
     if stage.phase == .cancelling {
       // Earlier cancellation or autonomous camera/refusal cleanup already owns
       // the worker. Join its exact pending receipt rather than reporting
@@ -385,22 +394,37 @@ final class IOSSigningRoundCoordinator {
     joinCleanup(current)
   }
 
-  func cancelReview(id: String, reviewId: String) -> Result<[String: Any], IOSVaultFailure> {
+  func cancelReview(id: String, reviewId: String,
+                    completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
+    func cancelled(_ closed: Result<[String: Any], IOSVaultFailure>) {
+      completion(closed.map { _ in ["version": 1, "id": id, "status": "cancelled", "retained": false] })
+    }
+    if let current = operation, current.id == id, current.stage?.reviewId == reviewId, current.lifecycleTerminating {
+      // This review is already closing. Its settled result is the only answer.
+      awaitTermination(current, cancelled)
+      joinCleanup(current)
+      return
+    }
     guard let current = operation, current.id == id, let stage = current.stage,
           stage.phase == .reviewing, stage.reviewId == reviewId,
           let token = stage.requestRetire else {
       let retained = operation.map { $0.id == id && $0.storageOwner.isCurrent && $0.response != nil } ?? false
-      return .success(["version": 1, "id": id, "status": "absent", "retained": retained])
+      completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
     let status = concealRequest(token.value)
+    if status == VaultStatusCode.pending, current.terminalCancel != nil {
+      // A published review has no predecessor to keep. Its exact terminal token
+      // settles the request retirement that Rust has already started.
+      terminateNow(current, completion: cancelled)
+      return
+    }
     guard VaultNativeStatusTable.releasedStatuses.contains(status) else {
-      hasCleanupFault = true; current.storageOwner.block(); return .failure(.storage)
+      hasCleanupFault = true; current.storageOwner.block(); completion(.failure(.storage)); return
     }
     stage.review?.close(); current.stage = nil
-    let retained = false
     closeIfEmpty(current)
-    return .success(["version": 1, "id": id, "status": "cancelled", "retained": retained])
+    cancelled(.success([:]))
   }
 
   func terminate(id: String,
@@ -438,7 +462,8 @@ final class IOSSigningRoundCoordinator {
       joinCleanup(current)
       return
     }
-    completion(terminateNow(current))
+    terminateNow(current, completion: completion)
+    joinCleanup(current)
   }
 
   /// Every caller that joins a waiting close receives its one settled result.
@@ -449,28 +474,57 @@ final class IOSSigningRoundCoordinator {
     current.pendingTermination = (current.id, { earlier?($0); completion($0) })
   }
 
-  /// Settles the owner. A close that was waiting receives this exact result.
-  private func terminateNow(_ current: Operation) -> Result<[String: Any], IOSVaultFailure> {
+  /// Closes the owner. Every close that waits receives the one settled result.
+  /// Rust may answer Pending while a worker still holds the round; that is not
+  /// a failure, so the hidden owner stays installed until the drain settles.
+  private func terminateNow(
+    _ current: Operation, completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)? = nil
+  ) {
+    if let completion { awaitTermination(current, completion) }
+    guard !current.releasing else { return }
+    if operation === current { endKeepAwake(current.id) }
+    let status = releaseOwner(current)
+    if status == VaultStatusCode.pending, !hasCleanupFault { drainRelease(current) }
+    else { finishRelease(current, status: status) }
+  }
+
+  private func releaseOwner(_ current: Operation) -> UInt32 {
+    if let token = current.terminalCancel { return terminalCancel(token.value) }
+    if let scan = current.stage?.scan { return cancelIntake(scan.value) }
+    return VaultStatusCode.internalError
+  }
+
+  private func drainRelease(_ current: Operation) {
+    current.releasing = true
+    current.lifecycleTerminating = true
+    if let alias = current.stage?.alias { clearCamera(alias) }
+    if let display = current.response?.displayId { concealDisplay(display) }
+    current.stage?.review?.close()
+    current.response?.frameFence.close(); current.response?.metadata?.close(); current.response?.metadata = nil
+    watchCleanup(current)
+    let settled: (UInt32) -> Void = { status in
+      precondition(Thread.isMainThread)
+      guard self.operation === current, current.releasing else { return }
+      current.releasing = false
+      self.finishRelease(current, status: status)
+    }
+    if let token = current.terminalCancel {
+      if let handoff = preparedHandoff { handoff.retire(token.value, nil, settled) }
+      else { settled(terminalCancel(token.value)) }
+    } else if let scan = current.stage?.scan { drainIntake(scan.value, settled) }
+  }
+
+  private func finishRelease(_ current: Operation, status: UInt32) {
     let waiting = current.pendingTermination
     current.pendingTermination = nil
-    if operation === current { endKeepAwake(current.id) }
-    let id = current.id
-    let released: Bool
-    if let token = current.terminalCancel {
-      released = VaultNativeStatusTable.releasedStatuses.contains(terminalCancel(token.value))
-    } else if let scan = current.stage?.scan {
-      released = VaultNativeStatusTable.releasedStatuses.contains(cancelIntake(scan.value))
-    } else { released = false }
-    guard released else {
+    guard VaultNativeStatusTable.releasedStatuses.contains(status) else {
       hasCleanupFault = true; current.storageOwner.block()
       waiting?.completion(.failure(.storage))
-      return .failure(.storage)
+      return
     }
     close(current)
-    let closed: Result<[String: Any], IOSVaultFailure> =
-      hasCleanupFault ? .failure(.storage) : .success(["version": 1, "id": id, "status": "closed"])
-    waiting?.completion(closed)
-    return closed
+    waiting?.completion(hasCleanupFault ? .failure(.storage) :
+      .success(["version": 1, "id": current.id, "status": "closed"]))
   }
 
   enum RevocationCause: String { case capture, other }
@@ -486,7 +540,7 @@ final class IOSSigningRoundCoordinator {
 
   func interrupt() {
     precondition(Thread.isMainThread)
-    guard let current = operation else { return }
+    guard let current = operation, !current.releasing else { return }
     current.abortedScan = nil
     if current.response?.framePending == true {
       current.lifecycleTerminating = true
@@ -507,22 +561,20 @@ final class IOSSigningRoundCoordinator {
       watchCleanup(current)
       return
     }
-    let released: Bool
-    if let token = current.terminalCancel {
-      released = VaultNativeStatusTable.releasedStatuses.contains(terminalCancel(token.value))
-    } else if let scan = current.stage?.scan {
-      released = VaultNativeStatusTable.releasedStatuses.contains(cancelIntake(scan.value))
-    } else { released = false }
-    if !released { hasCleanupFault = true; current.storageOwner.block() }
+    let status = releaseOwner(current)
+    if status == VaultStatusCode.pending, !hasCleanupFault { drainRelease(current); return }
+    if !VaultNativeStatusTable.releasedStatuses.contains(status) {
+      hasCleanupFault = true; current.storageOwner.block()
+    }
     close(current)
   }
 
   private func terminateCurrent(_ failure: IOSVaultFailure) {
-    guard let current = operation else { return }
+    guard let current = operation, !current.releasing else { return }
     if failure != .cancelled {
       event(envelope(current, phase: "error", result: errorResult(failure)))
     }
-    _ = terminateNow(current)
+    terminateNow(current)
   }
 
   /// A replacement request is provisional until it produces a reviewed round
@@ -533,7 +585,7 @@ final class IOSSigningRoundCoordinator {
     _ current: Operation, stage: Stage, failure: IOSVaultFailure,
     drainAsynchronously: Bool = false
   ) -> Bool {
-    guard operation === current, current.stage === stage else { return true }
+    guard operation === current, current.stage === stage, !current.releasing else { return true }
     if failure == .storage && stage.prepared == nil {
       hasCleanupFault = true; current.storageOwner.block()
       terminateCurrent(.storage); return operation !== current
@@ -612,17 +664,9 @@ final class IOSSigningRoundCoordinator {
         completion?(.failure(self.hasCleanupFault ? .storage : failure)); cancelledReply(false)
         return
       }
-      if current.lifecycleTerminating {
-        _ = self.terminateNow(current)
+      if current.lifecycleTerminating || current.pendingTermination != nil {
+        self.terminateNow(current) { _ in cancelledReply(false) }
         completion?(.failure(.cancelled))
-        cancelledReply(false)
-        return
-      }
-      if let pending = current.pendingTermination {
-        current.pendingTermination = nil
-        pending.completion(self.terminateNow(current))
-        completion?(.failure(.cancelled))
-        cancelledReply(false)
         return
       }
       current.stage = nil
