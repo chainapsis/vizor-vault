@@ -144,6 +144,9 @@ Widget _longAmountDetailsFrame(CaptureViewport viewport, GlobalKey boundary) =>
         semanticsIdentifier: VaultSemanticIds.reviewTransactionDetails,
         child: SpendReviewBody(
           review: spendReviewFixture('migration-full-precision'),
+          retainedZat: syntheticRetainedZat(
+            spendReviewFixture('migration-full-precision'),
+          ),
           accountName: AccountDisplayName.defaultAccount0,
         ),
       ),

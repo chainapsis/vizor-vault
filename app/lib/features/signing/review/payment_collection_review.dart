@@ -99,7 +99,7 @@ class PaymentCollectionReview extends StatelessWidget {
         : spend.isShieldedSaplingMove || payments.isEmpty
         ? spend.outputs.where((o) => o.amountZat > 0).toList()
         : payments;
-    final amount = destinations.fold<int>(0, (sum, o) => sum + o.amountZat);
+    final amount = member.amounts.destinationZat;
     final destination = destinations.length == 1
         ? compactReviewAddress(destinations.single.address)
         : move
@@ -139,6 +139,7 @@ class PaymentCollectionReview extends StatelessWidget {
               review: spend,
               terminalChangeIndexUnusual: member.changeIndexUnusual,
               memberCoinFunding: member.coinFunding,
+              memberAmounts: member.amounts,
               showOwnedPaymentRecipient: true,
               accountName: accountName,
               walletName: walletName,
@@ -253,9 +254,6 @@ class PaymentCollectionReview extends StatelessWidget {
         .where((o) => o.pool == SpendPool.transparent)
         .length;
     final exposure = reviewExposure(members, round: round);
-    final change = members
-        .expand((member) => member.internalOutputs)
-        .fold<int>(0, (sum, output) => sum + output.amountZat);
     final links = <Widget>[
       if (batch)
         for (final (index, member) in round.members.indexed)
@@ -320,7 +318,10 @@ class PaymentCollectionReview extends StatelessWidget {
               ReviewFactWithWarning(
                 fact: DetailRow(
                   label: ScreenCopy.change,
-                  value: round.network.amount(change),
+                  // A payment collection has exactly one member.
+                  value: round.network.amount(
+                    round.members.single.amounts.changeZat,
+                  ),
                 ),
                 warning: round.changeIndexUnusual
                     ? const ChangeIndexUnusualWarning()

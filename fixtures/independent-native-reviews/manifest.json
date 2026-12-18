@@ -4,7 +4,7 @@
   "regeneration": "VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib round_api::tests",
   "reviews": [
     {
-      "bytes": 6333,
+      "bytes": 6497,
       "network": "testnet",
       "origin": "Mixed refund, one-time and standard sources",
       "path": "mixed.json",
@@ -14,10 +14,10 @@
       "request_digest": "7ea84563417818c5e360e3ddb122dac4df3f5cf20eeb60085376935bb0b0a83d",
       "review_binding": "96ae0308686478fb88236367e95ebcf7f2fb156639b56eb558a0d1866586b90d",
       "schema_version": 1,
-      "sha256": "914073d1cff5ea75bec9977bbb6a1f107514c8699fd8a9f9b3b3df7735bb10e4"
+      "sha256": "146eaae94c5b6595a3b8de4dd8b5653c951a7910c4bcb59370996a88c512be6c"
     },
     {
-      "bytes": 6607,
+      "bytes": 6765,
       "network": "mainnet",
       "origin": "Orchard input with owned external Ironwood payment",
       "path": "owned-external.json",
@@ -27,10 +27,10 @@
       "request_digest": "9704be7f98018207392734d724f80ded755b999187a22e8381229d3a7758c57a",
       "review_binding": "3d1c438d16993192eeddfe2839b444870b22f98430259d7f200b7ef8f528b39b",
       "schema_version": 1,
-      "sha256": "5763ee9b4dda970b8ec4c927ee77473ddd4288eec5c7acc455800d653d01c681"
+      "sha256": "f0acf9a1f032e5e8f4b20cbc37e504c32a1cf10eb44cfae9acbd49baca6d8023"
     },
     {
-      "bytes": 3201,
+      "bytes": 3347,
       "network": "mainnet",
       "origin": "Ephemeral transparent input with external TEX recipient",
       "path": "owned-transparent.json",
@@ -40,10 +40,10 @@
       "request_digest": "e5f1ede368677915c3657c8525518faafa8c5e3839c8b1ce41ac62a9ba2a5e44",
       "review_binding": "ab30a5df80bcfeae587fa35487515b1e41e6087bbdfabc72f1d8d22d36335a6d",
       "schema_version": 1,
-      "sha256": "a40ed62ccc6829e07ea82d6c7d0c47e0fcd06a912bc57ac701c28d96d48d2eef"
+      "sha256": "55a9477171c69119aff7c4aec7d9983b8a5568968db0874e66988f344bb8df39"
     },
     {
-      "bytes": 9534,
+      "bytes": 9684,
       "network": "testnet",
       "origin": "Sapling inputs with external Ironwood payment",
       "path": "payments/external-ironwood.json",
@@ -53,10 +53,10 @@
       "request_digest": "e387c0799b92fd965853ae2b52bd9c7357b528e21ace2647b50b547abbc035fc",
       "review_binding": "7159122e95081cc1aea7d31e97b5fffee17a5130d8607d299cfce53ec6b9e81b",
       "schema_version": 1,
-      "sha256": "6b230ed19b4b12d326506ed9dd53186f99aff1ca3f1242b8d11c8483fbaa7afe"
+      "sha256": "6d9cd87c91578c4488e9365c64cb6b33592f4b4f1e5386c7a0fde7f65dfd4650"
     },
     {
-      "bytes": 6447,
+      "bytes": 6591,
       "network": "testnet",
       "origin": "Sapling inputs with owned external transparent output",
       "path": "payments/owned-transparent.json",
@@ -66,10 +66,10 @@
       "request_digest": "8676a61bc2aa42547d03e8577159379c6ae3dbf498622876110530549228fb68",
       "review_binding": "08de9a386c6239d533b37afccad1b855c307fce16c7a0e2fd742f78e7e0774a1",
       "schema_version": 1,
-      "sha256": "419de7f059f60756cc94edec3b742f05f237f433ed03ffd37952fd414db5cff7"
+      "sha256": "a61370f8582ea417da816f132051ce507796de8380af3b20f4b57cc7c28f657a"
     },
     {
-      "bytes": 6434,
+      "bytes": 6584,
       "network": "testnet",
       "origin": "Sapling inputs with external transparent script-hash output",
       "path": "payments/transparent-script-hash.json",
@@ -79,10 +79,10 @@
       "request_digest": "cc9d254bd41d089a17e2e9903d0d77bf172bbd849e1079f1f8492995a61e983e",
       "review_binding": "4679aa6acfd92efcf3dbbd890e9227684b51aea66612418979f233db1f6c3f70",
       "schema_version": 1,
-      "sha256": "2ed427d3137f6d5bf363ca63e064a1f42666a90ccfb558ff2fcd39f1ab3b9872"
+      "sha256": "dccb366f200ddabc6650773d026d562ee0e8be9cce69c3918f5c835aeff0c3fe"
     },
     {
-      "bytes": 6438,
+      "bytes": 6588,
       "network": "testnet",
       "origin": "Sapling inputs with external transparent output",
       "path": "payments/transparent.json",
@@ -92,10 +92,10 @@
       "request_digest": "2342469b2edd7ad5394118c1d4c8d4849e65b09e5bd3e90272340238fc58ab2e",
       "review_binding": "a5e5e673f60800a0a35be3d5ee9fe14feb07a4988923e90588a1e893bf9a3218",
       "schema_version": 1,
-      "sha256": "ae535029398d3d071cbfd3617d2c2c9c61c86ea50639dc006fdf7dfed8f329b2"
+      "sha256": "2edab6c96540357d096cac9c8975efe296601de5031be4be06b99a124eb33300"
     },
     {
-      "bytes": 5239,
+      "bytes": 5407,
       "network": "mainnet",
       "origin": "External-scope transparent input, plain transparent payment and internal Ironwood change",
       "path": "plain-t-mainnet.json",
@@ -105,10 +105,10 @@
       "request_digest": "32fe86286a346f682710a27276adf3606a8326255b9181d80962e61edf38bdf7",
       "review_binding": "ac8a2bad71d9dfb78645c312c47722c79652ec4bb21dc095356dcb3e140ee823",
       "schema_version": 1,
-      "sha256": "f0a838f34d13f307af170f8ae824af5f5778dcbe877a2ead6d6820d7fe9bf149"
+      "sha256": "f74ac9e910232583710308433e3031fd6b1f6f91bb05155847611af10e9ae2f5"
     },
     {
-      "bytes": 6132,
+      "bytes": 6282,
       "network": "testnet",
       "origin": "Sapling inputs with owned external Sapling payment",
       "path": "sapling-consolidation.json",
@@ -118,10 +118,10 @@
       "request_digest": "9323a4a735f7f248ad24bf8f00d7c9c0d54b0ef0dec4758e358327c1daa4ade1",
       "review_binding": "9778e476fd285c97054f114abc70d4f983212821cec5c802ce9cabca5af0afdf",
       "schema_version": 1,
-      "sha256": "1fcd5ab707ba2f182b47020569f31824e01215b4273099278f1b25b2eda4fa38"
+      "sha256": "fcef08ef27c5dafe0064aeddaa44675c508684a89d567af5686b10df2f2051c4"
     },
     {
-      "bytes": 9528,
+      "bytes": 9684,
       "network": "testnet",
       "origin": "Sapling inputs with internal Ironwood output",
       "path": "sapling-self.json",
@@ -131,7 +131,7 @@
       "request_digest": "fd869ab1398542dce1fda81ac59c6b6c9a8bff240847fb319736c16553d2fae7",
       "review_binding": "9fd372eb376e86d1316fe6a562c8346d83bc63c8cf44721591b870b6f49ee37e",
       "schema_version": 1,
-      "sha256": "ff5fdb1e333cf005805c959c46de0d0d259cd3afe6c46c5e928e7b5aef4d379c"
+      "sha256": "b7cde7acd0d2e3ad69151c245bb93527bb6344eea331cf79d0b0735e43814137"
     }
   ],
   "scope": "Parser and UI test inputs only. These native payment reviews do not establish consumer acceptance, device behavior, native replay or funding verification.",

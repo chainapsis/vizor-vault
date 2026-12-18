@@ -548,6 +548,119 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
             ));
         }
     }
+    // Coins shielded to the wallet, alone or beside one other output. The wide
+    // coins take the longest amounts and output indices.
+    let shielded = || wallet.shield().unwrap().outputs.remove(0);
+    let own_quantum_safe = Output {
+        to: Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+        value: Some(300_000),
+        origin: Some(wallet.origin(0).unwrap()),
+    };
+    let p2pkh = Output {
+        to: Receiver::P2pkh,
+        value: Some(300_000),
+        origin: None,
+    };
+    let external = Output {
+        to: Receiver::Ironwood,
+        value: None,
+        origin: None,
+    };
+    let coin = wallet.input(0).unwrap();
+    let wide: Vec<_> = (0..16u8)
+        .map(|index| {
+            let mut coin = coin.clone();
+            coin.claimed_outpoint = Some(([index + 1; 32], (1 << 21) - 1));
+            coin.claimed_value = Some(if index < 3 { 1 << 49 } else { 1 << 44 });
+            coin
+        })
+        .collect();
+    for (name, inputs, outputs) in [
+        ("shield 1 coin", vec![coin.clone(); 1], vec![shielded()]),
+        ("shield 16 coins", vec![coin.clone(); 16], vec![shielded()]),
+        ("shield 16 wide coins", wide.clone(), vec![shielded()]),
+        (
+            "16 coins to Ironwood, Quantum-Safe change",
+            vec![coin.clone(); 16],
+            vec![own_quantum_safe.clone(), external.clone()],
+        ),
+        (
+            "16 wide coins to Ironwood, Quantum-Safe change",
+            wide,
+            vec![own_quantum_safe, external],
+        ),
+        (
+            "16 coins to P2PKH, Ironwood change",
+            vec![coin; 16],
+            vec![p2pkh, shielded()],
+        ),
+    ] {
+        let coins = inputs.len();
+        let of = |quantum_safe: bool| {
+            outputs[..outputs.len() - 1]
+                .iter()
+                .filter(|output| matches!(output.to, Receiver::PqTransparent(_)) == quantum_safe)
+                .count()
+        };
+        let (quantum_safe_outputs, transparent_outputs) = (of(true), of(false));
+        let mut payment = wallet.shield().unwrap();
+        payment.inputs = inputs;
+        payment.outputs = outputs;
+        planned.push(v7(
+            name.into(),
+            wallet.build(&payment).unwrap().pczt,
+            SpendShape {
+                ironwood_actions: 2,
+                quantum_safe_inputs: coins,
+                quantum_safe_outputs,
+                transparent_outputs,
+                transparent_actions: coins,
+                required_signatures: coins,
+                review_items: ReviewItemRule::Version7 {
+                    valued_ironwood_outputs: 1,
+                },
+                ..SpendShape::default()
+            },
+            CompactSignerView {
+                version_7_actions: 2,
+                quantum_safe_inputs: coins,
+                transparent_outputs: quantum_safe_outputs + transparent_outputs,
+                ..CompactSignerView::default()
+            },
+        ));
+    }
+    // One Ironwood note to a Quantum-Safe address, change back to Ironwood.
+    let mut payment = wallet.payment().unwrap();
+    payment.inputs.clear();
+    payment.note = Some(2_000_000);
+    payment.outputs = vec![
+        Output {
+            to: Receiver::PqTransparent(other.commitment(0).unwrap()),
+            value: Some(300_000),
+            origin: None,
+        },
+        wallet.shield().unwrap().outputs.remove(0),
+    ];
+    planned.push(v7(
+        "Ironwood note to a Quantum-Safe address".into(),
+        wallet.build_spending_own_note(&payment).unwrap().pczt,
+        SpendShape {
+            ironwood_actions: 2,
+            quantum_safe_outputs: 1,
+            transparent_actions: 1,
+            required_signatures: 1,
+            review_items: ReviewItemRule::Version7 {
+                valued_ironwood_outputs: 1,
+            },
+            ..SpendShape::default()
+        },
+        CompactSignerView {
+            version_7_actions: 2,
+            transparent_outputs: 1,
+            user_address_bytes: QUANTUM_SAFE_ADDRESS,
+            ..CompactSignerView::default()
+        },
+    ));
     let pair = wallet.linked_tex(false).unwrap();
     planned.push(v7(
         "Quantum-Safe TEX funding step".into(),
@@ -619,7 +732,37 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
             );
             assert!(vault.is_ok(), "{network:?} {name}: {:?}", vault.err());
             assert_eq!(policy.check_shape(&shape), Ok(()), "{network:?} {name}");
+            // The planner counts a round's facts as these items, so they are
+            // never fewer than the facts Vault keeps.
+            let vault = vault.unwrap();
+            let facts = vault.verified_facts();
+            let kept = facts.shielded_inputs().len()
+                + facts.shielded_outputs().len()
+                + facts.transparent_inputs().len()
+                + facts.transparent_outputs().len()
+                + vault.review().quantum_safe_inputs.len();
+            let planned_facts = SpendShape {
+                review_items: ReviewItemRule::Ordinary,
+                ..shape
+            }
+            .review_items()
+            .unwrap();
+            assert!(
+                kept <= planned_facts,
+                "{network:?} {name}: {kept} > {planned_facts}"
+            );
+            // The request planner refuses no kind Vault accepts, except where
+            // the conservative view bound passes the PCZT limit. No
+            // coin-funded kind has that exception.
             let bound = view.upper_bound_bytes().unwrap();
+            let coin_funded = shape.review_items != ReviewItemRule::Ordinary
+                && shape.transparent_inputs + shape.quantum_safe_inputs > 0;
+            assert_eq!(
+                CompactSignerView::fit_one_request(&policy, &[(shape, view)]),
+                coin_funded || bound <= policy.max_signer_pczt_bytes,
+                "{network:?} {name}: bound {bound}, PCZT {}",
+                pczt.len()
+            );
             let actual = pczt.len();
             println!(
                 "{network:?} {name}: PCZT {actual}, bound {bound} ({:.2}x)",

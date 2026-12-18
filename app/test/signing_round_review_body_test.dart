@@ -16,6 +16,7 @@ import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/synthetic_round_amounts.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/independent_adapter_fixtures.dart';
@@ -560,6 +561,7 @@ void main() {
       pool['owned_output_zat'] = retained;
       pool['external_output_zat'] = recipients;
       pool['net_zat'] = (content['total_leaving_zat'] as int).toString();
+      withSyntheticRoundAmounts(source);
       final review = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: sharedSpendFixtureHandle,
@@ -809,5 +811,5 @@ Map<String, dynamic> _withTransparentFunding(Map<String, dynamic> source) {
       }(),
   ];
   source['content'] = content;
-  return source;
+  return withSyntheticRoundAmounts(source);
 }

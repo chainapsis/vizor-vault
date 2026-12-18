@@ -13,8 +13,6 @@ String? reviewExposure(
         ScreenCopy.shieldedRecipientPublicOwnOutputDetail,
       CoinWarning.shieldedRecipient =>
         ScreenCopy.shieldedRecipientPublicSourceDetail,
-      CoinWarning.mixedRecipients =>
-        ScreenCopy.quantumSafeFundsMixedRecipientsNote,
       CoinWarning.texPayment => ScreenCopy.texPaymentNote,
       CoinWarning.payment => ScreenCopy.quantumSafeFundsPaymentNote,
       CoinWarning.batchPayment ||

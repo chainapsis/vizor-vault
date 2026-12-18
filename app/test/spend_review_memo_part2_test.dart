@@ -185,6 +185,7 @@ void main() {
           _frame(
             SpendReviewDetails(
               review: review,
+              retainedZat: syntheticRetainedZat(review),
               outputs: _outputs(review),
               singleSendAccountLabel: ModelCopy.account0,
             ),

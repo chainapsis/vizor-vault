@@ -235,6 +235,7 @@ void main() {
           t,
           SpendReviewDetails(
             review: r,
+            retainedZat: syntheticRetainedZat(r),
             outputs: verifiedSpendOutputs(
               r,
               AccountDisplayName.defaultAccount0,
@@ -282,7 +283,11 @@ void main() {
     ]) {
       testWidgets('sheet v2 spend $name ${v.name}', (t) async {
         final r = spendReviewFixture(name);
-        await mount(t, SpendReviewBody(review: r), v);
+        await mount(
+          t,
+          SpendReviewBody(review: r, retainedZat: syntheticRetainedZat(r)),
+          v,
+        );
         noDrawing();
         expect(find.text(ScreenCopy.signingWith), findsOneWidget);
         expect(find.text(ModelCopy.account0), findsOneWidget);
@@ -494,10 +499,11 @@ void main() {
     t,
   ) async {
     final r = spendReviewFixture('ordinary');
-    await mount(t, SpendReviewBody(review: r), captureViewports[1]);
-    final selected = r.inputs
-        .where((i) => i.authorization == SpendInputAuthorization.required)
-        .fold<int>(0, (n, i) => n + i.valueZat);
+    await mount(
+      t,
+      SpendReviewBody(review: r, retainedZat: syntheticRetainedZat(r)),
+      captureViewports[1],
+    );
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('review-action-amount')),
@@ -509,13 +515,23 @@ void main() {
       find.byKey(const ValueKey('review-headline-number')),
       findsOneWidget,
     );
+    final funding = find.byKey(const ValueKey('single-send-funding-details'));
     expect(
-      find.descendant(
-        of: find.byKey(ValueKey('review-value-bar-$selected')),
-        matching: find.text(ScreenCopy.funding),
-      ),
+      find.descendant(of: funding, matching: find.text(ScreenCopy.funding)),
       findsOneWidget,
     );
+    // Funding shows Rust's per-pool input totals; Flutter adds no total.
+    for (final balance in r.poolBalances.where((b) => b.inputZat != 0)) {
+      expect(
+        find.descendant(
+          of: find.byKey(
+            ValueKey('single-send-funding-${balance.pool.name}-inputs'),
+          ),
+          matching: amount(balance.inputZat),
+        ),
+        findsOneWidget,
+      );
+    }
     expect(find.byKey(const ValueKey('review-route-path')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('review-route-source-icon')),
@@ -575,7 +591,11 @@ void main() {
   }
   testWidgets('sheet v2 retained legend keys bind output amounts', (t) async {
     final r = spendReviewFixture('multiple-change');
-    await mount(t, SpendReviewBody(review: r), captureViewports[1]);
+    await mount(
+      t,
+      SpendReviewBody(review: r, retainedZat: syntheticRetainedZat(r)),
+      captureViewports[1],
+    );
     for (final (i, o) in r.internalOutputs.indexed) {
       expect(
         find.byKey(
@@ -598,7 +618,11 @@ void main() {
 
   testWidgets('sheet v2 complete padded memo', (t) async {
     final r = spendReviewFixture('empty-memo');
-    await mount(t, SpendReviewBody(review: r), captureViewports[1]);
+    await mount(
+      t,
+      SpendReviewBody(review: r, retainedZat: syntheticRetainedZat(r)),
+      captureViewports[1],
+    );
     final tech = find.byKey(const ValueKey('review-technical-details'));
     await t.ensureVisible(tech);
     await t.tap(tech);

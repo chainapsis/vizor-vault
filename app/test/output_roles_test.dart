@@ -21,7 +21,11 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: SingleChildScrollView(
-            child: SpendReviewBody(review: review, showSigningAccount: false),
+            child: SpendReviewBody(
+              review: review,
+              retainedZat: syntheticRetainedZat(review),
+              showSigningAccount: false,
+            ),
           ),
         ),
       ),

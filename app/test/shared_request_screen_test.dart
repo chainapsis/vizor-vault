@@ -1,3 +1,4 @@
+import 'support/synthetic_round_amounts.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
@@ -305,12 +306,12 @@ Map<String, dynamic> _nativeMigrationReview([
     return value;
   }
 
-  return {
+  return withSyntheticRoundAmounts({
     for (final entry in spendReviewFields(scenario).entries)
       entry.key: nativeValue(entry.value),
     'scope': {'kind': 'single'},
     'review_hash': _review['review_hash'],
-  };
+  });
 }
 
 Map<String, dynamic> _sameRoundLinkedTexReview(
@@ -510,7 +511,7 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
       pool['net_zat'] = '${pool['input_zat'] - pool['owned_output_zat']}';
     }
   }
-  return result;
+  return withSyntheticRoundAmounts(result);
 }
 
 final _transferChangeAddress = 'tm${'2' * 33}';
@@ -565,7 +566,7 @@ Map<String, dynamic> _linkedTexReviewWithTransferChange(
     content['members'][0]['change_index_unusual'] = true;
     transfer['change_index_unusual'] = true;
   }
-  return result;
+  return withSyntheticRoundAmounts(result);
 }
 
 void _expectApprovalCaptionAndAmount(WidgetTester tester, String exact) {
@@ -1251,7 +1252,7 @@ Map<String, dynamic> _paymentFactsRound(
   if (scenario == 'bounded' || scenario == 'batch-last') {
     member(r)['expiry_height'] = 4134059;
   }
-  return r;
+  return withSyntheticRoundAmounts(r);
 }
 
 void main() {
@@ -4601,7 +4602,6 @@ void main() {
         expect(round.intermediates.single.pool, SpendPool.transparent);
         expect(round.intermediates.single.actionIndex, 0);
         expect(round.intermediates.single.valueZat, 110000);
-        expect(round.paymentOutputZat, internalDestination ? 0 : 100000);
         expect(round.hasExternalPayment, !internalDestination);
         expect(
           tester.widget<AmountHero>(find.byType(AmountHero)).amount,
@@ -4872,9 +4872,9 @@ void main() {
       expectedBinding: sharedSpendFixtureHandle,
     );
 
-    expect(ownedPayment.paymentOutputZat, 100000);
+    // The final owned payment row; the intermediate stays a dependency.
+    expect(ownedPayment.members.last.amounts.destinationZat, 100000);
     expect(ownedPayment.hasExternalPayment, isFalse);
-    expect(internal.paymentOutputZat, 0);
     expect(internal.hasExternalPayment, isFalse);
     expect(internal.internalOutputZat, 100000);
   });
@@ -4992,7 +4992,7 @@ void main() {
     expect(review.payments.single.role, SpendOutputRole.ownedExternalPayment);
     expect(amount, greaterThan(0));
     expect(round.externalOutgoingZat, 0);
-    expect(round.paymentOutputZat, amount);
+    expect(round.members.single.amounts.destinationZat, amount);
     expect(
       tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount)).action,
       ScreenCopy.youSend,

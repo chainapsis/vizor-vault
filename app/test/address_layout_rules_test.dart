@@ -213,7 +213,7 @@ void main() {
                                 name: 'Vault 1',
                                 shortId: null,
                                 child: SigningIntentReview(
-                                  amountZat: review.paymentOutputZat,
+                                  amountZat: review.presentation.headlineZat,
                                   action: ScreenCopy.youSend,
                                   accountName:
                                       AccountDisplayName.defaultAccount0,
@@ -279,7 +279,10 @@ void main() {
                           child: SizedBox(
                             width: width,
                             child: SingleChildScrollView(
-                              child: SpendReviewBody(review: review),
+                              child: SpendReviewBody(
+                                review: review,
+                                retainedZat: syntheticRetainedZat(review),
+                              ),
                             ),
                           ),
                         ),

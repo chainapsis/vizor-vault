@@ -13,6 +13,8 @@
     "members": [
       {
         "change_index_unusual": false,
+        "change_zat": 135000,
+        "destination_zat": 100000,
         "external_debit_zat": 115000,
         "external_payment_zat": 100000,
         "fee_above_standard": false,
@@ -42,13 +44,15 @@
             "role": "external_payment"
           }
         ],
+        "retained_zat": 135000,
         "sapling_move": false,
-        "sapling_spends": false
+        "sapling_spends": false,
+        "unlisted_change_zat": 135000
       }
     ],
-    "payment_output_zat": 100000,
     "shielded_value_increase_zat": 135000,
-    "total_leaving_zat": 115000
+    "total_leaving_zat": 115000,
+    "unlisted_change_zat": 135000
   },
   "review_path": "independent-native-reviews/plain-t-mainnet.json"
 }

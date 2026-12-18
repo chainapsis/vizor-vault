@@ -178,6 +178,73 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
         Err(SigningRoundPrepareError::ResourceLimit)
     ));
 }
+/// What a producer knows before it shields this many coins.
+fn shielding_plan(coins: usize) -> (SpendShape, CompactSignerView) {
+    (
+        SpendShape {
+            ironwood_actions: 2,
+            quantum_safe_inputs: coins,
+            transparent_actions: coins,
+            required_signatures: coins,
+            review_items: ReviewItemRule::Version7 {
+                valued_ironwood_outputs: 1,
+            },
+            ..SpendShape::default()
+        },
+        CompactSignerView {
+            version_7_actions: 2,
+            quantum_safe_inputs: coins,
+            ..CompactSignerView::default()
+        },
+    )
+}
+
+#[test]
+fn sixteen_shielded_coins_plan_and_sign_and_seventeen_are_refused() {
+    let (w, c, p, l) = fixture();
+    let most = vault_protocol::signing_limits::MAX_PQ_INPUTS;
+    assert_eq!(most, 16);
+    let shield = |coins| {
+        let mut payment = w.shield().unwrap();
+        payment.inputs = vec![w.input(0).unwrap(); coins];
+        w.build(&payment).unwrap()
+    };
+    let plans = |coins| CompactSignerView::fit_one_request(&p, &[shielding_plan(coins)]);
+
+    assert!(plans(most));
+    let unsigned = shield(most);
+    let bound = shielding_plan(most).1.upper_bound_bytes().unwrap();
+    assert!(unsigned.pczt.len() <= bound);
+    let r = round(&c, &[&unsigned.pczt]);
+    let checked = prepare_request(&c, p, r.clone(), l).unwrap();
+    let signatures = bonsai::sign_coin_member(
+        c.validate_member(p, r.children()[0].request(), SpendScope::Single)
+            .unwrap(),
+        checked
+            .review()
+            .approved_payment_member(checked.review().binding(), 0)
+            .unwrap(),
+        w.seed(),
+    )
+    .unwrap();
+    assert_eq!(signatures.len(), most);
+    let response = SigningRoundResponse::new_for_pending(
+        &r,
+        ReviewHash::new(*checked.review().binding().as_bytes()),
+        vec![SigningRoundResponseItem::new(signatures)],
+        Vec::new(),
+        true,
+    )
+    .unwrap();
+    checked
+        .verify_response(&response.encode().unwrap())
+        .unwrap();
+
+    assert!(!plans(most + 1));
+    let over = shield(most + 1);
+    assert!(prepare_request(&c, p, round(&c, &[&over.pczt]), l).is_err());
+}
+
 #[test]
 fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
     let (w, c, p, l) = fixture();

@@ -90,6 +90,7 @@ void main() {
                     action: ScreenCopy.youSend,
                     accountName: AccountDisplayName.defaultAccount0,
                     review: review,
+                    memberAmounts: syntheticMemberAmounts(review),
                     detailsIncludeAccount: false,
                     // The product discards this widget and opens its own page.
                     detailsContent: const SizedBox.shrink(),
