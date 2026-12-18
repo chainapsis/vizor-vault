@@ -37,13 +37,12 @@ class E2EUnifiedAddressReleaseTest {
             override fun messageType(fragment: ByteArray) = 0
             override fun selectedNetwork() = 2
             override fun classifyAddress(address: ByteArray) = addressClassification(category = 1)
-            override fun adoptAddress(neutral: ByteArray, address: ByteArray) = lease(0x33)
+            override fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray) = 0
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? = error("Address only")
             override fun cancel(neutral: ByteArray) = error("No logical cancellation")
         }
         private val target = object : UnifiedScanTarget {
-            override fun address(id: String, lease: NativeLease, address: ByteArray,
-                stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
+            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedHandle); logicalAddressOwned = true
                 mapOf("version" to 1, "id" to id, "handle" to selectedHandle)
             }

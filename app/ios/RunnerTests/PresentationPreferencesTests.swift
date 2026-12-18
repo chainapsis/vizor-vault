@@ -46,25 +46,6 @@ private struct PresentationPreferencesEmptyKeychain: IOSVaultKeychain {
   func delete(_ query: CFDictionary) -> OSStatus { errSecItemNotFound }
 }
 
-private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
-  func read() throws -> Bool { false }
-  func commitNew() throws { throw IOSVaultFailure.storage }
-  func removeVerified() throws { throw IOSVaultFailure.missing }
-  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
-    throw IOSVaultFailure.missing
-  }
-  func readPendingCreation() throws -> IOSVaultPendingCreation? { nil }
-  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation {
-    throw IOSVaultFailure.storage
-  }
-  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation {
-    throw IOSVaultFailure.storage
-  }
-  func deleteCreation(_ value: IOSVaultPendingCreation) throws {
-    throw IOSVaultFailure.storage
-  }
-}
-
 final class PresentationPreferencesTests: XCTestCase {
   func testDisplayProjectionRequiresExactSessionAndCanonicalViewingGeneration() {
     let source: [String: Any] = ["version": 2, "session": "0100000000000000", "viewingGeneration": "18446744073709551615"]
@@ -104,11 +85,13 @@ final class PresentationPreferencesTests: XCTestCase {
     let expected = keys.map { defaults.object(forKey: $0) as? String }
 
     let admission = IOSRustAdmission()
-    let vault = IOSVaultCoordinator(
-      testKeychain: PresentationPreferencesEmptyKeychain(),
-      testExpectations: PresentationPreferencesEmptyExpectations(),
-      admission: admission
-    )
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("vault-presentation-prefs-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = IOSMultiWalletStore(
+      files: IOSWalletFiles(directory: directory, testProtectionVerification: { _ in }),
+      roots: IOSWalletRootStore(keychain: PresentationPreferencesEmptyKeychain()))
+    let vault = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
     let messenger = PresentationPreferencesTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }

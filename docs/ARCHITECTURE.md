@@ -118,11 +118,10 @@ file names below omit `.kt`.
   and `SigningRoundPackets` handle the scan, review and closes, and read native
   packets through `SigningRoundNative`. `SigningRoundReview` reads the review
   identifiers and the response geometry it bounds.
-- `AndroidVaultStore` in `VaultStore` coordinates protected creation and reads.
-  `VaultKeys` handles Android Keystore access, `VaultEnvelope` defines the encrypted
-  record and `VaultBlobFiles` handles ciphertext files. `VaultPendingCreation`
-  reconciles journaled writes. The store scopes direct buffers to calls through
-  `VaultNativeAccess`.
+- `AndroidVaultStore` in `VaultFailureMapping` classifies platform failures.
+  `VaultKeys` handles Android Keystore access and `VaultBlobFiles` keeps shared
+  wallet ciphertext temporary helpers. `MultiWalletOperations` scopes direct
+  buffers to calls through `VaultNativeAccess`.
 
 Both platforms separate wallet presentation and settings calls into
 `WalletPresentationChannel` and `WalletSettingsChannel`. `WalletFiles` owns

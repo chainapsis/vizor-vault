@@ -2,6 +2,13 @@ import Darwin
 import Foundation
 import UIKit
 
+/// Canonical current namespaces. Mainnet retains its existing paths.
+enum IOSVaultNamespace {
+  static func directory(_ root: URL, name: String) -> URL {
+    root.appendingPathComponent(name, isDirectory: true)
+  }
+}
+
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
 /// Reports lifecycle, Lock and hidden close to their one Rust owner and runs

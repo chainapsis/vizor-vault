@@ -24,7 +24,6 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             val owned = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("vaultPublicRecoveryFixture", true)
-                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultE2ERootNamespace", "save-busy-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             activity = owned
             await { owned.hasWindowFocus() && owned.lastInventoryState == VaultInventoryState.EMPTY }
