@@ -368,7 +368,7 @@ fn commit_document_readback_failure_latches_uncertainty_and_refuses_cancel() {
     assert_eq!(settlement(&failed), crate::wallet_api::UNCERTAIN);
     assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
     let closed = cancel(&staged.token);
-    assert_eq!(closed.code, crate::wallet_api::STORAGE);
+    assert_eq!(closed.code, crate::wallet_api::OK);
     assert_eq!(settlement(&closed), crate::wallet_api::UNCERTAIN);
     assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
     assert_ne!(f.read("wallets.bin"), Some(empty));
@@ -414,12 +414,31 @@ fn cancel_after_durable_commit_locks_instead_of_forgetting_document_change() {
     );
     assert_eq!(f.read("wallets.bin"), Some(staged.doc.clone()));
     let closed = cancel(&staged.token);
-    assert_eq!(closed.code, crate::wallet_api::STORAGE);
+    assert_eq!(closed.code, crate::wallet_api::OK);
     assert_eq!(
         settlement(&closed),
         crate::wallet_api::COMMITTED_CHANGED
     );
     assert_eq!(f.read("wallets.bin"), Some(staged.doc));
+}
+
+#[test]
+fn cancel_after_success_remembers_result_and_unknown_handle_is_distinct() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+    assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(ack(&staged.token).code, crate::wallet_api::OK);
+    let remembered = cancel(&staged.token);
+    assert_eq!(remembered.code, crate::wallet_api::OK);
+    assert_eq!(
+        settlement(&remembered),
+        crate::wallet_api::COMMITTED_CHANGED
+    );
+    let unknown = cancel(&[9u8; 32]);
+    assert_eq!(unknown.code, crate::wallet_api::OK);
+    assert_eq!(settlement(&unknown), crate::wallet_api::UNKNOWN_HANDLE);
 }
 
 #[test]
@@ -443,7 +462,7 @@ fn commit_counter_failure_is_unchanged_and_cancel_proves_unchanged() {
 }
 
 #[test]
-fn lock_retiring_a_durable_commit_makes_cancel_uncertain() {
+fn lock_retiring_a_durable_commit_remembers_committed_changed_for_cancel() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();
     let (root, empty) = bootstrap(&f);
@@ -456,8 +475,11 @@ fn lock_retiring_a_durable_commit_makes_cancel_uncertain() {
     );
     assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
     let closed = cancel(&staged.token);
-    assert_eq!(closed.code, crate::wallet_api::STORAGE);
-    assert_eq!(settlement(&closed), crate::wallet_api::UNCERTAIN);
+    assert_eq!(closed.code, crate::wallet_api::OK);
+    assert_eq!(
+        settlement(&closed),
+        crate::wallet_api::COMMITTED_CHANGED
+    );
     assert_eq!(f.read("wallets.bin"), Some(staged.doc));
 }
 

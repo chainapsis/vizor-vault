@@ -618,8 +618,8 @@ fn cancelling_a_read_withdraws_its_quantum_safe_reveal() {
     // the reveal derives. That withdraws the reveal the read allowed, while an
     // already-consumed read handle never reports an unchanged custody proof.
     let released = call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
-    assert_eq!(released.code, STORAGE);
-    assert_eq!(released.extra.as_slice(), &[UNCERTAIN]);
+    assert_eq!(released.code, OK);
+    assert_eq!(released.extra.as_slice(), &[UNKNOWN_HANDLE]);
     assert_eq!(
         reveal_account_qr(&record),
         VaultNativeStatus::BindingMismatch
@@ -627,8 +627,8 @@ fn cancelling_a_read_withdraws_its_quantum_safe_reveal() {
     // Another read's token leaves the grant alone.
     let (record, _) = account_qr_read(&root, &mut current);
     let unknown = call(10, [&[], &[], &[], &[], &[], &[], &[9; 32], &[]]);
-    assert_eq!(unknown.code, STORAGE);
-    assert_eq!(unknown.extra.as_slice(), &[UNCERTAIN]);
+    assert_eq!(unknown.code, OK);
+    assert_eq!(unknown.extra.as_slice(), &[UNKNOWN_HANDLE]);
     assert_eq!(reveal_account_qr(&record), VaultNativeStatus::Ok);
     assert_eq!(call(6, [&[]; 8]).code, OK);
 }

@@ -203,7 +203,8 @@ fn mismatched_unwritten_abort_proof_locks_and_reports_storage() {
     let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
     crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &staged.doc)).unwrap();
     let closed = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-    assert_eq!(closed.code, STORAGE);
+    assert_eq!(closed.code, OK);
+    assert_eq!(closed.extra.as_slice(), &[UNCERTAIN]);
     assert!(selection::begin_action().is_err());
     call(6, [&[]; 8]);
 }
@@ -242,10 +243,16 @@ fn pre_ack_mutation_cancel_and_wrong_stage_lock_the_old_selection() {
             crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &staged.doc))
                 .unwrap();
             let failed = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-            assert_eq!(
-                failed.code, STORAGE,
-                "post-write status cannot be harmless cancellation"
-            );
+            if command == 10 {
+                assert_eq!(failed.code, OK);
+                assert_eq!(
+                    failed.extra.as_slice(),
+                    &[UNCERTAIN],
+                    "post-write status cannot be harmless cancellation"
+                );
+            } else {
+                assert_eq!(failed.code, STORAGE);
+            }
             assert!(
                 selection::begin_action().is_err(),
                 "a former selected key must be invalidated"
@@ -815,8 +822,8 @@ fn exact_cancellation_and_presentation_ack_preserve_the_selected_wallet() {
     assert_eq!(reserve.code, OK);
     let foreign = [1u8; 32];
     let unknown = call(10, [&[], &[], &[], &[], &[], &[], &foreign, &[]]);
-    assert_eq!(unknown.code, STORAGE);
-    assert_eq!(unknown.extra.as_slice(), &[UNCERTAIN]);
+    assert_eq!(unknown.code, OK);
+    assert_eq!(unknown.extra.as_slice(), &[UNKNOWN_HANDLE]);
     assert_eq!(
         call(
             2,
@@ -1363,5 +1370,88 @@ fn commit_retry_covers_counter_faults_for_wrong_pin() {
             "mode {mode}"
         );
     }
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn cancel_result_survives_another_command_finishing_pending_retirement() {
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    call(6, [&[]; 8]);
+    let (wrong, refused) = round(&root, &added.doc, &added.counter, b"999999", &[], 1, &[]);
+    assert_eq!(refused.code, MISMATCH);
+    let (opened, done) = round(&root, &wrong.doc, &wrong.counter, b"012345", &[], 1, &[]);
+    assert_eq!(done.code, OK);
+    let document = VaultDocument::open(
+        &RootRecord::from_protected_record(&root).unwrap(),
+        &opened.doc,
+    )
+    .unwrap();
+    let read = selection::read_selected(&document).unwrap();
+    assert_eq!(call(6, [&[]; 8]).code, PENDING);
+    let now = clock();
+    let reserved = call(
+        2,
+        [
+            &root,
+            &opened.doc,
+            &opened.counter,
+            &[],
+            &[],
+            &now,
+            &[],
+            &[1],
+        ],
+    );
+    assert_eq!(reserved.code, OK);
+    let prepared = call(
+        3,
+        [
+            &root,
+            &opened.doc,
+            &reserved.counter,
+            b"012345",
+            &[],
+            &now,
+            &reserved.token,
+            &[],
+        ],
+    );
+    assert_eq!(prepared.code, PENDING);
+    let pending = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(pending.code, PENDING);
+    assert_eq!(
+        call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+        PENDING
+    );
+    drop(read);
+    // An unrelated command completes the cancelled transition before the next
+    // cancel poll arrives; the remembered result is still the real one.
+    assert_eq!(
+        call(7, [&[], &opened.doc, &[], &[], &[], &[], &[], &[]]).code,
+        OK
+    );
+    let remembered = call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(remembered.code, OK);
+    assert_eq!(remembered.extra.as_slice(), &[UNCHANGED]);
+    let unknown = call(10, [&[], &[], &[], &[], &[], &[], &[7u8; 32], &[]]);
+    assert_eq!(unknown.code, OK);
+    assert_eq!(unknown.extra.as_slice(), &[UNKNOWN_HANDLE]);
     call(6, [&[]; 8]);
 }

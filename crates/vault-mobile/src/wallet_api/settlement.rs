@@ -18,6 +18,8 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         return Err(MultiWalletError::InvalidAttempt);
     };
+    let handle_bytes = handle.bytes;
+    let retirement_result = settlement_state(&prepared);
     let cleared_failures = prepared.cleared_failures;
     let must_lock_on_failure = matches!(
         &prepared.publication,
@@ -33,6 +35,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             if must_lock_on_failure {
                 drop(prepared);
                 let _ = selection::lock();
+                remember_retired(&handle_bytes, retirement_result);
             } else {
                 retire_claim(epoch, handle, Entry::Prepared(prepared))?;
             }
@@ -125,12 +128,15 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 ));
                 gate.busy = false;
                 gate.entry_deadline = None;
+                drop(gate);
+                remember_retired(&handle_bytes, retirement_result);
                 return Ok(reply);
             }
             Publication::AdditionRetry(error, ticket) => {
                 selection::return_addition_setup(ticket)
                     .map_err(|_| MultiWalletError::StaleSelection)?;
                 clear_claim(epoch);
+                remember_retired(&handle_bytes, retirement_result);
                 let (code, wait) = outcome(&error);
                 return Ok(response(
                     code,
@@ -161,6 +167,8 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 gate.change = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
+                drop(gate);
+                remember_retired(&handle_bytes, retirement_result);
                 return Ok(reply);
             }
             Publication::ReadAuthorization(auth) => {
@@ -177,6 +185,8 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
+                drop(gate);
+                remember_retired(&handle_bytes, retirement_result);
                 return Ok(reply);
             }
             Publication::AccountRevealVerified(action, export) => {
@@ -228,6 +238,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     response(code, delay, &EMPTY_TOKEN, &[], &[], &[])
                 };
                 clear_claim(epoch);
+                remember_retired(&handle_bytes, retirement_result);
                 return Ok(reply);
             }
             Publication::Removal(removal) => {
@@ -254,6 +265,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             return Err(MultiWalletError::StaleSelection);
         }
         clear_claim(epoch);
+        remember_retired(&handle_bytes, retirement_result);
         Ok(response(
             OK,
             0,
@@ -268,6 +280,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _ = selection::lock();
         }
         clear_claim(epoch);
+        remember_retired(&handle_bytes, retirement_result);
     }
     result
 }
@@ -286,6 +299,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         return Err(MultiWalletError::InvalidAttempt);
     };
+    let handle_bytes = handle.bytes;
     if prepared.receipt.is_some() {
         let result = if prepared.document != prepared.original_document {
             SettlementResult::CommittedChanged
@@ -304,6 +318,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         drop(prepared);
         clear_claim(epoch);
         let _ = selection::lock();
+        remember_retired(&handle_bytes, SettlementResult::Uncertain);
         return Ok(settlement_response(
             STALE,
             SettlementResult::Uncertain,
@@ -341,6 +356,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             drop(prepared);
             clear_claim(epoch);
             let _ = selection::lock();
+            remember_retired(&handle_bytes, SettlementResult::Uncertain);
             return Ok(settlement_response(
                 STALE,
                 SettlementResult::Uncertain,
@@ -378,6 +394,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         drop(prepared);
         clear_claim(epoch);
         let _ = selection::lock();
+        remember_retired(&handle_bytes, SettlementResult::Unchanged);
         return Ok(settlement_response(
             STALE,
             SettlementResult::Unchanged,
@@ -403,6 +420,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 drop(prepared);
                 clear_claim(epoch);
                 let _ = selection::lock();
+                remember_retired(&handle_bytes, SettlementResult::Uncertain);
                 return Ok(settlement_response(
                     STORAGE,
                     SettlementResult::Uncertain,
@@ -476,13 +494,19 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             gate.busy = true;
             Some((worker, gate.epoch, token, entry))
         } else if matched {
+            let mut bytes = [0u8; 32];
+            bytes.copy_from_slice(handle);
+            gate.last_retired = Some((bytes, SettlementResult::Unchanged));
             return Ok(settlement_response(OK, SettlementResult::Unchanged));
         } else {
-            // An unknown handle never proves the custody document is unchanged.
-            return Ok(settlement_response(
-                STORAGE,
-                SettlementResult::Uncertain,
-            ));
+            // An unknown handle has its own answer and never proves unchanged.
+            if let Some((bytes, result)) = gate.last_retired.as_ref()
+                && bytes.as_slice() == handle
+            {
+                let result = *result;
+                return Ok(settlement_response(OK, result));
+            }
+            return Ok(settlement_response(OK, SettlementResult::Unknown));
         }
     };
     if let Some((_worker, epoch, claimed, entry)) = entry {
@@ -490,10 +514,8 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         if pending {
             return pending_reply(handle);
         }
-        return Ok(settlement_response(result.cancel_code(), result));
+        remember_retired(handle, result);
+        return Ok(settlement_response(OK, result));
     }
-    Ok(settlement_response(
-        STORAGE,
-        SettlementResult::Uncertain,
-    ))
+    Ok(settlement_response(OK, SettlementResult::Unknown))
 }

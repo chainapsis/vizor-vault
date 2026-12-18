@@ -67,6 +67,7 @@ struct Gate {
     change: Option<(GateToken, Authorization)>,
     addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
+    last_retired: Option<([u8; 32], SettlementResult)>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -124,11 +125,13 @@ struct Receipt {
 pub(crate) const UNCHANGED: u8 = 0;
 pub(crate) const COMMITTED_CHANGED: u8 = 1;
 pub(crate) const UNCERTAIN: u8 = 2;
+pub(crate) const UNKNOWN_HANDLE: u8 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettlementResult {
     Unchanged,
     CommittedChanged,
     Uncertain,
+    Unknown,
 }
 impl SettlementResult {
     pub(crate) const fn byte(self) -> u8 {
@@ -136,12 +139,7 @@ impl SettlementResult {
             Self::Unchanged => UNCHANGED,
             Self::CommittedChanged => COMMITTED_CHANGED,
             Self::Uncertain => UNCERTAIN,
-        }
-    }
-    pub(crate) const fn cancel_code(self) -> u32 {
-        match self {
-            Self::Unchanged => OK,
-            Self::CommittedChanged | Self::Uncertain => STORAGE,
+            Self::Unknown => UNKNOWN_HANDLE,
         }
     }
 }
@@ -286,6 +284,17 @@ impl WalletTransitionGate {
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
         gate.entry_deadline = None;
+        let remembered = gate.entry.as_ref().map(|(token, entry)| {
+            let result = match entry {
+                Entry::Prepared(prepared) => settlement_state(prepared),
+                Entry::Cancelling(_, result) => *result,
+                Entry::Reserved(_) => SettlementResult::Unchanged,
+            };
+            (token.bytes, result)
+        });
+        if let Some(value) = remembered {
+            gate.last_retired = Some(value);
+        }
         // These capabilities are retired rather than transferred. Erase the
         // original slot before moving the owned authorization out for drop.
         if let Some((token, _)) = gate.entry.as_mut() {
@@ -597,9 +606,30 @@ fn settlement_state(prepared: &Prepared) -> SettlementResult {
     }
 }
 
+fn remember_retired(handle: &[u8], result: SettlementResult) {
+    if handle.len() != 32 {
+        return;
+    }
+    let mut bytes = [0u8; 32];
+    bytes.copy_from_slice(handle);
+    if let Ok(mut gate) = gate() {
+        gate.last_retired = Some((bytes, result));
+    }
+}
+
+fn remembered_retired(handle: &[u8]) -> Option<SettlementResult> {
+    gate().ok().and_then(|gate| {
+        gate.last_retired
+            .as_ref()
+            .filter(|(bytes, _)| bytes.as_slice() == handle)
+            .map(|(_, result)| *result)
+    })
+}
+
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
 fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
+    let handle_bytes = handle.bytes;
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
@@ -617,6 +647,7 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
             // exact candidate before clearing the claim.
             drop(entry);
             clear_claim(epoch);
+            remember_retired(&handle_bytes, result);
             return Ok(false);
         }
         // The document may already hold a durable mutation whose ACK has not
@@ -658,6 +689,7 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
         }
     }
     clear_claim(epoch);
+    remember_retired(&handle_bytes, result);
     Ok(false)
 }
 
@@ -782,7 +814,13 @@ fn expire_pending_for(
         }
     };
     if let Some((_worker, epoch, handle, entry)) = expired {
-        if matches!(
+        let handle_bytes = handle.bytes;
+        let result = match &entry {
+            Entry::Prepared(prepared) => settlement_state(prepared),
+            Entry::Cancelling(_, result) => *result,
+            Entry::Reserved(_) => SettlementResult::Unchanged,
+        };
+        let pending = if matches!(
             &entry,
             Entry::Prepared(Prepared {
                 publication: Publication::Changed(..)
@@ -793,8 +831,12 @@ fn expire_pending_for(
         ) {
             drop(entry);
             let _ = selection::lock();
+            false
         } else {
-            retire_claim(epoch, handle, entry)?;
+            retire_claim(epoch, handle, entry)?
+        };
+        if !pending {
+            remember_retired(&handle_bytes, result);
         }
     }
     Ok(())
