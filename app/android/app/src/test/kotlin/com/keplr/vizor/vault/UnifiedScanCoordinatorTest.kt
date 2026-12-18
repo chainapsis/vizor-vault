@@ -46,6 +46,8 @@ private class ScriptedUnifiedNative(
     var adoptUnique = 1
     var adoptExpected = 1
     var adoptPending = false
+    var cancelPending = false
+    var hidden = false
     var nextGuidance = false
     var lastFlowFailure: Pair<Int, Int>? = null
     var coordinator: AndroidUnifiedScanCoordinator? = null
@@ -82,6 +84,8 @@ private class ScriptedUnifiedNative(
                 flags = 0
                 consumed = false
                 retired = false
+                hidden = false
+                cancelPending = false
                 deliver(LifecycleEffect.UNIFIED_CAMERA_REGISTER)
             }
         }
@@ -102,6 +106,10 @@ private class ScriptedUnifiedNative(
         LifecycleEvent.UNIFIED_SELECTED -> {
             if (phase != UnifiedPhase.TRANSFERRING || !adoptPending) {
                 LifecycleResult(status = VaultStatusCode.PENDING)
+            } else if (cancelPending) {
+                cancelPending = false
+                adoptPending = false
+                deliver(close(deliberate = true, fault = false))
             } else {
                 phase = UnifiedPhase.HANDOFF
                 revision = 1
@@ -126,7 +134,7 @@ private class ScriptedUnifiedNative(
         }
         LifecycleEvent.UNIFIED_CANCEL -> {
             if (phase == UnifiedPhase.TRANSFERRING) {
-                adoptPending = true
+                cancelPending = true
                 LifecycleResult()
             } else {
                 val effects = close(
@@ -148,14 +156,18 @@ private class ScriptedUnifiedNative(
         LifecycleEvent.UNIFIED_EFFECTS_DONE -> {
             if (phase == UnifiedPhase.CLOSING) {
                 phase = UnifiedPhase.DRAINED
+                if (hidden) phase = UnifiedPhase.CLOSED
                 deliver(LifecycleEffect.UNIFIED_CHANGED)
             } else LifecycleResult()
         }
         LifecycleEvent.UNIFIED_CANCELLED_HIDDEN -> {
-            if (phase == UnifiedPhase.DRAINED) {
-                phase = UnifiedPhase.CLOSED
-                deliver(LifecycleEffect.UNIFIED_CHANGED)
-            } else LifecycleResult()
+            if (phase == UnifiedPhase.DRAINED || (phase == UnifiedPhase.TRANSFERRING && cancelPending)) {
+                hidden = true
+                if (phase == UnifiedPhase.DRAINED) {
+                    phase = UnifiedPhase.CLOSED
+                    deliver(LifecycleEffect.UNIFIED_CHANGED)
+                } else LifecycleResult()
+            } else LifecycleResult(status = VaultStatusCode.PENDING)
         }
         else -> LifecycleResult(status = VaultStatusCode.PENDING)
     }
@@ -365,7 +377,7 @@ class UnifiedScanCoordinatorTest {
             { events.add(it) },
             { _, userCancelled -> revocations.add(userCancelled) },
             { protections++ },
-            { _, verified -> rootReleases++; if (verified) root.close() else root.abandon() },
+            { _, verified -> rootReleases++; if (verified) { root.close(); root = gate.reserveOwner() } else root.abandon() },
             { requestId, handle, generation -> capture?.takeIf {
                 it.source.id == requestId && it.source.handle == handle && it.source.generation == generation
             } },
@@ -553,6 +565,25 @@ class UnifiedScanCoordinatorTest {
         f.scheduler.drain()
         assertTrue(f.coordinator.hasCleanupFault)
         assertTrue(checkNotNull(hidden).isFailure)
+    }
+
+    @Test fun cancelledDuringAdoptionCompletesClosedAndAllowsFreshScan() {
+        val f = Fixture(ready = true); f.start(); assertTrue(f.frame())
+        var adopted: Result<Map<String, Any?>>? = null
+        f.adopt { adopted = it }
+        var revoked: Result<Map<String, Any?>>? = null
+        f.coordinator.cancel(f.command("cancelUnifiedScan")) { revoked = it }
+        assertEquals("revoked", revoked?.getOrThrow()?.get("status"))
+        var hidden: Result<Map<String, Any?>>? = null
+        f.coordinator.cancelledHidden(f.command("acknowledgeUnifiedScanCancelledHidden")) { hidden = it }
+        assertNull("The acknowledgement waits for the pending adoption", hidden)
+        f.stopped(); f.scheduler.drain()
+        assertEquals("closed", hidden?.getOrThrow()?.get("status"))
+        assertTrue(checkNotNull(adopted).isFailure)
+        assertFalse(f.coordinator.hasOwner)
+        assertFalse(f.coordinator.hasCleanupFault)
+        assertFalse(f.cameras.hasOwner)
+        assertEquals("scanning", f.start()["phase"])
     }
 
     @Test fun cancellationRetiresThroughEffectsAndReleasesTheRootAfterHidden() {

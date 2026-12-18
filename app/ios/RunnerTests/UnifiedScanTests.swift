@@ -112,6 +112,188 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual((root["cases"] as? [[String: Any]])?.count ?? 0, 6)
   }
 
+  private func addressFixture() throws -> String {
+    let name = IOSVaultNetwork.selected == .mainnet
+      ? "mainnet-receive-addresses" : "receive-addresses"
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: name, withExtension: "json"))
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
+    return try XCTUnwrap(cases[1]["address"] as? String)
+  }
+
+  private func startUnifiedAddressCandidate(
+    _ bridge: NativeBridge, _ messenger: NativeBridgeTestMessenger, frame: String
+  ) throws -> (handle: String, generation: Int64, camera: IOSCameraAdmission,
+               record: IOSCaptureCleanupRecord) {
+    let started = try XCTUnwrap(channelCall(messenger, "startUnifiedScan",
+      ["version": 2, "id": id, "purpose": "any"]) as? [String: Any])
+    let sourceHandle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
+    var camera: IOSCameraAdmission?
+    var record: IOSCaptureCleanupRecord?
+    let identityRoot = NSObject(), identitySession = NSObject(), identityPreview = NSObject()
+    onMain {
+      guard let source = bridge.reserveCamera(viewId: 901, handle: sourceHandle),
+            let captureSource = bridge.unifiedCaptureSource(source) else {
+        XCTFail("reserve unified source camera"); return
+      }
+      let capture = IOSCaptureCleanupRecord(
+        identity: IOSStableCaptureIdentity(
+          root: ObjectIdentifier(identityRoot), session: ObjectIdentifier(identitySession),
+          preview: ObjectIdentifier(identityPreview),
+          token: source.token, viewId: source.viewId, generation: source.generation),
+        source: captureSource
+      ) { record in
+        for fact in IOSCaptureCleanupRecord.Fact.allCases {
+          XCTAssertTrue(record.mark(fact, capture: record.identity))
+        }
+      }
+      XCTAssertTrue(bridge.installUnifiedCapture(capture, admission: source))
+      XCTAssertTrue(bridge.attachCamera(source, close: {},
+        terminalClose: { completion in
+          capture.closeAndJoin(consumer: capture.currentConsumer) { result in
+            completion((try? result.get()) != nil)
+          }
+        },
+        releaseCaptureRoot: { _ in true }))
+      camera = source
+      record = capture
+    }
+    let sourceCamera = try XCTUnwrap(camera)
+    let captureRecord = try XCTUnwrap(record)
+    var response: [String: Any] = [:]
+    let replied = expectation(description: "unified address frame")
+    onMain {
+      bridge.submitScanFrame(admission: sourceCamera, fragment: frame) { data in
+        response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        replied.fulfill()
+      }
+    }
+    wait(for: [replied], timeout: 8)
+    XCTAssertEqual(response["ok"] as? Bool, true, "\(response)")
+    XCTAssertEqual(response["status"] as? String, "unifiedCandidate", "\(response)")
+    var closed = false
+    onMain {
+      XCTAssertTrue(bridge.prepareUnifiedAddressCapture(sourceCamera))
+      XCTAssertTrue(captureRecord.fenceSource(captureRecord.source))
+      XCTAssertTrue(captureRecord.sourceQueueDrained(captureRecord.source))
+      XCTAssertTrue(bridge.closeUnifiedCamera(sourceCamera) { stop in
+        guard stop != nil else { return }
+        closed = bridge.confirmUnifiedCameraStopped(sourceCamera)
+      })
+    }
+    XCTAssertTrue(closed, "address candidate capture closes and confirms")
+    return (sourceHandle, generation, sourceCamera, captureRecord)
+  }
+
+  func testCancelledUnifiedAddressAdoptionReleasesAddressOwner() throws {
+    let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
+    let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
+    let bridge = fixture.bridge, vault = fixture.vault
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer {
+      onMain { vault.stop() }
+      let cleaned = expectation(description: "native cleanup")
+      onMain { vault.cancel { _ in cleaned.fulfill() } }
+      wait(for: [cleaned], timeout: 8)
+      withExtendedLifetime(bridge) {}
+      onMain { try? fixture.store.lockUntilSettled() }
+      try? FileManager.default.removeItem(at: fixture.directory)
+    }
+    let candidate = try startUnifiedAddressCandidate(bridge, messenger, frame: try addressFixture())
+    let command = try XCTUnwrap(IOSUnifiedScanCommand.parse(method: "adoptUnifiedScan",
+      arguments: ["version": 1, "id": id, "handle": candidate.handle,
+                  "generation": candidate.generation]))
+    var held: (() -> Void)?
+    let nativeReplied = expectation(description: "address adoption native status")
+    let original = bridge.unifiedScans.adoptAddressNative
+    bridge.unifiedScans.adoptAddressNative = { ticket, completion in
+      original(ticket) { status in
+        held = { completion(status) }
+        nativeReplied.fulfill()
+      }
+    }
+    var adoptReply: Result<[String: Any], IOSVaultFailure>?
+    onMain {
+      bridge.unifiedScans.acknowledgeHidden(command) { adoptReply = $0 }
+      XCTAssertNil(adoptReply)
+    }
+    wait(for: [nativeReplied], timeout: 8)
+    var hiddenReply: Result<[String: Any], IOSVaultFailure>?
+    let hiddenDone = expectation(description: "cancelled hidden closes")
+    onMain {
+      XCTAssertEqual(bridge.unifiedScans.cancel(command)["status"] as? String, "revoked")
+      bridge.unifiedScans.acknowledgeCancelledHidden(command) {
+        hiddenReply = $0; hiddenDone.fulfill()
+      }
+      held?()
+      held = nil
+    }
+    wait(for: [hiddenDone], timeout: 8)
+    XCTAssertEqual((try? hiddenReply?.get())?["status"] as? String, "closed")
+    XCTAssertEqual(adoptReply?.failure, .cancelled)
+    XCTAssertFalse(bridge.addressScans.hasOwner, "Address adoption owner must be acknowledged after cancel")
+    XCTAssertFalse(bridge.unifiedScans.hasOwner)
+    XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+  }
+
+  func testLostAdoptReplyAfterScanClosedStillAnswersCancelled() throws {
+    let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
+    let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
+    let bridge = fixture.bridge, vault = fixture.vault
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer {
+      onMain { vault.stop() }
+      let cleaned = expectation(description: "native cleanup")
+      onMain { vault.cancel { _ in cleaned.fulfill() } }
+      wait(for: [cleaned], timeout: 8)
+      withExtendedLifetime(bridge) {}
+      onMain { try? fixture.store.lockUntilSettled() }
+      try? FileManager.default.removeItem(at: fixture.directory)
+    }
+    let candidate = try startUnifiedAddressCandidate(bridge, messenger, frame: try addressFixture())
+    let command = try XCTUnwrap(IOSUnifiedScanCommand.parse(method: "adoptUnifiedScan",
+      arguments: ["version": 1, "id": id, "handle": candidate.handle,
+                  "generation": candidate.generation]))
+    var pending: ((UInt32?) -> Void)?
+    var adoptReply: Result<[String: Any], IOSVaultFailure>?
+    onMain {
+      bridge.unifiedScans.adoptAddressNative = { _, completion in pending = completion }
+      bridge.unifiedScans.acknowledgeHidden(command) { adoptReply = $0 }
+      XCTAssertNil(adoptReply)
+    }
+    let saved = try XCTUnwrap(bridge.unifiedScans.operation)
+    onMain {
+      bridge.unifiedScans.operation = nil
+      pending?(nil)
+      XCTAssertEqual(adoptReply?.failure, .cancelled)
+      bridge.unifiedScans.operation = saved
+    }
+    var hiddenReply: Result<[String: Any], IOSVaultFailure>?
+    let hiddenDone = expectation(description: "cancelled address closes cleanly")
+    onMain {
+      _ = bridge.unifiedScans.cancel(command)
+      bridge.unifiedScans.acknowledgeCancelledHidden(command) {
+        hiddenReply = $0; hiddenDone.fulfill()
+      }
+    }
+    wait(for: [hiddenDone], timeout: 8)
+    XCTAssertEqual((try? hiddenReply?.get())?["status"] as? String, "closed")
+    XCTAssertFalse(bridge.unifiedScans.hasOwner)
+    XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+  }
+
   func testUnifiedSinglePartRequestThroughBridgeReachesCameraStop() throws {
     let single = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt"
     try assertUnifiedRequestThroughBridge(frames: [single])
