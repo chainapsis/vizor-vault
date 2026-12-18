@@ -402,6 +402,27 @@ fn each_missing_receipt_keeps_the_flow_open_for_lock() {
 }
 
 #[test]
+fn an_internal_classification_fault_retires_before_camera_completion() {
+    let _guard = crate::global_c_abi_test_guard();
+    install_viewing();
+    let ticket = begun();
+    CLASSIFICATION_FAULT_FOR_TEST.with(|fault| fault.set(Some(VaultNativeStatus::Internal)));
+    let rejected = fragment(ticket, b"candidate");
+    CLASSIFICATION_FAULT_FOR_TEST.with(|fault| fault.set(None));
+    assert_eq!(rejected.effects, CLOSE_EFFECTS);
+    assert_eq!(rejected.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(phase(ticket), FLOW_CLOSING);
+    assert_eq!(refusal(ticket), VaultNativeStatus::Internal as u32);
+    assert!(session_idle());
+    assert_eq!(vault_work_faults(), 1 << VAULT_WORK_ADDRESS_SCAN);
+    assert_eq!(
+        vault_address_verify(ticket).status,
+        VaultNativeStatus::InvalidHandle
+    );
+    finish(ticket);
+}
+
+#[test]
 fn a_failed_camera_effect_closes_without_a_fault() {
     let _guard = crate::global_c_abi_test_guard();
     install_viewing();

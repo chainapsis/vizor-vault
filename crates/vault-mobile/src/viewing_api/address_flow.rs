@@ -461,6 +461,12 @@ pub extern "C" fn vault_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    static CLASSIFICATION_FAULT_FOR_TEST: std::cell::Cell<Option<VaultNativeStatus>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// One decoded QR text for a scanning flow. Anything that is not an exact
 /// address leaves it scanning. The first address is copied here, closes the
 /// camera and is never asked for again.
@@ -481,8 +487,20 @@ pub unsafe extern "C" fn vault_flow_fragment(
     if !bytes.iter().all(u8::is_ascii_graphic) {
         return result;
     }
-    let recognized = catch_unwind(|| address_api::candidate(bytes).map(|_| ()))
-        .unwrap_or(Err(VaultNativeStatus::Internal));
+    let recognized = {
+        #[cfg(test)]
+        if let Some(status) = CLASSIFICATION_FAULT_FOR_TEST.with(|fault| fault.get()) {
+            Err(status)
+        } else {
+            catch_unwind(|| address_api::candidate(bytes).map(|_| ()))
+                .unwrap_or(Err(VaultNativeStatus::Internal))
+        }
+        #[cfg(not(test))]
+        {
+            catch_unwind(|| address_api::candidate(bytes).map(|_| ()))
+                .unwrap_or(Err(VaultNativeStatus::Internal))
+        }
+    };
     if recognized == Err(VaultNativeStatus::InvalidInput) {
         return result;
     }

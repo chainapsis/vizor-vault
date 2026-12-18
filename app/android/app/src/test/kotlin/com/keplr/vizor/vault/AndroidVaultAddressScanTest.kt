@@ -156,6 +156,18 @@ class AndroidVaultAddressScanTest {
         assertEquals(VaultFailureCode.STORAGE, code(hidden))
     }
 
+    @Test fun registrationEndFailureReachesTheExactHiddenCleanupReceipt() {
+        val f = Fixture(); started(f)
+        f.work.failEnd = true
+        assertTrue(f.scans.cancel(id, userCancelled = true))
+        f.root.close()
+        var hidden: Result<Boolean>? = null
+        f.scans.acknowledgeHidden(id) { hidden = it }
+        assertEquals(VaultFailureCode.STORAGE, (hidden!!.exceptionOrNull() as? VaultFailure)?.code)
+        assertTrue(f.scans.hasCleanupFault)
+        assertTrue(f.work.pending.isEmpty())
+    }
+
     @Test fun unreadableResultsFaultAndTypedRefusalsDoNot() {
         val valid = addressVerificationPacket()
         val malformed = listOf(null, valid.copyOf().also { it[48] = 0x20 }, valid.copyOf().also { it[559] = 1 },

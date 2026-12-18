@@ -948,6 +948,21 @@ func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
   IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }.begin(VAULT_WORK_SETUP, retire: { _ in })!
 }
 
+/// Uses the real Rust registry and latches the cleanup fault an end refusal reports.
+private final class FailingEndAddressWork: IOSPrivateWork {
+  private let real = IOSRustPrivateWork(kind: VAULT_WORK_ADDRESS_SCAN)
+  func begin() -> UInt64? { real.begin() }
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool { real.phase(ticket, phase) }
+  func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement { real.retirement(ticket) }
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool { real.retained(ticket, facts: facts) }
+  func end(_ ticket: UInt64) {
+    real.end(ticket)
+    _ = vault_work_fault(VAULT_WORK_ADDRESS_SCAN)
+  }
+  func fault() { real.fault() }
+  var faulted: Bool { real.faulted }
+}
+
 final class VaultTests: XCTestCase {
   func testApprovalExpiringBeforeProtectedAdmissionDoesNotFaultCustody() {
     checkApprovalActionBoundary(actionRemainingMs: 1, expected: .expired, faulted: false)
@@ -4891,14 +4906,15 @@ final class VaultTests: XCTestCase {
                             clock: VaultTestClock, foreground: @escaping () -> Bool = { true },
                             worker: DispatchQueue = DispatchQueue(label: "address-test"),
                             revoke: @escaping (String) -> Void = { _ in },
-                            protect: @escaping () -> Void = {}) -> IOSVaultAddressScan {
+                            protect: @escaping () -> Void = {},
+                            workEffects: IOSPrivateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }) -> IOSVaultAddressScan {
     let lifecycle = IOSLifecycleDriver(worker: DispatchQueue(label: "address-test-drain"),
       now: { UInt64(clock.now() * 1_000) })
     lifecycle.deviceSafe = { true }
     let owner = IOSVaultAddressScan(storageGate: coordinator.storageGate, lifecycle: lifecycle, foreground: foreground,
       registerCamera: { registry.beginScan($0, purpose: .receiveAddress) },
       clearCamera: { registry.clearHandle($0)?() }, revoke: revoke, protect: protect,
-      workEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, worker: worker)
+      workEffects: workEffects, worker: worker)
     lifecycle.effect = { [weak owner] in
       if $0 >= VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER { owner?.effect($0) }
     }
@@ -6889,6 +6905,24 @@ final class VaultTests: XCTestCase {
     wait(for: [settled], timeout: 8)
     XCTAssertEqual(try? receipt?.get(), true)
     XCTAssertEqual(vault_work_pending() & (1 << VAULT_WORK_ADDRESS_SCAN), 0)
+  }
+
+  func testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt() throws {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    onMain { coordinator.didBecomeActive() }
+    let work = FailingEndAddressWork()
+    var protected = false
+    let current = addressOwner(coordinator, registry: IOSCameraAdmissionRegistry(), clock: VaultTestClock(),
+      protect: { protected = true }, workEffects: IOSPrivateWorkEffects { _ in work })
+    onMain {
+      current.start(id: "address") { XCTAssertNil($0.failure) }
+      XCTAssertNotEqual(vault_work_pending() & (1 << VAULT_WORK_ADDRESS_SCAN), 0)
+      XCTAssertTrue(current.cancel(id: "address", userCancelled: true))
+    }
+    acknowledgeAddress(current, expected: .storage)
+    XCTAssertEqual(vault_work_pending() & (1 << VAULT_WORK_ADDRESS_SCAN), 0)
+    XCTAssertTrue(current.hasCleanupFault)
+    XCTAssertTrue(protected)
   }
 
   func testAddressDeadlineRejectsAResultThatArrivesAfterIt() {
