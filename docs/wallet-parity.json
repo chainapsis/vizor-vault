@@ -2,7 +2,7 @@
   "schema": "vizor.vault.wallet-parity.v1",
   "wallet": {
     "repository": "chainapsis/vizor-wallet-private",
-    "commit": "71cafef55c9c5c611dd6f7ba270feae5d4ee606b",
+    "commit": "38be44451e4ecafee6a4bf88dabef93f89321bf0",
     "checked": "2026-12-18",
     "capabilities": [
       "ordinarySend",
