@@ -49,6 +49,9 @@ pub const PAID_ZAT: u64 = 100_000;
 pub struct Payment {
     /// Orchard notes of the account, each of `input_zat`.
     pub orchard_notes: usize,
+    /// The Orchard notes are change the account received at internal
+    /// addresses, not payments to external ones.
+    pub internal_orchard_notes: bool,
     /// Ironwood notes of the account, each of `input_zat`.
     pub ironwood_notes: usize,
     /// P2PKH coins at the account's first external key, each of `input_zat`.
@@ -225,6 +228,7 @@ pub fn build_payment(
 ) -> Result<BuiltPayment> {
     let Payment {
         orchard_notes,
+        internal_orchard_notes,
         ironwood_notes,
         coins,
         input_zat,
@@ -270,6 +274,11 @@ pub fn build_payment(
             funding_notes(
                 &keys.fvk,
                 true,
+                if internal_orchard_notes {
+                    Scope::Internal
+                } else {
+                    Scope::External
+                },
                 first_input..first_input + orchard_notes,
                 input_zat,
                 target_height,
@@ -281,6 +290,7 @@ pub fn build_payment(
             funding_notes(
                 &keys.fvk,
                 false,
+                Scope::External,
                 first_input..first_input + ironwood_notes,
                 input_zat,
                 target_height,
@@ -661,6 +671,7 @@ pub fn build_tex_payment(
 fn funding_notes(
     fvk: &FullViewingKey,
     orchard_pool: bool,
+    scope: Scope,
     notes: std::ops::Range<usize>,
     note_zat: u64,
     target_height: u32,
@@ -673,7 +684,7 @@ fn funding_notes(
     } else {
         orchard::bundle::BundleVersion::ironwood_v3()
     };
-    let incoming = fvk.to_ivk(Scope::External).prepare();
+    let incoming = fvk.to_ivk(scope).prepare();
     let mut tree =
         ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
     let mut found = Vec::with_capacity(notes.len());
@@ -685,7 +696,7 @@ fn funding_notes(
             orchard::Anchor::empty_tree(),
         )
         .map_err(|error| anyhow::anyhow!("funding bundle: {error:?}"))?;
-        let address = fvk.address_at(i as u32, Scope::External);
+        let address = fvk.address_at(i as u32, scope);
         let value = orchard::value::NoteValue::from_raw(note_zat);
         let memo = MemoBytes::empty().into_bytes();
         if orchard_pool {

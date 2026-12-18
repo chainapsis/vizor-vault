@@ -250,11 +250,12 @@ impl CompactSignerView {
         + 2 * 2
         + (2 * 2 + varint_bytes(2 * signing_limits::MAX_MONEY) + 33 + 1)
         + 2 * (1 + Self::ACTIONS_TAIL_BYTES);
-    /// Global fields with the fee and the burned amount, four bundle tags,
-    /// four transparent list heads, and the Ironwood list head and tail with
-    /// its binding key.
-    const VERSION_7_BASE_BYTES: usize =
-        Self::GLOBAL_BYTES + (Self::AMOUNT_BYTES + 1) + 4 + 4 + (1 + Self::ACTIONS_TAIL_BYTES + 32);
+    /// Global fields with the fee and the burned amount, four bundle tags and
+    /// four transparent list heads.
+    const VERSION_7_BASE_BYTES: usize = Self::GLOBAL_BYTES + (Self::AMOUNT_BYTES + 1) + 4 + 4;
+    /// The Ironwood list head and tail with its binding key, in a version 7
+    /// member that has Ironwood actions.
+    const VERSION_7_IRONWOOD_BYTES: usize = 1 + Self::ACTIONS_TAIL_BYTES + 32;
 
     /// A compact spend: value commitment, nullifier, key, signature, address,
     /// value tag, rho, seed, viewing key, witness, randomizer, key path, dummy
@@ -319,7 +320,10 @@ impl CompactSignerView {
         if self.memo_bytes > self.recoverable_outputs.checked_mul(Self::MEMO_BYTES)? {
             return None;
         }
-        let version_7 = self.version_7_actions > 0 || self.quantum_safe_inputs > 0;
+        // Only a version 7 member has any of these.
+        let version_7 = self.version_7_actions > 0
+            || self.quantum_safe_inputs > 0
+            || self.quantum_safe_outputs > 0;
         if version_7 && (self.actions > 0 || self.sapling_spends > 0 || self.sapling_outputs > 0) {
             return None;
         }
@@ -368,6 +372,10 @@ impl CompactSignerView {
             (self.actions, Self::ACTION_BYTES),
             (sealed, Self::SEALED_OUTPUT_BYTES),
             (self.version_7_actions, Self::VERSION_7_ACTION_BYTES),
+            (
+                self.version_7_actions.min(1),
+                Self::VERSION_7_IRONWOOD_BYTES,
+            ),
             (self.signed_spends, key_path),
             (dummies, Self::DUMMY_SIGNATURE_BYTES),
             (
@@ -789,30 +797,28 @@ mod tests {
                 },
                 30 + 87 + 8 + 1 + 35,
             ),
-            (
-                CompactSignerView {
-                    quantum_safe_outputs: 1,
-                    user_address_bytes: 128,
-                    ..one
-                },
-                38 + 87 + 8 + 2 + 128,
-            ),
         ] {
             assert_eq!(view.upper_bound_bytes(), Some(base + part), "{view:?}");
         }
         // A version 7 member has its own fixed fields.
+        let paid = CompactSignerView {
+            quantum_safe_outputs: 1,
+            user_address_bytes: 128,
+            ..one
+        };
+        assert_eq!(paid.upper_bound_bytes(), Some(47 + 38 + 87 + 8 + 2 + 128));
         let coins = CompactSignerView {
             quantum_safe_inputs: 16,
             ..one
         };
-        assert_eq!(coins.upper_bound_bytes(), Some(126 + 16 * (199 + 8 + 5)));
+        assert_eq!(coins.upper_bound_bytes(), Some(47 + 16 * (199 + 8 + 5)));
         let shielded = CompactSignerView {
             version_7_actions: 2,
             ..coins
         };
         assert_eq!(
             shielded.upper_bound_bytes(),
-            Some(126 + 16 * (199 + 8 + 5) + 2 * (2_213 + 64 + 2 * 8))
+            Some(47 + 16 * (199 + 8 + 5) + 79 + 2 * (2_213 + 64 + 2 * 8))
         );
         // Sixty-four shielded coins fit one PCZT and several fit one request.
         let shielding = CompactSignerView {

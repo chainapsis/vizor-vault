@@ -368,7 +368,11 @@ fn planned_payment(network: NetworkId, name: String, shape: Payment) -> (Planned
     let plan = Plan {
         notes: shape.orchard_notes + shape.ironwood_notes,
         note_zat: shape.input_zat,
-        orchard_notes: shape.orchard_notes,
+        orchard_notes: if shape.internal_orchard_notes {
+            0
+        } else {
+            shape.orchard_notes
+        },
         own_transparent_outputs: usize::from(shape.transparent_change)
             + usize::from(shape.ephemeral.is_some()),
         memo_bytes: shape.recipients * shape.recipient_memo_bytes,
@@ -414,6 +418,19 @@ fn ordinary_members(network: NetworkId, widest: bool) -> Vec<Planned> {
                 },
             );
         }
+    }
+    // The zero-value output beside an internal note is recoverable.
+    for notes in [1, 8, most_notes] {
+        add(
+            format!("send from {notes} internal Orchard notes"),
+            Payment {
+                orchard_notes: notes,
+                internal_orchard_notes: true,
+                recipients: 1,
+                change: 1,
+                ..Payment::default()
+            },
+        );
     }
     for (recipients, change, memo) in [
         (1, 1, 0),
@@ -647,26 +664,40 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
         origin: None,
     };
     let coin = wallet.input(0).unwrap();
-    let wide: Vec<_> = (0..16u8)
-        .map(|index| {
-            let mut coin = coin.clone();
-            coin.claimed_outpoint = Some(([index + 1; 32], u32::MAX - 1));
-            coin.claimed_value = Some(if index < 3 { 1 << 49 } else { 1 << 44 });
-            coin
-        })
-        .collect();
+    let wide = |output_index: u32| -> Vec<_> {
+        (0..16u8)
+            .map(|index| {
+                let mut coin = coin.clone();
+                coin.claimed_outpoint = Some(([index + 1; 32], output_index));
+                coin.claimed_value = Some(if index < 3 { 1 << 49 } else { 1 << 44 });
+                coin
+            })
+            .collect()
+    };
+    // An index of 2^21 or more needs a funding transaction over 18 MB.
+    let (widest_real, widest) = (wide((1 << 21) - 1), wide(u32::MAX - 1));
     for (name, inputs, outputs) in [
         ("shield 1 coin", vec![coin.clone(); 1], vec![shielded()]),
         ("shield 16 coins", vec![coin.clone(); 16], vec![shielded()]),
-        ("shield 16 wide coins", wide.clone(), vec![shielded()]),
+        (
+            "shield 16 wide coins",
+            widest_real.clone(),
+            vec![shielded()],
+        ),
+        ("shield 16 widest coins", widest.clone(), vec![shielded()]),
         (
             "16 coins to Ironwood, Quantum-Safe change",
             vec![coin.clone(); 16],
             vec![own_quantum_safe.clone(), external.clone()],
         ),
         (
-            "15 wide coins to Ironwood, Quantum-Safe change",
-            wide[..15].to_vec(),
+            "16 wide coins to Ironwood, Quantum-Safe change",
+            widest_real,
+            vec![own_quantum_safe.clone(), external.clone()],
+        ),
+        (
+            "15 widest coins to Ironwood, Quantum-Safe change",
+            widest[..15].to_vec(),
             vec![own_quantum_safe.clone(), external],
         ),
         (
@@ -676,7 +707,7 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
         ),
         (
             "16 coins to P2PKH, Quantum-Safe and Ironwood change",
-            vec![coin; 16],
+            vec![coin.clone(); 16],
             vec![p2pkh, own_quantum_safe, shielded()],
         ),
     ] {
@@ -805,7 +836,7 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
             // What is left is fixed fields at their widest, and for many
             // Sapling notes or coins their witness positions and key indices.
             assert!(bound - actual <= 512, "{network:?} {name}");
-            if shape.quantum_safe_inputs > 0 {
+            if shape.quantum_safe_inputs > 0 && view.amounts != VarintBytes::default() {
                 assert!(bound - actual <= 48, "{network:?} {name}");
             }
             assert!(
