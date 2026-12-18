@@ -125,7 +125,15 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let checked = prepare_request(&c, p, r.clone(), l).unwrap();
     let projected = checked.response_projection(600).unwrap();
     assert_eq!(projected.fragment_count(), 209);
-    let signatures = signed.children()[0].signatures().to_vec();
+    let signatures = signed
+        .signatures()
+        .iter()
+        .map(|s| ActionSignature {
+            pool: PoolId::QuantumSafe,
+            action_index: s.input_index(),
+            signature: s.signature().into(),
+        })
+        .collect();
     let response = SigningRoundResponse::new(
         &r,
         ReviewHash::new(*checked.review().binding().as_bytes()),

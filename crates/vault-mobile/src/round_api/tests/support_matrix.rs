@@ -987,20 +987,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
         ("external_quantum_safe", "send"),
         ("own_quantum_safe", "send"),
     ] {
-        // Shielded outputs contain fresh randomness. Retain the exact public
-        // request for every case, and always derive its review from live Rust.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs");
-        let path = root.join(format!("{name}.cbor"));
-        if !path.exists() && std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1") {
-            std::fs::create_dir_all(root).unwrap();
-            std::fs::write(
-                &path,
-                build_coin_case(name, NetworkId::Testnet).encode().unwrap(),
-            )
-            .unwrap();
-        }
-        let request = SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap();
+        let request = build_coin_case(name, NetworkId::Testnet);
         let Outcome::Reviewed(mut shown) = review_coin_case(request) else {
             panic!("review {name}")
         };
@@ -1009,7 +996,9 @@ fn coin_round_adapter_contract_matches_live_owner() {
             review["content"]["presentation"]["action"], action,
             "{name}"
         );
-        cases.push(serde_json::json!({"id": name, "review":review}));
+        cases.push(
+            serde_json::json!({"id": name, "presentation":review["content"]["presentation"]}),
+        );
     }
     crate::adapter_contracts::check(
         "coin-round-review.json",
@@ -1135,5 +1124,31 @@ fn coin_round_readback_rejects_substitution() {
             ),
             "{field}"
         );
+    }
+}
+
+#[test]
+fn app_intake_refuses_coin_rounds_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = select(network);
+    for case in ["move_in", "send", "linked_tex"] {
+        let request = build_coin_case(case, network);
+        let begun = crate::vault_custody_round_scan_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        let scan = RoundScanHandle::from_token(begun.scan);
+        intake_tests::feed(&scan, &request);
+        let hidden = camera_stopped(&scan).unwrap().hidden;
+        assert!(
+            matches!(
+                acknowledge_hidden(&hidden),
+                Err(VaultNativeStatus::UnsupportedRequest)
+            ),
+            "{case}"
+        );
+        assert!(matches!(
+            scan_status(&scan),
+            Err(VaultNativeStatus::InvalidHandle)
+        ));
     }
 }

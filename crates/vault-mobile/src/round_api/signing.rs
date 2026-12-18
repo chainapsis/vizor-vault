@@ -204,10 +204,27 @@ fn review_request(
         RoundRequest::Round(request) => *request,
         RoundRequest::Pq(request) => return review_pq_request(identity, request, request_identity),
     };
+    let app_intake = matches!(
+        policy,
+        crate::branch_admission::RoundAdmission::Supported(_)
+    );
     let policy = policy.resolve(&request)?;
     let prepared = identity
         .prepare_signing_request(policy, request, limits)
         .map_err(map_prepare)?;
+    // The current app cannot present coin-funded v7 members. Refuse the
+    // complete scan before publishing any review or approval capability.
+    if app_intake
+        && prepared.member_reviews().any(|(_, member)| {
+            member.payment().is_some_and(|review| {
+                review.transaction_version == 7
+                    && (!review.transparent_inputs.is_empty()
+                        || !review.quantum_safe_inputs.is_empty())
+            })
+        })
+    {
+        return Err(VaultNativeStatus::UnsupportedRequest);
+    }
     let projection = prepared
         .response_projection(display::SPEND_RESPONSE_FRAGMENT_BYTES)
         .map_err(map_projection)?;
