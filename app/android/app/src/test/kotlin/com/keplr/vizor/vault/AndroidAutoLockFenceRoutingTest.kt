@@ -65,6 +65,42 @@ class AndroidAutoLockFenceRoutingTest {
         }
     }
 
+    @Test fun aNewFenceDeliveredBeforeTheFinishedTasksCallbackStillGetsAnExecutor() {
+        WorkNativeBridge.__staticInitializer__()
+        val activity = testMainActivityController().get()
+        activity.setContentView(android.widget.FrameLayout(activity))
+        val claims = java.util.concurrent.atomic.AtomicInteger()
+        val driver = TestSessionDriver()
+        var newerFence = false
+        activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
+            driver.call(command, now, ticket).let { response ->
+                if (command == SessionCommand.LOCK_CLAIM && response.status == 0) claims.incrementAndGet()
+                // Rust invalidates the completed receipt when a fresh fence begins.
+                if (command == SessionCommand.LOCK_RECEIPT && newerFence && ticket == 1L)
+                    response.copy(status = VaultStatusCode.VIEWING_STALE) else response
+            }
+        }, { 0L }, {}, { true })
+        val lifecycle = MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }
+        try {
+            lifecycle.invoke(activity)
+            // Rust settles on the worker while its main-thread callback stays queued.
+            ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(activity, "probeExecutor")
+                .submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS)
+            assertFalse(activity.sessionSelection.isDraining())
+            assertNotNull(ReflectionHelpers.getField<SessionSelection.Lease?>(activity, "sessionLockTask"))
+            newerFence = true
+            activity.sessionSelection.command(SessionCommand.LOCK_FENCE)
+            lifecycle.invoke(activity)
+            assertEquals("The finished task still owns delivery", 1, claims.get())
+            repeat(2) { awaitActivityLockWorker(activity) }
+            assertEquals("The new fence needs an executor without another foreground event", 2, claims.get())
+            assertFalse(activity.sessionSelection.isDraining())
+        } finally {
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
+    }
+
     @Test fun theFirstLifecycleRustStepRunsOffTheMainThread() {
         WorkNativeBridge.__staticInitializer__()
         val activity = testMainActivityController().get()
