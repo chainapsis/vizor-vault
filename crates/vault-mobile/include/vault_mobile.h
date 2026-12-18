@@ -874,7 +874,18 @@ typedef struct VaultFlowSnapshot {
 } VaultFlowSnapshot;
 VaultFlowSnapshot vault_flow_snapshot(uint64_t ticket);
 VaultFlowSnapshot vault_unified_flow_snapshot(uint64_t ticket);
+uint32_t vault_unified_flow_state(uint64_t ticket);
+uint64_t vault_unified_flow_progress(uint64_t ticket);
+/* Static UTF-8 flow code and network names; never freed by the caller. */
+const char *vault_flow_code_name(uint32_t code);
+uint32_t vault_flow_code_named(const uint8_t *name, size_t len);
+const char *vault_flow_network_name(uint32_t network);
 uint32_t vault_flow_consume(uint64_t ticket, uint32_t revision);
+VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,
+    const uint8_t *id, size_t id_len, const uint8_t *handle, size_t handle_len);
+VaultLifecycleResult vault_flow_selected_event(uint64_t ticket,
+    const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len);
+VaultMobileBuffer vault_flow_notice(uint64_t ticket);
 VaultLifecycleResult vault_unified_report(uint64_t ticket, uint32_t report,
     uint32_t value, uint32_t extra);
 /* One decoded QR text. Anything but an exact address keeps scanning. Rust

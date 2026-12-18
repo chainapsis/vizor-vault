@@ -102,14 +102,6 @@ extension NativeBridge {
       foreground: { [unowned self] in
         self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
       },
-      snapshot: { vault_unified_flow_snapshot($0) },
-      consume: { vault_flow_consume($0, $1) },
-      report: { vault_unified_report($0, $1, $2, $3) },
-      fragment: { ticket, bytes in
-        bytes.withUnsafeBufferPointer {
-          vault_flow_fragment(ticket, $0.baseAddress, $0.count)
-        }
-      },
       protect: { NotificationCenter.default.post(name: NativeBridge.accountDisplayRevoked, object: nil) },
       adoptAddressNative: { [unowned self] ticket, completion in
         let admissionTicket = self.rustAdmission.ticket()

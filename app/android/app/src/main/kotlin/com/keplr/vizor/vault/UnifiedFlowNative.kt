@@ -1,55 +1,21 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-
-/** Read-only unified scan snapshot returned by Rust. */
-internal data class UnifiedFlowSnapshot(
-    val status: Int,
-    val kind: Int,
-    val phase: Int,
-    val revision: Int,
-    val uniqueFragments: Int,
-    val expectedFragments: Int,
-    val guidance: Int,
-    val detectedNetwork: Int,
-    val refusal: Int,
-    val flags: Int,
-) {
-    companion object {
-        private val lost = UnifiedFlowSnapshot(
-            status = VaultStatusCode.INTERNAL,
-            kind = FlowKind.NONE,
-            phase = UnifiedPhase.CLOSED,
-            revision = 0,
-            uniqueFragments = 0,
-            expectedFragments = 0,
-            guidance = FlowCode.NONE,
-            detectedNetwork = 0,
-            refusal = VaultStatusCode.INTERNAL,
-            flags = FlowFlag.MAILBOX_FAULT,
-        )
-
-        /** Rust packs the ten u32 fields big-endian. A lost packet fails closed. */
-        fun decode(packet: ByteArray?): UnifiedFlowSnapshot {
-            if (packet == null || packet.size != 40) return lost
-            val fields = ByteBuffer.wrap(packet)
-            return UnifiedFlowSnapshot(
-                fields.int, fields.int, fields.int, fields.int, fields.int,
-                fields.int, fields.int, fields.int, fields.int, fields.int,
-            )
-        }
-    }
-}
-
 /** Rust owns classification, mailbox, selection and retirement for one unified flow. */
 internal interface UnifiedFlowNative {
     fun event(event: Int, ticket: Long, facts: Int): LifecycleResult
     fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult
-    fun snapshot(ticket: Long): UnifiedFlowSnapshot
+    /** Packed phase, kind and flags from the Rust unified snapshot. */
+    fun state(ticket: Long): Int
+    /** Packed unique and expected fragment counts from the Rust mailbox. */
+    fun progress(ticket: Long): Long
     fun adoptAddress(ticket: Long): Int
     fun adoptRound(ticket: Long): ByteArray?
     fun consume(ticket: Long, revision: Int): Int
     fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult
+    fun flowCodeNamed(name: String): Int
+    fun selectedRead(ticket: Long, id: String, handle: String): String?
+    fun selectedEvent(ticket: Long, event: ByteArray, handle: String): LifecycleResult
+    fun notice(ticket: Long): String?
 }
 
 /** Android lifecycle entry point; effects run through the driver's hosts. */
@@ -63,8 +29,9 @@ internal class LifecycleUnifiedFlowNative(
     override fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult =
         driver.fragment(ticket, bytes)
 
-    override fun snapshot(ticket: Long): UnifiedFlowSnapshot =
-        UnifiedFlowSnapshot.decode(NativeBridge.unifiedFlowSnapshot(ticket))
+    override fun state(ticket: Long): Int = NativeBridge.flowState(ticket)
+
+    override fun progress(ticket: Long): Long = NativeBridge.flowProgress(ticket)
 
     override fun adoptAddress(ticket: Long): Int =
         admission.transition { NativeBridge.unifiedScanAdoptAddress(ticket) }
@@ -77,4 +44,14 @@ internal class LifecycleUnifiedFlowNative(
 
     override fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult =
         driver.unifiedReport(ticket, report, value, extra)
+
+    override fun flowCodeNamed(name: String): Int = NativeBridge.flowCodeNamed(name)
+
+    override fun selectedRead(ticket: Long, id: String, handle: String): String? =
+        NativeBridge.flowSelectedRead(ticket, id, handle)
+
+    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String): LifecycleResult =
+        driver.unifiedSelectedEvent(ticket, event, handle)
+
+    override fun notice(ticket: Long): String? = NativeBridge.flowNotice(ticket)
 }

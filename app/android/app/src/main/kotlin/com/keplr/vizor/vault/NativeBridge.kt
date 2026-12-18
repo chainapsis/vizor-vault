@@ -40,9 +40,14 @@ internal object NativeBridge {
     // memory and must never be serialized over a Flutter channel.
     external fun unifiedScanAdoptAddress(ticket: Long): Int
     external fun unifiedScanAdoptRound(ticket: Long): ByteArray?
-    external fun unifiedFlowSnapshot(ticket: Long): ByteArray?
+    external fun flowState(ticket: Long): Int
+    external fun flowProgress(ticket: Long): Long
     external fun flowConsume(ticket: Long, revision: Int): Int
     external fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): ByteArray?
+    external fun flowCodeNamed(name: String): Int
+    external fun flowSelectedRead(ticket: Long, id: String, handle: String): String?
+    external fun flowSelectedEvent(ticket: Long, event: ByteArray, handle: String): ByteArray?
+    external fun flowNotice(ticket: Long): String?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
     external fun roundCameraStopped(scan: ByteArray): ByteArray

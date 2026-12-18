@@ -242,20 +242,29 @@ private class ScriptedUnifiedNative(
         }
     }
 
+    override fun flowCodeNamed(name: String): Int = when (name) {
+        "unsupported_qr" -> FlowCode.UNSUPPORTED_QR
+        "cancelled" -> FlowCode.CANCELLED
+        "storage" -> FlowCode.STORAGE
+        "unavailable" -> FlowCode.UNAVAILABLE
+        "native" -> FlowCode.NATIVE
+        else -> -1
+    }
+    override fun selectedRead(ticket: Long, id: String, handle: String): String? = null
+    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String) = LifecycleResult()
+    override fun notice(ticket: Long): String? = when {
+        phase == UnifiedPhase.SCANNING && guidance in FlowCode.UNSUPPORTED_QR..FlowCode.ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK ->
+            "{\"event\":{\"phase\":\"unsupported\",\"result\":{\"code\":\"unsupported_qr\",\"detectedNetwork\":null}}}"
+        phase == UnifiedPhase.CANDIDATE -> "{\"event\":{\"phase\":\"candidate\",\"result\":{}}}"
+        else -> "{}"
+    }
+
     private fun deliveredChanged(): LifecycleResult = deliver(LifecycleEffect.UNIFIED_CHANGED)
 
-    override fun snapshot(ticket: Long) = UnifiedFlowSnapshot(
-        status = VaultStatusCode.OK,
-        kind = kind,
-        phase = phase,
-        revision = revision,
-        uniqueFragments = unique,
-        expectedFragments = expected,
-        guidance = guidance,
-        detectedNetwork = 0,
-        refusal = 0,
-        flags = flags,
-    )
+    override fun state(ticket: Long): Int =
+        (phase and 0xff) or ((kind and 0xff) shl 8) or ((flags and 0xffff) shl 16)
+    override fun progress(ticket: Long): Long = (unique.toLong() shl 32) or (expected.toLong() and 0xffff_ffffL)
+
 }
 
 class UnifiedScanCoordinatorTest {
