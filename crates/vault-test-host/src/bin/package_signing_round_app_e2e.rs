@@ -302,13 +302,13 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
     let (request, response, _) = vault_test_host::pq_wallet::pq16_fixture()?;
     let rounds = output.join("pq16/rounds");
     fs::create_dir_all(&rounds)?;
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, FRAGMENT_BYTES)?;
+    let mut encoder = UrFragmentEncoder::for_pq_transparent_request(&request, FRAGMENT_BYTES)?;
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment())
         .collect::<Result<Vec<_>, _>>()?;
     let manifest = serde_json::to_vec(&json!({
-        "schema":"vault.signing-round-app-e2e-frames.v1", "message":"SigningRoundRequest",
-        "urType":UrMessageType::RoundRequest.as_str(),"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
+        "schema":"vault.signing-round-app-e2e-frames.v1", "message":"PqTransparentRequest",
+        "urType":UrMessageType::PqRequest.as_str(),"fragmentDataBytes":FRAGMENT_BYTES, "frames":frames
     }))?;
     let request_bytes = request.encode()?;
     let response_bytes = response.encode()?;

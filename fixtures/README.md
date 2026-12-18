@@ -75,11 +75,9 @@ and its review [`bonsai-tex.json`](hash-domains-v1/adapter-contracts/bonsai-tex.
 [`linked_tex_adapter_contract_signs_both_transactions_in_one_approval`](../crates/vault-mobile/src/round_api/pq_tests/linked_tex.rs).
 The export of the other inputs alone cannot reproduce them.
 
-The Testnet [coin round inputs](hash-domains-v1/adapter-contracts/coin-round-inputs)
-are public requests from the synthetic wallet. The generator retains their
-original PCZTs, including randomized Ironwood outputs. The
-[review samples](hash-domains-v1/adapter-contracts/coin-round-review.json)
-come from the live Rust owner for those exact requests.
+The [coin round samples](hash-domains-v1/adapter-contracts/coin-round-review.json)
+pin the action, headline and recipient count for nine Testnet payments
+produced by the synthetic wallet and reviewed by the live Rust owner.
 
 Regenerate the [review and response samples](hash-domains-v1/adapter-contracts)
 including linked TEX from the repository root.

@@ -97,6 +97,10 @@ fn check_frame_bounds(frames: &[String]) -> Result<()> {
 
 fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVerification> {
     use sha2::{Digest as _, Sha256};
+    use vault_protocol::{
+        ReassemblyLifetime,
+        pq_transparent::{PqTransparentReassembler, PqTransparentReceiveStatus},
+    };
     ensure!(
         round == 0 && frames.len() == 209,
         "expected the full PQ16 primary cycle"
@@ -106,31 +110,28 @@ fn verify_pq16(round: u32, frames: &[String]) -> Result<CapturedSigningRoundVeri
             .iter()
             .enumerate()
             .all(|(i, frame)| frame.len() <= MAX_UR_FRAGMENT_BYTES
-                && frame.starts_with(&format!("ur:vv-round-response/{}-209/", i + 1))),
+                && frame.starts_with(&format!("ur:vv-pq-response/{}-209/", i + 1))),
         "expected ordered PQ16 primary fragments"
     );
-    let mut decoder = SigningRoundResponseReassembler::for_pending_untimed(true);
+    let mut decoder = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
     for (index, frame) in frames.iter().enumerate() {
         match decoder.receive(frame, Duration::from_millis(index as u64))? {
-            SigningRoundResponseReceiveStatus::Pending { .. } => continue,
-            SigningRoundResponseReceiveStatus::Complete(response) if index + 1 == frames.len() => {
+            PqTransparentReceiveStatus::Pending { .. } => continue,
+            PqTransparentReceiveStatus::Complete(response) if index + 1 == frames.len() => {
                 let (request, expected, unsigned) = vault_test_host::pq_wallet::pq16_fixture()?;
-                response.verify_binding(&request, expected.aggregate_review_hash())?;
+                response.verify_binding(&request)?;
                 ensure!(
-                    *response == expected && response.children()[0].signatures().len() == 16,
+                    response == expected && response.signatures().len() == 16,
                     "PQ16 signature mismatch"
                 );
-                let signatures = response.children()[0]
+                let signatures = response
                     .signatures()
                     .iter()
-                    .map(|s| (s.action_index, s.signature.as_ref()))
+                    .map(|s| (s.input_index(), s.signature()))
                     .collect::<Vec<_>>();
                 unsigned.complete(&signatures)?;
                 let bytes = response.encode()?;
-                ensure!(
-                    bytes.len() == expected.encode()?.len(),
-                    "PQ16 response length changed"
-                );
+                ensure!(bytes.len() == 125_145, "PQ16 response length changed");
                 return Ok(CapturedSigningRoundVerification {
                     case: "pq16".to_owned(),
                     round_index: round,
