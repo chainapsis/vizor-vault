@@ -40,7 +40,8 @@ final class IOSSigningRoundCoordinator {
     // including an ambiguous one, is never grounds for resubmitting a commit.
     let commit: (VaultNativeToken, [UInt8], TimeInterval, IOSVaultStorageGate.Owner,
                  @escaping (VaultRoundCommitResult?) -> Void) -> Void
-    let state: (VaultNativeToken, @escaping (VaultRoundCommitResult) -> Void) -> Void
+    // Not cleanup: at its deadline the query reports the receipt still pending.
+    let state: (VaultNativeToken, TimeInterval, @escaping (VaultRoundCommitResult) -> Void) -> Void
     let abort: (VaultNativeToken, @escaping (VaultRoundAbortResult) -> Void) -> Void
     let retire: (VaultNativeToken, VaultNativeToken?, @escaping (UInt32) -> Void) -> Void
   }

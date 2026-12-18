@@ -36,7 +36,9 @@ extension SharedSpendTests {
     var events: [[String: Any]] = []
     var aliases = 0
     var cancelStatus: UInt32 = 0
-    var holdPrepare = false, holdFrame = false
+    var holdPrepare = false, holdFrame = false, loseReceipt = false
+    var receiptQuery: ((VaultRoundCommitResult) -> Void)?
+    var receiptDeadline: TimeInterval?
     var prepare: (() -> Void)?
     var frame: ((Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void)?
     var drain: ((UInt32) -> Void)?
@@ -77,9 +79,9 @@ extension SharedSpendTests {
           var receipt = VaultRoundCommitResult()
           receipt.state = 2; receipt.review = candidate
           receipt.request_retire = native.request_retire; receipt.terminal_cancel = native.terminal_cancel
-          done(receipt)
+          done(self.loseReceipt ? VaultRoundCommitResult() : receipt)
         },
-        state: { _, _ in XCTFail("No lost receipt") },
+        state: { _, deadline, done in self.receiptDeadline = deadline; self.receiptQuery = done },
         abort: { _, done in self.abort = done },
         retire: { _, _, done in self.retire = done }),
       schedule: schedule.schedule)
@@ -344,6 +346,43 @@ extension SharedSpendTests {
     }
   }
 
+  func testCommitReceiptStillPendingAtItsDeadlineHandsOverToCleanupWithoutAFault() {
+    onMain {
+      for late: UInt32 in [0, 9] {
+        let f = CleanupFixture(self)
+        let alias = f.capture()
+        f.loseReceipt = true
+        var prepared: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.acknowledgeHidden(id: f.id, handle: alias) { prepared = $0 }
+        XCTAssertEqual(f.receiptDeadline, 100 + IOSProtectedAction.seconds)
+        var pending = VaultRoundCommitResult(); pending.status = VaultStatusCode.pending
+        f.receiptQuery?(pending)
+        XCTAssertNil(prepared, "The abort has not settled")
+        XCTAssertNotNil(f.abort)
+        XCTAssertEqual(f.events.filter { $0["phase"] as? String == "error" }.count, 1, "Flutter closes the request")
+        f.assertStillBlocking()
+
+        var closed: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.terminate(id: f.id) { closed = $0 }
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        f.assertStillBlocking()
+        var aborted = VaultRoundAbortResult(); aborted.status = late
+        f.abort?(aborted)
+        if late == 0 {
+          f.retire?(0)
+          XCTAssertEqual(Self.status(closed), "closed")
+          XCTAssertEqual(Self.failure(prepared), .expired)
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(Self.failure(closed), .storage)
+          XCTAssertEqual(Self.failure(prepared), .storage)
+          f.assertFaulted()
+        }
+      }
+    }
+  }
+
   func testProtectedActionBudgetIsTheGeneratedRustValue() {
     XCTAssertEqual(IOSProtectedAction.seconds * 1_000, Double(IOSProtectedActionLimits.maximumMilliseconds))
   }
@@ -393,8 +432,8 @@ extension SharedSpendTests {
       let alias = try! rounds.adopt(id: id, begin: roundScan(10), storageOwner: try! gate.reserveOwner()).get().handle
       _ = rounds.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: alias)
       XCTAssertTrue(rounds.cameraStopped(handle: alias, result: roundHidden(11), completeCamera: { true }))
-      rounds.acknowledgeHidden(id: id, handle: alias) { _ in }
       let started = IOSMonotonicClock.now()
+      rounds.acknowledgeHidden(id: id, handle: alias) { _ in }
       rounds.cancelScan(id: id, handle: alias) {
         XCTAssertEqual(Self.status($0), "revoked")
         cancelled.fulfill()

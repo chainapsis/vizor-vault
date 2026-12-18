@@ -3198,7 +3198,7 @@ final class SharedSpendTests: XCTestCase {
             else if commits == 2 && (failure == .receiptCleanup || failure == .wrongReceipt) { done(VaultRoundCommitResult()) }
             else { done(receipt) }
           },
-          state: { candidate, done in
+          state: { candidate, _, done in
             queries += 1
             XCTAssertTrue(IOSSharedSpendBytes.sameToken(candidate, self.roundReviewed(22).review))
             if failure == .preparedReceipt {
@@ -4056,7 +4056,7 @@ extension SharedSpendTests {
           result.request_retire = self.test.token(seed &+ 1); result.terminal_cancel = self.test.token(seed &+ 2)
           done(result)
         },
-        state: { _, _ in XCTFail("No lost receipt") },
+        state: { _, _, _ in XCTFail("No lost receipt") },
         abort: { _, done in self.aborts += 1; self.abort = done },
         retire: { _, _, done in done(0) }) : nil)
     func preparedResult() -> VaultRoundPreparedResult {

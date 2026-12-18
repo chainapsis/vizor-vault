@@ -675,7 +675,7 @@ extension IOSSigningRoundCoordinator {
         // Query the exact candidate once; never resubmit commit.
         stage.nativeCallbacks += 1
         var statePending = true
-        handoff.state(candidate.candidate) {
+        handoff.state(candidate.candidate, self.round.now() + IOSProtectedAction.seconds) {
           guard statePending else { return }; statePending = false
           defer { self.round.finishPreparedCallback(stage) }
           resolve($0, queried: true)
@@ -685,6 +685,10 @@ extension IOSSigningRoundCoordinator {
         self.round.rollbackStage(current, stage: stage, failure: .native)
       } else if current.lifecycleTerminating || current.pendingTermination != nil {
         self.round.rollbackStage(current, stage: stage, failure: .cancelled)
+      } else if receipt.status == VaultStatusCode.pending {
+        // The commit has not settled in time. Its exact abort also retires a
+        // committed handoff, and waits for the real result without a fault.
+        self.round.rollbackStage(current, stage: stage, failure: .expired)
       } else {
         // Unknown cleanup cannot admit another owner or offer an old response.
         self.round.markCleanupFault(); current.storageOwner.block()

@@ -963,8 +963,9 @@ work it waits behind. Rust owns that cap, and
 [`protected_action_limits_match_rust`](../crates/vault-mobile/src/protected_action_tests.rs)
 generates the Kotlin and Swift values. Work still draining at that deadline
 sends the [`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice),
-repeated to each caller that joins later, including when the native call ahead
-of the cleanup has not returned. The notice is not a cleanup result and does not
+repeated to each caller that joins later. A close parked behind review
+preparation, commit or a response frame that has not returned gets the same
+notice. The notice is not a cleanup result and does not
 latch the cleanup fault, which is process-sticky and would prevent recovery
 from a late settlement. The installed owner keeps refusing new requests, and
 the response stays hidden. Flutter shows that closing is taking longer than

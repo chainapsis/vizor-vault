@@ -3980,7 +3980,7 @@ final class VaultTests: XCTestCase {
         if commits == 2 && coverBeforeCommit {
           covered = true; bridge.willResignActive(); release.signal()
         }
-      }, state: { token, done in nativeHandoff.state(token, done) },
+      }, state: { token, deadline, done in nativeHandoff.state(token, deadline, done) },
       abort: { token, done in
         aborts += 1
         XCTAssertTrue(candidate.map { IOSSharedSpendBytes.sameToken($0, token) } == true)
@@ -8481,7 +8481,7 @@ final class VaultTests: XCTestCase {
         receipt.terminal_cancel = prepared.terminal_cancel
         done(receipt)
       },
-      state: { _, _ in XCTFail("Unexpected receipt query") },
+      state: { _, _, _ in XCTFail("Unexpected receipt query") },
       abort: { _, done in XCTFail("Unexpected review rollback"); done(VaultRoundAbortResult()) },
       retire: { _, _, done in done(0) })
     let rounds = IOSSigningRoundCoordinator(

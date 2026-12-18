@@ -69,12 +69,13 @@ extension NativeBridge {
           }
         }
       },
-      state: { [unowned self] candidate, completion in
+      state: { [unowned self] candidate, deadline, completion in
         let handle = IOSNativeHandle(candidate)
         self.settleRound({ admission, _ -> IOSNativeHandle<VaultRoundCommitResult>? in
           var receipt = admission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
           defer { withUnsafeMutableBytes(of: &receipt) { IOSSharedSpendBytes.erase($0) } }
-          return receipt.status == VaultStatusCode.pending ? nil : IOSNativeHandle(receipt)
+          let waiting = receipt.status == VaultStatusCode.pending && IOSMonotonicClock.now() < deadline
+          return waiting ? nil : IOSNativeHandle(receipt)
         }) { handle.close(); defer { $0.close() }; completion($0.value) }
       },
       abort: { [unowned self] candidate, completion in
