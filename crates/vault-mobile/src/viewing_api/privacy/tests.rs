@@ -1,5 +1,5 @@
-use super::super::auto_lock::AUTO_LOCK_LOCK_NOW;
-use super::super::session::{SESSION_LOCK_CLAIM, SESSION_LOCK_STEP};
+use super::super::lifecycle::LIFECYCLE_LOCK_NOW;
+use super::super::session::test_commands::{SESSION_LOCK_CLAIM, SESSION_LOCK_STEP};
 use super::*;
 
 fn number(value: &serde_json::Value, key: &str) -> u64 {
@@ -123,7 +123,7 @@ fn state_is_derived_from_rust_lock_and_os_inventory_not_an_open_hint() {
     // Occupied storage cannot authorize Open; only the selected Rust owner can.
     let observed = call(OBSERVE, bound.owner, 2, None);
     assert_eq!(observed.state, State::Locked as u32);
-    let lock = crate::vault_session_transition(2, 0, 0);
+    let lock = crate::viewing_api::session::test_commands::session_command(2, 0, 0);
     assert_eq!(lock.status, VaultNativeStatus::Ok);
     let locking = call(PROTECT, bound.owner, 2, None);
     assert_eq!(locking.state, State::LockUnconfirmed as u32);
@@ -134,12 +134,12 @@ fn state_is_derived_from_rust_lock_and_os_inventory_not_an_open_hint() {
 
 #[test]
 fn auto_lock_expiry_invalidates_the_covered_frame_before_native_delivery() {
-    use super::super::auto_lock::*;
+    use super::super::lifecycle::*;
     let _serial = crate::global_c_abi_test_guard();
     let covered = call(BIND, 0, 2 | ATTACH, None);
-    vault_auto_lock_event(AUTO_LOCK_BACKGROUND, 1_000, 1, 30, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);
     assert_eq!(
-        vault_auto_lock_event(AUTO_LOCK_ACTIVE, 31_000, 1, 0, 0).lock,
+        crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_ACTIVE, 31_000, 1, 0).lock,
         1
     );
     let late = call(
@@ -339,12 +339,22 @@ fn each_managed_lock_retires_privacy_selection_once_across_native_event_sequence
             let before = call(SNAPSHOT, open.owner, 0, None);
             if background {
                 assert_eq!(
-                    crate::vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 0, 1, 0, 0).lock,
+                    crate::viewing_api::lifecycle::tests::auto_lock_event(
+                        LIFECYCLE_LOCK_NOW,
+                        0,
+                        1,
+                        0
+                    )
+                    .lock,
                     1
                 );
                 call(PROTECT, open.owner, SELECTION_RETIRED, None);
             }
-            let claim = crate::vault_session_transition(SESSION_LOCK_CLAIM, 0, 0);
+            let claim = crate::viewing_api::session::test_commands::session_command(
+                SESSION_LOCK_CLAIM,
+                0,
+                0,
+            );
             assert_eq!(claim.status, VaultNativeStatus::Ok);
             if !painted {
                 let facts = if platform == "android" {
@@ -355,7 +365,12 @@ fn each_managed_lock_retires_privacy_selection_once_across_native_event_sequence
                 call(PROTECT, open.owner, facts, None);
             }
             assert_eq!(
-                crate::vault_session_transition(SESSION_LOCK_STEP, 50, claim.ticket).status,
+                crate::viewing_api::session::test_commands::session_command(
+                    SESSION_LOCK_STEP,
+                    50,
+                    claim.ticket
+                )
+                .status,
                 VaultNativeStatus::Ok
             );
             let settled = call(

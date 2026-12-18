@@ -62,7 +62,7 @@ class MainActivitySecretLockTest {
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
-                    if (method.name == "sessionTransition") testSessionReply(sessionArguments)
+                    if (method.name in sessionMethods) testSessionReply(sessionArguments, { body -> scheduler.main(body) })
                     else error("No native session")
                 } as VaultNativeSessions,
             { error("No custody owner") }, {})
@@ -387,7 +387,7 @@ class MainActivitySecretLockTest {
             } as VaultProtectedStore
             val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, called, sessionArguments ->
-                check(called.name == "sessionTransition")
+                check(called.name in sessionMethods)
                 testSessionReply(sessionArguments)
             } as VaultNativeSessions
             val biometric = object : WalletBiometricPresenter {
@@ -575,7 +575,7 @@ class MainActivitySecretLockTest {
         } as VaultProtectedStore
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
             arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
-            check(method.name == "sessionTransition")
+            check(method.name in sessionMethods)
             testSessionReply(sessionArguments)
         } as VaultNativeSessions
         val scheduler = object : VaultScheduler by f.scheduler {
@@ -819,7 +819,7 @@ class MainActivitySecretLockTest {
         } as VaultProtectedStore
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
             arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
-            check(method.name == "sessionTransition")
+            check(method.name in sessionMethods)
             testSessionReply(sessionArguments)
         } as VaultNativeSessions
         val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
@@ -923,13 +923,11 @@ class MainActivitySecretLockTest {
                 f.showRecovery(overlay, checked)
                 assertEquals(0, checked.releases)
                 assertTrue(registration.live)
-                val driver = f.activity.sessionSelection.driver
-                f.activity.sessionSelection = SessionSelection(scriptedSessionDriver { command, now, ticket ->
-                    if (command == SessionCommand.LOCK_CLAIM) {
-                        f.work.retire(PrivateWorkRetirement.LOCK)
-                        SessionTransitionResult.unavailable()
-                    } else driver.call(command, now, ticket)
-                })
+                f.activity.lifecycleDriver = AndroidLifecycleDriver({ 30 }, { true }, f.scheduler) { event, _, _, _ ->
+                    assertEquals(LifecycleEvent.USER_LOCK, event)
+                    f.work.retire(PrivateWorkRetirement.LOCK)
+                    LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE, LifecycleReply.STORAGE)
+                }.also { it.attach(f.activity.lifecycleHost) }
                 val errors = mutableListOf<String>()
                 val reply = object : MethodChannel.Result {
                     override fun success(result: Any?) = fail("A rejected claim cannot succeed")
@@ -939,8 +937,7 @@ class MainActivitySecretLockTest {
                         assertEquals(1, checked.releases)
                     }
                 }
-                MainActivity::class.java.getDeclaredMethod("lockWalletExplicitly", MethodChannel.Result::class.java,
-                    Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(f.activity, reply, false)
+                (f.activity.lifecycleHost as AndroidWalletSession).lockWallet(reply, publicFramePainted = false)
                 assertEquals(listOf("vault_storage"), errors)
                 assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, interrupted)
                 assertEquals(1, ended)
@@ -1134,7 +1131,7 @@ class MainActivitySecretLockTest {
                 override fun notImplemented() = fail("Expected native setting handling")
             }
             settings.handle(io.flutter.plugin.common.MethodCall("autoLockRead", mapOf("version" to 1)), reply)
-            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+            settleLock()
             f.scheduler.drain()
             assertFalse(registry.hasPrivateWork)
             assertEquals(1, cancellations); assertEquals(1, locks)

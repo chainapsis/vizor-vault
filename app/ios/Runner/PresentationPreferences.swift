@@ -4,63 +4,85 @@ import UIKit
 
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
-/// Reports lifecycle to the shared Rust Auto-lock owner, which holds the
-/// deadline, the session fence and the lock request. This adapter keeps only
-/// the one timer and starts the native Lock path when Rust asks for it.
-final class IOSAutoLockController {
+/// Reports lifecycle, Lock and hidden close to their one Rust owner and runs
+/// what it returns: effects from the lowest bit up, one timer, one worker step.
+/// Everything here belongs to the main thread except an admission check.
+final class IOSLifecycleDriver {
   typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
-  typealias Report = (_ event: UInt32, _ nowMs: UInt64, _ deviceSafe: Bool,
-                      _ delaySeconds: UInt32, _ timerEpoch: UInt64) -> VaultAutoLockResult
-  private let mutex = NSLock()
+  typealias Report = (_ event: UInt32, _ nowMs: UInt64, _ facts: UInt32, _ arg: UInt64) -> VaultLifecycleResult
   private let now: () -> UInt64
-  private let protectedDataAvailable: () -> Bool
   private let schedule: Schedule
   private let report: Report
-  private let requestLock: () -> Void
+  var worker: DispatchQueue
+  var deviceSafe: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+  var facts: () -> UInt32 = { 0 }
+  var effect: (UInt32) -> Void = { _ in }
   private var cancelTimer: (() -> Void)?
+  /// The callers each waiting ticket still owes an answer.
+  private var replies: [UInt64: [(UInt32) -> Void]] = [:]
+  /// A worker step, or the wake that settles it, is still due.
+  private(set) var draining = false
+  #if DEBUG
+  /// Runs on the worker before the first step of a Lock.
+  var testBeforeLock: (() -> Void)?
+  #endif
 
-  init(now: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
-       protectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+  init(worker: DispatchQueue, now: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
        schedule: @escaping Schedule = { delay, callback in
          let work = DispatchWorkItem(block: callback)
          DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
          return { work.cancel() }
        },
-       report: @escaping Report = { vault_auto_lock_event($0, $1, $2 ? 1 : 0, $3, $4) },
-       requestLock: @escaping () -> Void) {
-    self.now = now; self.protectedDataAvailable = protectedDataAvailable
-    self.schedule = schedule; self.report = report; self.requestLock = requestLock
+       report: @escaping Report = { vault_lifecycle_event($0, $1, $2, $3) }) {
+    self.worker = worker; self.now = now; self.schedule = schedule; self.report = report
   }
   deinit { cancelTimer?() }
 
-  /// A nil delay is an unreadable preference.
-  @discardableResult
-  func didEnterBackground(delaySeconds: Int?, retirePrivate: () -> Void = {}) -> Bool {
-    send(VAULT_AUTO_LOCK_BACKGROUND, delay: delaySeconds.flatMap { UInt32(exactly: $0) } ?? .max) {
-      if $0.entered != 0 { retirePrivate() }
-    }.entered != 0
+  func admitsProtectedWork() -> Bool { send(VAULT_LIFECYCLE_ADMISSION).flags & VAULT_LIFECYCLE_FLAG_ADMITTED != 0 }
+  func lockImmediately() { send(VAULT_LIFECYCLE_LOCK_NOW) }
+  /// A nil delay is an unreadable preference. True begins a new background.
+  func didEnterBackground(delaySeconds: Int?) -> Bool {
+    send(VAULT_LIFECYCLE_BACKGROUND, delaySeconds.flatMap { UInt64(exactly: $0) } ?? .max).flags & VAULT_LIFECYCLE_FLAG_ENTERED != 0
   }
 
-  func didResignActive() { send(VAULT_AUTO_LOCK_INACTIVE) }
-  func didBecomeActive() { send(VAULT_AUTO_LOCK_ACTIVE) }
-  func admitsProtectedWork() -> Bool { send(VAULT_AUTO_LOCK_ADMISSION).admitted == 1 }
-  func lockImmediately() { send(VAULT_AUTO_LOCK_LOCK_NOW) }
-
   @discardableResult
-  private func send(_ event: UInt32, delay: UInt32 = 0, epoch: UInt64 = 0,
-                                          beforeLock: (VaultAutoLockResult) -> Void = { _ in }) -> VaultAutoLockResult {
-    mutex.lock()
-    let result = report(event, now(), protectedDataAvailable(), delay, epoch)
-    if result.lock != 0 || result.timer_ms > 0 || event == VAULT_AUTO_LOCK_ACTIVE { cancelTimer?(); cancelTimer = nil }
-    if result.timer_ms > 0 {
-      cancelTimer = schedule(Double(result.timer_ms) / 1_000) { [weak self] in
-        self?.send(VAULT_AUTO_LOCK_TIMER, epoch: result.timer_epoch)
+  func send(_ event: UInt32, _ arg: UInt64 = 0,
+            within barrier: (() -> VaultLifecycleResult) -> VaultLifecycleResult = { $0() }) -> VaultLifecycleResult {
+    let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | ([VAULT_LIFECYCLE_WAKE, VAULT_LIFECYCLE_USER_LOCK].contains(event) ? facts() : 0)
+    let result = barrier { report(event, now(), seen, arg) }
+    let ticket = event == VAULT_LIFECYCLE_WAKE ? arg : 0
+    if Thread.isMainThread { apply(result, ticket) } else { DispatchQueue.main.async { self.apply(result, ticket) } }
+    return result
+  }
+
+  /// Answers now, or when Rust answers the ticket it granted.
+  func answer(_ result: VaultLifecycleResult, _ callback: @escaping (UInt32) -> Void) {
+    if result.reply != 0 { callback(result.reply) } else { replies[result.ticket, default: []].append(callback) }
+  }
+
+  private func apply(_ result: VaultLifecycleResult, _ ticket: UInt64) {
+    // First, because an effect may report again and its timer is the newer one.
+    if result.wake_ms > 0 {
+      cancelTimer?()
+      cancelTimer = schedule(Double(result.wake_ms) / 1_000) { [weak self] in self?.wake() }
+    }
+    for bit in 0..<UInt32.bitWidth where result.effects & 1 << bit != 0 { effect(1 << bit) }
+    if result.flags & VAULT_LIFECYCLE_FLAG_DRAIN != 0 {
+      #if DEBUG
+      if result.effects != 0, let testBeforeLock { worker.async(execute: testBeforeLock) }
+      #endif
+      draining = true
+      worker.async { [self] in
+        let step = report(VAULT_LIFECYCLE_DRAIN, now(), 0, 0)
+        DispatchQueue.main.async { self.apply(step, 0) }
       }
     }
-    mutex.unlock()
-    beforeLock(result)
-    if result.lock != 0 { requestLock() }
-    return result
+    if result.reply != 0 { replies.removeValue(forKey: ticket)?.forEach { $0(result.reply) } }
+  }
+
+  private func wake() {
+    draining = false
+    for ticket in replies.isEmpty ? [0] : Array(replies.keys) { send(VAULT_LIFECYCLE_WAKE, ticket) }
   }
 }
 

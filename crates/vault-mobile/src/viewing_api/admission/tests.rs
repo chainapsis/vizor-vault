@@ -1,6 +1,8 @@
-use super::super::auto_lock::{AUTO_LOCK_ACTIVE, AUTO_LOCK_BACKGROUND, AUTO_LOCK_LOCK_NOW};
+use super::super::lifecycle::{LIFECYCLE_ACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_LOCK_NOW};
 use super::super::private_work::*;
-use super::super::session::{SESSION_CLOSE_REQUEST, SESSION_LOCK_CLAIM, SESSION_LOCK_STEP};
+use super::super::session::test_commands::{
+    SESSION_CLOSE_REQUEST, SESSION_LOCK_CLAIM, SESSION_LOCK_STEP,
+};
 use super::*;
 use crate::native_api::VaultNativeStatus;
 
@@ -85,7 +87,7 @@ fn fixture() -> String {
 }
 
 fn foreground() {
-    crate::vault_auto_lock_event(AUTO_LOCK_ACTIVE, 0, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
 }
 
 #[test]
@@ -174,21 +176,28 @@ fn session_state_refuses_every_purpose_in_one_order() {
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_OK);
 
     // Background closes admission even when a native foreground fact is stale.
-    crate::vault_auto_lock_event(AUTO_LOCK_BACKGROUND, 1, 1, 30, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_BACKGROUND, 1, 1, 30);
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_INACTIVE);
     foreground();
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_OK);
 
     // A user Lock pends as busy. An Auto-lock fence also closes the foreground.
-    let claim = crate::vault_session_transition(SESSION_LOCK_CLAIM, 2, 0);
+    let claim =
+        crate::viewing_api::session::test_commands::session_command(SESSION_LOCK_CLAIM, 2, 0);
     assert_eq!(claim.status, VaultNativeStatus::Ok);
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_BUSY);
     each(0, VAULT_ADMISSION_INACTIVE);
-    while crate::vault_session_transition(SESSION_LOCK_STEP, 3, claim.ticket).status
+    while crate::viewing_api::session::test_commands::session_command(
+        SESSION_LOCK_STEP,
+        3,
+        claim.ticket,
+    )
+    .status
         == VaultNativeStatus::Pending
     {}
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_OK);
-    let request = crate::vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 4, 1, 0, 0);
+    let request =
+        crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_LOCK_NOW, 4, 1, 0);
     assert_eq!(request.lock, 1);
     each(VAULT_FACT_FOREGROUND, VAULT_ADMISSION_INACTIVE);
 
@@ -212,7 +221,8 @@ fn a_background_close_request_does_not_ask_for_admission() {
     );
     // Retirement must still close the hidden context beneath that round.
     assert_eq!(
-        crate::vault_session_transition(SESSION_CLOSE_REQUEST, 0, 0).status,
+        crate::viewing_api::session::test_commands::session_command(SESSION_CLOSE_REQUEST, 0, 0)
+            .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
@@ -231,9 +241,14 @@ fn a_retained_display_needs_live_work_and_no_fact_against_it() {
         assert_eq!(vault_work_retained(unknown, 0), 0);
     }
     // Temporary inactivity keeps the display; a Lock request ends it.
-    crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_INACTIVE, 1, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(
+        super::super::lifecycle::LIFECYCLE_INACTIVE,
+        1,
+        1,
+        0,
+    );
     assert_eq!(vault_work_retained(round, 0), 1);
-    crate::vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 2, 1, 0, 0);
+    crate::viewing_api::lifecycle::tests::auto_lock_event(LIFECYCLE_LOCK_NOW, 2, 1, 0);
     assert_eq!(vault_work_retained(round, 0), 0);
     assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
 }

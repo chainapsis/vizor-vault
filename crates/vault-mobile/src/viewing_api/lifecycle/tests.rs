@@ -1,0 +1,680 @@
+use super::{
+    super::{
+        private_work::*,
+        session::{
+            test_commands::*,
+            tests::{open_hidden, payload},
+            *,
+        },
+    },
+    *,
+};
+
+const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+const REFRESHED: u32 = LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_REFRESH_COVER;
+const BUDGET: u64 = 120_000;
+
+fn user_lock_at(now: u64, facts: u32) -> VaultLifecycleResult {
+    vault_lifecycle_event(LIFECYCLE_USER_LOCK, now, facts, 0)
+}
+
+fn drain_at(now: u64) -> VaultLifecycleResult {
+    vault_lifecycle_event(LIFECYCLE_DRAIN, now, 0, 0)
+}
+
+fn wake_at(now: u64, ticket: u64) -> VaultLifecycleResult {
+    vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, ticket)
+}
+
+fn drains(result: &VaultLifecycleResult) -> bool {
+    result.flags & LIFECYCLE_FLAG_DRAIN != 0
+}
+
+fn lock_fence() -> bool {
+    owner().lock().unwrap().session_control.lock_pending()
+}
+
+/// A short admission keeps every Lock step waiting until it ends.
+fn hold_locks() -> u64 {
+    let permit = session_command(SESSION_ADMISSION_BEGIN, 0, 0);
+    assert_eq!(permit.status, VaultNativeStatus::Ok);
+    permit.ticket
+}
+
+fn release_locks(permit: u64) {
+    assert_eq!(
+        session_command(SESSION_ADMISSION_END, 0, permit).status,
+        VaultNativeStatus::Ok
+    );
+}
+
+/// Runs the drains and wakes native would, then returns the answering wake.
+fn settle_at(now: u64, ticket: u64) -> VaultLifecycleResult {
+    for _ in 0..8 {
+        drain_at(now);
+        let wake = wake_at(now, ticket);
+        if wake.reply != 0 || ticket == 0 && wake.effects != 0 {
+            return wake;
+        }
+    }
+    panic!("the request never settled");
+}
+
+/// One lifecycle report as the earlier rules describe it.
+#[derive(Debug)]
+pub(crate) struct AutoLockReport {
+    pub(crate) status: VaultNativeStatus,
+    pub(crate) lock: u32,
+    pub(crate) admitted: u32,
+    pub(crate) entered: u32,
+    pub(crate) timer_ms: u64,
+}
+
+pub(crate) fn auto_lock_event(event: u32, now: u64, safe: u32, delay: u32) -> AutoLockReport {
+    let facts = if safe == 1 { VAULT_FACT_DEVICE_SAFE } else { 0 };
+    let arg = if event == LIFECYCLE_BACKGROUND {
+        delay.into()
+    } else {
+        0
+    };
+    let result = vault_lifecycle_event(event, now, facts, arg);
+    AutoLockReport {
+        status: result.status,
+        lock: (result.effects & LOCK_EFFECTS == LOCK_EFFECTS).into(),
+        admitted: (result.flags & LIFECYCLE_FLAG_ADMITTED != 0).into(),
+        entered: (result.flags & LIFECYCLE_FLAG_ENTERED != 0).into(),
+        timer_ms: result.wake_ms,
+    }
+}
+
+#[test]
+fn c_abi_rejects_unknown_input_and_fails_closed() {
+    let _global = crate::global_c_abi_test_guard();
+    auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
+    let refused = [auto_lock_event(0, 0, 1, 0), auto_lock_event(10, 0, 1, 0)];
+    for (index, result) in refused.iter().enumerate() {
+        assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+        assert_eq!((result.admitted, result.entered), (0, 1));
+        assert_eq!(result.lock, u32::from(index == 0), "one Lock per failure");
+    }
+
+    let started = auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    assert_eq!((started.lock, started.admitted, started.entered), (0, 0, 1));
+    assert_eq!(started.timer_ms, 30_000);
+    let fired = auto_lock_event(LIFECYCLE_WAKE, 31_000, 1, 0);
+    assert_eq!((fired.status, fired.lock), (VaultNativeStatus::Ok, 1));
+    let active = auto_lock_event(LIFECYCLE_ACTIVE, 31_001, 1, 0);
+    assert_eq!(
+        (active.lock, active.admitted),
+        (0, 0),
+        "its Lock still runs"
+    );
+    let invalid = auto_lock_event(0, 0, 1, 0);
+    assert_eq!(invalid.lock, 1, "a working report re-arms the failure Lock");
+}
+
+#[test]
+fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
+    let _global = crate::global_c_abi_test_guard();
+    let started = auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);
+    assert_eq!(started.timer_ms, 30_000);
+    assert_eq!(auto_lock_event(LIFECYCLE_ACTIVE, 31_000, 1, 0).lock, 1);
+    // Android reports Active at both start and resume. Neither the second
+    // event nor an admission check may clear the first event's fence, ask for
+    // another Lock or admit work.
+    for event in [LIFECYCLE_ACTIVE, LIFECYCLE_ADMISSION] {
+        let repeated = auto_lock_event(event, 31_001, 1, 0);
+        assert_eq!((repeated.lock, repeated.admitted), (0, 0));
+        assert!(owner().lock().unwrap().session_control.lock_pending());
+        assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
+        assert_eq!(
+            session_command(SESSION_ADMISSION_BEGIN, 31_001, 0).status,
+            VaultNativeStatus::Pending
+        );
+    }
+    let claim = session_command(SESSION_LOCK_CLAIM, 31_002, 0);
+    assert_eq!(claim.status, VaultNativeStatus::Ok);
+    assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
+    for _ in 0..4 {
+        let step = session_command(SESSION_LOCK_STEP, 31_003, claim.ticket);
+        if step.status == VaultNativeStatus::Ok {
+            break;
+        }
+        assert_eq!(step.status, VaultNativeStatus::Pending);
+    }
+    assert_eq!(
+        session_command(SESSION_LOCK_RECEIPT, 31_004, claim.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    let reopened = auto_lock_event(LIFECYCLE_ADMISSION, 31_005, 1, 0);
+    assert_eq!((reopened.lock, reopened.admitted), (0, 1));
+    let fresh = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_ne!(fresh, 0);
+    assert_eq!(vault_work_end(fresh), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn a_completed_user_lock_never_hides_the_next_auto_lock_request() {
+    let _global = crate::global_c_abi_test_guard();
+    auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
+    let user = session_command(SESSION_LOCK_CLAIM, 1, 0);
+    assert_eq!(user.status, VaultNativeStatus::Ok);
+    // Joining the user's running Lock asks native for nothing.
+    assert_eq!(auto_lock_event(LIFECYCLE_LOCK_NOW, 2, 1, 0).lock, 0);
+    while session_command(SESSION_LOCK_STEP, 3, user.ticket).status == VaultNativeStatus::Pending {}
+    assert_eq!(
+        session_command(SESSION_LOCK_RECEIPT, 4, user.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    // Native clears the user Lock's retry policy on exactly this request.
+    let next = auto_lock_event(LIFECYCLE_LOCK_NOW, 5, 1, 0);
+    assert_eq!((next.lock, next.admitted), (1, 0));
+    assert!(owner().lock().unwrap().session_control.lock_pending());
+}
+
+#[test]
+fn public_header_matches_the_result_layout() {
+    let compact = include_str!("../../../include/vault_mobile.h")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for declaration in [
+        "typedef struct VaultLifecycleResult { uint32_t status; uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */ uint32_t reply;",
+        "uint64_t ticket; /* a USER_LOCK or CLOSE_HIDDEN that waits; 0 when refused */ uint64_t wake_ms;",
+        "VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms, uint32_t facts, uint64_t arg);",
+    ] {
+        assert!(compact.contains(declaration), "{declaration}");
+    }
+    assert_eq!(std::mem::size_of::<VaultLifecycleResult>(), 32);
+}
+
+#[test]
+fn poisoned_custody_admits_nothing_and_requests_one_lock() {
+    let _global = crate::global_c_abi_test_guard();
+    auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
+    let panic = catch_unwind(|| {
+        let _owner = owner().lock().unwrap();
+        panic!("poison the viewing owner for this test");
+    });
+    assert!(panic.is_err());
+    for (event, lock) in [
+        (LIFECYCLE_ACTIVE, 1),
+        (LIFECYCLE_INACTIVE, 0),
+        (LIFECYCLE_ADMISSION, 0),
+    ] {
+        let result = auto_lock_event(event, 0, 1, 0);
+        assert_eq!(result.status, VaultNativeStatus::Internal);
+        assert_eq!((result.lock, result.admitted), (lock, 0));
+    }
+}
+
+#[test]
+fn a_user_lock_answers_after_the_drain_and_the_exact_cleanup_it_joined() {
+    let _global = crate::global_c_abi_test_guard();
+    let work = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
+    let lock = user_lock_at(0, FRONT);
+    assert_ne!(lock.ticket, 0);
+    assert_eq!(
+        (lock.effects, lock.reply, drains(&lock)),
+        (LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE, 0, true)
+    );
+    assert_eq!(vault_work_retirement(work), VAULT_WORK_RETIRE_LOCK);
+    // Early and repeated wakes answer nothing and queue no second step.
+    for _ in 0..2 {
+        let early = wake_at(0, lock.ticket);
+        assert_eq!((early.reply, early.effects, drains(&early)), (0, 0, false));
+    }
+    while lock_fence() {
+        assert_ne!(drain_at(1).wake_ms, 0);
+    }
+    let owed = wake_at(1, lock.ticket);
+    assert_eq!((owed.reply, owed.effects), (0, 0), "cleanup is still owed");
+    assert_ne!(owed.wake_ms, 0);
+    assert_eq!(vault_work_end(work), VaultNativeStatus::Ok);
+    let answer = wake_at(2, lock.ticket);
+    assert_eq!(
+        (answer.reply, answer.effects),
+        (LIFECYCLE_REPLY_LOCKED, REFRESHED)
+    );
+    // The answer can be read again, and its effects run once.
+    let again = wake_at(3, lock.ticket);
+    assert_eq!(
+        (again.reply, again.effects, again.wake_ms, drains(&again)),
+        (LIFECYCLE_REPLY_LOCKED, 0, 0, false)
+    );
+}
+
+#[test]
+fn cleanup_owed_at_the_deadline_is_a_sticky_storage_failure() {
+    let _global = crate::global_c_abi_test_guard();
+    assert_ne!(vault_work_begin(VAULT_WORK_SECRET_REVEAL), 0);
+    let lock = user_lock_at(0, FRONT);
+    while lock_fence() {
+        drain_at(1);
+    }
+    assert_eq!(wake_at(BUDGET - 1, lock.ticket).reply, 0);
+    let answer = wake_at(BUDGET, lock.ticket);
+    assert_eq!(
+        (answer.reply, answer.effects),
+        (LIFECYCLE_REPLY_STORAGE, LIFECYCLE_EFFECT_LOCK_FAILED)
+    );
+    assert_eq!(vault_work_faults(), 1 << VAULT_WORK_SECRET_REVEAL);
+    let retry = user_lock_at(BUDGET + 1, FRONT);
+    assert_eq!(
+        settle_at(BUDGET + 1, retry.ticket).reply,
+        LIFECYCLE_REPLY_STORAGE,
+        "a later drain cannot attest the lost cleanup"
+    );
+}
+
+#[test]
+fn a_reported_cleanup_fault_never_answers_locked() {
+    let _global = crate::global_c_abi_test_guard();
+    let lock = user_lock_at(0, FRONT);
+    while lock_fence() {
+        drain_at(1);
+    }
+    let answer = vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        1,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+        lock.ticket,
+    );
+    assert_eq!(answer.reply, LIFECYCLE_REPLY_STORAGE);
+    assert_eq!(answer.effects, LIFECYCLE_EFFECT_LOCK_FAILED);
+}
+
+#[test]
+fn a_failed_user_lock_waits_for_another_deliberate_request() {
+    let _global = crate::global_c_abi_test_guard();
+    let permit = hold_locks();
+    let lock = user_lock_at(0, FRONT);
+    drain_at(0);
+    assert_eq!(wake_at(1, lock.ticket).reply, 0);
+    let answer = settle_at(BUDGET, lock.ticket);
+    assert_eq!(
+        (answer.reply, answer.effects),
+        (LIFECYCLE_REPLY_BUSY, LIFECYCLE_EFFECT_LOCK_FAILED)
+    );
+    release_locks(permit);
+    assert!(lock_fence());
+    // Neither a wake nor a foreground return retries it.
+    for event in [LIFECYCLE_WAKE, LIFECYCLE_INACTIVE, LIFECYCLE_ACTIVE] {
+        assert!(!drains(&vault_lifecycle_event(event, BUDGET + 1, FRONT, 0)));
+    }
+    let retry = user_lock_at(BUDGET + 2, FRONT);
+    assert_ne!(retry.ticket, lock.ticket);
+    assert_eq!(
+        settle_at(BUDGET + 2, retry.ticket).reply,
+        LIFECYCLE_REPLY_LOCKED
+    );
+    assert!(!lock_fence());
+}
+
+#[test]
+fn the_deadline_answers_even_when_the_worker_never_runs() {
+    let _global = crate::global_c_abi_test_guard();
+    let lock = user_lock_at(0, FRONT);
+    assert_eq!(lock.wake_ms, BUDGET, "only the deadline can answer earlier");
+    let answer = wake_at(BUDGET, lock.ticket);
+    assert_eq!(answer.reply, LIFECYCLE_REPLY_BUSY);
+    assert!(lock_fence(), "the fence stays");
+    // The late step belongs to no attempt and must not reopen anything.
+    drain_at(BUDGET + 1);
+    assert!(lock_fence());
+    let retry = user_lock_at(BUDGET + 2, FRONT);
+    assert_eq!(
+        settle_at(BUDGET + 2, retry.ticket).reply,
+        LIFECYCLE_REPLY_LOCKED
+    );
+}
+
+#[test]
+fn one_foreground_return_retries_a_lifecycle_lock_that_timed_out() {
+    for returns in [true, false] {
+        let _global = crate::global_c_abi_test_guard();
+        let permit = hold_locks();
+        assert!(drains(&vault_lifecycle_event(
+            LIFECYCLE_LOCK_NOW,
+            0,
+            FRONT,
+            0
+        )));
+        drain_at(0);
+        for _ in 0..2 {
+            vault_lifecycle_event(LIFECYCLE_ACTIVE, 1, FRONT, 0);
+        }
+        if !returns {
+            vault_lifecycle_event(LIFECYCLE_INACTIVE, 2, FRONT, 0);
+        }
+        drain_at(BUDGET);
+        let failed = wake_at(BUDGET, 0);
+        assert_eq!(failed.effects, LIFECYCLE_EFFECT_LOCK_FAILED);
+        assert_eq!(drains(&failed), returns, "inactivity discards the retry");
+        if returns {
+            // The retry is one attempt. Its own failure asks for no third.
+            drain_at(BUDGET);
+            drain_at(2 * BUDGET);
+            let again = wake_at(2 * BUDGET, 0);
+            assert_eq!(again.effects, LIFECYCLE_EFFECT_LOCK_FAILED);
+            assert!(!drains(&again));
+        }
+        release_locks(permit);
+        // With nothing running, a later safe return starts the retry itself.
+        let back = vault_lifecycle_event(LIFECYCLE_ACTIVE, 2 * BUDGET + 1, FRONT, 0);
+        assert!(drains(&back));
+        assert_eq!(settle_at(2 * BUDGET + 1, 0).effects, REFRESHED);
+        assert!(!lock_fence());
+    }
+}
+
+#[test]
+fn a_user_lock_joins_a_running_lifecycle_lock_and_takes_over_its_retry() {
+    let _global = crate::global_c_abi_test_guard();
+    let permit = hold_locks();
+    vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 0, FRONT, 0);
+    drain_at(0);
+    vault_lifecycle_event(LIFECYCLE_ACTIVE, 1, FRONT, 0);
+    let lock = user_lock_at(2, FRONT);
+    let joined = user_lock_at(3, FRONT);
+    assert_eq!(lock.ticket, joined.ticket, "one attempt answers both");
+    drain_at(BUDGET);
+    let answer = wake_at(BUDGET, lock.ticket);
+    assert_eq!(answer.reply, LIFECYCLE_REPLY_BUSY);
+    assert!(!drains(&answer), "the user owns the retry now");
+    release_locks(permit);
+}
+
+#[test]
+fn a_user_lock_replaces_an_attempt_that_newer_work_followed() {
+    let _global = crate::global_c_abi_test_guard();
+    let first = user_lock_at(0, FRONT);
+    while lock_fence() {
+        drain_at(0);
+    }
+    let work = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
+    assert_ne!(work, 0);
+    let second = user_lock_at(1, FRONT);
+    assert_ne!(first.ticket, second.ticket);
+    assert_eq!(vault_work_retirement(work), VAULT_WORK_RETIRE_LOCK);
+    assert_eq!(
+        wake_at(1, first.ticket).reply,
+        LIFECYCLE_REPLY_INTERRUPTED,
+        "the older caller does not wait for the newer work"
+    );
+    assert_eq!(vault_work_end(work), VaultNativeStatus::Ok);
+    assert_eq!(settle_at(1, second.ticket).reply, LIFECYCLE_REPLY_LOCKED);
+}
+
+#[test]
+fn a_new_wallet_after_the_drain_interrupts_the_late_answer() {
+    let _global = crate::global_c_abi_test_guard();
+    let lock = user_lock_at(0, FRONT);
+    while lock_fence() {
+        drain_at(0);
+    }
+    crate::install_viewing_for_test(&payload());
+    let late = wake_at(1, lock.ticket);
+    assert_eq!(
+        (late.reply, late.effects),
+        (LIFECYCLE_REPLY_INTERRUPTED, 0),
+        "a late answer never covers or refreshes the new wallet"
+    );
+}
+
+#[test]
+fn a_trusted_lock_between_steps_still_settles_the_lifecycle_lock() {
+    let _global = crate::global_c_abi_test_guard();
+    vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 0, FRONT, 0);
+    let trusted = session_command(SESSION_LOCK_CLAIM, 0, 0);
+    assert_eq!(trusted.status, VaultNativeStatus::Ok);
+    assert_eq!(user_lock_at(0, FRONT).reply, LIFECYCLE_REPLY_BUSY);
+    // The worker step finds the executor taken and looks again later.
+    assert_eq!(drain_at(0).effects, 0);
+    assert!(drains(&wake_at(0, 0)));
+    while lock_fence() {
+        session_command(SESSION_LOCK_STEP, 1, trusted.ticket);
+    }
+    let revision = session_command(SESSION_STATE, 1, 0).wallet_epoch;
+    drain_at(2);
+    let settled = wake_at(2, 0);
+    assert_eq!((settled.effects, settled.wake_ms), (REFRESHED, 0));
+    assert_eq!(
+        session_command(SESSION_STATE, 2, 0).wallet_epoch,
+        revision,
+        "no second Lock retires what was opened since"
+    );
+}
+
+#[test]
+fn each_unjoinable_owner_refuses_a_user_lock() {
+    let _global = crate::global_c_abi_test_guard();
+    for facts in [
+        VAULT_FACT_EXCLUSIVE,
+        VAULT_FACT_UNREGISTERED,
+        VAULT_FACT_ROOT,
+        VAULT_FACT_OPERATION,
+        VAULT_FACT_CAMERA_OWNER,
+        VAULT_FACT_PRESENTATION,
+    ] {
+        for (extra, reply, effects) in [
+            (0, LIFECYCLE_REPLY_BUSY, 0),
+            (
+                VAULT_FACT_CLEANUP_FAULT,
+                LIFECYCLE_REPLY_STORAGE,
+                LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE,
+            ),
+        ] {
+            let refused = user_lock_at(0, FRONT | facts | extra);
+            assert_eq!((refused.reply, refused.ticket), (reply, 0), "{facts}");
+            assert_eq!((refused.effects, refused.flags), (effects, 0), "{facts}");
+        }
+        assert!(!lock_fence(), "a refusal fences nothing");
+    }
+    let away = user_lock_at(0, VAULT_FACT_DEVICE_SAFE | VAULT_FACT_CLEANUP_FAULT);
+    assert_eq!(away.reply, LIFECYCLE_REPLY_BUSY);
+    let scan = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
+    assert_eq!(user_lock_at(0, FRONT).reply, LIFECYCLE_REPLY_BUSY);
+    assert_eq!(vault_work_retirement(scan), 0);
+    // The registered root owns the scan, so its cleanup can be joined.
+    let lock = user_lock_at(
+        0,
+        FRONT | VAULT_FACT_ROOT | VAULT_FACT_CAMERA_OWNER | VAULT_FACT_ROOT_REGISTERED,
+    );
+    assert_ne!(lock.ticket, 0);
+    assert_eq!(vault_work_end(scan), VaultNativeStatus::Ok);
+    assert_eq!(settle_at(0, lock.ticket).reply, LIFECYCLE_REPLY_LOCKED);
+}
+
+#[test]
+fn a_painted_public_frame_stays_only_while_it_is_uncovered() {
+    for (asked, settled, effects) in [
+        (VAULT_FACT_UNCOVERED, VAULT_FACT_UNCOVERED, true),
+        (VAULT_FACT_UNCOVERED, 0, false),
+        (0, VAULT_FACT_UNCOVERED, false),
+    ] {
+        let _global = crate::global_c_abi_test_guard();
+        let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 0, FRONT | asked, 1);
+        assert_eq!(
+            lock.effects & LIFECYCLE_EFFECT_COVER == 0,
+            asked != 0,
+            "only a visible painted frame needs no cover"
+        );
+        while lock_fence() {
+            drain_at(0);
+        }
+        let answer = vault_lifecycle_event(LIFECYCLE_WAKE, 1, FRONT | settled, lock.ticket);
+        assert_eq!(answer.reply, LIFECYCLE_REPLY_LOCKED);
+        assert_eq!(
+            answer.effects,
+            if effects {
+                LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_KEEP_FRAME
+            } else {
+                REFRESHED
+            }
+        );
+    }
+    let _global = crate::global_c_abi_test_guard();
+    let work = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
+    let covered = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 0, FRONT | VAULT_FACT_UNCOVERED, 1);
+    assert_ne!(covered.effects & LIFECYCLE_EFFECT_COVER, 0);
+    assert_eq!(vault_work_end(work), VaultNativeStatus::Ok);
+    settle_at(0, covered.ticket);
+}
+
+#[test]
+fn a_hidden_close_answers_what_it_closed() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    let none = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
+    assert!(!drains(&none));
+    assert_eq!(none.wake_ms, 1, "the next wake already has the answer");
+    assert_eq!(wake_at(0, none.ticket).reply, LIFECYCLE_REPLY_NOT_OPEN);
+
+    open_hidden(&payload);
+    let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 1, FRONT, 0);
+    assert!(drains(&close));
+    let twice = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 1, FRONT, 0);
+    assert_eq!((twice.ticket, drains(&twice)), (close.ticket, false));
+    let answer = settle_at(1, close.ticket);
+    assert_eq!((answer.reply, answer.effects), (LIFECYCLE_REPLY_CLOSED, 0));
+    assert_eq!(vault_session_snapshot(0).hidden, 0);
+    assert_eq!(
+        vault_session_snapshot(0).selection,
+        2,
+        "the base stays open"
+    );
+}
+
+#[test]
+fn a_late_cancel_finds_its_context_already_owned_by_the_close_or_lock() {
+    for lock in [false, true] {
+        let _global = crate::global_c_abi_test_guard();
+        crate::install_viewing_for_test(&payload());
+        let pending = vault_passphrase_context_begin();
+        assert_eq!(pending.status, VaultNativeStatus::Ok);
+        let asked = if lock {
+            user_lock_at(0, FRONT)
+        } else {
+            vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0)
+        };
+        // Cancel after every step: before, while and after the context closes.
+        for _ in 0..3 {
+            drain_at(0);
+            assert_eq!(
+                vault_passphrase_context_cancel(pending.context.clone()),
+                VaultNativeStatus::ViewingStale,
+                "lock {lock}"
+            );
+            wake_at(0, asked.ticket);
+        }
+        assert_eq!(vault_session_snapshot(0).fault, 0);
+        assert_eq!(vault_session_snapshot(0).hidden, 0);
+    }
+}
+
+#[test]
+fn a_lock_finishes_the_hidden_close_it_overtakes() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload);
+    let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
+    let lock = user_lock_at(0, FRONT);
+    assert_eq!(settle_at(0, lock.ticket).reply, LIFECYCLE_REPLY_LOCKED);
+    assert!(matches!(
+        wake_at(0, close.ticket).reply,
+        LIFECYCLE_REPLY_CLOSED | LIFECYCLE_REPLY_INTERRUPTED
+    ));
+    assert_eq!(vault_session_snapshot(0).hidden, 0);
+}
+
+#[test]
+fn a_hidden_close_past_its_deadline_fails_and_retires_the_owner() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload);
+    let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
+    drain_at(BUDGET);
+    assert_eq!(wake_at(BUDGET, close.ticket).reply, LIFECYCLE_REPLY_STORAGE);
+    let state = vault_session_snapshot(0);
+    assert_eq!(state.hidden, 0);
+    assert_ne!(state.fault, 0);
+    let refused = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, BUDGET, FRONT, 0);
+    assert_eq!(
+        (refused.ticket, refused.reply),
+        (0, LIFECYCLE_REPLY_STORAGE)
+    );
+}
+
+#[test]
+fn one_wake_serves_the_grace_period_and_the_close_inside_it() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload);
+    let away = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    assert_eq!(away.wake_ms, 30_000);
+    let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
+    assert!(close.wake_ms <= BUDGET);
+    let answer = settle_at(5, close.ticket);
+    assert_eq!(answer.reply, LIFECYCLE_REPLY_CLOSED);
+    assert_eq!(answer.wake_ms, 29_995, "the one timer returns to grace");
+    let expired = wake_at(30_000, 0);
+    assert_eq!(expired.effects, LOCK_EFFECTS);
+    assert!(drains(&expired));
+    assert_eq!(settle_at(30_000, 0).effects, REFRESHED);
+}
+
+#[test]
+fn an_undelivered_result_gives_its_worker_step_to_the_next_event() {
+    let _global = crate::global_c_abi_test_guard();
+    assert!(drains(&user_lock_at(0, FRONT)));
+    assert!(!drains(&wake_at(0, 0)));
+    lifecycle_delivery_failed();
+    assert!(drains(&wake_at(0, 0)));
+}
+
+#[test]
+fn a_poisoned_owner_still_answers_every_waiting_caller() {
+    let _global = crate::global_c_abi_test_guard();
+    let lock = user_lock_at(0, FRONT);
+    let panic = catch_unwind(|| {
+        let _owner = owner().lock().unwrap();
+        panic!("poison the viewing owner for this test");
+    });
+    assert!(panic.is_err());
+    assert_ne!(drain_at(1).wake_ms, 0, "a wake follows the failed step");
+    assert_eq!(wake_at(1, lock.ticket).reply, LIFECYCLE_REPLY_STORAGE);
+    let refused = user_lock_at(2, FRONT);
+    assert_eq!(
+        (refused.ticket, refused.reply),
+        (0, LIFECYCLE_REPLY_STORAGE)
+    );
+}
+
+#[test]
+fn a_later_lock_request_retries_a_failed_lifecycle_lock_without_a_host() {
+    let _global = crate::global_c_abi_test_guard();
+    let permit = hold_locks();
+    vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 0, 0, 0);
+    drain_at(0);
+    // Joining the running Lock queues nothing behind it.
+    vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1, 0, 0);
+    drain_at(BUDGET);
+    let failed = vault_lifecycle_event(LIFECYCLE_WAKE, BUDGET, 0, 0);
+    assert_eq!(failed.effects, LIFECYCLE_EFFECT_LOCK_FAILED);
+    assert!(!drains(&failed));
+    release_locks(permit);
+    // The last host is gone: no facts and no foreground, only the request.
+    let asked = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, BUDGET + 1, 0, 0);
+    assert_eq!((asked.effects, drains(&asked)), (0, true));
+    for _ in 0..4 {
+        drain_at(BUDGET + 2);
+        vault_lifecycle_event(LIFECYCLE_WAKE, BUDGET + 2, 0, 0);
+    }
+    assert!(!lock_fence());
+}

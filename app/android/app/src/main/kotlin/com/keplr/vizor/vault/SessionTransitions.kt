@@ -1,8 +1,6 @@
 package com.keplr.vizor.vault
 
-import android.os.SystemClock
 import java.nio.ByteBuffer
-import java.util.concurrent.atomic.AtomicReference
 
 /** What native is about to do. [checksExpiry] lets an expired return fence first. */
 internal enum class Admit(val raw: Int, val checksExpiry: Boolean = true) {
@@ -11,7 +9,7 @@ internal enum class Admit(val raw: Int, val checksExpiry: Boolean = true) {
 
 internal data class SessionTransitionResult(
     val status: Int, val flags: Int, val ticket: Long = 0, val revision: Long = 0,
-    val generation: Long = 0, val walletEpoch: Long = 0, val changed: Boolean = false,
+    val generation: Long = 0, val walletEpoch: Long = 0,
 ) {
     val lockPending get() = flags and SessionCommand.LOCK_PENDING != 0
     val closePending get() = flags and SessionCommand.CLOSE_PENDING != 0
@@ -19,100 +17,39 @@ internal data class SessionTransitionResult(
     companion object {
         fun unavailable() = SessionTransitionResult(9, SessionCommand.LOCK_PENDING or SessionCommand.CLEANUP_FAULT)
         fun decode(packet: ByteArray?): SessionTransitionResult? {
-            if (packet?.size != 48) return null
+            if (packet?.size != 40) return null
             val bytes = ByteBuffer.wrap(packet)
             val status = bytes.int; val flags = bytes.int; val ticket = bytes.long
             val revision = bytes.long; val generation = bytes.long; val epoch = bytes.long
-            val changed = bytes.int; val reserved = bytes.int
-            if (status !in sessionTransitionStatuses ||
-                flags and 63.inv() != 0 || ticket < 0 || changed !in 0..1 || reserved != 0) return null
-            return SessionTransitionResult(status, flags, ticket, revision, generation, epoch, changed == 1)
+            if (status !in sessionTransitionStatuses || flags and 63.inv() != 0 || ticket < 0) return null
+            return SessionTransitionResult(status, flags, ticket, revision, generation, epoch)
         }
     }
 }
 
 internal fun interface SessionTransitionDriver {
-    fun call(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult
+    fun call(command: Int, ticket: Long): SessionTransitionResult
     fun admission(purpose: Int, facts: Int): Int = NativeBridge.admission(purpose, facts)
 }
 
 internal object RustSessionTransitionDriver : SessionTransitionDriver {
-    override fun call(command: Int, nowMs: Long, ticket: Long): SessionTransitionResult {
-        val result = runCatching { SessionTransitionResult.decode(NativeBridge.sessionTransition(command, nowMs, ticket)) }.getOrNull()
-        val needsGrant = command in setOf(SessionCommand.LOCK_CLAIM, SessionCommand.CLOSE_REQUEST, SessionCommand.ADMISSION_BEGIN)
-        val exactReply = command in setOf(SessionCommand.LOCK_STEP, SessionCommand.CLOSE_STEP, SessionCommand.LOCK_RECEIPT)
-        if (result != null && !(result.status == 0 &&
-                ((needsGrant && result.ticket <= 0) || (exactReply && result.ticket != ticket)))) return result
-        if (command != SessionCommand.CLEANUP_FAILED) runCatching {
-            NativeBridge.sessionTransition(SessionCommand.CLEANUP_FAILED, nowMs, 0)
-        }
+    override fun call(command: Int, ticket: Long): SessionTransitionResult {
+        val result = runCatching { SessionTransitionResult.decode(NativeBridge.sessionTransition(command, ticket)) }.getOrNull()
+        if (result != null && !(command == SessionCommand.ADMISSION_BEGIN && result.status == 0 && result.ticket <= 0)) return result
+        if (command != SessionCommand.CLEANUP_FAILED) runCatching { NativeBridge.sessionTransition(SessionCommand.CLEANUP_FAILED, 0) }
         return SessionTransitionResult.unavailable()
     }
 }
 
-/** No selection state is retained here. Rust owns every fence, executor and receipt. */
+/** No selection state is retained here. Rust owns every fence and permit. */
 internal class SessionSelection(
     internal val driver: SessionTransitionDriver = RustSessionTransitionDriver,
-    private val clock: () -> Long = SystemClock::elapsedRealtime,
-    internal val pause: (Long) -> Unit = Thread::sleep,
     private val beforeAdmission: () -> Boolean = AndroidAutoLock::checkBeforeAdmission,
 ) {
-    data class Lease(val id: Long)
-    // The admitted user Lock that owns retry policy. It survives Activity
-    // recreation and never grants admission or attests a drain.
-    private val explicitRetry = AtomicReference<Any?>(null)
-    fun requiresExplicitLockRetry(): Boolean {
-        val request = explicitRetry.get() ?: return false
-        if (!isDraining()) explicitRetry.compareAndSet(request, null)
-        return explicitRetry.get() != null
-    }
-    fun now() = clock()
     fun command(command: Int, ticket: Long = 0): SessionTransitionResult =
-        runCatching { driver.call(command, now(), ticket) }.getOrDefault(SessionTransitionResult.unavailable())
+        runCatching { driver.call(command, ticket) }.getOrDefault(SessionTransitionResult.unavailable())
     fun state() = command(SessionCommand.STATE)
     fun isDraining() = state().lockPending
-    /** Rust fenced for a new lifecycle Lock, so an earlier user Lock has drained.
-     * A user Lock already claimed on this fence keeps its own retry policy. */
-    fun lifecycleLockRequested() {
-        val request = explicitRetry.get() ?: return
-        if (needsLockExecutor()) explicitRetry.compareAndSet(request, null)
-    }
-    /** A fence no Lock has claimed yet, so any earlier Lock has settled in Rust. */
-    fun needsLockExecutor() = state().flags and (SessionCommand.LOCK_PENDING or
-        SessionCommand.LOCK_IN_FLIGHT or SessionCommand.LOCK_FAILURE) == SessionCommand.LOCK_PENDING
-    fun beginExplicit(joining: Lease? = null): Lease? {
-        val lease = joining ?: begin() ?: return null
-        explicitRetry.set(Any())
-        return lease
-    }
-    fun begin(): Lease? {
-        val result = command(SessionCommand.LOCK_CLAIM)
-        if (result.status == VaultStatusCode.PENDING) return null
-        if (result.status != 0 || result.ticket <= 0) throw VaultFailure(VaultFailureCode.STORAGE)
-        return Lease(result.ticket)
-    }
-    // Enqueue a terminal reply before a later step can overtake its publication.
-    @Synchronized fun step(lease: Lease, terminal: (SessionTransitionResult) -> Unit = {}) =
-        command(SessionCommand.LOCK_STEP, lease.id).also { if (it.status != VaultStatusCode.PENDING) terminal(it) }
-    fun current(lease: Lease) = command(SessionCommand.LOCK_RECEIPT, lease.id).status == 0
-    fun abandon(lease: Lease) = command(SessionCommand.LOCK_ABANDON, lease.id).status == 0
-    fun failed(lease: Lease) = command(SessionCommand.LOCK_FAILED, lease.id).status == 0
-
-    /** A process-owned attempt outlives the last Activity and its executor. */
-    fun drainWithoutHost() {
-        if (!isDraining() || requiresExplicitLockRetry()) return
-        val lease = runCatching { begin() }.getOrNull() ?: return
-        try {
-            var result = step(lease)
-            while (result.status == VaultStatusCode.PENDING) {
-                pause(10)
-                result = step(lease)
-            }
-            if (result.status !in lockTerminalStatuses) failed(lease)
-        } catch (_: Exception) {
-            failed(lease)
-        }
-    }
 
     /** Rust's one admission decision; null admits. A bridge failure reads as storage. */
     fun refusal(purpose: Admit, facts: Int): VaultFailureCode? {

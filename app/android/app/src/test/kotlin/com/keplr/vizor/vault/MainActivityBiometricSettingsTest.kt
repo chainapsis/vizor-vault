@@ -130,7 +130,7 @@ class MainActivityBiometricSettingsTest {
             } as VaultProtectedStore
             val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, called, sessionArguments ->
-                check(called.name == "sessionTransition")
+                check(called.name in sessionMethods)
                 testSessionReply(sessionArguments)
             } as VaultNativeSessions
             val biometric = object : WalletBiometricPresenter {

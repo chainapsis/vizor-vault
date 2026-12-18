@@ -117,7 +117,6 @@ class MainActivityWalletAdditionTest {
         assertEquals(0, activity.revokeCalls)
         assertFalse("Full precheck never creates the global cover", field<Lazy<AppPrivacyCover>>(activity, "appPrivacyCover\$delegate")!!.isInitialized())
         assertNotNull("The owner must close before the full result", observationAtDelivery)
-        shutdown(activity)
     }
 
     @Test
@@ -142,12 +141,11 @@ class MainActivityWalletAdditionTest {
         assertEquals(AppPrivacyState.LOCKED, events.last().state)
         val addition = events.last()
         activity.lifecycleWalletLock = { true }
-        MainActivity::class.java.getDeclaredMethod("lockWalletForLifecycle").apply { isAccessible = true }.invoke(activity)
+        activity.lifecycleDriver.lockImmediately()
         assertTrue(events.last().coverEpoch > addition.coverEpoch)
         assertTrue(events.last().selectionEpoch > addition.selectionEpoch)
         assertEquals("stale", privacy.ready(engine, addition).fields()["status"])
         assertTrue(privacy.held)
-        shutdown(activity)
     }
 
     @Test
@@ -178,7 +176,6 @@ class MainActivityWalletAdditionTest {
             assertEquals(covered, privacy.held)
             privacy.protectForOsTransition()
             assertTrue(privacy.held)
-            shutdown(activity)
         }
     }
 
@@ -202,7 +199,6 @@ class MainActivityWalletAdditionTest {
         assertNull("The owner must still fence storage while command 6 runs", activity.observationDuringRevoke)
         assertEquals("vault_cancelled", reply.error)
         assertNotNull("Owner close must precede terminal delivery", observationAtDelivery)
-        shutdown(activity)
     }
 
     private inline fun <reified T : MainActivity> activity(): T =
@@ -243,8 +239,5 @@ class MainActivityWalletAdditionTest {
         MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity) as T?
 
     private fun shutdown(activity: MainActivity) {
-        MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner").apply {
-            isAccessible = true
-        }.invoke(activity)
     }
 }

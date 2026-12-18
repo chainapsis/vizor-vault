@@ -12,91 +12,114 @@ internal object AutoLockDelay {
     fun valid(value: Any?): Boolean = value is Int && value in setOf(0, 30, 60)
 }
 
-/** Event codes of the shared Rust Auto-lock owner; a negative delay is unreadable. */
-internal class AutoLockDecision(val lock: Boolean, val admitted: Boolean, val timerEpoch: Long = 0, val timerMs: Long = 0)
+internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val flags: Int = 0,
+    val ticket: Long = 0, val wakeMs: Long = 0) {
+    companion object {
+        /** A lost result admits nothing, covers, and asks again. */
+        val lost = LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.PUBLISH,
+            LifecycleReply.STORAGE, LifecycleFlag.ENTERED, wakeMs = 1_000)
+        /** Packet: status, effects, reply, flags, ticket, wake milliseconds. */
+        fun decode(packet: ByteArray?) = packet?.takeIf { it.size == 32 }?.let(ByteBuffer::wrap)
+            ?.let { it.int; LifecycleResult(it.int, it.int, it.int, it.long, it.long) } ?: lost
+    }
+}
 
-/** Rust owns the Auto-lock epoch, deadline, fence and lock request; this keeps Activity coalescing and delivery. */
-internal class AndroidAutoLockOwner(
+/**
+ * Reports lifecycle, Lock and hidden close to their one Rust owner and runs
+ * what it returns: effects from the lowest bit up, one timer, one worker step.
+ * It outlives every Activity, so a Lock finishes after the last one is gone.
+ * Everything here belongs to the main thread except an admission check.
+ */
+internal class AndroidLifecycleDriver(
     private val readDelay: () -> Int,
     private val deviceSafe: () -> Boolean,
     private val scheduler: VaultScheduler,
-    private val lockRequested: () -> Unit = {},
-    private val withoutHost: () -> Unit = {},
-    private val machine: (event: Int, nowMs: Long, deviceSafe: Boolean, delay: Int, epoch: Long) -> AutoLockDecision,
+    private val rust: (event: Int, nowMs: Long, facts: Int, arg: Long) -> LifecycleResult,
 ) {
-    private val activities = linkedMapOf<Any, () -> Unit>()
-    private val started = mutableSetOf<Any>()
+    interface Host { fun lifecycleFacts(): Int; fun lifecycleEffect(effect: Int) }
+    private val hosts = linkedSetOf<Host>()
+    private val started = mutableSetOf<Host>()
+    /** The callers each waiting ticket still owes an answer. */
+    private val replies = mutableMapOf<Long, MutableList<(Int) -> Unit>>()
     private var timer: AutoCloseable? = null
 
-    @Synchronized fun attach(activity: Any, lock: () -> Unit) { activities[activity] = lock }
+    fun attach(host: Host) { hosts.add(host) }
+    fun start(host: Host) {
+        // The last started host is the one a user sees and the one facts describe.
+        if (hosts.remove(host)) hosts.add(host)
+        started.add(host); active()
+    }
+    fun active() = admitted(send(LifecycleEvent.ACTIVE))
+    fun pause() { send(LifecycleEvent.INACTIVE) }
+    fun stop(host: Host) {
+        if (started.remove(host) && started.isEmpty())
+            send(LifecycleEvent.BACKGROUND, runCatching(readDelay).getOrDefault(-1).toLong())
+    }
+    /** Losing the last host is conservative: it always asks for a Lock. */
+    fun detach(host: Host) {
+        stop(host)
+        hosts.remove(host)
+        if (hosts.isEmpty()) lockImmediately()
+    }
+    fun lockImmediately() { send(LifecycleEvent.LOCK_NOW) }
+    fun checkBeforeAdmission() = admitted(send(LifecycleEvent.ADMISSION))
 
-    @Synchronized fun start(activity: Any) {
-        if (started.add(activity)) cancelTimer()
-        checkBeforeAdmission(AutoLockEvent.ACTIVE)
+    /** [reply] runs now, or when Rust answers the ticket it granted. */
+    fun request(event: Int, arg: Long = 0, reply: (Int) -> Unit) {
+        val result = send(event, arg)
+        if (result.reply != 0) reply(result.reply) else replies.getOrPut(result.ticket) { mutableListOf() }.add(reply)
     }
 
-    @Synchronized fun pause() { report(AutoLockEvent.INACTIVE) }
+    private fun admitted(result: LifecycleResult) = result.flags and LifecycleFlag.ADMITTED != 0
 
-    @Synchronized fun stop(activity: Any) {
-        if (!started.remove(activity) || started.isNotEmpty()) return
-        cancelTimer()
-        report(AutoLockEvent.BACKGROUND, runCatching(readDelay).getOrDefault(-1))
+    private fun send(event: Int, arg: Long = 0): LifecycleResult {
+        val facts = if (event in setOf(LifecycleEvent.WAKE, LifecycleEvent.USER_LOCK)) hosts.lastOrNull()?.lifecycleFacts() ?: 0 else 0
+        val safe = if (runCatching(deviceSafe).getOrDefault(false)) AdmissionFact.DEVICE_SAFE else 0
+        val result = report(event, facts or safe, arg)
+        val ticket = if (event == LifecycleEvent.WAKE) arg else 0
+        if (runCatching(scheduler::requireMain).isSuccess) apply(result, ticket) else scheduler.main { apply(result, ticket) }
+        return result
     }
 
-    /** Last-host destruction is conservative: it cannot leave an orphaned drain executor. */
-    @Synchronized fun detach(activity: Any): Boolean {
-        stop(activity)
-        activities.remove(activity)
-        return activities.isEmpty().also {
-            // onDestroy releases the outgoing Activity lease before this
-            // main-loop handoff can offer it to the process worker.
-            if (it && !report(AutoLockEvent.LOCK_NOW).lock) deliverLock()
+    private fun report(event: Int, facts: Int, arg: Long) =
+        runCatching { rust(event, scheduler.now(), facts, arg) }.getOrDefault(LifecycleResult.lost)
+
+    private fun apply(result: LifecycleResult, ticket: Long) {
+        // First, because an effect may report again and its timer is the newer one.
+        if (result.wakeMs > 0) {
+            timer?.close()
+            timer = scheduler.timeout(result.wakeMs) {
+                replies.keys.toList().ifEmpty { listOf(0L) }.forEach { send(LifecycleEvent.WAKE, it) }
+            }
         }
-    }
-
-    @Synchronized fun checkBeforeAdmission(event: Int = AutoLockEvent.ADMISSION) = report(event).admitted
-
-    @Synchronized fun lockImmediately() { report(AutoLockEvent.LOCK_NOW) }
-
-    /** Rust returns a timer only after stop cancelled the last one or when the current one fires. */
-    private fun report(event: Int, delay: Int = 0, epoch: Long = 0): AutoLockDecision = runCatching {
-        machine(event, scheduler.now(), runCatching(deviceSafe).getOrDefault(false), delay, epoch)
-    }.getOrDefault(AutoLockDecision(true, false)).also { decision ->
-        if (decision.lock) { cancelTimer(); lockRequested(); deliverLock() } else if (decision.timerMs > 0) {
-            timer = scheduler.timeout(decision.timerMs) { synchronized(this) { report(AutoLockEvent.TIMER, epoch = decision.timerEpoch) } }
+        for (bit in 0 until Int.SIZE_BITS) if (result.effects and (1 shl bit) != 0)
+            hosts.toList().forEach { it.lifecycleEffect(1 shl bit) }
+        if (result.flags and LifecycleFlag.DRAIN != 0) scheduler.worker {
+            val step = report(LifecycleEvent.DRAIN, 0, 0)
+            scheduler.main { apply(step, 0) }
         }
+        if (result.reply != 0) replies.remove(ticket)?.forEach { runCatching { it(result.reply) } }
     }
-
-    private fun deliverLock() = scheduler.main {
-        synchronized(this) { activities.values.lastOrNull()?.invoke() ?: scheduler.worker(withoutHost) }
-    }
-
-    private fun cancelTimer() { timer?.close(); timer = null }
 }
 
 internal object AndroidAutoLock {
-    @Volatile private var owner: AndroidAutoLockOwner? = null
+    @Volatile private var driver: AndroidLifecycleDriver? = null
     // Lock drains can wait for cleanup on the ordinary protected-work queue.
     // Keep their process-lived executor separate from that queue and Activities.
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    @Synchronized fun process(context: Context, selection: SessionSelection = AndroidSessionSelection.process): AndroidAutoLockOwner = owner ?: run {
+    @Synchronized fun process(context: Context): AndroidLifecycleDriver = driver ?: run {
         val app = context.applicationContext
         val store = AndroidVaultPresentationStore(VaultNamespace.directory(app.noBackupFilesDir.toPath(), "vault-presentation-v1"))
         val scheduler = object : VaultScheduler by SystemVaultScheduler() {
             override fun worker(body: () -> Unit) { worker.execute(body) }
         }
-        AndroidAutoLockOwner({ read(store) }, { deviceSafe(app) }, scheduler,
-            selection::lifecycleLockRequested, selection::drainWithoutHost, this::rust).also { owner = it }
+        AndroidLifecycleDriver({ read(store) }, { deviceSafe(app) }, scheduler) { event, nowMs, facts, arg ->
+            LifecycleResult.decode(NativeBridge.lifecycleEvent(event, nowMs, facts, arg))
+        }.also { driver = it }
     }
 
-    fun checkBeforeAdmission(): Boolean = owner?.checkBeforeAdmission() ?: true
-
-    /** Packet: status, lock, admitted, entered, timer epoch, timer milliseconds; any failure locks. */
-    private fun rust(event: Int, nowMs: Long, deviceSafe: Boolean, delay: Int, epoch: Long) =
-        NativeBridge.autoLockEvent(event, nowMs, if (deviceSafe) 1 else 0, delay, epoch)?.takeIf { it.size == 32 }
-            ?.let(ByteBuffer::wrap)?.let { it.int; AutoLockDecision(it.int != 0, it.int == 1, it.getLong(16), it.getLong(24)) }
-            ?: AutoLockDecision(true, false)
+    fun checkBeforeAdmission(): Boolean = driver?.checkBeforeAdmission() ?: true
 
     fun read(store: AndroidVaultPresentationStore): Int = store.readAutoLockDelay()
 

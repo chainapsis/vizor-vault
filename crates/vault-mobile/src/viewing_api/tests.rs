@@ -1101,7 +1101,8 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
     assert_eq!(close.status, VaultNativeStatus::Ok);
     assert_eq!(
         vault_passphrase_context_cancel(closing.context),
-        VaultNativeStatus::InvalidHandle
+        VaultNativeStatus::ViewingStale,
+        "the close owns this context now and still owes its drain"
     );
     assert_eq!(
         vault_passphrase_context_close_commit(close.close.clone()),

@@ -1,3 +1,5 @@
+use super::super::lifecycle::*;
+use super::test_commands::*;
 use super::*;
 use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
@@ -47,7 +49,7 @@ fn pause_fence(fence: &OnceLock<(Mutex<Pause>, std::sync::Condvar)>) {
     *state = Pause::default();
 }
 
-fn payload() -> Zeroizing<Vec<u8>> {
+pub(in crate::viewing_api) fn payload() -> Zeroizing<Vec<u8>> {
     let mut words = Zeroizing::new([0_u16; WORD_COUNT]);
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
@@ -61,7 +63,7 @@ fn payload() -> Zeroizing<Vec<u8>> {
     )
 }
 
-fn open_hidden(payload: &[u8]) {
+pub(in crate::viewing_api) fn open_hidden(payload: &[u8]) {
     let begun = vault_passphrase_context_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let phrase = b"public transition fixture";
@@ -93,7 +95,12 @@ fn open_hidden(payload: &[u8]) {
 }
 
 fn call(event: u32, now: u64, ticket: u64) -> VaultSessionTransitionResult {
-    vault_session_transition(event, now, ticket)
+    crate::viewing_api::session::test_commands::session_command(event, now, ticket)
+}
+
+fn close_reply(ticket: u64) -> u32 {
+    let owner = healthy_lock().unwrap();
+    owner.session_control.reply(ticket, owner.generation)
 }
 
 #[test]
@@ -258,7 +265,12 @@ fn lock_review_install_commit_cannot_publish_after_a_lock_fence() {
         );
     }
     let generation = owner().lock().unwrap().generation;
-    let fence = vault_auto_lock_event(auto_lock::AUTO_LOCK_LOCK_NOW, 0, 1, 0, 0);
+    let fence = crate::viewing_api::lifecycle::tests::auto_lock_event(
+        lifecycle::LIFECYCLE_LOCK_NOW,
+        0,
+        1,
+        0,
+    );
     assert_eq!(fence.lock, 1);
     assert_eq!(
         vault_viewing_install_commit(install.install),
@@ -451,13 +463,13 @@ fn lock_absorbs_hidden_close_in_each_request_order_with_an_exact_receipt() {
                 (call(SESSION_CLOSE_REQUEST, 2, 0), lock)
             }
         };
-        assert_eq!(close.changed, 1);
         drain_lock(lock, 3);
         for _ in 0..3 {
             if call(SESSION_CLOSE_STEP, 4, close.ticket).status == VaultNativeStatus::Ok {
                 break;
             }
         }
+        assert_eq!(close_reply(close.ticket), LIFECYCLE_REPLY_CLOSED);
         assert_eq!(
             call(SESSION_CLOSE_STEP, 5, close.ticket).status,
             VaultNativeStatus::Ok
@@ -511,7 +523,7 @@ fn absent_hidden_close_never_waits_for_or_faults_a_retryable_lock() {
         let lock = pending_lock.then(|| lock_claim(0));
         let close = call(SESSION_CLOSE_REQUEST, 1, 0);
         assert_eq!(close.status, VaultNativeStatus::Ok);
-        assert_eq!(close.changed, 0);
+        assert_eq!(close_reply(close.ticket), LIFECYCLE_REPLY_NOT_OPEN);
         assert_ne!(close.ticket, 0);
         assert_eq!(close.flags & SESSION_CLOSE_PENDING, 0);
         assert_eq!(
@@ -574,14 +586,15 @@ fn lock_expiry_keeps_a_retryable_fence_but_close_failure_is_sticky() {
 #[test]
 fn native_result_layout_and_input_rejection_preserve_the_live_owner() {
     use std::mem::{offset_of, size_of};
-    assert_eq!(size_of::<VaultSessionTransitionResult>(), 48);
+    assert_eq!(size_of::<VaultSessionTransitionResult>(), 40);
     assert_eq!(offset_of!(VaultSessionTransitionResult, ticket), 8);
     assert_eq!(offset_of!(VaultSessionTransitionResult, wallet_epoch), 32);
-    assert_eq!(offset_of!(VaultSessionTransitionResult, changed), 40);
     let _global = crate::global_c_abi_test_guard();
-    for (event, ticket) in [(0, 0), (13, 0), (SESSION_LOCK_STEP, 0), (SESSION_STATE, 1)] {
+    // Lock and close have no command here; they are lifecycle events.
+    let retired = (1..8).chain([0, 12, 13]).map(|event| (event, 0));
+    for (event, ticket) in retired.chain([(SESSION_STATE, 1), (SESSION_ADMISSION_END, 0)]) {
         assert_eq!(
-            call(event, 0, ticket).status,
+            vault_session_transition(event, ticket).status,
             VaultNativeStatus::InvalidInput
         );
         assert_eq!(call(SESSION_STATE, 0, 0).flags, 0);
@@ -669,24 +682,12 @@ fn a_late_primitive_retirement_cannot_acknowledge_a_successor_close() {
 }
 
 #[test]
-fn an_undelivered_native_grant_does_not_strand_or_revoke_another_executor() {
+fn an_undelivered_admission_does_not_strand_the_next_lock() {
     let _global = crate::global_c_abi_test_guard();
     let payload = payload();
     crate::install_viewing_for_test(&payload);
-    let lost = call(SESSION_LOCK_CLAIM, 0, 0);
-    session_delivery_failed(SESSION_LOCK_CLAIM, 1, &lost);
-    let state = call(SESSION_STATE, 0, 0);
-    assert_ne!(state.flags & SESSION_LOCK_PENDING, 0);
-    assert_eq!(state.flags & SESSION_LOCK_IN_FLIGHT, 0);
-    let current = lock_claim(2);
-    session_delivery_failed(SESSION_LOCK_CLAIM, 3, &lost);
-    assert_eq!(
-        call(SESSION_LOCK_CLAIM, 3, 0).status,
-        VaultNativeStatus::Pending
-    );
-    drain_lock(current, 4);
     let permit = call(SESSION_ADMISSION_BEGIN, 5, 0);
-    session_delivery_failed(SESSION_ADMISSION_BEGIN, 6, &permit);
+    session_delivery_failed(SESSION_ADMISSION_BEGIN, &permit);
     let current = lock_claim(7);
     drain_lock(current, 8);
     assert_eq!(call(SESSION_STATE, 0, 0).flags & SESSION_CLEANUP_FAULT, 0);
@@ -703,7 +704,7 @@ fn duplicate_completed_close_requests_preserve_the_receipt_until_a_new_hidden_ow
     drain_lock(lock, 2);
     let duplicate = call(SESSION_CLOSE_REQUEST, 3, 0);
     assert_eq!(duplicate.ticket, original);
-    assert_eq!(duplicate.changed, 1);
+    assert_eq!(close_reply(duplicate.ticket), LIFECYCLE_REPLY_CLOSED);
     assert_eq!(
         call(SESSION_CLOSE_STEP, 4, original).status,
         VaultNativeStatus::Ok

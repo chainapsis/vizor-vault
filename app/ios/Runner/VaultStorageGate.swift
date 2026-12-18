@@ -302,32 +302,6 @@ final class IOSPrivateWorkEffects {
     // Cleanup can detach this or another binding while effects are dispatched.
     for owner in Array(owners.values) { owner.applyRetirement() }
   }
-
-  /// Every result follows that exact owner's real native/resource cleanup.
-  @discardableResult
-  func applyRetirementsAndJoin(_ completion: @escaping (Bool) -> Void) -> () -> Void {
-    let snapshot = Array(owners.values)
-    guard !snapshot.isEmpty else { completion(true); return {} }
-    var remaining = snapshot.count
-    var confirmed = true
-    var replied = false
-    for owner in snapshot {
-      owner.whenEnded { clean in
-        guard !replied else { return }
-        confirmed = confirmed && clean
-        remaining -= 1
-        if remaining == 0 { replied = true; completion(confirmed) }
-      }
-    }
-    snapshot.forEach { $0.applyRetirement() }
-    // Deadline failure never attests cleanup or removes the exact native debt.
-    return {
-      guard !replied else { return }
-      replied = true
-      snapshot.forEach { $0.faultIfPending() }
-      completion(false)
-    }
-  }
 }
 
 final class IOSPrivateWorkRegistration {
@@ -339,7 +313,6 @@ final class IOSPrivateWorkRegistration {
   private var retirementApplied = false
   private var ended = false
   private var cleanupConfirmed = false
-  private var endWaiters: [(Bool) -> Void] = []
 
   init(kind: UInt32, work: IOSPrivateWork, ticket: UInt64, retire: @escaping (IOSPrivateWorkRetirement) -> Void,
        detach: @escaping (IOSPrivateWorkRegistration) -> Void) {
@@ -386,10 +359,6 @@ final class IOSPrivateWorkRegistration {
   }
 
   func fault() { work.fault() }
-  func faultIfPending() { if !ended { work.fault() } }
-  func whenEnded(_ completion: @escaping (Bool) -> Void) {
-    if ended { completion(cleanupConfirmed) } else { endWaiters.append(completion) }
-  }
 
   /// Only the exact payload/authorization/resource cleanup receipt calls this.
   @discardableResult
@@ -401,8 +370,6 @@ final class IOSPrivateWorkRegistration {
     detach(self)
     work.end(ticket)
     cleanupConfirmed = confirmed && !work.faulted
-    let waiters = endWaiters; endWaiters.removeAll()
-    waiters.forEach { $0(cleanupConfirmed) }
     return cleanupConfirmed
   }
 }

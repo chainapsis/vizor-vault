@@ -4,22 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrivateWorkEffectsTest {
-    @Test fun expiredJoinFaultsOnlyItsUndrainedSnapshotWithoutForgingEndReceipts() {
-        val work = TestPrivateWork()
-        val effects = PrivateWorkEffects { work }
-        val held = effects.begin(PrivateWorkCode.CREDENTIAL) {}!!
-        var replies = 0
-        val expire = effects.applyRetirementsAndJoin { clean -> assertFalse(clean); replies++ }
-        val later = effects.begin(PrivateWorkCode.SETUP) {}!!
-        expire(); expire()
-        assertEquals(1, replies)
-        assertTrue(work.faulted)
-        assertEquals(setOf(held.ticket, later.ticket), work.pending)
-        held.end(confirmed = true); later.end(confirmed = true)
-        assertEquals(1, replies)
-        assertTrue(work.pending.isEmpty())
-    }
-
     @Test fun exactRetirementKeepsDebtUntilTheResourceReceipt() {
         val work = TestPrivateWork()
         val effects = PrivateWorkEffects { work }

@@ -72,22 +72,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   let rustQueue = DispatchQueue(label: "com.keplr.vizor.vault.native-rust")
   private(set) lazy var lifecycleGate = IOSLifecycleGate(admission: { [weak self] in
-    self?.autoLock.admitsProtectedWork() == true
+    self?.lifecycle.admitsProtectedWork() == true
   })
   private var protectedDataObserver: NSObjectProtocol?
   private var protectedDataAvailableObserver: NSObjectProtocol?
   private var wordCoverObserver: NSObjectProtocol?
   private var wordCoverReason: String?
   private var wordDisplayCleanupFault = false
-  private lazy var autoLock = IOSAutoLockController(
-    protectedDataAvailable: { [weak self] in self?.protectedDataAvailable == true },
-    requestLock: { [weak self] in
-      let lock: () -> Void = { [weak self] in
-        self?.installCredentialCover(SessionCall())
-        self?.lockMultiWalletAfterBackground(SessionCall())
-      }
-      if Thread.isMainThread { lock() } else { DispatchQueue.main.async(execute: lock) }
-    })
+  private var lifecycle: IOSLifecycleDriver { vault.lifecycleDriver }
   private var protectedDataAvailable: Bool {
     #if DEBUG
     if let testProtectedDataAvailable { return testProtectedDataAvailable() }
@@ -166,7 +158,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?
   func testEnqueueRustWork(_ work: @escaping () -> Void) { rustQueue.async(execute: work) }
-  var testBackgroundLockIsInFlight: Bool { sessionLockTask != nil || sessionLockInFlight }
+  var testBackgroundLockIsInFlight: Bool { lifecycle.draining || sessionLockInFlight }
   #endif
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
     host: self, store: multiWallet, worker: rustQueue)
@@ -174,11 +166,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   // Existing OS worker cancellation fence, never a Dart session revision.
   private var multiWalletMutationEpoch: UInt64 = 1
   private var sessionSnapshot = IOSSessionSnapshot()
-  // Scheduling resource only; Rust owns whether this executor is current.
-  private var sessionLockTask: UInt64?
-  // Reply fan-out for the same Rust executor, not session/admission authority.
-  private var sessionLockWaiters: [UInt64: [(VaultSessionTransitionResult) -> Void]] = [:]
-  private var sessionLockReply: (UInt64, VaultSessionTransitionResult)?
   private var sessionTransitions: IOSSessionTransitions { vault.sessionTransitions }
   private var sessionLockPending: Bool {
     sessionTransitions.state().flags & VAULT_SESSION_LOCK_PENDING != 0
@@ -191,16 +178,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   private var backgroundRetirementTask: UIBackgroundTaskIdentifier = .invalid
   private var multiWalletForegroundResumePending = false
-  // One foreground request may wait behind an already running Rust executor.
-  // Consumed when a new attempt starts; expiry alone never schedules a loop.
-  private var sessionLockForegroundRetryPending = false
-  // Request policy only: Rust still owns the admission fence and exact drain.
-  private var sessionLockNeedsExplicitRetry = false
-  private func userLockRetryIsRequired() -> Bool {
-    if !sessionLockNeedsExplicitRetry { return false }
-    if !sessionLockPending { sessionLockNeedsExplicitRetry = false }
-    return sessionLockNeedsExplicitRetry
-  }
   private var multiWalletCleanupFault = false
   var storageGate: IOSVaultStorageGate { vault.storageGate }
   private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
@@ -301,7 +278,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   struct SessionContext {
     fileprivate let owner: NativeBridge
     var call: SessionCall { SessionCall() }
-    func userLockRetryIsRequired() -> Bool { owner.userLockRetryIsRequired() }
     func publishSessionState() -> Bool { owner.publishSessionState() }
     func interruptWordDisplay(_ reason: String) { owner.interruptWordDisplay(reason) }
     func readAutoLockDelay() throws -> Int { try owner.readAutoLockDelay() }
@@ -311,7 +287,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       get { owner.wordCoverReason }
       nonmutating set { owner.wordCoverReason = newValue }
     }
-    var autoLock: IOSAutoLockController { owner.autoLock }
+    var lifecycle: IOSLifecycleDriver { owner.lifecycle }
     var protectedDataAvailable: Bool { owner.protectedDataAvailable }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
     var biometricSettings: IOSBiometricSettingsOperation? { owner.biometricSettings }
@@ -363,22 +339,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       get { owner.multiWalletMutationEpoch }
       nonmutating set { owner.multiWalletMutationEpoch = newValue }
     }
-    var sessionLockTask: UInt64? {
-      get { owner.sessionLockTask }
-      nonmutating set { owner.sessionLockTask = newValue }
-    }
-    var sessionLockWaiters: [UInt64: [(VaultSessionTransitionResult) -> Void]] {
-      get { owner.sessionLockWaiters }
-      nonmutating _modify { yield &owner.sessionLockWaiters }
-    }
-    var sessionLockReply: (UInt64, VaultSessionTransitionResult)? {
-      get { owner.sessionLockReply }
-      nonmutating set { owner.sessionLockReply = newValue }
-    }
-    var sessionTransitions: IOSSessionTransitions { owner.sessionTransitions }
     var sessionLockPending: Bool { owner.sessionLockPending }
     var sessionLockInFlight: Bool { owner.sessionLockInFlight }
-    var sessionLockFailed: Bool { owner.sessionLockFailed }
     var backgroundRetirementTask: UIBackgroundTaskIdentifier {
       get { owner.backgroundRetirementTask }
       nonmutating set { owner.backgroundRetirementTask = newValue }
@@ -386,14 +348,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var multiWalletForegroundResumePending: Bool {
       get { owner.multiWalletForegroundResumePending }
       nonmutating set { owner.multiWalletForegroundResumePending = newValue }
-    }
-    var sessionLockForegroundRetryPending: Bool {
-      get { owner.sessionLockForegroundRetryPending }
-      nonmutating set { owner.sessionLockForegroundRetryPending = newValue }
-    }
-    var sessionLockNeedsExplicitRetry: Bool {
-      get { owner.sessionLockNeedsExplicitRetry }
-      nonmutating set { owner.sessionLockNeedsExplicitRetry = newValue }
     }
     var multiWalletCleanupFault: Bool {
       get { owner.multiWalletCleanupFault }
@@ -607,20 +561,33 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
   func admissionFailure(_ purpose: UInt32) -> IOSVaultFailure? {
-    let facts: [(UInt32, Bool)] = [
-      (VAULT_FACT_FOREGROUND, lifecycleGate.ticketIfActive() != nil),
-      (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
-      (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
-      (VAULT_FACT_OPERATION, nativeOperationActive),
-      (VAULT_FACT_CAMERA_OWNER, cameraAdmissions.hasOwner),
-      (VAULT_FACT_PRESENTATION, scanPreviewPresentation.hasWork),
-    ]
-    switch vault_admission(purpose, facts.reduce(0) { $1.1 ? $0 | $1.0 : $0 }) {
+    switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)) {
     case VAULT_ADMISSION_OK: return nil
     case VAULT_ADMISSION_INACTIVE: return .inactive
     case VAULT_ADMISSION_BUSY: return .busy
     default: return .storage
     }
+  }
+  private func nativeFacts(foreground: Bool) -> UInt32 {
+    Self.facts([
+      (VAULT_FACT_FOREGROUND, foreground),
+      (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
+      (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
+      (VAULT_FACT_OPERATION, nativeOperationActive),
+      (VAULT_FACT_CAMERA_OWNER, cameraAdmissions.hasOwner),
+      (VAULT_FACT_PRESENTATION, scanPreviewPresentation.hasWork),
+    ])
+  }
+  private static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
+  /// What a user Lock may join. It needs the OS foreground, not an admission.
+  private var lifecycleFacts: UInt32 {
+    nativeFacts(foreground: lifecycleGate.foregroundActive) | Self.facts([
+      (VAULT_FACT_ROOT_REGISTERED, storageGate.currentOwner.map(privateWorkEffects.ownsRoot) ?? false),
+      (VAULT_FACT_OPERATION, walletAttempt != nil || walletPasscodeChange != nil || responseDisplayId != nil),
+      (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations || cameraPermission.isPending),
+      (VAULT_FACT_UNREGISTERED, credentialOperations.hasPrivateWork && !privateWorkEffects.hasWork),
+      (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
+    ])
   }
   /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
   func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String) -> Bool {
@@ -686,14 +653,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   deinit {
-    if let sessionLockTask { _ = sessionTransitions.call(VAULT_SESSION_LOCK_ABANDON, ticket: sessionLockTask) }
     if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
     if let protectedDataAvailableObserver { NotificationCenter.default.removeObserver(protectedDataAvailableObserver) }
     if let wordCoverObserver { NotificationCenter.default.removeObserver(wordCoverObserver) }
   }
 
   private func installAutoLockProtection() {
-    _ = autoLock; _ = lifecycleGate
+    _ = lifecycleGate
+    lifecycle.worker = rustQueue
+    lifecycle.deviceSafe = { [weak self] in self?.protectedDataAvailable == true }
+    lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
+    lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
     wordCoverObserver = NotificationCenter.default.addObserver(
       forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
         guard let self, let window = note.object as? UIWindow,
@@ -708,7 +678,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
       object: nil, queue: .main) { [weak self] _ in
         self?.installCredentialCover(SessionCall())
-        self?.autoLock.lockImmediately()
+        self?.lifecycle.lockImmediately()
       }
     protectedDataAvailableObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.protectedDataDidBecomeAvailableNotification,
@@ -717,7 +687,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         // Foreground can arrive before protected data. Report the now-safe OS
         // fact again so Rust can reopen admission without another scene cycle.
         if self.lifecycleGate.foregroundActive {
-          self.autoLock.didBecomeActive()
+          self.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
           self.privateWorkEffects.applyRetirements()
         }
         self.resumeCustodyIfReady(SessionCall())
@@ -830,13 +800,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testGenericResult: ((Data?) -> Data?)?
   private var testGenericReset: (() -> Bool)?
   private(set) var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
-  var testMultiWalletBackgroundLock: (() throws -> Void)?
+  var testMultiWalletBackgroundLock: (() -> Void)? {
+    get { lifecycle.testBeforeLock }
+    set { lifecycle.testBeforeLock = newValue }
+  }
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
-  var testExplicitLockDeadlineCreated: ((DispatchWorkItem) -> Void)?
-  var testSessionLockDidClaim: ((UInt64) -> Void)?
-  var testSessionLockDidStep: ((VaultSessionTransitionResult) -> Void)?
-  var testDeferSessionLockStep: ((@escaping () -> Void) -> Void)?
-  func testRequestLifecycleLock() { autoLock.lockImmediately() }
+  func testRequestLifecycleLock() { lifecycle.lockImmediately() }
   var testPreparedSigningRoundHandoff: IOSSigningRoundCoordinator.PreparedHandoff { preparedRoundHandoff }
   func testReleaseTerminalSetupFlow() -> Bool {
     precondition(Thread.isMainThread)
@@ -1162,7 +1131,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     fileprivate let owner: NativeBridge
     var sessionCall: SessionCall { SessionCall() }
     var setupCall: SetupCall { SetupCall() }
-    var autoLock: IOSAutoLockController { owner.autoLock }
+    var lifecycle: IOSLifecycleDriver { owner.lifecycle }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
     var biometricSettings: IOSBiometricSettingsOperation? {
       get { owner.biometricSettings }

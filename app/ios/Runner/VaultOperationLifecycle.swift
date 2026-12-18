@@ -8,36 +8,16 @@ extension IOSVaultCoordinator {
 
   // One per coordinator. Only this file mutates the in-flight operation and its cleanup state.
   final class OperationLifecycle {
-    // Native queue resources only: Rust may finish close before its queued main
-    // callback delivers the OS cleanup continuation. No session authority lives here.
-    private let closeCallbackLock = NSLock()
-    private var closeCallbackWork = 0
+    /// Hidden closes whose OS cleanup continuation has not run yet.
+    fileprivate(set) var closeReplies = 0
     fileprivate(set) var operation: Operation?
     fileprivate var phraseDisplay: PhraseDisplay?
     fileprivate var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
     fileprivate var inactiveResetAttempted = false
-    // Coalesces duplicate OS background callbacks only. Rust's opaque close id
-    // owns admission, deadline, currentness and the actual close receipt.
+    // Coalesces duplicate OS background callbacks only.
     fileprivate var backgroundCloseAttempted = false
     fileprivate var retiringPhraseId: String?
     fileprivate var retiringPassphraseId: String?
-
-    var hasCloseCallbackWork: Bool {
-      closeCallbackLock.lock()
-      defer { closeCallbackLock.unlock() }
-      return closeCallbackWork != 0
-    }
-    fileprivate func retainCloseCallback() {
-      closeCallbackLock.lock()
-      defer { closeCallbackLock.unlock() }
-      closeCallbackWork += 1
-    }
-    fileprivate func releaseCloseCallback() {
-      closeCallbackLock.lock()
-      defer { closeCallbackLock.unlock() }
-      precondition(closeCallbackWork > 0)
-      closeCallbackWork -= 1
-    }
   }
 
   private static var operationStoreAccess: StoreAccess { lifecycleStoreAccess(LifecycleAccess()) }
@@ -258,39 +238,18 @@ extension IOSVaultCoordinator {
       completion?(.failure(.busy))
       return
     }
-    let transitions = sessionTransitions
-    let begun = resources.admission.transition { transitions.call(VAULT_SESSION_CLOSE_REQUEST) }
-    guard begun.status == 0, begun.ticket != 0 else {
-      _ = transitions.call(VAULT_SESSION_CLEANUP_FAILED, ticket: begun.ticket)
-      resources.latchCleanupFault()
-      completion?(.failure(.storage))
-      return
-    }
-    operationState.retainCloseCallback()
-    resources.worker.async {
-      var result = transitions.call(VAULT_SESSION_CLOSE_STEP, ticket: begun.ticket)
-      while result.status == VaultStatusCode.pending {
-        Thread.sleep(forTimeInterval: 0.01)
-        result = transitions.call(VAULT_SESSION_CLOSE_STEP, ticket: begun.ticket)
+    operationState.closeReplies += 1
+    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_CLOSE_HIDDEN, within: resources.admission.transition)) { reply in
+      self.operationState.closeReplies -= 1
+      switch reply {
+      case VAULT_LIFECYCLE_REPLY_CLOSED: completion?(.success(true))
+      case VAULT_LIFECYCLE_REPLY_NOT_OPEN: completion?(.success(false))
+      case VAULT_LIFECYCLE_REPLY_INTERRUPTED: completion?(.failure(.cancelled))
+      default:
+        self.resources.latchCleanupFault()
+        completion?(.failure(.storage))
       }
-      let terminal = result
-      DispatchQueue.main.async {
-        self.operationState.releaseCloseCallback()
-        // Re-read the exact terminal receipt after the queue hop. A successor
-        // selection must never receive this retired caller's completion.
-        let current =
-          terminal.status == 0
-          ? transitions.call(VAULT_SESSION_CLOSE_STEP, ticket: begun.ticket) : terminal
-        switch current.status {
-        case 0: completion?(.success(current.changed != 0))
-        case VaultStatusCode.viewingStale: completion?(.failure(.cancelled))
-        default:
-          _ = transitions.call(VAULT_SESSION_CLEANUP_FAILED, ticket: begun.ticket)
-          self.resources.latchCleanupFault()
-          completion?(.failure(.storage))
-        }
-        self.notifyCleanupWaiters()
-      }
+      self.notifyCleanupWaiters()
     }
   }
 

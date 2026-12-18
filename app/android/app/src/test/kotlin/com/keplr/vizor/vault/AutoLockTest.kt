@@ -34,170 +34,135 @@ class AutoLockTest {
         }
     }
 
-    /** Scripted stand-in for the Rust owner; its rule is tested in vault-mobile. */
-    private class Machine {
-        class Event(val code: Int, val now: Long, val safe: Boolean, val delay: Int, val epoch: Long)
+    private class Event(val code: Int, val now: Long, val facts: Int, val arg: Long)
+
+    /** The production driver over a scripted Rust owner, whose rules vault-mobile tests. */
+    private class Fixture(var delay: Int = 30) : AndroidLifecycleDriver.Host {
+        val clock = Clock()
+        var safe = true
+        var unreadable = false
         val events = mutableListOf<Event>()
-        var answer: (Event) -> AutoLockDecision = { AutoLockDecision(false, true) }
-        fun report(code: Int, now: Long, safe: Boolean, delay: Int, epoch: Long) =
-            Event(code, now, safe, delay, epoch).also(events::add).let(answer)
+        val effects = mutableListOf<Int>()
+        var answer: (Event) -> LifecycleResult = { LifecycleResult(flags = LifecycleFlag.ADMITTED) }
+        val owner = AndroidLifecycleDriver({ if (unreadable) error("Unavailable setting") else delay }, { safe }, clock) {
+            code, now, facts, arg -> Event(code, now, facts, arg).also(events::add).let(answer)
+        }
+        init { owner.attach(this); owner.start(this); events.clear() }
+        var facts = AdmissionFact.FOREGROUND
+        override fun lifecycleFacts() = facts
+        override fun lifecycleEffect(effect: Int) { effects += effect }
         fun codes() = events.map { it.code }
     }
 
-    private class Fixture(var delay: Int = 30) {
-        val clock = Clock()
-        val machine = Machine()
-        var safe = true
-        var unreadable = false
-        var requests = 0
-        var locks = 0
-        val owner = AndroidAutoLockOwner({ if (unreadable) error("Unavailable setting") else delay },
-            { safe }, clock, { requests++ }, machine = machine::report)
-        val activity = Any()
-        init { owner.attach(activity) { locks++ }; owner.start(activity); machine.events.clear() }
-        fun background() { owner.stop(activity) }
-        fun lockOn(vararg codes: Int) { machine.answer = { AutoLockDecision(it.code in codes, it.code !in codes) } }
-    }
-
-    @Test fun lifecycleReportsEachEventWithTheSleepInclusiveClockAndCapturedPreference() {
+    @Test fun eachEventCarriesTheSleepInclusiveClockAndOnlyTheFactsRustReads() {
         val f = Fixture(60); f.clock.time = 5_000
-        f.owner.pause(); f.background(); f.owner.checkBeforeAdmission()
-        f.clock.time = 6_000; f.owner.start(f.activity); f.owner.checkBeforeAdmission(AutoLockEvent.ACTIVE)
-        assertEquals(listOf(AutoLockEvent.INACTIVE, AutoLockEvent.BACKGROUND, AutoLockEvent.ADMISSION,
-            AutoLockEvent.ACTIVE, AutoLockEvent.ACTIVE), f.machine.codes())
-        assertEquals(listOf(5_000L, 5_000L, 5_000L, 6_000L, 6_000L), f.machine.events.map { it.now })
-        assertEquals(60, f.machine.events[1].delay)
-        assertTrue(f.machine.events.all { it.safe })
-        assertEquals(0, f.requests)
+        f.owner.pause(); f.owner.stop(f); f.owner.checkBeforeAdmission()
+        f.clock.time = 6_000; f.owner.start(f); f.owner.active()
+        f.answer = { LifecycleResult(ticket = 4) }; f.owner.request(LifecycleEvent.USER_LOCK, 1) {}
+        assertEquals(listOf(LifecycleEvent.INACTIVE, LifecycleEvent.BACKGROUND, LifecycleEvent.ADMISSION,
+            LifecycleEvent.ACTIVE, LifecycleEvent.ACTIVE, LifecycleEvent.USER_LOCK), f.codes())
+        assertEquals(listOf(5_000L, 5_000L, 5_000L, 6_000L, 6_000L, 6_000L), f.events.map { it.now })
+        assertEquals(60L, f.events[1].arg); assertEquals(1L, f.events[5].arg)
+        assertTrue(f.events.take(5).all { it.facts == AdmissionFact.DEVICE_SAFE })
+        assertEquals(AdmissionFact.DEVICE_SAFE or AdmissionFact.FOREGROUND, f.events[5].facts)
     }
 
     @Test fun unreadableOrInvalidPreferenceAndUnknownDeviceSafetyAreReportedForRustToLock() {
-        for ((unreadable, delay, expected) in listOf(Triple(true, 30, -1), Triple(false, 31, 31))) {
-            val f = Fixture(delay); f.unreadable = unreadable; f.background()
-            assertEquals(expected, f.machine.events.single().delay)
+        for ((unreadable, delay, expected) in listOf(Triple(true, 30, -1L), Triple(false, 31, 31L))) {
+            val f = Fixture(delay); f.unreadable = unreadable; f.owner.stop(f)
+            assertEquals(expected, f.events.single().arg)
         }
-        val f = Fixture()
-        val owner = AndroidAutoLockOwner({ 30 }, { error("Unavailable power state") }, f.clock, machine = f.machine::report)
-        owner.checkBeforeAdmission()
-        assertFalse(f.machine.events.single().safe)
+        val facts = mutableListOf<Int>()
+        AndroidLifecycleDriver({ 30 }, { error("Unavailable power state") }, Clock()) { _, _, seen, _ ->
+            facts += seen; LifecycleResult()
+        }.checkBeforeAdmission()
+        assertEquals(listOf(0), facts)
     }
 
     @Test fun admissionIsExactlyRustsAnswer() {
         val f = Fixture()
         for (admitted in listOf(true, false, true)) {
-            f.machine.answer = { AutoLockDecision(false, admitted) }
-            for (event in listOf(AutoLockEvent.ADMISSION, AutoLockEvent.ACTIVE))
-                assertEquals(admitted, f.owner.checkBeforeAdmission(event))
+            f.answer = { LifecycleResult(flags = if (admitted) LifecycleFlag.ADMITTED else LifecycleFlag.ENTERED) }
+            assertEquals(admitted, f.owner.checkBeforeAdmission()); assertEquals(admitted, f.owner.active())
         }
-        f.clock.drain(); assertEquals(0, f.requests); assertEquals(0, f.locks)
     }
 
-    @Test fun eachLockAnswerSettlesRequestPolicyNowAndReachesTheActivityOnceOnMain() {
-        val f = Fixture(); f.lockOn(AutoLockEvent.ADMISSION)
-        assertFalse(f.owner.checkBeforeAdmission())
-        assertEquals(1, f.requests); assertEquals(0, f.locks)
-        f.machine.answer = { AutoLockDecision(false, false) }
-        assertFalse(f.owner.checkBeforeAdmission()); f.owner.lockImmediately()
-        f.clock.drain(); assertEquals(1, f.requests); assertEquals(1, f.locks)
-        f.lockOn(AutoLockEvent.LOCK_NOW); f.owner.lockImmediately(); f.clock.drain()
-        assertEquals(2, f.requests); assertEquals(2, f.locks)
+    @Test fun effectsRunFromTheLowestBitAndTheOneTimerIsReplaced() {
+        val f = Fixture(); f.answer = { LifecycleResult(effects = 127, wakeMs = 1_500) }
+        f.owner.lockImmediately(); f.owner.lockImmediately()
+        assertEquals(listOf(1, 2, 4, 8, 16, 32, 64).let { it + it }, f.effects)
+        assertEquals(listOf(true, false), f.clock.timers.map { it.cancelled })
+        f.answer = { LifecycleResult() }; f.owner.lockImmediately()
+        assertFalse("Zero leaves the timer alone", f.clock.timers.last().cancelled)
     }
 
-    @Test fun returningAtExpiryStaysBlockedThroughDeliveryUntilRustClearsTheFence() {
-        val clock = Clock()
-        val selection = TestSessionDriver().selection()
-        var expire = false
-        val owner = testAutoLockOwner(clock, selection) { expire && it == AutoLockEvent.ACTIVE }
-        val activity = Any()
-        owner.attach(activity) {}
-        owner.start(activity)
-        owner.stop(activity)
-        expire = true
-        owner.start(activity)
-        expire = false
-        assertTrue("The fence precedes delivery", selection.isDraining())
-        assertFalse(owner.checkBeforeAdmission(AutoLockEvent.ACTIVE))
-        assertFalse(owner.checkBeforeAdmission())
-        clock.drain()
-        assertFalse(owner.checkBeforeAdmission())
-        val lease = checkNotNull(selection.begin())
-        assertFalse(owner.checkBeforeAdmission())
-        assertTrue(selection.complete(lease, true))
-        assertTrue(owner.checkBeforeAdmission(AutoLockEvent.ACTIVE))
+    @Test fun everyWaitingCallerGetsTheOneAnswerForItsTicket() {
+        val f = Fixture(); val replies = mutableListOf<String>()
+        f.answer = { LifecycleResult(ticket = 9, wakeMs = 10) }
+        f.owner.request(LifecycleEvent.USER_LOCK) { replies += "a$it"; error("A dead channel") }
+        f.owner.request(LifecycleEvent.USER_LOCK) { replies += "b$it" }
+        f.answer = { LifecycleResult(reply = LifecycleReply.BUSY) }
+        f.owner.request(LifecycleEvent.USER_LOCK) { replies += "c$it" }
+        assertEquals("A refusal answers at once", listOf("c2"), replies)
+        // A reply on another event is never for a ticket, even if its argument matches.
+        f.delay = 9; f.owner.stop(f); assertEquals(listOf("c2"), replies)
+        f.answer = { LifecycleResult(reply = LifecycleReply.LOCKED) }; f.events.clear()
+        f.clock.timers.last().body(); f.clock.timers.last().body()
+        assertEquals(listOf("c2", "a1", "b1"), replies)
+        assertEquals(listOf(9L, 0L), f.events.map { it.arg })
     }
 
-    @Test fun aTimerAnswerSchedulesOneRecheckThatEchoesItsEpochAndReturnCancelsIt() {
+    @Test fun theWorkerStepRunsOffMainAndItsResultSchedulesTheNextWake() {
         val f = Fixture()
-        f.machine.answer = { if (it.code == AutoLockEvent.BACKGROUND) AutoLockDecision(false, false, 7, 30_000) else AutoLockDecision(false, true) }
-        f.background(); val first = f.clock.timers.single(); assertEquals(30_000L, first.due)
-        f.machine.answer = { AutoLockDecision(false, false, it.epoch, 1) }
-        f.clock.time = 29_999; first.body()
-        assertEquals(7L, f.machine.events.last().epoch); assertEquals(30_000L, f.clock.timers.last().due)
-        f.lockOn(AutoLockEvent.TIMER); f.clock.time = 30_000; f.clock.timers.last().body(); f.clock.drain()
-        assertEquals(1, f.requests); assertEquals(1, f.locks)
-        val g = Fixture()
-        g.machine.answer = { AutoLockDecision(false, false, 1, if (it.code == AutoLockEvent.BACKGROUND) 30_000 else 0) }
-        g.background(); g.owner.start(g.activity)
-        assertTrue(g.clock.timers.single().cancelled)
+        f.answer = { if (it.code == LifecycleEvent.DRAIN) LifecycleResult(wakeMs = 1) else LifecycleResult(flags = LifecycleFlag.DRAIN) }
+        f.owner.lockImmediately()
+        assertEquals(listOf(LifecycleEvent.LOCK_NOW), f.codes())
+        f.clock.drainWorkers(); assertTrue("Only main applies a result", f.clock.timers.isEmpty())
+        f.clock.drain()
+        assertEquals(listOf(LifecycleEvent.LOCK_NOW, LifecycleEvent.DRAIN), f.codes())
+        assertEquals(1L, f.clock.timers.single().due)
     }
 
     @Test fun repeatedStopsAndMultiWindowReportOneBackground() {
-        val f = Fixture(); val other = Any()
-        f.owner.attach(other) { f.locks++ }; f.owner.start(other); f.machine.events.clear()
-        f.background(); assertTrue(f.machine.events.isEmpty())
-        f.owner.stop(other); f.owner.stop(other); f.background()
-        assertEquals(listOf(AutoLockEvent.BACKGROUND), f.machine.codes())
+        val f = Fixture(); val other = Fixture()
+        f.owner.attach(other); f.owner.start(other); f.events.clear()
+        f.owner.stop(f); assertTrue(f.events.isEmpty())
+        f.owner.stop(other); f.owner.stop(other); f.owner.stop(f)
+        assertEquals(listOf(LifecycleEvent.BACKGROUND), f.codes())
     }
 
-    @Test fun screenOffFollowedByLifecycleStopReportsTheStopWithoutAnotherLock() {
-        val f = Fixture(); f.lockOn(AutoLockEvent.LOCK_NOW)
-        f.owner.lockImmediately(); f.clock.drain()
-        f.background(); f.background(); f.clock.drain()
-        assertEquals(listOf(AutoLockEvent.LOCK_NOW, AutoLockEvent.BACKGROUND), f.machine.codes())
-        assertEquals(1, f.requests); assertEquals(1, f.locks); assertTrue(f.clock.timers.isEmpty())
+    @Test fun aUserLockReadsTheFactsOfTheLastStartedWindow() {
+        val f = Fixture(); val other = Fixture().apply { facts = AdmissionFact.ROOT }
+        f.answer = { LifecycleResult(reply = LifecycleReply.BUSY) }
+        fun asked(): Int { f.owner.request(LifecycleEvent.USER_LOCK) {}; return f.events.last().facts and AdmissionFact.DEVICE_SAFE.inv() }
+        f.owner.attach(other); f.owner.start(other); assertEquals(AdmissionFact.ROOT, asked())
+        f.owner.start(f); assertEquals(AdmissionFact.FOREGROUND, asked())
     }
 
-    @Test fun aFailingOwnerFailsClosed() {
-        val f = Fixture(); f.machine.answer = { error("Rust owner unavailable") }
-        assertFalse(f.owner.checkBeforeAdmission()); f.clock.drain()
-        assertEquals(1, f.requests); assertEquals(1, f.locks)
+    @Test fun aFailingOwnerCoversAdmitsNothingAndAsksAgain() {
+        val f = Fixture(); f.answer = { error("Rust owner unavailable") }
+        assertFalse(f.owner.checkBeforeAdmission())
+        assertEquals(listOf(LifecycleEffect.COVER, LifecycleEffect.RETIRE, LifecycleEffect.PUBLISH), f.effects)
+        assertEquals(1_000L, f.clock.timers.single().due)
+        var reply = 0; f.owner.request(LifecycleEvent.USER_LOCK) { reply = it }
+        assertEquals(LifecycleReply.STORAGE, reply)
     }
 
-    @Test fun expiredSelectionCannotStartANativeStoreUseWhileLockDeliveryIsQueued() {
-        val clock = Clock(); val driver = TestSessionDriver(); val activity = Any()
-        lateinit var owner: AndroidAutoLockOwner
-        val admission = SessionSelection(driver, { 0L }, {}, { owner.checkBeforeAdmission() })
-        owner = testAutoLockOwner(clock, admission) { it == AutoLockEvent.ADMISSION }
-        owner.attach(activity) {}; owner.start(activity); owner.stop(activity)
-        owner.checkBeforeAdmission()
+    @Test fun expiredSelectionCannotStartANativeStoreUseWhileItsLockIsQueued() {
+        val clock = Clock(); val driver = TestSessionDriver().apply { expires = { it == LifecycleEvent.ADMISSION } }
+        val owner = testLifecycleDriver(clock) { driver }
+        val admission = SessionSelection(driver) { owner.checkBeforeAdmission() }
         assertEquals(VaultFailureCode.INACTIVE,
             assertThrows(VaultFailure::class.java) { admission.admit { fail("Expired selection admitted a protected read") } }.code)
-        assertEquals(4, driver.call(SessionCommand.ADMISSION_BEGIN, 0, 0).status)
+        assertEquals(4, driver.call(SessionCommand.ADMISSION_BEGIN, 0).status)
     }
 
-    @Test fun aRetiredDeliveryCannotIssueALockAgainstAFreshNativeSelection() {
-        val admission = TestSessionDriver().selection(); val clock = Clock(); var locks = 0; var expired = true
-        val owner = testAutoLockOwner(clock, admission) { expired && it == AutoLockEvent.ADMISSION }
-        val activity = Any()
-        owner.attach(activity) {
-            if (admission.isDraining()) admission.begin()?.let { ticket ->
-                admission.lockIfCurrent(ticket) { locks++; true }
-                admission.complete(ticket, true)
-            }
-        }
-        owner.start(activity); owner.stop(activity)
-        owner.checkBeforeAdmission(); assertTrue(admission.isDraining()); expired = false
-        // Resume's existing lock retry drained this exact fence before a new unlock.
-        val ticket = checkNotNull(admission.begin()); admission.complete(ticket, true)
-        owner.start(activity); clock.drain(); assertEquals(0, locks)
-    }
-
-    @Test fun destructionOfOneWindowDoesNotLockAnotherButTheLastHostCannotOrphanADrain() {
-        val f = Fixture(); val other = Any(); f.lockOn(AutoLockEvent.LOCK_NOW)
-        f.owner.attach(other) {}; f.owner.start(other)
-        assertFalse(f.owner.detach(f.activity)); assertEquals(0, f.requests)
-        assertTrue(f.owner.detach(other)); assertEquals(1, f.requests)
-        f.clock.drain(); assertEquals("No host remains to lock", 0, f.locks)
+    @Test fun onlyLosingTheLastWindowAsksForALock() {
+        val f = Fixture(); val other = Fixture()
+        f.owner.attach(other); f.owner.start(other); f.events.clear()
+        f.owner.detach(f); assertTrue(f.events.isEmpty())
+        f.owner.detach(other)
+        assertEquals(listOf(LifecycleEvent.BACKGROUND, LifecycleEvent.LOCK_NOW), f.codes())
     }
 
     @Test fun onlyCanonicalPreferenceRecordsRoundTripAndAbsenceMeans30() {

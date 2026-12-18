@@ -64,7 +64,7 @@ class MainActivityAddressCaptureClosureTest {
         lateinit var root: AndroidVaultStorageGate.Owner
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
-                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session")
+                if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session")
             } as VaultNativeSessions, { root }, {})
         val revocations = mutableListOf<Boolean>()
         val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { false },
@@ -131,7 +131,7 @@ class MainActivityAddressCaptureClosureTest {
             val vault = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(),
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                     arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
-                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session") } as VaultNativeSessions,
+                if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session") } as VaultNativeSessions,
                 { owner }, {}, nativeAccess = object : VaultNativeAccess by DirectVaultNativeAccess {
                     override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray =
                         throw VaultFailure(VaultFailureCode.CANCELLED)

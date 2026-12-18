@@ -72,7 +72,7 @@ class SigningCredentialCancellationTest {
         }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
-                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No native session read") } as VaultNativeSessions,
+                if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session read") } as VaultNativeSessions,
             { storage }, {}, nativeAccess = native, passcodePresenter = AndroidWalletPasscodePresenter(),
             biometricPresenter = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization() = WalletSigningAuthorization(
