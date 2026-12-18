@@ -79,6 +79,9 @@ class VaultObservationChannelTest {
             f.busy = true
             f.dispatch(method)
             assertEquals("vault_busy", f.error)
+            f.foreground = false
+            f.dispatch(method)
+            assertEquals("Rust's code crosses unchanged", "vault_inactive", f.error)
             f.storage.block()
             f.dispatch(method)
             assertEquals("vault_storage", f.error)
@@ -90,20 +93,20 @@ class VaultObservationChannelTest {
     }
 
     @Test fun staleRustOrStorageGenerationCannotPublishAfterWorkerReturns() {
-        val invalidate = listOf<(Fixture) -> Unit>(
-            { it.admission.transition {} },
-            { it.storage.reserveOwner().close() },
-            { it.foreground = false },
-            { it.busy = true },
+        val invalidate = listOf<Pair<String, (Fixture) -> Unit>>(
+            "vault_inactive" to { it.admission.transition {} },
+            "vault_inactive" to { it.storage.reserveOwner().close() },
+            "vault_inactive" to { it.foreground = false },
+            "vault_busy" to { it.busy = true },
         )
-        for (method in observations) for (change in invalidate) {
+        for (method in observations) for ((code, change) in invalidate) {
             val f = Fixture()
             f.dispatch(method)
             f.worker.step()
             change(f)
             f.ui.step()
             assertEquals(listOf("inspect", "error"), f.events)
-            assertEquals("vault_inactive", f.error)
+            assertEquals(code, f.error)
             assertNull(f.value)
         }
     }
@@ -130,7 +133,6 @@ class VaultObservationChannelTest {
             f.storage.block()
             f.ui.step()
             assertEquals("vault_storage", f.error)
-            assertEquals("Custody cleanup was not confirmed.", f.message)
             assertEquals(listOf("inspect", "error"), f.events)
         }
     }

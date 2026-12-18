@@ -174,6 +174,12 @@ uint32_t vault_work_pending(void);
 #define VAULT_ADMISSION_BUSY 3u
 uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 
+/* One while the registered round or scan may keep its display and continue.
+ * Native names the exact work and reports only its own cleanup and root. */
+#define VAULT_RETAIN_CLOSING 1u
+#define VAULT_RETAIN_ROOT_LOST 2u
+uint32_t vault_work_retained(uint64_t ticket, uint32_t facts);
+
 /* Shared session transition commands. A ticket is an exact process-local
  * executor/close/admission id, never a display or custody authorization.
  * now_ms is sleep-inclusive monotonic time. Commands 2/6/9 grant a nonzero id;

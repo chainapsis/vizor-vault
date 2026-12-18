@@ -99,11 +99,11 @@ final class _WalletRetirement {
       try {
         _record(attempt, await _client.launch(attempt.id));
       } catch (error) {
-        // A typed admission refusal can leave no native attempt. Only an
+        // A busy or inactive refusal means the removal never began. Only an
         // exact absent query may release that refusal; unknown replies retain
         // their existing unconfirmed-removal recovery path.
         attempt.launchRefused =
-            error is NativeFailure && error.code == 'vault_busy';
+            error is NativeFailure && NativeFailureInfo(error).deferred;
         _retainFailure(attempt, error);
         await _query(attempt);
       }

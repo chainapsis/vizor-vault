@@ -227,6 +227,7 @@ protocol IOSPrivateWork: AnyObject {
   func begin() -> UInt64?
   func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool
   func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool
   func end(_ ticket: UInt64)
   func fault()
   var faulted: Bool { get }
@@ -251,6 +252,7 @@ final class IOSRustPrivateWork: IOSPrivateWork {
     default: fault(); return .unknown
     }
   }
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool { vault_work_retained(ticket, facts) == 1 }
   func end(_ ticket: UInt64) { if vault_work_end(ticket) != 0 { fault() } }
   func fault() { _ = vault_work_fault(kind) }
   var faulted: Bool { vault_work_faults() != 0 }
@@ -347,6 +349,10 @@ final class IOSPrivateWorkRegistration {
 
   var faulted: Bool { work.faulted }
   var live: Bool { !ended && work.retirement(ticket) == .live }
+  /// Rust decides whether this exact work may keep its display.
+  func retained(closing: Bool, rootLost: Bool) -> Bool {
+    !ended && work.retained(ticket, facts: (closing ? VAULT_RETAIN_CLOSING : 0) | (rootLost ? VAULT_RETAIN_ROOT_LOST : 0))
+  }
   /// Captured on main; workers query only the immutable exact Rust receipt.
   func liveReceipt() -> () -> Bool {
     let work = work, ticket = ticket

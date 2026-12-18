@@ -19,6 +19,7 @@ internal class TestPrivateWork : PrivateWork {
     }
     override fun retirement(ticket: Long) =
         if (ticket in pending) retirements[ticket] ?: PrivateWorkRetirement.LIVE else PrivateWorkRetirement.UNKNOWN
+    override fun retained(ticket: Long, facts: Int) = facts == 0 && !faulted && retirement(ticket) == PrivateWorkRetirement.LIVE
     override fun end(ticket: Long) { if (!pending.remove(ticket) || failEnd) faulted = true }
     override fun fault() { faulted = true }
 }

@@ -91,5 +91,23 @@ pub extern "C" fn vault_admission(purpose: u32, facts: u32) -> u32 {
     })
 }
 
+/// The native operation began its own cleanup.
+pub const VAULT_RETAIN_CLOSING: u32 = 1;
+/// Its storage root closed, faulted or was replaced.
+pub const VAULT_RETAIN_ROOT_LOST: u32 = 2;
+
+/// One while a registered signing round or scan may keep its display and
+/// continue: registered, not retired, no cleanup fault and no native fact
+/// against it. Native identifies the object; this decides its eligibility.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_work_retained(ticket: u64, facts: u32) -> u32 {
+    if facts != 0 || crate::ensure_custody_healthy().is_err() {
+        return 0;
+    }
+    owner().lock().map_or(0, |owner| {
+        u32::from(!owner.session_control.cleanup_faulted() && owner.private_work.live(ticket))
+    })
+}
+
 #[cfg(test)]
 mod tests;

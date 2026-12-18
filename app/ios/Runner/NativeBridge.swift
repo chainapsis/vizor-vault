@@ -628,11 +628,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     result(Self.flutterError(failure: failure, message: message))
     return true
   }
-  /// Dart releases an observation or removal that never began only on busy, so inactive reads as busy.
-  static func unadmittedFailure(_ failure: IOSVaultFailure) -> IOSVaultFailure {
-    if case .storage = failure { return .storage }
-    return .busy
-  }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   private var fixtureNetworkChannel: FlutterMethodChannel?
   func activateFixtureNetwork(_ target: Int, complete: @escaping (Bool) -> Void) {

@@ -286,16 +286,18 @@ void main() {
     );
   }
 
-  for (final blocked in [false, true]) {
+  for (final (code, blocked) in [
+    for (final code in ['vault_busy', 'vault_inactive'])
+      for (final blocked in [false, true]) (code, blocked),
+  ]) {
     test(
-      'busy removal launch with no native attempt can close blocked=$blocked',
+      '$code removal launch with no native attempt can close blocked=$blocked',
       () async {
         if (blocked) await rig.fault();
         final origin = rig.app.stage;
         final fault = rig.app.custodyFault;
         final reads = rig.vault.inspections;
-        rig.retirement.onLaunch = (_) =>
-            Future.error(const NativeFailure('vault_busy'));
+        rig.retirement.onLaunch = (_) => Future.error(NativeFailure(code));
         rig.retirement.onCancel = (_) async => RetirementStatus.absent;
         rig.app.openRetirement();
         await rig.app.launchRetirement();

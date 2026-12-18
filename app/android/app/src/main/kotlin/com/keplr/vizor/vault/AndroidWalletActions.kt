@@ -350,9 +350,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     fun inspectVaultWithViewing(result: MethodChannel.Result) {
         activity.admissionRefusal(Admit.START)?.let { refusal ->
             if (refusal == VaultFailureCode.STORAGE) appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
-            // Dart defers an inspection that was never admitted.
-            result.error(if (refusal == VaultFailureCode.STORAGE) "vault_storage" else "vault_busy",
-                "Vault inspection is unavailable now.", null)
+            result.error(androidVaultChannelCode(refusal), "Vault inspection is unavailable now.", null)
             return
         }
         val requestEpoch = ++vaultInspectEpoch
@@ -364,12 +362,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 inspectVaultNativeEntry()
             } else null
             activity.runOnUiThread {
-                if (requestEpoch != vaultInspectEpoch || activity.admissionRefusal(Admit.READ) != null ||
-                    !activity.rustAdmission.isCurrent(ticket) || storageTicket == null ||
-                    !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) {
-                    result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                    return@runOnUiThread
-                }
+                if (inspectionInterrupted(requestEpoch, result) { activity.rustAdmission.isCurrent(ticket) &&
+                        storageTicket != null && AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) }) return@runOnUiThread
                 if (inventory.state != VaultInventoryState.LOCKED) {
                     launchInventoryObserved = true
                     appPrivacyCover.observeInventory(if (inventory.state == VaultInventoryState.EMPTY)
@@ -425,20 +419,23 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         probeExecutor.execute {
             val locked = releaseWalletFlowNative(ByteArray(0), lockSelectedWallet = true)
             activity.runOnUiThread {
-                if (requestEpoch != vaultInspectEpoch || activity.admissionRefusal(Admit.READ) != null) {
-                    result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                } else if (locked.isFailure) {
-                    result.error("vault_storage", "Vault inspection did not complete.", null)
-                } else completion()
+                if (inspectionInterrupted(requestEpoch, result)) return@runOnUiThread
+                if (locked.isFailure) result.error("vault_storage", "Vault inspection did not complete.", null)
+                else completion()
             }
         }
     }
 
-    private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
-        presentVaultInspectUnlockNow(requestEpoch, result)
+    /** Relays Rust's refusal. Only a replaced request or storage ticket is native's own interruption. */
+    private fun inspectionInterrupted(requestEpoch: Long, result: MethodChannel.Result,
+        observed: Int = 0, current: () -> Boolean = { true }): Boolean {
+        val refusal = activity.admissionRefusal(Admit.READ, observed)
+            ?: VaultFailureCode.INACTIVE.takeUnless { requestEpoch == vaultInspectEpoch && current() } ?: return false
+        result.error(androidVaultChannelCode(refusal), "Vault inspection was interrupted.", null)
+        return true
     }
 
-    private fun presentVaultInspectUnlockNow(requestEpoch: Long, result: MethodChannel.Result) {
+    private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
         appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
         presentWalletAction(1, admission = result as? CredentialOperationAdmission) { outcome ->
             if (requestEpoch != vaultInspectEpoch) {
@@ -461,12 +458,10 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     } else null
                     activity.runOnUiThread {
                         // The credential prompt may still be leaving the foreground.
-                        if (requestEpoch != vaultInspectEpoch ||
-                            activity.admissionRefusal(Admit.READ, AdmissionFact.FOREGROUND) != null ||
-                            !activity.rustAdmission.isCurrent(refreshedTicket) || refreshedStorageTicket == null ||
-                            !AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket)) {
-                            result.error("vault_inactive", "Vault inspection was interrupted.", null)
-                        } else if (refreshed.state != VaultInventoryState.LOCKED ||
+                        if (inspectionInterrupted(requestEpoch, result, AdmissionFact.FOREGROUND) {
+                                activity.rustAdmission.isCurrent(refreshedTicket) && refreshedStorageTicket != null &&
+                                    AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket) }) return@runOnUiThread
+                        if (refreshed.state != VaultInventoryState.LOCKED ||
                             refreshedEntry != VaultInspectContract.NativeEntry.OPENED) {
                             result.error("vault_unavailable", "Vault inspection did not complete.", null)
                         } else {

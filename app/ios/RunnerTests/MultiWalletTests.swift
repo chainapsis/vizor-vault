@@ -3691,7 +3691,7 @@ final class MultiWalletTests: XCTestCase {
         "Rust must fence in the report, not behind the held worker")
       XCTAssertTrue(bridge.requiresPrivacyCover)
       messenger.call("vaultInventory", arguments: nil) { result in
-        XCTAssertEqual((result as? FlutterError)?.code, "vault_busy")
+        XCTAssertEqual((result as? FlutterError)?.code, "vault_inactive")
         rejected.fulfill()
       }
     }

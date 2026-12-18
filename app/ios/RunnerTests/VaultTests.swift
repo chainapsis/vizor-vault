@@ -958,6 +958,7 @@ final class IOSTestPrivateWork: IOSPrivateWork {
   func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement {
     pending.contains(ticket) ? retirements[ticket] ?? .live : .unknown
   }
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool { facts == 0 && !faulted && retirement(ticket) == .live }
   func end(_ ticket: UInt64) { if pending.remove(ticket) == nil || failEnd { faulted = true } }
   func fault() { faulted = true }
 }
@@ -1902,7 +1903,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(reply?["id"] as? String, id)
         XCTAssertEqual(reply?["status"] as? String, "absent")
       } else {
-        XCTAssertEqual((result as? FlutterError)?.code, "vault_busy")
+        XCTAssertEqual((result as? FlutterError)?.code, "vault_inactive")
       }
       for invalid in [["version": true, "id": id], ["version": 1.0, "id": id],
                       ["version": 1, "id": id, "approved": true], ["version": 1, "id": "bad"]] as [[String: Any]] {
@@ -10252,7 +10253,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(peer.privacyReady(old)?["status"] as? String, "stale")
     }
     wait(for: [started], timeout: 3)
-    XCTAssertEqual((bridgeCall(peer, "vaultInventory", nil) as? FlutterError)?.code, "vault_busy")
+    XCTAssertEqual((bridgeCall(peer, "vaultInventory", nil) as? FlutterError)?.code, "vault_inactive")
     release.signal()
     wait(for: [finished], timeout: 3)
     onMain {
@@ -10365,7 +10366,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(bridge.requiresPrivacyCover)
       XCTAssertTrue(bridge.walletLockFailureRequiresGuidance)
     }
-    XCTAssertEqual((bridgeCall(peer, "vaultInventory", nil) as? FlutterError)?.code, "vault_busy")
+    XCTAssertEqual((bridgeCall(peer, "vaultInventory", nil) as? FlutterError)?.code, "vault_inactive")
     let retried = expectation(description: "fresh native lock retry drained")
     onMain {
       bridge.testMultiWalletBackgroundLock = {}
@@ -12266,9 +12267,8 @@ final class VaultTests: XCTestCase {
     onMain { messenger.configure(bridge, presenter: nil) }
 
     let inactive = bridgeCall(messenger, "vaultInspect", ["version": 2]) as? FlutterError
-    XCTAssertEqual(inactive?.code, "vault_busy")
-    XCTAssertEqual((inactive?.details as? [String: Any])?["phase"] as? String, "inventory")
-    XCTAssertEqual((inactive?.details as? [String: Any])?["reason"] as? String, "inactive")
+    XCTAssertEqual(inactive?.code, "vault_inactive")
+    XCTAssertNil(inactive?.details, "Only an inspection that began carries a diagnostic")
 
     onMain { bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     let invalid = bridgeCall(

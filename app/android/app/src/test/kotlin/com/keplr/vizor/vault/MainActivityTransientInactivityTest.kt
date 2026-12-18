@@ -44,7 +44,7 @@ class MainActivityTransientInactivityTest {
             { get("isForeground") as Boolean }, { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
             { cameras.clearHandle(it)?.invoke() }, events::add, native::decode,
             beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) },
-            ownerLive = activity::signingOwnerLive)
+            ownerRetained = activity::signingOwnerRetained)
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
                 // No hidden passphrase context is open in this fixture.

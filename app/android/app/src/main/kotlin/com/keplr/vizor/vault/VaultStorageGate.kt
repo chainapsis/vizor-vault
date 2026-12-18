@@ -171,6 +171,7 @@ internal interface PrivateWork {
     fun begin(): Long?
     fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean
     fun retirement(ticket: Long): PrivateWorkRetirement
+    fun retained(ticket: Long, facts: Int): Boolean
     fun end(ticket: Long)
     fun fault()
     val faulted: Boolean
@@ -192,6 +193,7 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
             3 -> PrivateWorkRetirement.LOCK
             else -> PrivateWorkRetirement.UNKNOWN.also { fault() }
         }
+    override fun retained(ticket: Long, facts: Int) = runCatching { NativeBridge.workRetained(ticket, facts) == 1 }.getOrDefault(false)
     override fun end(ticket: Long) {
         if (runCatching { NativeBridge.workEnd(ticket) }.getOrNull() != 0) fault()
     }
@@ -282,6 +284,9 @@ internal class PrivateWorkRegistration(
     private val endWaiters = mutableListOf<(Boolean) -> Unit>()
     val faulted: Boolean get() = work.faulted
     val live: Boolean get() = !ended && work.retirement(ticket) == PrivateWorkRetirement.LIVE
+    /** Rust decides whether this exact work may keep its display. */
+    fun retained(closing: Boolean, rootLost: Boolean): Boolean =
+        !ended && work.retained(ticket, (if (closing) 1 else 0) or (if (rootLost) 2 else 0))
 
     fun phase(phase: PrivateWorkPhase): Boolean {
         if (ended || retirementApplied) return false

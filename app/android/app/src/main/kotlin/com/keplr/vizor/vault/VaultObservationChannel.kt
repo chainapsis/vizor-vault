@@ -67,22 +67,18 @@ internal class VaultObservationChannel(
         val refused = refusal()
         when {
             call.arguments != null -> result.error("invalid_argument", "Vault $subject takes no arguments.", null)
-            refused == VaultFailureCode.STORAGE -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-            refused != null -> result.error("vault_busy", "Vault $subject is unavailable now.", null)
+            refused != null -> result.error(androidVaultChannelCode(refused), "Vault $subject is unavailable now.", null)
             else -> {
                 val ticket = admission.ticket()
                 val storageTicket = storage.observationTicket()
                 worker.execute {
                     val value = inspect()
                     ui.execute {
-                        val stale = refusal()
-                        when {
-                            stale == VaultFailureCode.STORAGE -> result.error("vault_storage", "Custody cleanup was not confirmed.", null)
-                            stale != null || !admission.isCurrent(ticket) || storageTicket == null ||
-                                !storage.isObservationCurrent(storageTicket) ->
-                                result.error("vault_inactive", "Vault $subject was interrupted.", null)
-                            else -> publish(value)
+                        val stale = refusal() ?: VaultFailureCode.INACTIVE.takeUnless {
+                            admission.isCurrent(ticket) && storageTicket != null && storage.isObservationCurrent(storageTicket)
                         }
+                        if (stale == null) publish(value)
+                        else result.error(androidVaultChannelCode(stale), "Vault $subject was interrupted.", null)
                     }
                 }
             }

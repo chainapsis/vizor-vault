@@ -217,73 +217,74 @@ void main() {
     },
   );
 
-  testWidgets(
-    'manual inspect busy does not prompt-loop but a new foreground re-enters once',
-    (tester) async {
-      rig.vault.onInspect = () =>
-          Future.error(const NativeFailure('vault_busy'));
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: ProductShell(controller: rig.app),
-        ),
-      );
+  for (final code in ['vault_busy', 'vault_inactive']) {
+    testWidgets(
+      'manual inspect $code does not prompt-loop but a new foreground re-enters once',
+      (tester) async {
+        rig.vault.onInspect = () => Future.error(NativeFailure(code));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
 
-      await rig.app.inspectStorage();
-      await tester.pump();
-      expect(rig.vault.authenticatedInspections, 2);
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.inventory?.state, VaultState.locked);
-      expect(find.byType(HomeScreen), findsOneWidget);
-      expect(find.byType(StorageScreen), findsNothing);
-
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(rig.vault.authenticatedInspections, 2);
-
-      rig.vault.onInventory = () async => VaultInventory.fromNative({
-        'version': 1,
-        'state': 'locked',
-        'profile': 'android-strongbox',
-        'recoveryEligible': true,
-      });
-      final reentryStarted = Completer<void>();
-      final reentry = Completer<VaultInventory>();
-      rig.vault.onInspect = () {
-        reentryStarted.complete();
-        return reentry.future;
-      };
-      rig.app.onLifecycle(AppLifecycleState.hidden);
-      rig.retireWalletSelection();
-      rig.app.onLifecycle(AppLifecycleState.resumed);
-      for (var i = 0; i < 10 && !reentryStarted.isCompleted; i++) {
+        await rig.app.inspectStorage();
         await tester.pump();
-      }
-      expect(
-        reentryStarted.isCompleted,
-        isTrue,
-        reason:
-            'stage=${rig.app.stage} locks=${rig.vault.walletLocks} '
-            'inventory=${rig.vault.inspections} busy=${rig.app.inventoryBusy}',
-      );
-      expect(rig.vault.authenticatedInspections, 3);
-      expect(rig.vault.walletLocks, 0);
-      reentry.complete(
-        VaultInventory.fromNative({
+        expect(rig.vault.authenticatedInspections, 2);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.inventory?.state, VaultState.locked);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byType(StorageScreen), findsNothing);
+
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(rig.vault.authenticatedInspections, 2);
+
+        rig.vault.onInventory = () async => VaultInventory.fromNative({
           'version': 1,
           'state': 'locked',
           'profile': 'android-strongbox',
           'recoveryEligible': true,
-        }),
-      );
-      await tester.pump();
-      await tester.pump();
+        });
+        final reentryStarted = Completer<void>();
+        final reentry = Completer<VaultInventory>();
+        rig.vault.onInspect = () {
+          reentryStarted.complete();
+          return reentry.future;
+        };
+        rig.app.onLifecycle(AppLifecycleState.hidden);
+        rig.retireWalletSelection();
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        for (var i = 0; i < 10 && !reentryStarted.isCompleted; i++) {
+          await tester.pump();
+        }
+        expect(
+          reentryStarted.isCompleted,
+          isTrue,
+          reason:
+              'stage=${rig.app.stage} locks=${rig.vault.walletLocks} '
+              'inventory=${rig.vault.inspections} busy=${rig.app.inventoryBusy}',
+        );
+        expect(rig.vault.authenticatedInspections, 3);
+        expect(rig.vault.walletLocks, 0);
+        reentry.complete(
+          VaultInventory.fromNative({
+            'version': 1,
+            'state': 'locked',
+            'profile': 'android-strongbox',
+            'recoveryEligible': true,
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
 
-      expect(rig.vault.authenticatedInspections, 3);
-      expect(rig.vault.inspections, 2);
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.vault.walletLocks, 0);
-    },
-  );
+        expect(rig.vault.authenticatedInspections, 3);
+        expect(rig.vault.inspections, 2);
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.vault.walletLocks, 0);
+      },
+    );
+  }
 
   test(
     'stale successful inventory completion cannot escape a newer cleanup fault',
