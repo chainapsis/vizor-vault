@@ -1052,6 +1052,32 @@ final class VaultTests: XCTestCase {
       testSessionSnapshot: syntheticSessionSnapshot())
   }
 
+  /// A signing bridge whose extra-word close reaches a scripted native close.
+  /// The round and the bridge share one storage gate and one private-work table,
+  /// as production does. The closure reports how many native closes began.
+  static func extraWordCloseBridgeFixture(_ rounds: IOSSigningRoundCoordinator,
+                                          storageGate: IOSVaultStorageGate,
+                                          workEffects: IOSPrivateWorkEffects) -> (NativeBridge, () -> Int) {
+    let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 2, generation: 9) }
+    sessions.sessionTransitionOverride = { command, now, ticket in
+      var result = VaultSessionTransitionResult()
+      switch command {
+      case IOSSessionTransitions.Command.closeRequest.rawValue: result.ticket = 77
+      case IOSSessionTransitions.Command.closeStep.rawValue: result.ticket = ticket; result.changed = 1
+      default: return vault_session_transition(command, now, ticket)
+      }
+      return result
+    }
+    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    let bridge = NativeBridge(testPrivateWorkEffects: workEffects, testVault: vault, admission: admission,
+      testPresentationSafe: { true }, testSigningRounds: rounds,
+      testSessionSnapshot: syntheticSessionSnapshot())
+    return (bridge, { sessions.passphraseCloseBegins })
+  }
+
   /// Runs the real approval/deadline mapping while keeping custody synthetic.
   static func signingApprovalFixture(status: UInt32) -> (IOSVaultCoordinator, () -> Void) {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()

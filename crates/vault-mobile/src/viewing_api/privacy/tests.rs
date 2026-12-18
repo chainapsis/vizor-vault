@@ -132,6 +132,28 @@ fn state_is_derived_from_rust_lock_and_os_inventory_not_an_open_hint() {
 }
 
 #[test]
+fn auto_lock_expiry_invalidates_the_covered_frame_before_native_delivery() {
+    use super::super::auto_lock::*;
+    let _serial = crate::global_c_abi_test_guard();
+    let covered = call(BIND, 0, 2 | ATTACH, None);
+    vault_auto_lock_event(AUTO_LOCK_BACKGROUND, 1_000, 1, 30, 0);
+    assert_eq!(
+        vault_auto_lock_event(AUTO_LOCK_ACTIVE, 31_000, 1, 0, 0).lock,
+        1
+    );
+    let late = call(
+        READY,
+        covered.owner,
+        OS_SAFE | SURFACES_SAFE,
+        Some(&covered),
+    );
+    assert_ne!(late.reply, Reply::Remove as u32);
+    assert_ne!(late.flags & HELD, 0);
+    let observed = call(PROTECT, covered.owner, 2, None);
+    assert_eq!(observed.state, State::LockUnconfirmed as u32);
+}
+
+#[test]
 fn late_window_cannot_release_or_cover_its_successor() {
     let _serial = crate::global_c_abi_test_guard();
     let old = call(BIND, 0, 2 | ATTACH, None);

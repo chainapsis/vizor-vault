@@ -55,6 +55,8 @@ class PassphraseFake implements PassphraseClient {
   void _failed(Object error, SessionState? previous, int transitionRevision) {
     if (error is NativeFailure &&
         [
+          // Busy is refused before native begins the transition.
+          'vault_busy',
           'vault_inactive',
           'vault_cancelled',
           'vault_denied',

@@ -19,7 +19,7 @@ use zcash_protocol::{
 use super::{CoinOutput, PqAccount, PqError, PqOutputKind, map_parse};
 
 /// The actions of an Ironwood bundle. Upstream pads to two.
-pub(super) const ACTIONS: usize = 2;
+pub(crate) const ACTIONS: usize = 2;
 
 /// One output as the chain will show it, borrowed from the request.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]

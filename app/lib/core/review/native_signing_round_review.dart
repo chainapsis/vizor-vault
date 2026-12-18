@@ -404,7 +404,6 @@ enum CoinWarning {
   batchPaymentCrossPool,
   shieldedRecipient,
   shieldedRecipientPublicReturn,
-  mixedRecipients,
   texPayment,
   moveIn,
   moveOut,
@@ -450,7 +449,6 @@ final class PaymentPresentation {
       'shielded_recipient' => CoinWarning.shieldedRecipient,
       'shielded_recipient_public_return' =>
         CoinWarning.shieldedRecipientPublicReturn,
-      'mixed_recipients' => CoinWarning.mixedRecipients,
       'tex_payment' => CoinWarning.texPayment,
       'move_in' => CoinWarning.moveIn,
       'move_out' => CoinWarning.moveOut,

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -169,6 +170,30 @@ void main() {
       expect(app.hasViewingContext, isFalse);
       expect(app.canOpenAccountReveal, isFalse);
       expect(app.stage, AppStage.storageBlocked);
+    },
+  );
+  test(
+    'a busy unnamed hidden close stays unpainted and retries without a fault',
+    () async {
+      passphrase.selected = WalletContextKind.passphrase;
+      hiddenProjection = () =>
+          Future.error(PlatformException(code: 'vault_inactive'));
+      passphrase.onClose = () =>
+          Future.error(const NativeFailure('vault_busy'));
+      create();
+      await app.refreshInventory();
+      expect(passphrase.closures, hasLength(1));
+      expect(app.stage, AppStage.shell);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.hasViewingContext, isFalse);
+      expect(app.canOpenAccountReveal, isFalse);
+      expect(app.passphraseMessage, AppMessage.walletChangeBusy);
+
+      passphrase.onClose = null;
+      await app.refreshInventory();
+      expect(passphrase.closures, hasLength(2));
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.homeWalletName, 'Moonlit Envoy');
     },
   );
   testWidgets(

@@ -23,9 +23,10 @@ internal class AndroidSigningRoundAdapter(
     endKeepAwake: (String) -> Unit = {},
     private val approvalPresentationClear: (String) -> Boolean = { true },
     preparationAdmission: () -> Unit = {},
+    ownerLive: (String) -> Boolean = { true },
 ) : SigningRoundLifecycle(
     scheduler, native, protected, foreground, registerCamera, clearCamera, event,
-    jsonDecoder, beginKeepAwake, endKeepAwake, preparationAdmission,
+    jsonDecoder, beginKeepAwake, endKeepAwake, preparationAdmission, ownerLive,
 ) {
     @Synchronized fun finish(id: String, reviewId: String, binding: String, completion: (Result<Map<String, Any?>>) -> Unit) {
         finish(id, reviewId, binding, {}, completion)

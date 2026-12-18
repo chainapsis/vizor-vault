@@ -285,6 +285,36 @@ void main() {
   );
 
   test(
+    'a busy close refusal leaves no fault and the close can be retried',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      passphrase.onClose = () =>
+          Future.error(const NativeFailure('vault_busy'));
+      await app.closePassphraseWallet();
+      expect(app.stage, AppStage.shell);
+      expect(app.custodyFault, isNull);
+      expect(app.busy, isFalse);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.hasViewingContext, isTrue);
+      expect(app.homeWalletName, 'Valiant Pioneer');
+      expect(app.canManagePassphraseWallet, isTrue);
+      expect(
+        AppCopy.optional(app.passphraseMessage),
+        'The wallet could not be changed. Try again.',
+      );
+
+      passphrase.onClose = null;
+      await app.closePassphraseWallet();
+      expect(passphrase.closures, hasLength(2));
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.stage, AppStage.shell);
+      expect(app.homeWalletName, 'Moonlit Envoy');
+      expect(app.passphraseMessage, isNull);
+    },
+  );
+
+  test(
     'ambiguous global close cannot be retried against a replacement',
     () async {
       await app.refreshInventory();

@@ -275,6 +275,11 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
             owner.session_control.retirement_owed = None;
             owner.session_control.executor = None;
             owner.session_control.lock_pending = false;
+            // An Active event during the drain could not reactivate private work.
+            // Only fresh work may start now. Retired tickets stay retired.
+            if owner.auto_lock.is_foreground() {
+                owner.private_work.active();
+            }
             owner.session_control.lock_failed = false;
             owner.session_control.lock_receipt = Some((id, owner.generation, owner.wallet_epoch));
             let generation = owner.generation;

@@ -39,7 +39,6 @@ pub(super) enum CoinWarning {
     BatchPaymentCrossPool,
     ShieldedRecipient,
     ShieldedRecipientPublicReturn,
-    MixedRecipients,
     TexPayment,
     MoveIn,
     MoveOut,
@@ -284,7 +283,6 @@ pub(super) fn presentation(
     let mut shielded_gain = 0;
     let mut external = false;
     let mut shielded_recipient = false;
-    let mut public_recipient = false;
     let mut public_output = false;
     let mut shielding = true;
     let mut moving_in = true;
@@ -337,7 +335,6 @@ pub(super) fn presentation(
             public_output |= o.pool == ReviewPool::Transparent;
             if o.role == OutputRole::ExternalPayment {
                 shielded_recipient |= o.pool != ReviewPool::Transparent;
-                public_recipient |= o.pool == ReviewPool::Transparent;
             }
             if o.role == OutputRole::OwnedInternal
                 || (o.role == OutputRole::OwnedExternalPayment
@@ -406,7 +403,8 @@ pub(super) fn presentation(
             CoinWarning::BatchPaymentCrossPool
         }
         Action::Send if members.len() > 1 => CoinWarning::BatchPayment,
-        Action::Send if shielded_recipient && public_recipient => CoinWarning::MixedRecipients,
+        // A single coin-funded member is version 7, which pays at most one
+        // external recipient: shielded or public, never both.
         Action::Send if shielded_recipient && public_output => {
             CoinWarning::ShieldedRecipientPublicReturn
         }

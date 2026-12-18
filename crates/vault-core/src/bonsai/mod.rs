@@ -29,6 +29,7 @@ mod signature_tests;
 
 pub use keys::{account_keys, receive_address};
 pub(crate) use preflight::round_payment;
+pub(crate) use shielding::ACTIONS as SHIELDING_ACTIONS;
 
 use crate::consensus_parameters::network_parameters;
 use pczt::v3::Pczt;

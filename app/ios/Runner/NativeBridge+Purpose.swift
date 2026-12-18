@@ -570,7 +570,25 @@ extension NativeBridge {
       guard routing.extraWordInput?.hasWork != true else {
         result(Self.flutterError(code: "vault_busy", message: "Passphrase entry is still open.")); return
       }
+      // Closing replaces the selected wallet, so like every other selection
+      // change it needs the single storage root and cannot run beneath an open
+      // signing round, scan or reveal. An extra-word open still in progress
+      // already owns that root; the close retires that exact operation.
+      var root: IOSVaultStorageGate.Owner?
+      if !vault.passphraseOpenInProgress {
+        let reserved: IOSVaultStorageGate.Owner
+        do { reserved = try storageGate.reserveOwner() }
+        catch {
+          result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage, message: "Vault did not close.")); return
+        }
+        guard bindWalletWork(routing.sessionCall, reserved) else {
+          reserved.close()
+          result(Self.flutterError(code: "vault_busy", message: "Vault did not close.")); return
+        }
+        root = reserved
+      }
       vault.closePassphraseContext { completion in
+        root?.close()
         switch completion {
         case .success(let closed):
           result(["version": 1, "id": id, "status": closed ? "closed" : "absent"])

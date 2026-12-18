@@ -43,7 +43,8 @@ class MainActivityTransientInactivityTest {
         val rounds = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native),
             { get("isForeground") as Boolean }, { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
             { cameras.clearHandle(it)?.invoke() }, events::add, native::decode,
-            beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) })
+            beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) },
+            ownerLive = activity::signingOwnerLive)
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
                 // No hidden passphrase context is open in this fixture.
@@ -89,6 +90,69 @@ class MainActivityTransientInactivityTest {
             rounds.acknowledgeHidden(id, alias) { result = it }
             scheduler.drain()
             return result!!.getOrThrow()
+        }
+    }
+
+    @Test fun expiredReturnKeepsThePlateAndRefusesApprovalRedisplayAndFramesBeforeFenceDelivery() {
+        for (published in listOf(false, true)) {
+            val f = Fixture()
+            val review = f.reviewed()
+            fun approve(): Result<Map<String, Any?>> {
+                var result: Result<Map<String, Any?>>? = null
+                f.rounds.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+                return checkNotNull(result)
+            }
+            val display = if (published) approve().getOrThrow()["displayId"] as String else null
+            val privacy = ReflectionHelpers.callInstanceMethod<AppPrivacyCover>(f.activity, "getAppPrivacyCover")
+            val engine = Any()
+            val events = mutableListOf<AppPrivacyTuple>()
+            privacy.bind(engine, events::add)
+            privacy.attach(engine) { }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val queue = RoundScheduler()
+            var expired = false
+            val selection = f.activity.sessionSelection
+            val lock = AndroidAutoLockOwner({ 30 }, { true }, queue, selection::prepareFence,
+                lockPending = selection::isDraining) { event, _, _, _, _ ->
+                val lockNow = expired && event == AutoLockEvent.ACTIVE
+                if (lockNow) {
+                    expired = false
+                    f.work.retire(PrivateWorkRetirement.LOCK)
+                }
+                AutoLockDecision(lockNow)
+            }
+            lock.attach(f.activity) { fail("Delivery must still be queued") }
+            lock.start(f.activity)
+            f.set("autoLockOwner", lock)
+            f.lifecycle("onPause")
+            // Keep the live display during grace. Only the return expires it.
+            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onStop")
+            assertTrue(f.rounds.hasSigningDisplay(f.id))
+            expired = true
+            lock.start(f.activity)
+            f.lifecycle("onResume")
+            assertEquals(1, queue.workers.size)
+            assertEquals(false, f.get("isForeground"))
+            assertFalse(lock.checkBeforeAdmission())
+            assertTrue(privacy.held)
+            assertNotEquals("released", privacy.ready(engine, events.last()).fields()["status"])
+            assertTrue(privacy.held)
+            assertTrue(f.rounds.hasOwner)
+            assertFalse(f.rounds.hasSigningDisplay(f.id))
+            // A late foreground observation cannot revive the retired ticket.
+            f.set("isForeground", true)
+            if (display == null) {
+                assertEquals(VaultFailureCode.INACTIVE, (approve().exceptionOrNull() as VaultFailure).code)
+                assertEquals(0, f.native.approvals)
+            } else {
+                assertTrue(f.rounds.redisplay(f.id).isFailure)
+                var refused = false
+                f.rounds.frame(f.id, display, 0, f.owner.acquireUse(), { true }) { refused = it.isFailure }
+                assertTrue(refused)
+                assertEquals(0, f.native.frameCalls)
+            }
+            assertEquals(1, queue.workers.size)
+            privacy.destroy()
         }
     }
 

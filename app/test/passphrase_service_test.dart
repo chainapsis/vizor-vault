@@ -86,6 +86,26 @@ void main() {
   );
 
   test(
+    'only the exact pre-admission busy refusal of a close is retryable',
+    () async {
+      for (final (code, expected) in [
+        ('vault_busy', 'vault_busy'),
+        ('busy', 'vault_storage'),
+        ('vault_inactive', 'vault_storage'),
+        ('vault_cancelled', 'vault_storage'),
+        ('vault_storage', 'vault_storage'),
+        ('vault_native_status', 'vault_storage'),
+      ]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => throw PlatformException(code: code),
+        );
+        await expectLater(service.close(id), fails(expected), reason: code);
+      }
+    },
+  );
+
+  test(
     'malformed expanded and mismatched replies never authorize success',
     () async {
       for (final reply in [

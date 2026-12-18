@@ -47,6 +47,7 @@ internal class AndroidSharedSpendCoordinator(
     endKeepAwake: (String) -> Unit = {},
     approvalPresentationClear: (String) -> Boolean = { true },
     native: SigningRoundNative = DirectSigningRoundNative,
+    ownerLive: (String) -> Boolean = { true },
 ) {
     private val rounds = AndroidSigningRoundAdapter(
         scheduler,
@@ -60,6 +61,7 @@ internal class AndroidSharedSpendCoordinator(
         endKeepAwake = endKeepAwake,
         approvalPresentationClear = approvalPresentationClear,
         preparationAdmission = AndroidSessionSelection.process::requireAdmission,
+        ownerLive = ownerLive,
     )
 
     fun roundObservationForTest() = rounds.observationForTest()

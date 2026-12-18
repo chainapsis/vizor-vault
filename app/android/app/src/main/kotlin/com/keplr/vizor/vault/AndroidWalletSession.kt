@@ -265,7 +265,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             activity.runOnUiThread {
                 if (!settleSessionLockTask(lease)) return@runOnUiThread
                 if (result.status == 0) {
-                    if (activity.sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+                    if (activity.sessionSelection.current(lease)) {
+                        activity.resumeAfterLifecycleLock()
+                        appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+                    }
                 } else if (result.status != VaultStatusCode.VIEWING_STALE) {
                     showWalletLockFailureGuidance()
                 }
@@ -331,6 +334,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
             }
             if (closed.status == 0 && cleanup == true && !custodyFault) {
+                activity.resumeAfterLifecycleLock()
                 if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
                 else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 result.success(mapOf("version" to 1, "status" to "locked"))

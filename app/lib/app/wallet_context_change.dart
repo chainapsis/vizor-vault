@@ -29,7 +29,8 @@ final class _WalletContextChange {
         try {
           await _closeUnnamedHiddenContext(context);
         } catch (_) {
-          // Failed native cleanup blocks custody below; never paint it.
+          // Failed native cleanup blocks custody below; a busy refusal leaves
+          // the context open for a retry. Never paint it in either case.
         } finally {
           _app._settleOperation(lease, PrivateCloseOutcome.released);
           _app._blockAfterCleanup();
@@ -194,6 +195,7 @@ final class _WalletContextChange {
         'vault_cancelled' || 'vault_denied' =>
           failure.diagnostic == null ? null : AppMessage.walletChangeFailed,
         'vault_expired' => AppMessage.passphraseExpired,
+        'vault_busy' => AppMessage.walletChangeBusy,
         'passphrase_not_supported' ||
         'vault_unavailable' => AppMessage.passphraseUnavailable,
         _ => AppMessage.walletChangeFailed,
@@ -263,6 +265,15 @@ final class _WalletContextChange {
       }
       _app.displayOwner.clearReturnTarget();
       passphraseMessage = AppMessage.passphraseUnavailable;
+    } on NativeFailure catch (failure) {
+      if (NativeFailureInfo(failure).kind == NativeFailureKind.busy) {
+        // Nothing was closed. The unnamed context stays unpainted and can be
+        // closed again by the next presentation read or from Settings.
+        passphraseMessage = AppMessage.walletChangeBusy;
+      } else {
+        _app._setupCleanupFault = true;
+      }
+      rethrow;
     } catch (_) {
       _app._setupCleanupFault = true;
       rethrow;
