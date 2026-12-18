@@ -957,20 +957,21 @@ forcibly end that call or terminate the process to enforce an erasure deadline.
 This is a residual memory-lifetime risk, not successful cleanup; the admission
 fence/fault continues to block replacement custody work.
 
-On Android a waiting signing close has a visible end. Cleanup, and hiding a
-response behind a running frame worker, arm one notice deadline at the
-120-second protected-action cap, the budget of the native work they wait
-behind. Work still draining at that deadline sends the
-[`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice), repeated to
-each caller that joins later. The notice is not a cleanup result and does not
+A waiting signing close has a visible end on both platforms. Cleanup arms one
+notice deadline at the 120-second protected-action cap, the budget of the native
+work it waits behind. Rust owns that cap, and
+[`protected_action_limits_match_rust`](../crates/vault-mobile/src/protected_action_tests.rs)
+generates the Kotlin and Swift values. Work still draining at that deadline
+sends the [`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice),
+repeated to each caller that joins later. A close parked behind review
+preparation, commit or a response frame that has not returned gets the same
+notice. The notice is not a cleanup result and does not
 latch the cleanup fault, which is process-sticky and would prevent recovery
 from a late settlement. The installed owner keeps refusing new requests, and
 the response stays hidden. Flutter shows that closing is taking longer than
-expected and advises closing and reopening the app. Only the real settlement
-completes the close: late success recovers without a fault, and failure
-latches the existing cleanup fault. iOS bounds its drain, abort and retire polls by the
-same deadline and treats expiry as a cleanup fault; a close queued behind a
-native call that never returns has no notice there.
+expected and advises closing and reopening the app. The drain has no expiry:
+only the real settlement completes the close. Late success recovers without a
+fault, and failure latches the existing cleanup fault.
 
 ## Bootstrap inventory and custody faults
 
