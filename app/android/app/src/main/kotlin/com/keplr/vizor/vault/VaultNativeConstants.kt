@@ -156,6 +156,8 @@ internal object VaultLimits {
     const val WALLET_COUNTER_BYTES = 128
     const val VAULT_PAYLOAD_BYTES = 80
     const val SECURITY_LOG_BYTES = 211
+    const val SECURITY_LOG_MAX_DAY = 2932896
+    const val SECURITY_LOG_MAX_COUNT = 255
     const val VAULT_NAME_BYTES = 128
     const val AVATARS = 15
     const val PIN_DIGITS = 6

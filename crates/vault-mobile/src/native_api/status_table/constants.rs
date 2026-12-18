@@ -5,8 +5,8 @@ use crate::viewing_api::{
     admission::*, lifecycle::*, presentation::*, privacy, private_work::*, session::*,
 };
 use vault_store::multi_wallet::{
-    COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES, PIN_DIGITS,
-    WALLET_NAME_MAX_BYTES, security_log_sealed_bytes,
+    ACTIVITY_MAX_DAY, COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
+    PIN_DIGITS, WALLET_NAME_MAX_BYTES, security_log_sealed_bytes,
 };
 use vault_store::native_vault::{BackupQuizOutcome, PAYLOAD_BYTES};
 
@@ -126,6 +126,8 @@ fn groups() -> Vec<Group> {
                 ("WALLET_COUNTER_BYTES", COUNTER_BYTES as u64),
                 ("VAULT_PAYLOAD_BYTES", PAYLOAD_BYTES as u64),
                 ("SECURITY_LOG_BYTES", security_log_sealed_bytes() as u64),
+                ("SECURITY_LOG_MAX_DAY", u64::from(ACTIVITY_MAX_DAY)),
+                ("SECURITY_LOG_MAX_COUNT", u64::from(u8::MAX)),
                 ("VAULT_NAME_BYTES", WALLET_NAME_MAX_BYTES as u64),
                 ("AVATARS", crate::wallet_api::VAULT_AVATAR_COUNT as u64),
                 ("PIN_DIGITS", PIN_DIGITS as u64),
