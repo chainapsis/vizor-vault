@@ -316,12 +316,11 @@ internal fun roundCoordinator(
     clearCamera: (String) -> Unit = {}, event: (Map<String, Any?>) -> Unit = {},
     jsonDecoder: ((ByteArray) -> Map<String, Any?>)? = null,
     beginKeepAwake: (String) -> Boolean = { true }, endKeepAwake: (String) -> Unit = {},
-    approvalPresentationClear: (String) -> Boolean = { true },
     ownerRetained: (String, Boolean) -> Boolean = { _, closing -> !closing },
     seam: SigningRoundNative = native,
     sign: (String, ByteArray, (Result<ByteArray>) -> Unit) -> Unit = protected::sign,
 ): AndroidSharedSpendCoordinator {
     native.scheduler = scheduler
     return AndroidSharedSpendCoordinator(scheduler, sign, native::request, foreground, registerCamera, clearCamera, event,
-        beginKeepAwake, endKeepAwake, approvalPresentationClear, seam, ownerRetained, {}, jsonDecoder)
+        beginKeepAwake, endKeepAwake, seam, ownerRetained, {}, jsonDecoder)
 }
