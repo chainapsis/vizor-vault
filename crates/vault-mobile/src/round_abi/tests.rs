@@ -199,7 +199,7 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
         "uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);",
         "VaultNativeLeaseResult vault_unified_scan_begin(void);",
-        "VaultNativeLeaseResult vault_unified_scan_adopt_address( VaultNativeToken neutral, const uint8_t *address, size_t len);",
+        "uint32_t vault_unified_scan_adopt_address(VaultNativeToken neutral, uint64_t ticket, const uint8_t *address, size_t len);",
         "VaultRoundScanResult vault_unified_scan_adopt_round( VaultNativeToken neutral, const uint8_t *fragment, size_t len);",
     ] {
         assert!(

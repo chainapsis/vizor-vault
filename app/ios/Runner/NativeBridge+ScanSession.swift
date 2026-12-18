@@ -205,21 +205,18 @@ extension NativeBridge {
     )
   }
 
-  func makeAddressScans(addressWork: IOSPrivateWork, privateWorkEffects: IOSPrivateWorkEffects) -> IOSVaultAddressScan {
-    IOSVaultAddressScan(coordinator: vault,
+  func makeAddressScans(lifecycle: IOSLifecycleDriver, privateWorkEffects: IOSPrivateWorkEffects) -> IOSVaultAddressScan {
+    IOSVaultAddressScan(storageGate: storageGate, lifecycle: lifecycle,
       foreground: { [unowned self] in self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe },
-      cameraOccupied: { [unowned self] in self.cameraAdmissions.hasOwner },
-      beginNative: { [unowned self] in self.rustAdmission.transition { vault_address_scan_begin() } },
       registerCamera: { [unowned self] handle in self.rustAdmission.transition { self.cameraAdmissions.beginScan(handle, purpose: .receiveAddress) } },
       clearCamera: { [unowned self] handle in
         let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }; close?()
       },
-      cancelNative: { [unowned self] handle in self.rustAdmission.transition { vault_native_cancel_handle(handle) } },
       revoke: { [unowned self] id in
         self.sendScanEvent(.privacyRevoked, arguments: ["version": 1, "kind": "addressScan", "id": id])
       },
       protect: { NotificationCenter.default.post(name: NativeBridge.accountDisplayRevoked, object: nil) },
-      work: addressWork, workEffects: privateWorkEffects)
+      workEffects: privateWorkEffects)
   }
 
   func makeUnifiedScans(privateWorkEffects: IOSPrivateWorkEffects, captureCleanupRegistry: IOSCaptureCleanupRegistry) -> IOSUnifiedScanCoordinator {
@@ -229,12 +226,12 @@ extension NativeBridge {
       beginNative: { [unowned self] in
         self.rustAdmission.transition { vault_unified_scan_begin() }
       },
-      adoptAddressNative: { [unowned self] token, frame, completion in
+      adoptAddressNative: { [unowned self] token, work, frame, completion in
         let ticket = self.rustAdmission.ticket()
         self.rustQueue.async {
           let value = self.rustAdmission.dispatch(ticket) {
             frame.withBytes {
-              vault_unified_scan_adopt_address(token, $0.baseAddress, $0.count)
+              vault_unified_scan_adopt_address(token, work, $0.baseAddress, $0.count)
             }
           } ?? nil
           DispatchQueue.main.async { completion(value ?? nil) }
@@ -292,11 +289,9 @@ extension NativeBridge {
       releaseCaptureRoot: { [unowned self] record in
         self.cameraAdmissions.releaseCapture(record.identity)
       },
-      adoptAddress: { [unowned self] id, native, root, frame, stopped, network, bindCapture in
+      adoptAddress: { [unowned self] id, status, root, stopped, bindCapture in
         self.addressScans.adoptUnified(
-          id: id, native: native,
-          storageOwner: root, candidate: frame, stopped: stopped, network: network,
-          bindCapture: bindCapture)
+          id: id, status: status, storageOwner: root, stopped: stopped, bindCapture: bindCapture)
       },
       adoptRound: { [unowned self] id, native, root, selectedHandle, stopped in
         let adopted = self.signingRounds.adoptUnified(

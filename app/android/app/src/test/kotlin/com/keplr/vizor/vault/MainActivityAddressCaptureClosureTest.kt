@@ -39,20 +39,15 @@ class MainActivityAddressCaptureClosureTest {
     @Test fun userAddressCancelRemainsDistinctFromInterruptAndCleanupFailure() {
         val user = Fixture()
         user.addresses.cancelAndDrain(user.id, userCancelled = true) {}
-        assertEquals(listOf(true), user.revocations)
-        assertEquals(0, user.protections)
+        assertEquals(listOf("revoke"), user.effects)
         user.addresses.interrupt()
-        assertTrue(user.protections > 0)
-        assertEquals(1, user.revocations.size)
-        val fault = Fixture(); fault.nativeCancelStatus = 99
+        assertEquals(listOf("revoke", "cover"), user.effects)
+        val fault = Fixture(); fault.clearThrows = true
         fault.addresses.cancelAndDrain(fault.id, userCancelled = true) {}
         assertTrue(fault.addresses.hasCleanupFault)
-        assertTrue(fault.protections > 0)
+        assertEquals(listOf("revoke", "cover"), fault.effects)
         val interrupted = Fixture(); interrupted.addresses.interrupt()
-        assertEquals(listOf(false), interrupted.revocations)
-        val retained = Fixture(); retained.scheduler.clock += 120_001
-        retained.addresses.cancelAndDrain(retained.id, userCancelled = true) {}
-        assertEquals(listOf(true), retained.revocations)
+        assertEquals(listOf("cover", "revoke"), interrupted.effects)
     }
 
     @Test fun transientPauseStillDiscardsAStandaloneAddressScan() {
@@ -66,11 +61,11 @@ class MainActivityAddressCaptureClosureTest {
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session")
             } as VaultNativeSessions, { root }, {})
+        var covered = false
         val revocations = mutableListOf<Boolean>()
-        val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { false },
-            { java.nio.ByteBuffer.allocate(36).putInt(0).put(ByteArray(32) { 3 }).array() },
-            { error("No candidate") }, { true }, {}, { 0 }, { _, cancelled -> revocations.add(cancelled) },
-            {}, { 2 }, TestPrivateWork(), { root.privateWork })
+        val flow = TestAddressFlow()
+        val addresses = AndroidVaultAddressScan(scheduler, flow, { true }, { true }, {}, { revocations.add(covered) },
+            { covered = true }, TestPrivateWork(), { root }).also { flow.scans = it }
         for ((name, value) in listOf("nativeVault\$delegate" to vault, "addressScans\$delegate" to addresses)) {
             MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, lazyOf(value))
         }
@@ -84,7 +79,7 @@ class MainActivityAddressCaptureClosureTest {
         work.retire(PrivateWorkRetirement.INACTIVE)
         MainActivity::class.java.getDeclaredMethod("onPause").apply { isAccessible = true }.invoke(activity)
         scheduler.drain()
-        assertEquals(listOf(false), revocations)
+        assertEquals("The cover precedes the revocation", listOf(true), revocations)
         addresses.acknowledgeHidden(id) { assertTrue(it.isSuccess) }
         scheduler.drain()
         root.close()
@@ -105,9 +100,8 @@ class MainActivityAddressCaptureClosureTest {
         val scheduler = RoundScheduler()
         val addresses: AndroidVaultAddressScan
         var releases = 0
-        var nativeCancelStatus = 0
-        var protections = 0
-        val revocations = mutableListOf<Boolean>()
+        var clearThrows = false
+        val effects = mutableListOf<String>()
         init {
             val registry = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
             check(registry.beginScan(source, CameraPurpose.UNIFIED)); val physical = registry.reserve(3, source)!!
@@ -132,21 +126,15 @@ class MainActivityAddressCaptureClosureTest {
             scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                     arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session") } as VaultNativeSessions,
-                { owner }, {}, nativeAccess = object : VaultNativeAccess by DirectVaultNativeAccess {
-                    override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray =
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
-                })
-            addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
-                { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
-                { nativeCancelStatus }, { _, userCancelled -> revocations.add(userCancelled) }, { protections++ }, { 2 }, TestPrivateWork(), { _ -> null })
-            val lease = NativeLease(ByteArray(32) { 0x34 })
-            try {
-                selected = addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
-                    UnifiedCaptureStop(source, physical).transfer(physical), 2,
-                    PrivateWorkEffects { TestPrivateWork() }.bind(PrivateWorkCode.UNIFIED_SCAN, owner,
-                        { it() }, {}, {})!!).getOrThrow().handle
-                check(record.selectAddress(record.source, selected))
-            } finally { lease.close() }
+                { owner }, {})
+            val work = TestPrivateWork()
+            val flow = TestAddressFlow(work).also { it.adopt() }
+            addresses = AndroidVaultAddressScan(scheduler, flow, { true }, { false },
+                { if (clearThrows) error("Synthetic clear failure"); registry.clearHandle(it)?.invoke() },
+                { effects += "revoke" }, { effects += "cover" }, work, { owner }).also { flow.scans = it }
+            checkNotNull(PrivateWorkEffects { TestPrivateWork() }.bind(PrivateWorkCode.UNIFIED_SCAN, owner, { it() }, {}, {}))
+            selected = addresses.adoptCandidate(id, UnifiedCaptureStop(source, physical).transfer(physical)).getOrThrow().handle
+            check(record.selectAddress(record.source, selected))
             MainActivity::class.java.getDeclaredField("addressScans\$delegate").apply { isAccessible = true }.set(activity, lazyOf(addresses))
         }
         fun args() = mapOf<String, Any?>("version" to 1, "id" to id)

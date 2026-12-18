@@ -180,13 +180,10 @@ fn candidate_preflight_rejects_uri_case_whitespace_nonutf8_and_bounds() {
 #[test]
 fn address_verification_reports_over_limit_before_claiming_owner() {
     let _guard = crate::global_c_abi_test_guard();
-    let begun = vault_address_scan_begin();
+    let begun = address_scan_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let address = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
-    // SAFETY: The test-owned bytes remain readable for this call.
-    let result = unsafe {
-        vault_custody_verify_address(begun.lease.clone(), address.as_ptr(), address.len())
-    };
+    let result = verify(&begun.lease, &address);
     assert_eq!(result.status, VaultNativeStatus::ResourceLimit);
     assert_eq!(
         crate::vault_native_cancel_handle(begun.lease),

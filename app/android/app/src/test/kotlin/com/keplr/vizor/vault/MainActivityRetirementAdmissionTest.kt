@@ -57,11 +57,7 @@ class MainActivityRetirementAdmissionTest {
             { error("A refused removal must not reserve custody") }, {},
         )
         ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(vault))
-        val addresses = AndroidVaultAddressScan(
-            vault, RoundScheduler(), { false }, { false },
-            { error("No address scan") }, { error("No address classification") },
-            { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null },
-        )
+        val addresses = idleAddressScans()
         ReflectionHelpers.setField(activity, "addressScans\$delegate", lazyOf(addresses))
         assertFalse(vault.hasCleanupFault)
         assertFalse(addresses.hasCleanupFault)

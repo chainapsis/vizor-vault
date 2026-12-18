@@ -48,7 +48,7 @@ mod viewing_api;
 mod wallet_api;
 pub use address_api::{
     VaultAddressClassificationResult, VaultAddressVerificationResult,
-    vault_address_classify_candidate, vault_address_scan_begin, vault_custody_verify_address,
+    vault_address_classify_candidate,
 };
 pub use export_api::{
     vault_custody_export_begin, vault_custody_export_cancel, vault_custody_export_finish,
@@ -101,10 +101,11 @@ pub use viewing_api::private_work::{
 };
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultLifecycleResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultPrivacyCoverResult, VaultSessionSnapshotResult,
-    VaultSessionTransitionResult, VaultViewingInstallResult, VaultWalletContextCheckResult,
-    vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
+    VaultFlowSnapshot, VaultLifecycleResult, VaultPassphraseContextBeginResult,
+    VaultPassphraseContextCloseResult, VaultPassphraseContextStateResult, VaultPrivacyCoverResult,
+    VaultSessionSnapshotResult, VaultSessionTransitionResult, VaultViewingInstallResult,
+    VaultWalletContextCheckResult, vault_address_verify, vault_custody_passphrase_context_prepare,
+    vault_custody_viewing_install_prepare, vault_flow_fragment, vault_flow_snapshot,
     vault_lifecycle_event, vault_passphrase_context_begin, vault_passphrase_context_cancel,
     vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
     vault_passphrase_context_commit, vault_passphrase_context_status,

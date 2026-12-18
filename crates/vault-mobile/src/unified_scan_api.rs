@@ -1,6 +1,7 @@
 //! Neutral native QR admission and exact transfer into an existing owner.
 
 use super::*;
+use crate::viewing_api::address_flow;
 use std::sync::Arc;
 use vault_core::{NetworkId, address_check::MAX_SCANNED_ADDRESS_BYTES};
 use vault_store::native_vault::VaultProcessViewingIdentity;
@@ -160,19 +161,19 @@ fn begin() -> Result<VaultNativeToken, VaultNativeStatus> {
     Ok(token)
 }
 
-fn adopt_address(
+/// Moves the neutral owner into an address session that keeps `address`.
+fn adopt_address_locked(
+    viewing: &mut viewing_api::ViewingOwner,
     neutral: VaultNativeToken,
-    address: &[u8],
+    address: Zeroizing<Vec<u8>>,
 ) -> Result<VaultNativeToken, VaultNativeStatus> {
-    address_api::candidate(address)?;
-    let mut viewing = viewing_api::healthy_lock()?;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    validate_transfer_locked(&viewing, &mut session, &neutral)?;
+    validate_transfer_locked(viewing, &mut session, &neutral)?;
     let handle = fresh_handle_distinct_from(&[&neutral])?;
-    address_api::adopt_unified_locked(&mut viewing, &mut session, neutral, handle)
+    address_api::adopt_unified_locked(viewing, &mut session, neutral, handle, address)
 }
 
 #[unsafe(no_mangle)]
@@ -184,18 +185,20 @@ pub extern "C" fn vault_unified_scan_begin() -> VaultNativeLeaseResult {
     }
 }
 
-/// Transfers an exact neutral owner into the existing address verifier.
+/// Transfers an exact neutral owner into an address flow that already has its
+/// candidate. The flow takes the unified scan's own live work `ticket`.
 /// Invalid candidate input is rejected before the neutral owner is consumed.
 /// # Safety
 /// `address` must remain readable and unchanged for `len` bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_unified_scan_adopt_address(
     neutral: VaultNativeToken,
+    ticket: u64,
     address: *const u8,
     len: usize,
-) -> VaultNativeLeaseResult {
+) -> VaultNativeStatus {
     let _network_entry = network_api::entry();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    catch_unwind(AssertUnwindSafe(|| {
         if len > MAX_SCANNED_ADDRESS_BYTES {
             return Err(VaultNativeStatus::ResourceLimit);
         }
@@ -204,13 +207,18 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
         }
         // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
         let address = Zeroizing::new(unsafe { std::slice::from_raw_parts(address, len) }.to_vec());
-        adopt_address(neutral, address.as_slice())
+        address_api::candidate(&address)?;
+        let mut viewing = viewing_api::healthy_lock()?;
+        if !address_flow::admits(&viewing, ticket, VAULT_WORK_UNIFIED_SCAN) {
+            return Err(VaultNativeStatus::Pending);
+        }
+        let handle = adopt_address_locked(&mut viewing, neutral, address)?;
+        address_flow::install(&mut viewing, ticket, handle, address_flow::FLOW_CANDIDATE);
+        Ok(())
     }))
-    .unwrap_or(Err(VaultNativeStatus::Internal));
-    match result {
-        Ok(lease) => VaultNativeLeaseResult::success(lease),
-        Err(status) => VaultNativeLeaseResult::failure(status),
-    }
+    .unwrap_or(Err(VaultNativeStatus::Internal))
+    .err()
+    .unwrap_or(VaultNativeStatus::Ok)
 }
 
 #[cfg(test)]

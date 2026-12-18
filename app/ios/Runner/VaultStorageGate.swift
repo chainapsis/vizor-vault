@@ -287,11 +287,12 @@ final class IOSPrivateWorkEffects {
 
   func bind(_ kind: UInt32, root: IOSVaultStorageGate.Owner,
             protect: @escaping () -> Void,
-            retire: @escaping (IOSPrivateWorkRetirement) -> Void) -> IOSPrivateWorkRegistration? {
+            retire: @escaping (IOSPrivateWorkRetirement) -> Void,
+            ended: @escaping () -> Void = {}) -> IOSPrivateWorkRegistration? {
     guard root.privateWork == nil, let registration = begin(kind, retire: retire) else { return nil }
     root.privateWork = registration
     root.whenDrained { clean in
-      let finish = { if !registration.end(confirmed: clean) { protect() } }
+      let finish = { if !registration.end(confirmed: clean) { protect() }; ended() }
       if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     }
     return registration

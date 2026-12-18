@@ -32,9 +32,7 @@ class MainActivityPrivateWorkLockTest {
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
             scheduler, sessions, { error("No new root") }, {})
         ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(vault))
-        val addresses = AndroidVaultAddressScan(vault, scheduler, { false }, { false },
-            { error("No scan") }, { error("No address") }, { false }, {}, { 0 }, { _, _ -> }, {},
-            { 2 }, TestPrivateWork(), { _ -> null })
+        val addresses = idleAddressScans(scheduler)
         ReflectionHelpers.setField(activity, "addressScans\$delegate", lazyOf(addresses))
         ReflectionHelpers.setField(activity, "isForeground", true)
         return activity

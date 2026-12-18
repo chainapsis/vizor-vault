@@ -42,7 +42,7 @@ final class UnifiedScanTests: XCTestCase {
     var cancelStatus: UInt32 = 0
     var adoptedOwner: IOSVaultStorageGate.Owner?
     var roundAdoptedOwner: IOSVaultStorageGate.Owner?
-    var addressNative: ((VaultNativeLeaseResult?) -> Void)?
+    var addressNative: ((UInt32?) -> Void)?
     var roundNative: VaultRoundScanResult?
     var roundSelected: (session: [String: Any], requestState: String)?
     var prepareRoundCalls = 0
@@ -67,11 +67,9 @@ final class UnifiedScanTests: XCTestCase {
       retireRoot: { [unowned self] _ in self.coordinator.interrupt() },
       storageGate: gate,
       beginNative: { self.begin },
-      adoptAddressNative: { _, _, completion in
+      adoptAddressNative: { _, _, _, completion in
         if self.addressNative != nil { self.addressNative = completion }
-        else {
-          completion(VaultNativeLeaseResult(status: 0, lease: self.token(3)))
-        }
+        else { completion(0) }
       },
       adoptRoundNative: { _, _, completion in completion(self.roundNative) },
       prepareRoundHandle: {
@@ -116,7 +114,7 @@ final class UnifiedScanTests: XCTestCase {
         self.releaseCaptureCalls += 1
         return self.releaseCaptureSucceeds && self.captureRecord === record
       },
-      adoptAddress: { _, _, owner, _, _, _, bindCapture in
+      adoptAddress: { _, _, owner, _, bindCapture in
         self.adoptedOwner = owner
         guard bindCapture(String(repeating: "3", count: 64)) else {
           return .failure(.storage)
@@ -991,7 +989,7 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [elapsed], timeout: 1)
     XCTAssertFalse(completed)
     XCTAssertEqual(rig.neutralCancels, 0)
-    rig.addressNative?(VaultNativeLeaseResult(status: 0, lease: token(3)))
+    rig.addressNative?(0)
     wait(for: [adopted], timeout: 1)
     XCTAssertEqual(rig.events.last?["phase"] as? String, "candidate")
 
@@ -1097,11 +1095,11 @@ final class UnifiedScanTests: XCTestCase {
           result.search_limit = mask == 2 && !wrong ? 256 : 0
           result.address_len = UInt32(candidate.count)
           withUnsafeMutableBytes(of: &result.original_address) { $0.copyBytes(from: candidate) }
-          try IOSAddressVerificationResult.accept(
-            &result, expected: candidate, expectedNetwork: 2).get().close()
-          result.active_network = 1
-          XCTAssertThrowsError(try IOSAddressVerificationResult.accept(
-            &result, expected: candidate, expectedNetwork: 2).get())
+          try IOSAddressVerificationResult.accept(&result).get().close()
+          for length in [UInt32(0), 513] {
+            result.address_len = length
+            XCTAssertThrowsError(try IOSAddressVerificationResult.accept(&result).get())
+          }
         }
       }
     }
@@ -1119,18 +1117,16 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testAddressVerificationDistinguishesInternalAndRecoverableFailures() {
-    Array("candidate".utf8).withUnsafeBufferPointer { candidate in
-      let cases: [(UInt32, IOSVaultFailure)] = [
-        (1, .native), (4, .busy), (5, .expired), (7, .unavailable),
-        (9, .storage), (14, .unavailable), (15, .unavailable),
-      ]
-      for (status, failure) in cases {
-        var result = VaultAddressVerificationResult()
-        result.status = status
-        switch IOSAddressVerificationResult.accept(&result, expected: candidate, expectedNetwork: 2) {
-        case .success: XCTFail("Unexpected verification success for status \(status)")
-        case .failure(let observed): XCTAssertEqual(observed, failure)
-        }
+    let cases: [(UInt32, IOSVaultFailure)] = [
+      (1, .native), (4, .busy), (5, .expired), (7, .unavailable),
+      (9, .storage), (14, .unavailable), (15, .unavailable),
+    ]
+    for (status, failure) in cases {
+      var result = VaultAddressVerificationResult()
+      result.status = status
+      switch IOSAddressVerificationResult.accept(&result) {
+      case .success: XCTFail("Unexpected verification success for status \(status)")
+      case .failure(let observed): XCTAssertEqual(observed, failure)
       }
     }
   }

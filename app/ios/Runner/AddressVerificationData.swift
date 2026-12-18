@@ -17,36 +17,6 @@ final class IOSAddressBytes {
   deinit { close() }
 }
 
-final class IOSAddressVerificationInput {
-  private let lock = NSLock()
-  private var handle: VaultNativeToken
-  private var closed = false
-  private let candidate: IOSAddressBytes
-  let expectedNetwork: UInt32
-  init(_ handle: VaultNativeToken, _ candidate: UnsafeBufferPointer<UInt8>, expectedNetwork: UInt32) {
-    self.handle = handle; self.candidate = IOSAddressBytes(candidate); self.expectedNetwork = expectedNetwork
-  }
-  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
-    lock.lock()
-    if closed { lock.unlock(); return nil }
-    var copy = handle
-    lock.unlock()
-    defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    return body(copy)
-  }
-  func withInputs<T>(_ body: (VaultNativeToken, UnsafeBufferPointer<UInt8>) -> T) -> T? {
-    withToken { token in candidate.withBytes { body(token, $0) } } ?? nil
-  }
-  // Call only after the protected serial worker has drained.
-  func close() {
-    lock.lock(); closed = true
-    withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-    lock.unlock()
-    candidate.close()
-  }
-  deinit { close() }
-}
-
 struct IOSAddressClassification: Equatable {
   let status: UInt32
   let category: UInt32
@@ -86,23 +56,17 @@ final class IOSAddressVerificationResult {
     unsupportedMask = values[8]; searchLimit = values[9]
     self.address = IOSAddressBytes(address)
   }
-  static func accept(_ result: inout VaultAddressVerificationResult,
-                     expected: UnsafeBufferPointer<UInt8>, expectedNetwork: UInt32) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
+  /// Rust binds the address and network to the check; this bounds the copy.
+  static func accept(_ result: inout VaultAddressVerificationResult) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
     let values = [result.verdict, result.address_kind, result.active_network, result.detected_network,
                   result.receiver_mask, result.orchard_state, result.sapling_state, result.transparent_state,
                   result.unsupported_mask, result.search_limit]
     let status = result.status, count = result.address_len
     guard status == 0 else { return .failure(VaultNativeStatusTable.addressVerificationFailure(status)) }
     return withUnsafeBytes(of: &result.original_address) { bytes in
-      // The answer is for the network and the exact address native asked about.
-      guard values[2] == expectedNetwork, bytes.prefix(Int(count)).elementsEqual(expected) else { return .failure(.storage) }
-      return .success(IOSAddressVerificationResult(values, expected))
+      guard (1...bytes.count).contains(Int(count)) else { return .failure(.storage) }
+      return .success(IOSAddressVerificationResult(values, UnsafeBufferPointer(rebasing: bytes.bindMemory(to: UInt8.self).prefix(Int(count)))))
     }
-  }
-  func copy() -> IOSAddressVerificationResult? {
-    let values = [verdict, addressKind, activeNetwork, detectedNetwork, receiverMask,
-                  orchardState, saplingState, transparentState, unsupportedMask, searchLimit]
-    return address.withBytes { IOSAddressVerificationResult(values, $0) }
   }
   func presentation(handle: String) -> [String: Any]? {
     guard let verdictName = VaultNativeStatusTable.addressVerdictLabels[verdict],

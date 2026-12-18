@@ -89,26 +89,6 @@ internal class AndroidVaultCoordinator(
         }, deadline = deadline)
     }
 
-    fun verifyAddress(handle: ByteArray, address: ByteArray, expectedNetwork: Int, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
-        scheduler.requireMain()
-        val now = scheduler.now()
-        val failure = when {
-            hasCleanupFault -> VaultFailureCode.STORAGE
-            isBusy -> VaultFailureCode.BUSY
-            deadline <= now || deadline - now > VaultLimits.PROTECTED_ACTION_MS -> VaultFailureCode.EXPIRED
-            handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..512 || expectedNetwork !in 1..2 -> VaultFailureCode.NATIVE
-            else -> null
-        }
-        if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
-        val ownedHandle = handle.copyOf()
-        val ownedAddress = address.copyOf()
-        startKeyless(deadline, VaultLimits.PROTECTED_ACTION_MS, {
-            val packet = nativeAccess.verifyAddress(ownedHandle, ownedAddress)
-            VaultAddressVerification.validate(packet, ownedAddress, expectedNetwork)
-            packet
-        }, { ownedHandle.fill(0); ownedAddress.fill(0) }, completion)
-    }
-
     // Called only after the native camera/review owner retains this exact
     // handle. Protected-read cleanup must not reset the adopted Rust scan.
     fun transferReviewScan(handle: ByteArray, completion: (Result<Unit>) -> Unit) {
