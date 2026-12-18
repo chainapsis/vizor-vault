@@ -2,10 +2,14 @@ use super::*;
 
 const UNREADABLE: u64 = u64::MAX;
 
-fn background(delay: u64) -> AutoLockEvent {
-    AutoLockEvent::Background {
-        delay_seconds: matches!(delay, 0 | 30 | 60).then_some(delay),
-    }
+fn background(_delay: u64) -> AutoLockEvent {
+    AutoLockEvent::Background
+}
+
+fn configured(delay: u64) -> AutoLock {
+    let mut machine = AutoLock::default();
+    machine.set_delay_seconds(delay);
+    machine
 }
 
 impl AutoLock {
@@ -30,7 +34,7 @@ fn decision(lock: bool, background: bool) -> AutoLockDecision {
 #[test]
 fn each_choice_starts_an_inclusive_deadline_only_at_background() {
     for delay in [30, 60] {
-        let mut machine = AutoLock::default();
+        let mut machine = configured(delay);
         let started = machine.step(background(delay), 1_000, true);
         let deadline = 1_000 + delay * 1_000;
         assert!(started.entered && started.background && !started.lock);
@@ -42,7 +46,7 @@ fn each_choice_starts_an_inclusive_deadline_only_at_background() {
         assert_eq!(due, decision(true, true));
         assert_eq!(machine.grace_ms(deadline), None);
     }
-    let mut machine = AutoLock::default();
+    let mut machine = configured(0);
     let immediate = machine.step(background(0), 1_000, true);
     assert_eq!(
         immediate,
@@ -58,25 +62,26 @@ fn each_choice_starts_an_inclusive_deadline_only_at_background() {
 #[test]
 fn unreadable_or_unsupported_preference_and_unsafe_device_lock_at_background() {
     for delay in [UNREADABLE, 1, 31, 45, 120] {
-        let mut machine = AutoLock::default();
+        let mut machine = configured(delay);
         let result = machine.step(background(delay), 1_000, true);
         assert!(
             result.lock && result.entered && machine.grace_ms(1_000).is_none(),
             "{delay}"
         );
     }
-    let mut machine = AutoLock::default();
+    let mut machine = configured(60);
     let result = machine.step(background(60), 1_000, false);
     assert!(result.lock && machine.grace_ms(1_000).is_none());
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     let overflow = machine.step(background(30), u64::MAX - 1, true);
     assert!(overflow.lock && machine.grace_ms(u64::MAX - 1).is_none());
 }
 
 #[test]
 fn duplicate_background_callbacks_share_one_epoch() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     machine.step(background(30), 0, true);
+    machine.set_delay_seconds(60);
     let duplicate = machine.step(background(60), 10_000, true);
     assert_eq!(duplicate, decision(false, true));
     let unsafe_duplicate = machine.step(background(0), 10_000, false);
@@ -87,7 +92,7 @@ fn duplicate_background_callbacks_share_one_epoch() {
 
 #[test]
 fn return_before_expiry_keeps_the_session_and_stale_timers_do_nothing() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     machine.step(background(30), 0, true);
     assert_eq!(
         machine.step(AutoLockEvent::Active, 29_999, true),
@@ -101,6 +106,7 @@ fn return_before_expiry_keeps_the_session_and_stale_timers_do_nothing() {
         machine.step(AutoLockEvent::Admission, 100_000, true),
         decision(false, false)
     );
+    machine.set_delay_seconds(60);
     machine.step(background(60), 40_000, true);
     assert_eq!(machine.grace_ms(40_000), Some(60_000));
     // The wake of the first grace arrives late, inside the second one.
@@ -112,7 +118,7 @@ fn return_before_expiry_keeps_the_session_and_stale_timers_do_nothing() {
 
 #[test]
 fn expiry_is_rechecked_without_a_timer_on_return_and_admission() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(60);
     machine.step(background(60), 0, true);
     // The timer never ran, as when the OS suspended the process.
     assert_eq!(
@@ -124,7 +130,7 @@ fn expiry_is_rechecked_without_a_timer_on_return_and_admission() {
         decision(false, false)
     );
 
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     machine.step(background(30), 0, true);
     assert_eq!(
         machine.step(AutoLockEvent::Admission, 29_999, true),
@@ -143,7 +149,7 @@ fn expiry_is_rechecked_without_a_timer_on_return_and_admission() {
 
 #[test]
 fn a_clock_that_did_not_advance_never_expires_early() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     machine.step(background(30), 5_000, true);
     for _ in 0..3 {
         let result = machine.step(AutoLockEvent::Wake, 5_000, true);
@@ -155,7 +161,7 @@ fn a_clock_that_did_not_advance_never_expires_early() {
 
 #[test]
 fn device_lock_overrides_grace_and_invalidates_its_timer() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(60);
     machine.step(background(60), 0, true);
     assert_eq!(
         machine.step(AutoLockEvent::Admission, 1, false),
@@ -184,6 +190,7 @@ fn lock_now_consumes_grace_in_any_presence() {
         decision(true, false)
     );
     machine.step(AutoLockEvent::Admission, 1, true);
+    machine.set_delay_seconds(60);
     machine.step(background(60), 1, true);
     assert_eq!(
         machine.step(AutoLockEvent::LockNow, 2, true),
@@ -201,7 +208,7 @@ fn lock_now_consumes_grace_in_any_presence() {
 
 #[test]
 fn temporary_inactivity_never_starts_or_cancels_grace() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     assert_eq!(
         machine.step(AutoLockEvent::Inactive, 0, true),
         decision(false, false)
@@ -228,10 +235,11 @@ fn inactivity_with_an_unsafe_device_locks() {
 
 #[test]
 fn each_background_captures_its_own_preference() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     machine.step(background(30), 0, true);
     assert_eq!(machine.grace_ms(0), Some(30_000));
     machine.step(AutoLockEvent::Active, 1, true);
+    machine.set_delay_seconds(60);
     machine.step(background(60), 1, true);
     assert_eq!(machine.grace_ms(1), Some(60_000));
 }
@@ -296,7 +304,7 @@ fn a_user_lock_in_progress_neither_blocks_auto_lock_admission_nor_is_replaced() 
 
 #[test]
 fn background_never_admits_and_starts_no_grace_after_a_requested_lock() {
-    let mut machine = AutoLock::default();
+    let mut machine = configured(30);
     let grace = machine.apply(background(30), 0, true, false);
     assert!(!grace.admitted && machine.grace_ms(0).is_some());
     assert!(
@@ -317,10 +325,8 @@ fn background_never_admits_and_starts_no_grace_after_a_requested_lock() {
             .request
     );
     for pending in [true, false] {
-        let mut machine = AutoLock {
-            requested: true,
-            ..AutoLock::default()
-        };
+        let mut machine = configured(30);
+        machine.requested = true;
         let stopped = machine.apply(background(30), 4, true, pending);
         assert!(stopped.entered && machine.grace_ms(4).is_none());
         assert!(!stopped.request && !stopped.admitted);

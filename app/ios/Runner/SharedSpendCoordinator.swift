@@ -90,6 +90,10 @@ final class IOSSigningRoundCoordinator {
     var review: Review?
     var response: Response?
     var privacyRevocationSent = false
+    /// A storage error was already reported for this operation's close.
+    var storageErrorReported = false
+    /// The native work was asked to end, so its close is announced.
+    var ending = false
     /// The last cancelled scan whose earlier response stayed.
     var aborted: (id: String, alias: String)?
     init(id: String, storageOwner: IOSVaultStorageGate.Owner) {
@@ -176,12 +180,14 @@ final class IOSSigningRoundCoordinator {
   // MARK: - Close
 
   /// Hides what the close makes unusable, asks Rust for it and settles its answer.
-  private func close(_ current: Operation, _ event: UInt32, _ done: @escaping (UInt32) -> Void = { _ in }) {
+  private func close(_ current: Operation, _ event: UInt32, announce: Bool = true,
+                     _ done: @escaping (UInt32) -> Void = { _ in }) {
     native.endKeepAwake(current.id)
     if let scan = current.scan { scan.resume = nil; native.clearCamera(scan.alias) }
     if event == VAULT_LIFECYCLE_ROUND_END { current.aborted = nil; hide(current.response) }
+    current.ending = current.ending || announce && (event == VAULT_LIFECYCLE_ROUND_END || current.review != nil)
     native.request(event, 0) { [self] reply in
-      settle(current, reply)
+      settle(current, reply, event)
       done(reply)
     }
   }
@@ -193,7 +199,7 @@ final class IOSSigningRoundCoordinator {
     response.metadata?.close(); response.metadata = nil; response.displayId = nil
   }
 
-  private func settle(_ current: Operation, _ reply: UInt32) {
+  private func settle(_ current: Operation, _ reply: UInt32, _ event: UInt32) {
     guard operation === current else { return }
     let scan = current.scan
     let completion = scan?.completion
@@ -201,17 +207,31 @@ final class IOSSigningRoundCoordinator {
     scan?.completion = nil
     if reply == VAULT_LIFECYCLE_REPLY_STORAGE {
       hasCleanupFault = true; current.storageOwner.block()
-      completion?(.failure(.storage))
-      return
     }
-    current.scan = nil
-    if current.response != nil, native.phase() == VAULT_ROUND_PHASE_RESPONSE {
+    // RUST owns keep/drop: ROUND_RETAINED keeps the predecessor response;
+    // ROUND_ABSENT on a scan-cancel means no close ran and the response is still live.
+    let keepsResponse = reply == VAULT_LIFECYCLE_REPLY_ROUND_RETAINED ||
+      reply == VAULT_LIFECYCLE_REPLY_ROUND_ABSENT &&
+      event == VAULT_LIFECYCLE_ROUND_CANCEL && current.response != nil
+    if keepsResponse, !hasCleanupFault {
+      current.scan = nil
       if let scan { current.aborted = (scan.id, scan.alias) }
     } else {
+      current.scan = nil
       hide(current.response)
       current.review = nil; current.response = nil
       operation = nil
       current.storageOwner.close()
+      if current.ending {
+        if hasCleanupFault {
+          if !current.storageErrorReported {
+            current.storageErrorReported = true
+            native.event(envelope(current, phase: "error", result: ["code": "storage"]))
+          }
+        } else if !current.privacyRevocationSent {
+          native.event(envelope(current, phase: "revoked", result: [:]))
+        }
+      }
     }
     completion?(.failure(hasCleanupFault ? .storage : (failure ?? .cancelled)))
   }
@@ -219,7 +239,14 @@ final class IOSSigningRoundCoordinator {
   /// Reports a failure once and ends what it belongs to.
   func fail(_ current: Operation, _ failure: IOSVaultFailure, whole: Bool = false) {
     if failure != .cancelled {
-      native.event(envelope(current, phase: "error", result: errorResult(failure)))
+      if failure == .storage {
+        if !current.storageErrorReported {
+          current.storageErrorReported = true
+          native.event(envelope(current, phase: "error", result: errorResult(failure)))
+        }
+      } else {
+        native.event(envelope(current, phase: "error", result: errorResult(failure)))
+      }
       current.scan?.failure = failure
       if failure == .storage { hasCleanupFault = true; current.storageOwner.block() }
     }
@@ -274,7 +301,7 @@ final class IOSSigningRoundCoordinator {
       let retained = operation.map { $0.id == id && $0.storageOwner.isCurrent && $0.response != nil } ?? false
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
-    end(current) { reply in
+    close(current, VAULT_LIFECYCLE_ROUND_END, announce: false) { reply in
       completion(reply == VAULT_LIFECYCLE_REPLY_STORAGE ? .failure(.storage) :
         .success(["version": 1, "id": id, "status": "cancelled", "retained": false]))
     }

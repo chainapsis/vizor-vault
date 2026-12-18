@@ -1,0 +1,469 @@
+//! Fixed-name storage primitives anchored to one verified directory descriptor.
+//!
+//! Every path operation uses the held directory fd (`openat`, `renameat`,
+//! `unlinkat`). Files must be regular, owned by this process, single-link and
+//! private. The optional platform protection callback applies before the first
+//! byte of a new temporary or directory and verifies every read and renamed
+//! target.
+
+use std::{
+    ffi::{CStr, CString, c_char, c_void},
+    fs::{File, Metadata},
+    io::{self, ErrorKind, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{DirBuilderExt, FileExt, MetadataExt},
+        },
+    },
+    path::Path,
+};
+
+const MAX_PATH_BYTES: usize = 4096;
+
+fn invalid() -> io::Error {
+    io::Error::from(ErrorKind::InvalidData)
+}
+
+fn same(a: &Metadata, b: &Metadata) -> bool {
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+fn private_file(meta: &Metadata) -> bool {
+    // SAFETY: getuid has no pointer or ownership arguments.
+    meta.is_file()
+        && meta.uid() == unsafe { libc::getuid() }
+        && meta.nlink() == 1
+        && meta.mode() & 0o077 == 0
+}
+
+type ProtectionCallback = unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> u32;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Protection {
+    context: usize,
+    apply: ProtectionCallback,
+    verify: ProtectionCallback,
+}
+
+impl Protection {
+    pub(crate) fn new(
+        context: *mut c_void,
+        apply: Option<ProtectionCallback>,
+        verify: Option<ProtectionCallback>,
+    ) -> Option<Self> {
+        Some(Self {
+            context: context as usize,
+            apply: apply?,
+            verify: verify?,
+        })
+    }
+
+    fn call(&self, apply: bool, path: &CStr, directory: bool) -> io::Result<()> {
+        let callback = if apply { self.apply } else { self.verify };
+        // SAFETY: the native callback owns its context, path is a live NUL
+        // terminated string for this call, and the contract forbids re-entry
+        // into Rust. A nonzero answer is a storage failure at this point.
+        let status = unsafe {
+            callback(
+                self.context as *mut c_void,
+                path.as_ptr(),
+                u32::from(directory),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "storage protection failed",
+            ))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FaultStage {
+    BeforeWrite,
+    BeforeRename,
+    AfterRename,
+    BeforeDirectorySync,
+    BeforeUnlink,
+    AfterUnlink,
+    BeforeCommitDirectorySync,
+}
+
+#[cfg(test)]
+type FaultAction = Box<dyn FnOnce() -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static FAULT: std::cell::RefCell<Option<(FaultStage, usize, FaultAction)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn arm_fault(stage: FaultStage, action: impl FnOnce() -> io::Result<()> + 'static) {
+    FAULT.with(|slot| *slot.borrow_mut() = Some((stage, 0, Box::new(action))));
+}
+
+#[cfg(test)]
+pub(crate) fn arm_fault_after(
+    stage: FaultStage,
+    skip: usize,
+    action: impl FnOnce() -> io::Result<()> + 'static,
+) {
+    FAULT.with(|slot| *slot.borrow_mut() = Some((stage, skip, Box::new(action))));
+}
+
+#[cfg(test)]
+pub(crate) fn clear_fault() {
+    FAULT.with(|slot| {
+        slot.borrow_mut().take();
+    });
+}
+
+fn fault(stage: FaultStage) -> io::Result<()> {
+    #[cfg(test)]
+    {
+        let armed = FAULT.with(|slot| {
+            let mut current = slot.borrow_mut();
+            if current
+                .as_ref()
+                .is_some_and(|(armed, _, _)| *armed == stage)
+            {
+                if current.as_ref().is_some_and(|(_, skip, _)| *skip == 0) {
+                    current.take().map(|(_, _, action)| action)
+                } else {
+                    if let Some((_, skip, _)) = current.as_mut() {
+                        *skip -= 1;
+                    }
+                    None
+                }
+            } else {
+                None
+            }
+        });
+        if let Some(action) = armed {
+            return action();
+        }
+    }
+    let _ = stage;
+    Ok(())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct Directory {
+    path: CString,
+    fd: File,
+    device: u64,
+    inode: u64,
+    uid: u32,
+    protection: Option<Protection>,
+}
+
+fn create_parent_directories(path: &CStr) -> io::Result<()> {
+    let item = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    let Some(parent) = item
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(());
+    };
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700).recursive(true);
+    builder.create(parent)?;
+    if !std::fs::metadata(parent)?.is_dir() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn open_descriptor(path: &CStr) -> io::Result<File> {
+    // SAFETY: `path` is a live NUL terminated absolute path. O_NOFOLLOW refuses
+    // a final symlink; File takes this fresh descriptor.
+    let descriptor = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if descriptor < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { File::from_raw_fd(descriptor) })
+}
+
+impl Directory {
+    pub(crate) fn open_or_create(path: &[u8], protection: Option<Protection>) -> io::Result<Self> {
+        if path.is_empty()
+            || !path.starts_with(b"/")
+            || path.len() > MAX_PATH_BYTES
+            || path.contains(&0)
+        {
+            return Err(invalid());
+        }
+        let path = CString::new(path).map_err(|_| invalid())?;
+        let fd = match open_descriptor(&path) {
+            Ok(fd) => fd,
+            Err(failure) if failure.raw_os_error() == Some(libc::ENOENT) => {
+                create_parent_directories(&path)?;
+                // SAFETY: `path` is a live NUL terminated absolute path whose
+                // parent directories now exist.
+                let status = unsafe { libc::mkdir(path.as_ptr(), 0o700) };
+                if status != 0 {
+                    let failure = io::Error::last_os_error();
+                    if failure.raw_os_error() != Some(libc::EEXIST) {
+                        return Err(failure);
+                    }
+                }
+                let fd = open_descriptor(&path)?;
+                // SAFETY: fd is a fresh live descriptor owned by `fd`.
+                if unsafe { libc::fchmod(fd.as_raw_fd(), 0o700) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                fd
+            }
+            Err(failure) => return Err(failure),
+        };
+        let meta = fd.metadata()?;
+        // SAFETY: getuid has no pointer or ownership arguments.
+        let own_uid = unsafe { libc::getuid() };
+        if !meta.is_dir() || meta.uid() != own_uid || meta.mode() & 0o077 != 0 {
+            return Err(invalid());
+        }
+        let value = Self {
+            path,
+            fd,
+            device: meta.dev(),
+            inode: meta.ino(),
+            uid: meta.uid(),
+            protection,
+        };
+        if let Some(protection) = value.protection {
+            protection.call(true, &value.path, true)?;
+            protection.call(false, &value.path, true)?;
+        }
+        Ok(value)
+    }
+
+    pub(crate) fn require_directory(&self) -> io::Result<()> {
+        let current = std::fs::symlink_metadata(Path::new(std::ffi::OsStr::from_bytes(
+            self.path.as_bytes(),
+        )))?;
+        if !current.is_dir()
+            || current.dev() != self.device
+            || current.ino() != self.inode
+            || current.uid() != self.uid
+            || current.mode() & 0o077 != 0
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn file_path(&self, name: &CStr) -> io::Result<CString> {
+        let directory = self.path.to_str().map_err(|_| invalid())?;
+        let name = name.to_str().map_err(|_| invalid())?;
+        if name.is_empty() || name.contains('/') {
+            return Err(invalid());
+        }
+        let full = format!("{directory}/{name}");
+        if full.len() > MAX_PATH_BYTES {
+            return Err(invalid());
+        }
+        CString::new(full).map_err(|_| invalid())
+    }
+
+    fn apply_file(&self, name: &CStr) -> io::Result<()> {
+        if let Some(protection) = self.protection {
+            let path = self.file_path(name)?;
+            protection.call(true, &path, false)?;
+        }
+        Ok(())
+    }
+
+    fn verify_file(&self, name: &CStr) -> io::Result<()> {
+        if let Some(protection) = self.protection {
+            let path = self.file_path(name)?;
+            protection.call(false, &path, false)?;
+        }
+        Ok(())
+    }
+
+    fn open_at(&self, name: &CStr) -> io::Result<Option<File>> {
+        // SAFETY: the directory owns a live fd and `name` is a bounded basename.
+        // O_NONBLOCK makes FIFO or special-file corruption a bounded failure.
+        let descriptor = unsafe {
+            libc::openat(
+                self.fd.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if descriptor >= 0 {
+            return Ok(Some(unsafe { File::from_raw_fd(descriptor) }));
+        }
+        let failure = io::Error::last_os_error();
+        if failure.raw_os_error() == Some(libc::ENOENT) {
+            Ok(None)
+        } else {
+            Err(failure)
+        }
+    }
+
+    pub(crate) fn read_exact(
+        &self,
+        name: &CStr,
+        expected_len: usize,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.require_directory()?;
+        let Some(file) = self.open_at(name)? else {
+            return Ok(None);
+        };
+        let meta = file.metadata()?;
+        if !private_file(&meta) || meta.len() != expected_len as u64 {
+            return Err(invalid());
+        }
+        self.verify_file(name)?;
+        let mut bytes = vec![0u8; expected_len];
+        file.read_exact_at(&mut bytes, 0)?;
+        let after = file.metadata()?;
+        if !same(&meta, &after) || !private_file(&after) || after.len() != expected_len as u64 {
+            return Err(invalid());
+        }
+        Ok(Some(bytes))
+    }
+
+    fn require_replaceable(&self, name: &CStr) -> io::Result<()> {
+        let Some(existing) = self.open_at(name)? else {
+            return Ok(());
+        };
+        let meta = existing.metadata()?;
+        if !private_file(&meta) {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_atomic(&self, name: &CStr, bytes: &[u8]) -> io::Result<()> {
+        self.require_directory()?;
+        self.require_replaceable(name)?;
+        fault(FaultStage::BeforeWrite)?;
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|_| io::Error::other("random source unavailable"))?;
+        let name_text = name.to_str().map_err(|_| invalid())?;
+        if name_text.is_empty() || name_text.contains('/') || name_text.len() > 48 {
+            return Err(invalid());
+        }
+        let temporary = CString::new(format!(".{name_text}.{}.tmp", hex::encode(nonce)))
+            .map_err(|_| invalid())?;
+        // SAFETY: directory owns a live fd; temporary is a fixed bounded
+        // basename; the mode creates a private regular file exactly once.
+        let descriptor = unsafe {
+            libc::openat(
+                self.fd.as_raw_fd(),
+                temporary.as_ptr(),
+                libc::O_WRONLY
+                    | libc::O_CREAT
+                    | libc::O_EXCL
+                    | libc::O_NOFOLLOW
+                    | libc::O_NONBLOCK
+                    | libc::O_CLOEXEC,
+                0o600,
+            )
+        };
+        if descriptor < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut file = unsafe { File::from_raw_fd(descriptor) };
+        let mut renamed = false;
+        let outcome = (|| -> io::Result<()> {
+            // SAFETY: file is a live fresh regular-file descriptor.
+            if unsafe { libc::fchmod(file.as_raw_fd(), 0o600) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            self.apply_file(&temporary)?;
+            file.write_all(bytes)?;
+            // SAFETY: file is a live descriptor; fsync or F_FULLFSYNC is
+            // required before the rename and never degrades to the other.
+            #[cfg(target_os = "ios")]
+            let synced = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } == 0;
+            #[cfg(not(target_os = "ios"))]
+            let synced = unsafe { libc::fsync(file.as_raw_fd()) } == 0;
+            if !synced {
+                return Err(io::Error::last_os_error());
+            }
+            fault(FaultStage::BeforeRename)?;
+            // SAFETY: both names are live NUL terminated basenames and both
+            // operations stay anchored to the held directory descriptor.
+            if unsafe {
+                libc::renameat(
+                    self.fd.as_raw_fd(),
+                    temporary.as_ptr(),
+                    self.fd.as_raw_fd(),
+                    name.as_ptr(),
+                )
+            } != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            renamed = true;
+            self.verify_file(name)?;
+            fault(FaultStage::AfterRename)?;
+            fault(FaultStage::BeforeDirectorySync)?;
+            self.sync_directory()
+        })();
+        drop(file);
+        if outcome.is_err() && !renamed {
+            // Abandoned temporary cleanup ignores protection verification.
+            // SAFETY: temporary is a live basename in the held directory.
+            unsafe {
+                libc::unlinkat(self.fd.as_raw_fd(), temporary.as_ptr(), 0);
+            }
+        }
+        outcome
+    }
+
+    pub(crate) fn sync_directory(&self) -> io::Result<()> {
+        // SAFETY: the directory owns a live directory descriptor. Both
+        // platforms use directory fsync, never Apple F_FULLFSYNC, for mkdir-like
+        // metadata durability.
+        if unsafe { libc::fsync(self.fd.as_raw_fd()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Removes a validated existing file and syncs the directory. `Ok(false)`
+    /// means the unlink happened but the durability barrier failed after it.
+    pub(crate) fn remove_and_sync(&self, name: &CStr) -> io::Result<bool> {
+        self.require_directory()?;
+        let Some(file) = self.open_at(name)? else {
+            return Err(invalid());
+        };
+        let meta = file.metadata()?;
+        if !private_file(&meta) {
+            return Err(invalid());
+        }
+        drop(file);
+        fault(FaultStage::BeforeUnlink)?;
+        // SAFETY: name is a live basename in the held directory.
+        if unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if fault(FaultStage::AfterUnlink).is_err()
+            || fault(FaultStage::BeforeCommitDirectorySync).is_err()
+        {
+            return Ok(false);
+        }
+        match self.sync_directory() {
+            Ok(()) => Ok(true),
+            Err(_) => Ok(false),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

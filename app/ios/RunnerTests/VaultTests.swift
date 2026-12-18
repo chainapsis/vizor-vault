@@ -1011,12 +1011,38 @@ final class VaultTests: XCTestCase {
       testSessionSnapshot: syntheticSessionSnapshot())
   }
 
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator,
+                                   storageGate: IOSVaultStorageGate,
+                                   lifecycle: @escaping IOSLifecycleDriver.Report) -> NativeBridge {
+    let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    sessions.lifecycleEventOverride = lifecycle
+    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
+      testPresentationSafe: { true }, testSigningRounds: rounds,
+      testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
   /// A bridge with its own production signing coordinator and synthetic custody.
   static func signingBridgeFixture(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate) -> NativeBridge {
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate)
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
       testVault: vault, admission: admission, testPresentationSafe: { true })
+  }
+
+  static func realSigningRoundBridgeFixture(
+    admission: IOSRustAdmission, storageGate: IOSVaultStorageGate
+  ) throws -> (bridge: NativeBridge, vault: IOSVaultCoordinator,
+               store: IOSMultiWalletStore, directory: URL) {
+    let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
+      sessions: FaultVaultSessions(), admission: admission, storageGate: storageGate)
+    let bridge = NativeBridge(
+      testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: vault, admission: admission, testPresentationSafe: { true },
+      testCameraAuthorized: { true }, testMultiWallet: store)
+    return (bridge, vault, store, directory)
   }
 
   /// A signing bridge whose extra-word close reaches a scripted native close.
@@ -2172,12 +2198,12 @@ final class VaultTests: XCTestCase {
   }
 
   func testSettingsAndDisplayResponsesKeepDistinctFallbacks() throws {
-    let setting = IOSExperimentalPreference.oneTimeAddressVerification
-    let enabled = try XCTUnwrap(NativeBridge.experimentalResponse(.success(false), setting) as? [String: Any])
+    let enabled = try XCTUnwrap(
+      NativeBridge.experimentalResponse(UInt32(VAULT_STATUS_OK), 0) as? [String: Any])
     XCTAssertEqual(enabled["version"] as? Int, 1)
     XCTAssertEqual(enabled["enabled"] as? Bool, false)
-    let busy = NativeBridge.experimentalResponse(.failure(.busy), setting) as? FlutterError
-    let failed = NativeBridge.experimentalResponse(.failure(.storage), setting) as? FlutterError
+    let busy = NativeBridge.experimentalResponse(UInt32(VAULT_STATUS_PENDING), 0) as? FlutterError
+    let failed = NativeBridge.experimentalResponse(UInt32(VAULT_STATUS_UNAVAILABLE), 0) as? FlutterError
     XCTAssertEqual(busy?.code, "vault_busy")
     XCTAssertEqual(failed?.code, "one_time_address_verification_setting_unavailable")
     XCTAssertEqual(NativeBridge.wordDisplayFailure("exposure"), .recoveryScreenshotExposure)
@@ -2715,6 +2741,8 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
+    let previousDelay = bridge.testAutoLockDelay()
+    defer { bridge.testSetAutoLockDelay(previousDelay) }
     let messenger = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
@@ -2749,9 +2777,7 @@ final class VaultTests: XCTestCase {
     let release = DispatchSemaphore(value: 0)
     defer { release.signal() }
     try onMain {
-      let store = IOSVaultPresentationStore(directory: preferences)
-      try store.writeAutoLockDelay(30)
-      bridge.testAutoLockStore = store
+      bridge.testSetAutoLockDelay(30)
       bridge.testProtectedDataAvailable = { true }
       bridge.testAllScenesBackground = { true }
       bridge.testBeginBackgroundTask = { _ in UIBackgroundTaskIdentifier(rawValue: 43) }
@@ -5740,7 +5766,7 @@ final class VaultTests: XCTestCase {
 
   /// Both calls iOS makes for a real background, with a grace period.
   private func enterBackground(_ coordinator: IOSVaultCoordinator) {
-    coordinator.lifecycleDriver.didEnterBackground(delaySeconds: 30)
+    coordinator.lifecycleDriver.didEnterBackground()
     coordinator.stop()
   }
 
@@ -12764,13 +12790,20 @@ final class VaultTests: XCTestCase {
   }
 
   func testWordReadBackgroundDrainsWithoutWordGraceAtEveryAutoLockDelay() throws {
+    var previousDelay: Int?
+    var restoreBridge: NativeBridge?
+    defer {
+      if let previousDelay, let restoreBridge { restoreBridge.testSetAutoLockDelay(previousDelay) }
+    }
     for delay in [0, 30, 60] {
       let context = try preparedBridgePhrase()
       defer { closeBridgePhrase(context) }
-      let preferences = IOSVaultPresentationStore(directory: context.directory.appendingPathComponent("word-preferences"))
-      try preferences.writeAutoLockDelay(delay)
+      if previousDelay == nil {
+        previousDelay = context.bridge.testAutoLockDelay()
+        restoreBridge = context.bridge
+      }
       onMain {
-        context.bridge.testAutoLockStore = preferences
+        context.bridge.testSetAutoLockDelay(delay)
         context.bridge.testAllScenesBackground = { true }
       }
       authenticateWordDisplay(context)

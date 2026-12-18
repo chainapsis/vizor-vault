@@ -156,37 +156,19 @@ open class MainActivity : FlutterActivity() {
     private val probeExecutor = Executors.newSingleThreadExecutor()
     internal var sessionSelection: SessionSelection = AndroidSessionSelection.process
     internal var privacyTransitionDriver: PrivacyTransitionDriver = RustPrivacyTransitionDriver
-    private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
-        applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
+    private val policyPath by lazy { AndroidPolicySettings.directory(applicationContext) }
     internal var lifecycleDriver: AndroidLifecycleDriver
         get() = boundLifecycleDriver ?: AndroidAutoLock.process(this).also { boundLifecycleDriver = it }
         set(value) { boundLifecycleDriver = value }
     private var boundLifecycleDriver: AndroidLifecycleDriver? = null
     private val autoLockSettings by lazy {
-        AndroidAutoLockSettings({ AndroidAutoLock.read(presentationStore) },
-            { AndroidAutoLock.write(presentationStore, it) }, { isForeground },
-            { lifecycleDriver.lockImmediately() })
+        AndroidAutoLockSettings({ lifecycleDriver.lockImmediately() }) { op, value, done ->
+            AndroidPolicySettings.dispatch(
+                PolicySetting.AUTO_LOCK, op, value, policyFacts(), policyPath,
+                probeExecutor, accountHandler::post, done,
+            )
+        }
     }
-    private val oneTimeVerification by lazy {
-        experimentalSettings(ExperimentalPreference.ONE_TIME_ADDRESS_VERIFICATION,
-            VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
-            oneTimeVerificationProcessState, NativeBridge::oneTimeAddressVerificationPolicySet)
-    }
-    private fun experimentalSettings(preference: ExperimentalPreference, unavailableCode: VaultFailureCode,
-                                     state: ExperimentalSettings.State, nativeSet: (Int) -> Int): ExperimentalSettings =
-        ExperimentalSettings(
-            object : ExperimentalPreferenceStore {
-                override fun read() = presentationStore.readExperimental(preference)
-                override fun begin() = presentationStore.beginExperimentalMutation(preference)
-                override fun write(enabled: Boolean) = presentationStore.writeExperimental(preference, enabled)
-                override fun commit() = presentationStore.commitExperimentalMutation(preference)
-            },
-            rustAdmission,
-            { admissionRefusal(Admit.START) == null && scanSession.sharedDisplayId == null },
-            unavailableCode,
-            state,
-            nativeSet,
-        )
 
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -437,6 +419,10 @@ open class MainActivity : FlutterActivity() {
     /** Rust decides; null admits. [observed] adds facts this exact caller vouches for. */
     internal open fun admissionRefusal(purpose: Admit, observed: Int = 0): VaultFailureCode? =
         sessionSelection.refusal(purpose, admissionFacts() or observed)
+    /** Native admission facts for the settings policy. A displayed shared
+     * response QR is reported as OPERATION, matching iOS. */
+    private fun policyFacts(): Int = admissionFacts() or
+        (if (scanSession.sharedDisplayId != null) AdmissionFact.OPERATION else 0)
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
     @Volatile private var isForeground = false
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
@@ -499,7 +485,6 @@ open class MainActivity : FlutterActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED)
         screenOffReceiverRegistered = true
         lifecycleDriver.attach(walletSession)
-        runCatching { AndroidAutoLock.read(presentationStore) }.onFailure { lifecycleDriver.lockImmediately() }
         // The root journal is reconciled only after a fresh authenticated root read.
         // Never inspect or adopt the former single-seed namespace.
     }
@@ -632,7 +617,7 @@ open class MainActivity : FlutterActivity() {
         }
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
-        oneTimeVerification.bootstrap()
+        bootstrapExperimentalSettings()
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
@@ -722,12 +707,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
-                if (!experimentalSettingsAdmitStart(oneTimeVerification) &&
-                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
-                        "revealQuantumSafeAccount"))) {
-                    result.error("vault_busy", "Finish the current step before trying again.", null)
-                    return@setMethodCallHandler
-                }
+                bootstrapExperimentalSettings()
                 if (handleNetworkChannelCall(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleAvatar(call, result)) return@setMethodCallHandler
                 if (walletSettings.handle(call, result)) return@setMethodCallHandler
@@ -968,13 +948,19 @@ open class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun experimentalSettingFor(method: String): ExperimentalSettings? = when (method) {
-        "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet" -> oneTimeVerification
-        else -> null
+    /** Worker-thread relay into Rust bootstrap; no native decision. */
+    private fun bootstrapExperimentalSettings() {
+        probeExecutor.execute {
+            runCatching {
+                AndroidPolicySettings.callHere(
+                    PolicySetting.ONE_TIME_ADDRESS_VERIFICATION, PolicyOp.BOOTSTRAP, 0, 0, policyPath,
+                )
+            }
+        }
     }
 
     private fun handleExperimentalSettingCall(call: MethodCall, result: MethodChannel.Result): Boolean {
-        val settings = experimentalSettingFor(call.method) ?: return false
+        if (call.method != "oneTimeAddressVerificationRead" && call.method != "oneTimeAddressVerificationSet") return false
         val fields = call.arguments as? Map<*, *>
         val read = call.method.endsWith("Read")
         if (fields == null || fields["version"] !is Int || fields["version"] != 1 ||
@@ -983,12 +969,21 @@ open class MainActivity : FlutterActivity() {
             result.error("invalid_argument", "Invalid experimental setting request.", null)
             return true
         }
-        try {
-            val enabled = if (read) settings.read()
-                else settings.set(fields["enabled"] as Boolean)
-            result.success(mapOf("version" to 1, "enabled" to enabled))
-        } catch (failure: VaultFailure) {
-            result.error(vaultChannelCode(failure.code), "Check the experimental setting before trying again.", null)
+        val op = if (read) PolicyOp.READ else PolicyOp.SET
+        val value = if (read) 0 else if (fields["enabled"] as Boolean) 1 else 0
+        AndroidPolicySettings.dispatch(
+            PolicySetting.ONE_TIME_ADDRESS_VERIFICATION, op, value, policyFacts(), policyPath,
+            probeExecutor, accountHandler::post,
+        ) { status, enabled ->
+            if (status == VaultStatusCode.OK) {
+                result.success(mapOf("version" to 1, "enabled" to (enabled == 1)))
+            } else if (status == VaultStatusCode.PENDING) {
+                result.error(vaultChannelCode(VaultFailureCode.BUSY),
+                    "Finish the current task before changing this setting.", null)
+            } else {
+                result.error(vaultChannelCode(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE),
+                    "Check the experimental setting before trying again.", null)
+            }
         }
         return true
     }
@@ -1208,11 +1203,13 @@ open class MainActivity : FlutterActivity() {
             failed = { ClearedFailureReports.restore(count) }) { securityLogWorkerCurrent(ticket) }
     }
     internal fun securityLogOneTimeAddressVerification(): Boolean? =
-        runCatching { oneTimeVerification.read() }.getOrNull()
+        AndroidPolicySettings.readCached(PolicySetting.ONE_TIME_ADDRESS_VERIFICATION)
+            .let { (status, enabled) -> if (status == VaultStatusCode.OK) enabled == 1 else null }
     internal fun securityLogAutoLockDelay(): Int? =
-        runCatching { AndroidAutoLock.read(presentationStore) }.getOrNull()
+        AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK)
+            .let { (status, delay) -> if (status == VaultStatusCode.OK) delay else null }
     internal fun securityLogExperimentalSetting(method: String): Boolean? =
-        runCatching { experimentalSettingFor(method)?.read() }.getOrNull()
+        if (method == "oneTimeAddressVerificationSet") securityLogOneTimeAddressVerification() else null
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
 
@@ -1275,7 +1272,6 @@ open class MainActivity : FlutterActivity() {
             "finishSharedSpend", "beginQrPresentation",
         )
         const val CLEARED_FAILURE_RETRIES = 20
-        val oneTimeVerificationProcessState = ExperimentalSettings.State()
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"

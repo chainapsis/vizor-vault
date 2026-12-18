@@ -279,7 +279,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var call: SessionCall { SessionCall() }
     func publishSessionState() -> Bool { owner.publishSessionState() }
     func interruptWordDisplay(_ reason: String) { owner.interruptWordDisplay(reason) }
-    func readAutoLockDelay() throws -> Int { try owner.readAutoLockDelay() }
 
     var wordCoverReason: String? {
       get { owner.wordCoverReason }
@@ -384,23 +383,26 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
-  private var presentationStore: IOSVaultPresentationStore { IOSVaultPresentationStore.forApp() }
-  private lazy var oneTimeAddressVerification = IOSExperimentalSettings(
-    store: presentationStore, preference: .oneTimeAddressVerification,
-    publish: { vault_one_time_address_verification_policy_set($0 ? 1 : 0) }
-  )
-
-  private func bootstrapExperimentalSettings() {
-    for setting in [oneTimeAddressVerification] where !setting.isInitialized {
-      _ = rustAdmission.withPolicyBarrier { setting.bootstrap() }
+  func policySetting(_ setting: UInt32, _ op: UInt32, _ value: UInt32, facts: UInt32,
+                     completion: @escaping (UInt32, UInt32) -> Void) {
+    rustQueue.async {
+      let answer = IOSPolicySettings.shared.call(setting, op, value, facts: facts)
+      DispatchQueue.main.async { completion(answer.0, answer.1) }
     }
   }
 
-  private func experimentalSetting(_ method: String) -> IOSExperimentalSettings? {
-    switch method {
-    case "oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet": return oneTimeAddressVerification
-    default: return nil
-    }
+  /// Native admission facts for the settings policy. A displayed shared
+  /// response QR is reported as OPERATION, matching Android so Rust refuses
+  /// one-time SET before publishing OFF.
+  func policyFacts() -> UInt32 {
+    nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+      | (responseDisplayId == nil ? 0 : VAULT_FACT_OPERATION)
+  }
+
+  func bootstrapExperimentalSettings() {
+    rustQueue.async { _ = IOSPolicySettings.shared.call(
+      VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, VAULT_POLICY_OP_BOOTSTRAP, 0,
+      facts: 0) }
   }
 
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
@@ -662,6 +664,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycle.deviceSafe = { [weak self] in self?.protectedDataAvailable == true }
     lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
+    rustQueue.async { [weak self] in
+      let answer = IOSPolicySettings.shared.ensureInstalled()
+        ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
+                                        facts: 0)
+        : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
+    }
     wordCoverObserver = NotificationCenter.default.addObserver(
       forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
         guard let self, let window = note.object as? UIWindow,
@@ -822,7 +831,33 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testPasscodeChangeSchedule: IOSWalletPasscodeChangeFlow.Schedule?
   var testBeginBackgroundTask: ((@escaping () -> Void) -> UIBackgroundTaskIdentifier)?
   var testEndBackgroundTask: ((UIBackgroundTaskIdentifier) -> Void)?
-  var testAutoLockStore: IOSVaultPresentationStore?
+  private func testAutoLockPolicy(_ op: UInt32, _ value: UInt32) -> (UInt32, UInt32)? {
+    let ready = DispatchSemaphore(value: 0)
+    var answer: (UInt32, UInt32)?
+    rustQueue.async {
+      if IOSPolicySettings.shared.ensureInstalled() {
+        answer = IOSPolicySettings.shared.call(
+          VAULT_POLICY_SETTING_AUTO_LOCK, op, value,
+          facts: op == VAULT_POLICY_OP_SET ? VAULT_FACT_FOREGROUND : 0)
+      }
+      ready.signal()
+    }
+    ready.wait()
+    return answer
+  }
+  func testSetAutoLockDelay(_ seconds: Int) {
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_SET, UInt32(seconds)) else {
+      preconditionFailure("Test auto-lock delay must be stored")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be stored")
+  }
+  func testAutoLockDelay() -> Int {
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_READ, 0) else {
+      preconditionFailure("Test auto-lock delay must be readable")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be readable")
+    return Int(answer.1)
+  }
   init(testPrivateWorkEffects: IOSPrivateWorkEffects? = nil, testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
@@ -1090,20 +1125,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     wordDisplayBorrow?.end(reason == "suspended" ? "interrupted" : reason)
   }
 
-  private func readAutoLockDelay() throws -> Int {
-    #if DEBUG
-    if let testAutoLockStore { return try testAutoLockStore.readAutoLockDelay() }
-    #endif
-    return try presentationStore.readAutoLockDelay()
-  }
-
-  private func writeAutoLockDelay(_ seconds: Int) throws {
-    #if DEBUG
-    if let testAutoLockStore { try testAutoLockStore.writeAutoLockDelay(seconds); return }
-    #endif
-    try presentationStore.writeAutoLockDelay(seconds)
-  }
-
   // Only the bridge admits channel calls. Only the routing extension can
   // obtain this live view of the bridge, including inside delayed callbacks.
   struct PurposeCall { fileprivate init() {} }
@@ -1112,6 +1133,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     fileprivate let owner: NativeBridge
     var sessionCall: SessionCall { SessionCall() }
     var setupCall: SetupCall { SetupCall() }
+    func policySetting(_ s: UInt32, _ op: UInt32, _ v: UInt32, facts: UInt32,
+                       completion: @escaping (UInt32, UInt32) -> Void) {
+      owner.policySetting(s, op, v, facts: facts, completion: completion)
+    }
+    func policyFacts() -> UInt32 { owner.policyFacts() }
     var lifecycle: IOSLifecycleDriver { owner.lifecycle }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
     var biometricSettings: IOSBiometricSettingsOperation? {
@@ -1191,7 +1217,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
 
     func bootstrapExperimentalSettings() { owner.bootstrapExperimentalSettings() }
-    func experimentalSetting(_ method: String) -> IOSExperimentalSettings? { owner.experimentalSetting(method) }
     func sessionDeliveryDidFail() { owner.sessionDeliveryDidFail() }
     func contextError(_ failure: IOSSessionSnapshot.Failure, completion: Bool) -> FlutterError {
       owner.contextError(failure, completion: completion)
@@ -1199,8 +1224,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     func inspectVaultObservation() -> IOSVaultInventoryObservation { owner.inspectVaultObservation() }
     func selectedWalletReadiness() -> SelectedWalletReadiness { owner.selectedWalletReadiness() }
     func lockMultiWalletForRecoveryEntry() throws { try owner.lockMultiWalletForRecoveryEntry() }
-    func readAutoLockDelay() throws -> Int { try owner.readAutoLockDelay() }
-    func writeAutoLockDelay(_ seconds: Int) throws { try owner.writeAutoLockDelay(seconds) }
     func avatarContext() -> IOSAvatarContext? { owner.avatarContext() }
     func updateSelectedWalletPresentation(
       name: String?, avatar: UInt8?, expectedSession: IOSWalletSelectionSession,
@@ -1243,11 +1266,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func securityLogExperimentalSetting(_ method: String) -> Bool? {
-    guard let setting = experimentalSetting(method), setting.isInitialized else { return nil }
-    return try? setting.read().get()
+    guard method == "oneTimeAddressVerificationSet" else { return nil }
+    let (status, enabled) = IOSPolicySettings.shared.readCached(VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION)
+    return status == VAULT_STATUS_OK ? enabled == 1 : nil
   }
 
-  func securityLogAutoLockDelay() -> Int? { try? readAutoLockDelay() }
+  func securityLogAutoLockDelay() -> Int? {
+    let (status, delay) = IOSPolicySettings.shared.readCached(VAULT_POLICY_SETTING_AUTO_LOCK)
+    return status == VAULT_STATUS_OK ? Int(delay) : nil
+  }
 
   private func avatarContext() -> IOSAvatarContext? {
     guard admissionFailure(VAULT_ADMIT_READ) == nil, let foreground = lifecycleGate.ticketIfActive() else { return nil }

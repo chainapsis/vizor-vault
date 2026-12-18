@@ -927,7 +927,7 @@ class MainActivitySecretLockTest {
                 f.showRecovery(overlay, checked)
                 assertEquals(0, checked.releases)
                 assertTrue(registration.live)
-                f.activity.lifecycleDriver = AndroidLifecycleDriver({ 30 }, { true }, f.scheduler) { event, _, _, _ ->
+                f.activity.lifecycleDriver = AndroidLifecycleDriver({ true }, f.scheduler) { event, _, _, _ ->
                     assertEquals(LifecycleEvent.USER_LOCK, event)
                     f.work.retire(PrivateWorkRetirement.LOCK)
                     LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE, LifecycleReply.STORAGE)
@@ -1123,8 +1123,10 @@ class MainActivitySecretLockTest {
                 attempt = { _, _ -> error("A setting failure cannot authenticate") },
                 cancel = { done -> cancellations++; done(Result.success(Unit)) },
                 completed = { record.completed("cancelled") }))
-            val settings = AndroidAutoLockSettings({ throw VaultPresentationStorageException() }, { it }, { true },
-                { f.activity.lifecycleDriver.lockImmediately() })
+            val settings = AndroidAutoLockSettings(
+                { f.activity.lifecycleDriver.lockImmediately() }) { _, _, done ->
+                done(VaultStatusCode.UNAVAILABLE, 0)
+            }
             val reply = object : io.flutter.plugin.common.MethodChannel.Result {
                 override fun success(result: Any?) = fail("A failed read must not return a default")
                 override fun error(code: String, message: String?, details: Any?) { assertEquals("auto_lock_unavailable", code) }
