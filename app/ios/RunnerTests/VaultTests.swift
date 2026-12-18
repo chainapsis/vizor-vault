@@ -9767,6 +9767,9 @@ final class VaultTests: XCTestCase {
   }
 
   func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {
+    // The notice reaches the whole process. A bridge an earlier test left alive
+    // may still owe a resume, so let it take that before this test counts.
+    onMain { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
     for availableBeforeLock in [false, true] {
       for leavesBeforeAvailability in [false, true] {
         let (store, _, directory) = try actualMultiWalletStore()
