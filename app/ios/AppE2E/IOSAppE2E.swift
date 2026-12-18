@@ -3880,14 +3880,6 @@ enum IOSAppE2E {
   private static var ordinaryViewingReviews: [[String: Any]] = []
   private static var ordinaryViewingAfterSign: [String: Any]?
   private static var ordinaryViewingScanResults: [[String: Any]] = []
-  private static var postFaultObservations = 0
-  private static var postFaultCustody: [String: Any] = [:]
-  private struct RetirementSnapshot { let record: Data?; let marker: Data?; let reads: Int; let removals: Int }
-  private static var retirementSnapshots: [String: RetirementSnapshot] = [:]
-  private static var retirementTerminals: [String: IOSVaultRetirementStatus] = [:]
-  private static var retirementReceipts: [[String: Any]] = []
-  private static var retirementEmptyObservations: [[String: Any]] = []
-  private static var activityObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("vault-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
@@ -4064,10 +4056,6 @@ enum IOSAppE2E {
     ordinaryViewingReviews = []
     ordinaryViewingAfterSign = nil
     ordinaryViewingScanResults = []
-    postFaultObservations = 0
-    postFaultCustody = [:]
-    retirementSnapshots = [:]; retirementTerminals = [:]
-    retirementReceipts = []; retirementEmptyObservations = []
     intakeFault?.reset()
     sourcePartBoundary?.reset()
     intakeBudget?.reset()
@@ -5134,8 +5122,6 @@ enum IOSAppE2E {
       "authenticationEvents": authenticationEvents,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "corruptFixtureReads": keychain.corruptReads,
-      "postFaultCustody": postFaultCustody,
-      "retirementReceipts": retirementReceipts, "retirementEmptyObservations": retirementEmptyObservations,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ]
     if IOSSigningRoundE2E.enabled {

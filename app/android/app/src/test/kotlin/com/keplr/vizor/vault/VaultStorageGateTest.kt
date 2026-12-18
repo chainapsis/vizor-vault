@@ -222,4 +222,70 @@ class VaultStorageGateTest {
         assertTrue(gate.isObservationCurrent(gate.observationTicket()!!))
     }
 
+    @Test fun staleUseCannotFaultOrReleaseAReplacement() {
+        val gate = AndroidVaultStorageGate()
+        val old = gate.acquireObservation()
+        old.close()
+        val current = gate.acquireObservation()
+        old.close()
+        old.block()
+        rejects(VaultFailureCode.BUSY) { gate.reserveRemoval() }
+        current.close()
+        gate.reserveRemoval().use { it.requireCurrent() }
+    }
+
+    @Test fun completedOrCancelledRemovalInvalidatesQueuedPublicInventoryWithoutAnAbaGap() {
+        val gate = AndroidVaultStorageGate()
+        val ticket = gate.observationTicket()!!
+        assertTrue(gate.isObservationCurrent(ticket))
+        val inspection = gate.acquireObservation()
+        rejects(VaultFailureCode.BUSY) { gate.reserveRemoval() }
+        assertTrue(gate.isObservationCurrent(ticket))
+        inspection.close()
+        gate.reserveRemoval().use {
+            assertNull(gate.observationTicket())
+            assertFalse(gate.isObservationCurrent(ticket))
+        }
+        assertFalse(gate.isObservationCurrent(ticket))
+        assertTrue(gate.isObservationCurrent(gate.observationTicket()!!))
+    }
+
+    @Test fun concurrentLastCloseUseAndRemovalNeverAdmitOverlappingOwners() {
+        val worker = Executors.newFixedThreadPool(2)
+        try {
+            repeat(80) {
+                val gate = AndroidVaultStorageGate()
+                val old = gate.acquireObservation()
+                val start = CountDownLatch(1)
+                val reserved = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                val removal = worker.submit<Boolean> {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    try {
+                        gate.reserveRemoval().use {
+                            reserved.countDown()
+                            check(release.await(5, TimeUnit.SECONDS))
+                        }
+                        true
+                    } catch (failure: VaultFailure) {
+                        assertEquals(VaultFailureCode.BUSY, failure.code)
+                        reserved.countDown()
+                        false
+                    }
+                }
+                start.countDown()
+                old.close()
+                assertTrue(reserved.await(5, TimeUnit.SECONDS))
+                var admitted: AndroidVaultStorageGate.Use? = null
+                var rejected = false
+                try { admitted = gate.acquireObservation() }
+                catch (failure: VaultFailure) { assertEquals(VaultFailureCode.BUSY, failure.code); rejected = true }
+                release.countDown()
+                val removalAdmitted = removal.get(5, TimeUnit.SECONDS)
+                assertEquals(removalAdmitted, rejected)
+                admitted?.close()
+                gate.reserveRemoval().close()
+            }
+        } finally { worker.shutdownNow() }
+    }
 }

@@ -99,8 +99,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
         evidence = {"schema": "vault.ios-app-review.v1", "captures": [], "addressCaptures": [],
                     "sharedSpendEvents": [], "sharedSpendCameraStops": [], "sharedSpendRenderEvents": [],
                     "authenticationEvents": [], "nativeCreations": 1, "protectedReads": 1,
-                    "corruptFixtureReads": 0, "postFaultCustody": {}, "cameraAuthorization": 3,
-                    "retirementReceipts": [], "retirementEmptyObservations": []}
+                    "corruptFixtureReads": 0, "cameraAuthorization": 3}
         M["verify_native_evidence"](evidence, self.gate())
         for index in range(4):
             self.assert_rejected(lambda gate: gate["processes"].pop(index))

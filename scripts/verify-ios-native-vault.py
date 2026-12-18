@@ -277,7 +277,7 @@ PQ_DISCLOSURE_TESTS = [
     "VaultTests/testQuantumSafeAccountCredentialCancelReadsNoSeed()",
     "VaultTests/testQuantumSafeAccountRefusalsKeepTheirCodesAndOnlyCustodySignalsEndViewing()",
     "VaultTests/testActualQuantumSafeAccountShowsKeysOnBothNetworks()",
-    "VaultTests/testShieldedAccountQrIsUnchangedAndReadsNoSeedAlongsideQuantumStorage()",
+    "VaultTests/testShieldedAccountQrIsUnchangedAndReadsRootOnceForPINCheckNeverSeedAlongsideQuantumStorage()",
     "VaultTests/testBridgeQuantumSafeAddressNeedsNoCredentialAndSharesThePreparedDisplay()",
     "VaultTests/testBridgeQuantumSafeAddressMainnetNeedsNoPINOrProtectedRead()",
     "VaultTests/testBridgeQuantumSafeAddressRefusalPublishesNoDisplay()",
@@ -353,7 +353,7 @@ NATIVE_WORK_TESTS = [
     "VaultTests/testPrivateAddressRootExcludesRemovalBeforeReadAndUntilHiddenAck()",
     "VaultTests/testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns()",
     "VaultTests/testRecoveryPreflightRetainsRootThroughRefusedPresentationReply()",
-    "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()",
+    "VaultTests/testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed()",
 ]
 
 RETIREMENT_FLOW_TESTS = [

@@ -27,6 +27,16 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
   private(set) var protectedQueryFlags: [(
     attributes: Bool, data: Bool, reference: Bool, persistentReference: Bool
   )] = []
+  private var obsolete: (service: String, account: String, record: Data)?
+  private(set) var queriedIdentities: [(service: String?, account: String?)] = []
+
+  func seedObsoleteSyntheticRecord(service: String, account: String, record: Data) {
+    lock.lock(); obsolete = (service, account, Data(record)); lock.unlock()
+  }
+
+  func obsoleteSyntheticRecord() -> Data? {
+    lock.lock(); defer { lock.unlock() }; return obsolete?.record
+  }
 
   func add(_ query: CFDictionary) -> OSStatus {
     var values = query as! [String: Any]
@@ -56,7 +66,20 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
     guard let context = values[kSecUseAuthenticationContext as String] as? LAContext,
           context.interactionNotAllowed else { return (errSecInteractionNotAllowed, nil) }
     lock.lock()
+    let service = values[kSecAttrService as String] as? String
+    let account = values[kSecAttrAccount as String] as? String
+    queriedIdentities.append((service, account))
     let returnsData = values[kSecReturnData as String] as? Bool == true
+    if let obsolete, service == obsolete.service, account == obsolete.account {
+      var attributes: [String: Any] = [
+        kSecAttrService as String: obsolete.service,
+        kSecAttrAccount as String: obsolete.account,
+        kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+      ]
+      if returnsData { attributes[kSecValueData as String] = obsolete.record as CFData }
+      lock.unlock()
+      return (errSecSuccess, attributes as CFDictionary)
+    }
     if returnsData {
       readPolicies.append((
         values[kSecUseAuthenticationContext as String] != nil,
@@ -1240,6 +1263,10 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
       sessions: FaultVaultSessions(), admission: admission)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     var presentationSafe = true
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true })
@@ -1277,7 +1304,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(preview.alpha, 1)
       XCTAssertTrue(preview.isOpaque)
     }
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "First video frame publication reads no protected Keychain record")
     _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
     let detached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in preview.testSession == nil }, object: nil)
     wait(for: [detached], timeout: 8)
@@ -1529,6 +1557,9 @@ final class VaultTests: XCTestCase {
   func testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt() {
     let (store, keychain, directory) = try! actualMultiWalletStore(installWallet: false)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let rootBefore = keychain.syntheticRecord()
+    XCTAssertEqual(rootBefore?.count, 64,
+      "Empty multi-wallet setup installs the 64-byte Root64 keychain record")
     let id = String(repeating: "a", count: 64)
     let coordinator = IOSVaultCoordinator(testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: IOSRustAdmission())
@@ -1551,7 +1582,9 @@ final class VaultTests: XCTestCase {
     }
     let stale = bridgeCall(messenger, "cancelVaultRetirement", ["version": 1, "id": String(repeating: "b", count: 64)]) as? [String: Any]
     XCTAssertEqual(stale?["status"] as? String, "absent")
-    XCTAssertNil(keychain.syntheticRecord())
+    XCTAssertEqual(keychain.syntheticRecord(), rootBefore,
+      "Retirement cancellation must preserve the multi-wallet Root64 record")
+    XCTAssertEqual(store.observation().state, .empty)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -3032,6 +3065,10 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
       sessions: FaultVaultSessions(), admission: admission)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
@@ -3043,7 +3080,8 @@ final class VaultTests: XCTestCase {
     _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Address scan and hidden ACK read no protected Keychain record")
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
@@ -6053,12 +6091,17 @@ final class VaultTests: XCTestCase {
       let sessions = FaultVaultSessions(), clock = VaultTestClock()
       let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
         sessions: sessions, now: clock.now)
+      // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+      // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+      let setupReads = keychain.readPolicies.count
+      XCTAssertEqual(setupReads, 2)
       onMain { coordinator.didBecomeActive() }
       let registry = IOSCameraAdmissionRegistry()
       let owner = addressOwner(coordinator, registry: registry, clock: clock)
       let address = entry["address"] as! String
       let handle = acceptAddress(owner, registry: registry, address: address)
-      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      XCTAssertEqual(keychain.readPolicies.count, setupReads,
+        "Address capture reads no protected Keychain record")
       let done = expectation(description: "viewing-context address derivation and exact cleanup")
       onMain { owner.verify(id: "address") { result in
         let value = try! result.get()
@@ -6074,7 +6117,8 @@ final class VaultTests: XCTestCase {
         done.fulfill()
       } }
       wait(for: [done], timeout: 8)
-      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      XCTAssertEqual(keychain.readPolicies.count, setupReads,
+        "Address verification uses the process view without a protected Keychain read")
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertFalse(coordinator.isBusy)
       onMain {
@@ -6090,6 +6134,10 @@ final class VaultTests: XCTestCase {
   func testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset() {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(sessions: sessions)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     onMain { coordinator.didBecomeActive() }
     let registry = IOSCameraAdmissionRegistry()
     let current = addressOwner(coordinator, registry: registry, clock: VaultTestClock())
@@ -6098,7 +6146,8 @@ final class VaultTests: XCTestCase {
     let denied = expectation(description: "address process view unavailable")
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .native); denied.fulfill() } }
     wait(for: [denied], timeout: 8)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Unavailable viewing context reads no protected Keychain record")
     acknowledgeAddress(current)
     XCTAssertFalse(current.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
@@ -6246,6 +6295,10 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
     let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
       sessions: sessions, admission: admission)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
@@ -6254,7 +6307,8 @@ final class VaultTests: XCTestCase {
     let id = String(repeating: "cd", count: 32), arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
     let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
     let handle = try XCTUnwrap(start["handle"] as? String)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Address channel validation reads no protected Keychain record")
     XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", ["version": 1, "id": id, "address": "forbidden"]) as? FlutterError)?.code, "invalid_argument")
     var camera: IOSCameraAdmission!
     onMain { camera = bridge.reserveCamera(viewId: 90, handle: handle); XCTAssertEqual(camera.purpose, .receiveAddress); XCTAssertTrue(bridge.attachCamera(camera) {}) }
@@ -6266,7 +6320,8 @@ final class VaultTests: XCTestCase {
     } }
     wait(for: [accepted], timeout: 8)
     XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", arguments) as? FlutterError)?.code, "vault_busy")
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Address frame acceptance reads no protected Keychain record")
     onMain { XCTAssertTrue(bridge.confirmAddressCameraStopped(camera)) }
     let value = bridgeCall(messenger, "verifyVaultAddress", arguments) as! [String: Any]
     XCTAssertEqual(Set(value.keys), ["version", "id", "verification"])
@@ -7593,9 +7648,10 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  /// "Shielded only" is the account QR as it was: the viewing export, no
-  /// protected read, alongside the separate Quantum-Safe keys choice.
-  func testShieldedAccountQrIsUnchangedAndReadsNoSeedAlongsideQuantumStorage() throws {
+  /// "Shielded only" is the account QR as it was: the viewing export, one
+  /// fresh Root64 read for the PIN check, and no seed derivation, alongside
+  /// the separate Quantum-Safe keys choice.
+  func testShieldedAccountQrIsUnchangedAndReadsRootOnceForPINCheckNeverSeedAlongsideQuantumStorage() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions)
@@ -7626,15 +7682,18 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(plainAccount.fieldCount, 6)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: on) as? [String: Any])
     XCTAssertNil(display["quantumStorage"])
-    XCTAssertEqual(protectedReads, 0, "No protected read is requested")
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(protectedReads, 0, "No seed read grant is requested")
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 2,
+      "Each shielded account export reads Root64 once for the PIN check; neither derives the seed")
+    XCTAssertEqual(store.testSelectedPayloadReads, 0,
+      "Shielded account export must not enter withSelectedPayload or invoke native command 5")
     XCTAssertEqual(sessions.pqAccountQrCalls, 0)
     XCTAssertEqual(sessions.pairingExportBegins.map(\.0),
       [IOSAccountExportKind.account.rawValue, IOSAccountExportKind.account.rawValue])
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead() throws {
+  func testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions)
@@ -7648,7 +7707,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingExportBegins[0].1, Data(repeating: 0xab, count: 32))
     XCTAssertEqual(sessions.pairingExports, 1)
     XCTAssertEqual(sessions.pairingRenders, 1)
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1,
+      "Viewing account export reads Root64 once for the PIN check and never the seed")
+    XCTAssertEqual(store.testSelectedPayloadReads, 0,
+      "Viewing account export must not enter withSelectedPayload or invoke native command 5")
     let pairingBytes = try XCTUnwrap(sessions.renderedPairings.first)
 
     let account = try TestAccountExport(pairingBytes)
@@ -7719,11 +7781,12 @@ final class VaultTests: XCTestCase {
     ] {
       XCTAssertEqual(nativeJSON(retired)["ok"] as? Bool, false)
     }
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
+    XCTAssertEqual(store.testSelectedPayloadReads, 0)
     XCTAssertEqual(sessions.pairingExports, 1)
   }
 
-  func testAccountPairingUsesViewingIdentityWithoutReadingDeniedKeychain() throws {
+  func testAccountPairingDeniedRootReadForPINCheckFailsClosedWithCustodyCorrupt() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
       sessions: sessions)
@@ -7731,13 +7794,77 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     let readsBefore = keychain.readPolicies.count
     keychain.protectedCopyFailure = errSecAuthFailed
+    XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.pairingExportBegins.count, 1)
+    XCTAssertEqual(sessions.pairingExports, 0)
+    XCTAssertEqual(sessions.pairingRenders, 0)
+    XCTAssertEqual(sessions.pairingCancelledLeases, sessions.pairingExportLeases)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1,
+      "The denied PIN-check Root64 read is the only attempted fresh read")
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  func testAccountPairingViewingExportReadsNoKeychainOrSeedAfterVerification() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var reauthorizations = 0
+    onMain {
+      coordinator.installSelectedVerification { _, completion in completion(.success(())) }
+      coordinator.installSelectedReauthorization { _, _ in
+        reauthorizations += 1
+        XCTFail("Account pairing must not request a protected seed read")
+      }
+      coordinator.didBecomeActive()
+    }
+    let readsBefore = keychain.readPolicies.count
+    keychain.protectedCopyFailure = errSecAuthFailed
     XCTAssertNotNil(export(coordinator))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
     XCTAssertEqual(sessions.pairingExports, 1)
     XCTAssertEqual(sessions.pairingRenders, 1)
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore,
+      "The viewing export reads no Root64, seed or other protected Keychain record itself")
+    XCTAssertEqual(store.testSelectedPayloadReads, 0,
+      "The viewing export must not enter withSelectedPayload or invoke native command 5")
+    XCTAssertEqual(reauthorizations, 0)
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  /// SECURITY.md: do not inspect, migrate or adopt old Testnet or
+  /// single-record identities.
+  func testObsoleteSingleRecordIdentityIsNeverQueriedAdoptedOrMigrated() throws {
+    let (store, keychain, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let obsoleteService = "com.keplr.vizor.vault.vault.v3"
+    let obsoleteAccount = "bip39-english-24-mainnet-0"
+    let previous = Data(repeating: 9, count: 80)
+    keychain.seedObsoleteSyntheticRecord(
+      service: obsoleteService, account: obsoleteAccount, record: previous)
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(sessions: sessions, testMultiWallet: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store)
+    onMain { coordinator.didBecomeActive() }
+    XCTAssertEqual(store.observation().state, .locked)
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    XCTAssertEqual(words.wordIndex(at: 23), 102)
+    closePhrase(coordinator)
+    XCTAssertNotNil(export(coordinator))
+    XCTAssertEqual(keychain.obsoleteSyntheticRecord(), previous)
+    XCTAssertFalse(keychain.queriedIdentities.contains {
+      $0.service == obsoleteService || $0.account == obsoleteAccount
+    }, "Current multi-wallet restoration must not discover obsolete single-record identities")
+    XCTAssertTrue(keychain.queriedIdentities.allSatisfy {
+      $0.service == IOSWalletRootIdentity.bound.service &&
+        $0.account == IOSWalletRootIdentity.bound.account
+    })
   }
 
   func testAccountPairingBeginFailureNeverStartsProtectedRead() {

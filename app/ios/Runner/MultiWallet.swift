@@ -596,6 +596,8 @@ final class IOSMultiWalletStore {
   private let rootInspectionLock = NSRecursiveLock()
   #if DEBUG
   var testAfterSetupDocumentCommit: (() -> Void)?
+  /// Counts native command 5 (selected payload/seed derivation) calls for tests.
+  private(set) var testSelectedPayloadReads = 0
   #endif
 
   init(
@@ -1641,6 +1643,9 @@ final class IOSMultiWalletStore {
       guard let authenticatedDocument = snapshot.document else {
         throw IOSVaultFailure.custodyMissing
       }
+      #if DEBUG
+      testSelectedPayloadReads += 1
+      #endif
       let selected = try authorizationIntent.withUnsafeBytes { intentBytes in
         try IOSWalletNative.call(
           5, root: root, document: authenticatedDocument,
