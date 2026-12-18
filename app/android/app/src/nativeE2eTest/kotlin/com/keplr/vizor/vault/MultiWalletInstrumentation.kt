@@ -456,8 +456,12 @@ class MultiWalletInstrumentation : Instrumentation() {
             awaitCondition("h1-prepare-check-protection") {
                 flutterNode("vault.setup.check_protection") != null
             }
-            for (check in listOf("vault.setup.confirm_airplane", "vault.setup.confirm_update",
-                "vault.setup.confirm_paper")) {
+            for (check in listOf("vault.setup.confirm_phone_passcode", "vault.setup.confirm_offline",
+                "vault.setup.confirm_airplane", "vault.setup.confirm_wifi",
+                "vault.setup.confirm_bluetooth", "vault.setup.confirm_location")) {
+                if (flutterNode(check) != null) clickFlutter(check)
+            }
+            for (check in listOf("vault.setup.confirm_update", "vault.setup.confirm_paper")) {
                 clickFlutter(check, scrollToReveal = true)
             }
             clickFlutter("vault.setup.check_protection")
