@@ -13,6 +13,8 @@
     "members": [
       {
         "change_index_unusual": false,
+        "change_zat": 125000,
+        "destination_zat": 110000,
         "external_debit_zat": 125000,
         "external_payment_zat": 110000,
         "fee_above_standard": false,
@@ -32,11 +34,15 @@
         "orchard_to_ironwood_zat": null,
         "ordinal": 0,
         "recipients": [],
+        "retained_zat": 125000,
         "sapling_move": false,
-        "sapling_spends": false
+        "sapling_spends": false,
+        "unlisted_change_zat": 125000
       },
       {
         "change_index_unusual": false,
+        "change_zat": 0,
+        "destination_zat": 100000,
         "external_debit_zat": 110000,
         "external_payment_zat": 100000,
         "fee_above_standard": false,
@@ -56,13 +62,15 @@
             "role": "external_payment"
           }
         ],
+        "retained_zat": 0,
         "sapling_move": false,
-        "sapling_spends": false
+        "sapling_spends": false,
+        "unlisted_change_zat": 0
       }
     ],
-    "payment_output_zat": 100000,
     "shielded_value_increase_zat": 125000,
-    "total_leaving_zat": 125000
+    "total_leaving_zat": 125000,
+    "unlisted_change_zat": 125000
   },
   "review": {
     "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
@@ -72,6 +80,12 @@
       "fee_zat": 25000,
       "members": [
         {
+          "amounts": {
+            "change_zat": 125000,
+            "destination_zat": 110000,
+            "retained_zat": 125000,
+            "unlisted_change_zat": 125000
+          },
           "change_index_unusual": false,
           "ordinal": 0,
           "review": {
@@ -211,6 +225,12 @@
           }
         },
         {
+          "amounts": {
+            "change_zat": 0,
+            "destination_zat": 100000,
+            "retained_zat": 0,
+            "unlisted_change_zat": 0
+          },
           "change_index_unusual": false,
           "ordinal": 1,
           "review": {
@@ -339,8 +359,10 @@
       ],
       "presentation": {
         "action": "send",
+        "external_outgoing_zat": 100000,
         "headline_zat": 100000,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 125000
       },
       "total_leaving_zat": 125000,
       "verified_intermediates": [

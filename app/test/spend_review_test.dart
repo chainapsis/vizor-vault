@@ -472,7 +472,12 @@ void main() {
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
-          body: SingleChildScrollView(child: SpendReviewBody(review: review)),
+          body: SingleChildScrollView(
+            child: SpendReviewBody(
+              review: review,
+              retainedZat: syntheticRetainedZat(review),
+            ),
+          ),
         ),
       ),
     );
@@ -498,7 +503,12 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
-            body: SingleChildScrollView(child: SpendReviewBody(review: review)),
+            body: SingleChildScrollView(
+              child: SpendReviewBody(
+                review: review,
+                retainedZat: syntheticRetainedZat(review),
+              ),
+            ),
           ),
         ),
       );
@@ -522,7 +532,12 @@ void main() {
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
-          body: SingleChildScrollView(child: SpendReviewBody(review: review)),
+          body: SingleChildScrollView(
+            child: SpendReviewBody(
+              review: review,
+              retainedZat: syntheticRetainedZat(review),
+            ),
+          ),
         ),
       ),
     );
@@ -550,8 +565,14 @@ void main() {
             body: SingleChildScrollView(
               child: Column(
                 children: [
-                  SpendRetainedSummary(outputs: outputs),
-                  SpendReviewDetails(review: review, outputs: outputs),
+                  SpendRetainedSummary(
+                    retainedZat: syntheticRetainedZat(review),
+                  ),
+                  SpendReviewDetails(
+                    review: review,
+                    retainedZat: syntheticRetainedZat(review),
+                    outputs: outputs,
+                  ),
                 ],
               ),
             ),
@@ -622,6 +643,7 @@ void main() {
                 action: ScreenCopy.youSend,
                 accountName: AccountDisplayName.defaultAccount0,
                 review: review,
+                memberAmounts: syntheticMemberAmounts(review),
                 detailsContent: const SizedBox.shrink(),
               ),
             ),
@@ -678,6 +700,7 @@ void main() {
           body: SingleChildScrollView(
             child: SpendReviewDetails(
               review: review,
+              retainedZat: syntheticRetainedZat(review),
               outputs: outputs,
               singleSendAccountLabel:
                   AccountDisplayName.defaultAccount0.signingLabel,

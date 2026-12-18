@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:vizor_vault/core/qr/response_limits.dart';
 
+import 'synthetic_round_amounts.dart';
+
 /// Repeats a single independent member for bounded rendering tests only.
 /// This projection is not a native-admitted operation or capacity measurement.
 Map<String, dynamic> repeatIndependentRoundMembers(
@@ -34,7 +36,7 @@ Map<String, dynamic> repeatIndependentRoundMembers(
     }
     pool['net_zat'] = (int.parse(pool['net_zat'] as String) * count).toString();
   }
-  return result;
+  return withSyntheticRoundAmounts(result);
 }
 
 /// Existing public shielding projection for presentation only, never admission.
@@ -133,7 +135,7 @@ Map<String, dynamic> shieldingRoundForDisplay(Map<String, dynamic> source) {
         }(),
     ];
   source['content'] = content;
-  return source;
+  return withSyntheticRoundAmounts(source);
 }
 
 /// Creates a bounded multi-member public shielding display projection.

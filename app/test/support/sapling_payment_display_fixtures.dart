@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'payment_round_test_fixtures.dart';
+import 'synthetic_round_amounts.dart';
 
 Map<String, dynamic> publicSaplingPaymentReview(String destination) =>
     jsonDecode(jsonEncode(currentPaymentRound('payments/$destination.json')))
@@ -133,5 +134,5 @@ Map<String, dynamic> _collection(
       0,
       (total, member) => total + (_review(member)['external_debit_zat'] as int),
     );
-  return round;
+  return withSyntheticRoundAmounts(round);
 }

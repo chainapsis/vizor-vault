@@ -13,6 +13,8 @@
     "members": [
       {
         "change_index_unusual": false,
+        "change_zat": 1980000,
+        "destination_zat": 1980000,
         "external_debit_zat": 20000,
         "external_payment_zat": 0,
         "fee_above_standard": false,
@@ -32,13 +34,15 @@
         "orchard_to_ironwood_zat": null,
         "ordinal": 0,
         "recipients": [],
+        "retained_zat": 1980000,
         "sapling_move": true,
-        "sapling_spends": true
+        "sapling_spends": true,
+        "unlisted_change_zat": 0
       }
     ],
-    "payment_output_zat": 0,
     "shielded_value_increase_zat": 1980000,
-    "total_leaving_zat": 20000
+    "total_leaving_zat": 20000,
+    "unlisted_change_zat": 0
   },
   "review_path": "independent-native-reviews/sapling-self.json"
 }

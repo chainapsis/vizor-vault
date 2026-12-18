@@ -60,8 +60,10 @@ void main() {
                     action: ScreenCopy.youSend,
                     accountName: AccountDisplayName.defaultAccount0,
                     review: review,
+                    memberAmounts: syntheticMemberAmounts(review),
                     detailsContent: SpendReviewDetails(
                       review: review,
+                      retainedZat: syntheticRetainedZat(review),
                       outputs: verifiedSpendOutputs(
                         review,
                         AccountDisplayName.defaultAccount0,

@@ -185,7 +185,13 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "action_counts",
             "resource_usage",
         ],
-        &["ordinal", "change_index_unusual", "review"],
+        &["ordinal", "change_index_unusual", "amounts", "review"],
+        &[
+            "destination_zat",
+            "change_zat",
+            "retained_zat",
+            "unlisted_change_zat",
+        ],
         &[
             "canonical_bytes",
             "fragment_count",
@@ -213,7 +219,13 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "projected_response_geometry",
             "content",
         ],
-        &["action", "headline_zat", "recipient_count"],
+        &[
+            "action",
+            "headline_zat",
+            "recipient_count",
+            "external_outgoing_zat",
+            "unlisted_change_zat",
+        ],
         &[
             "presentation",
             "fee_zat",

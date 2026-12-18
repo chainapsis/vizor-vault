@@ -284,7 +284,7 @@ void main() {
           child: Scaffold(
             body: SingleChildScrollView(
               child: SigningIntentReview(
-                amountZat: round.paymentOutputZat,
+                amountZat: round.presentation.headlineZat,
                 action: ScreenCopy.youSend,
                 roundReview: round,
                 accountName: AccountDisplayName.defaultAccount0,
@@ -428,7 +428,7 @@ void main() {
                 name: 'Public vault',
                 shortId: null,
                 child: SigningIntentReview(
-                  amountZat: round.paymentOutputZat,
+                  amountZat: round.presentation.headlineZat,
                   action: ScreenCopy.youSend,
                   roundReview: round,
                   accountName: AccountDisplayName.defaultAccount0,
@@ -586,7 +586,7 @@ void main() {
               name: 'Vault 1',
               shortId: null,
               child: SigningIntentReview(
-                amountZat: round.paymentOutputZat,
+                amountZat: round.presentation.headlineZat,
                 action: ScreenCopy.youSend,
                 roundReview: round,
                 accountName: AccountDisplayName.defaultAccount0,

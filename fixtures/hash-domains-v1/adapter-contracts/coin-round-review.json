@@ -6,8 +6,10 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "payment",
+        "external_outgoing_zat": 1450000,
         "headline_zat": 1450000,
-        "recipient_count": 2
+        "recipient_count": 2,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -16,9 +18,11 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "batch_payment",
+        "external_outgoing_zat": 2900000,
         "headline_zat": 2900000,
         "public_recipient_count": 4,
-        "recipient_count": 4
+        "recipient_count": 4,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -27,9 +31,11 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "batch_payment_cross_pool",
+        "external_outgoing_zat": 1450000,
         "headline_zat": 1450000,
         "public_recipient_count": 2,
-        "recipient_count": 2
+        "recipient_count": 2,
+        "unlisted_change_zat": 1440000
       }
     },
     {
@@ -38,9 +44,11 @@
         "action": "send",
         "coin_funding": "mixed",
         "coin_warning": "batch_payment",
+        "external_outgoing_zat": 2990000,
         "headline_zat": 2990000,
         "public_recipient_count": 1,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -49,8 +57,10 @@
         "action": "shielding",
         "coin_funding": "quantum_safe",
         "coin_warning": "shielding",
+        "external_outgoing_zat": 0,
         "headline_zat": 2880000,
-        "recipient_count": 0
+        "recipient_count": 0,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -59,9 +69,11 @@
         "action": "send",
         "coin_funding": "mixed",
         "coin_warning": "batch_payment",
+        "external_outgoing_zat": 3935000,
         "headline_zat": 3935000,
         "public_recipient_count": 3,
-        "recipient_count": 3
+        "recipient_count": 3,
+        "unlisted_change_zat": 500000
       }
     },
     {
@@ -70,9 +82,11 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "batch_payment_cross_pool",
+        "external_outgoing_zat": 2890000,
         "headline_zat": 2890000,
         "public_recipient_count": 2,
-        "recipient_count": 3
+        "recipient_count": 3,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -81,8 +95,10 @@
         "action": "move_in",
         "coin_funding": "transparent",
         "coin_warning": "move_in",
+        "external_outgoing_zat": 2485000,
         "headline_zat": 2485000,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 500000
       }
     },
     {
@@ -91,8 +107,10 @@
         "action": "send",
         "coin_funding": "transparent",
         "coin_warning": "payment",
+        "external_outgoing_zat": 2990000,
         "headline_zat": 2990000,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -101,8 +119,11 @@
         "action": "tex_payment",
         "coin_funding": "quantum_safe",
         "coin_warning": "tex_payment",
+        "external_outgoing_zat": 1440000,
         "headline_zat": 490000,
-        "recipient_count": 2
+        "recipient_count": 2,
+        "unlisted_change_zat": 0,
+        "vault_funds_zat": 550000
       }
     },
     {
@@ -111,8 +132,10 @@
         "action": "move_out",
         "coin_funding": "quantum_safe",
         "coin_warning": "move_out",
+        "external_outgoing_zat": 0,
         "headline_zat": 1450000,
-        "recipient_count": 0
+        "recipient_count": 0,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -121,8 +144,10 @@
         "action": "shielding",
         "coin_funding": "quantum_safe",
         "coin_warning": "shielding",
+        "external_outgoing_zat": 0,
         "headline_zat": 1440000,
-        "recipient_count": 0
+        "recipient_count": 0,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -131,8 +156,10 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "shielded_recipient",
+        "external_outgoing_zat": 1440000,
         "headline_zat": 1440000,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -141,8 +168,10 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "payment",
+        "external_outgoing_zat": 1450000,
         "headline_zat": 1450000,
-        "recipient_count": 2
+        "recipient_count": 2,
+        "unlisted_change_zat": 0
       }
     },
     {
@@ -151,8 +180,10 @@
         "action": "send",
         "coin_funding": "quantum_safe",
         "coin_warning": "payment",
+        "external_outgoing_zat": 1450000,
         "headline_zat": 1450000,
-        "recipient_count": 1
+        "recipient_count": 1,
+        "unlisted_change_zat": 0
       }
     }
   ],
