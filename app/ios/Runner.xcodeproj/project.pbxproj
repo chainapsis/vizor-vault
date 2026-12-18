@@ -100,7 +100,8 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		7D5345414C00000100000004 /* VaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000004 /* VaultTests.swift */; };
-		C1EA12180000000100000003 /* SigningRoundCleanupDeadlineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EA12180000000200000003 /* SigningRoundCleanupDeadlineTests.swift */; };
+		C1EA12180000000100000013 /* SigningRoundCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EA12180000000200000013 /* SigningRoundCoordinatorTests.swift */; };
+		C1EA12180000000100000014 /* SigningRoundFakes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1EA12180000000200000014 /* SigningRoundFakes.swift */; };
 		7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000042 /* PresentationPreferencesTests.swift */; };
 		7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000043 /* SharedSpendCoordinator.swift */; };
 		C016AB454C00000100000043 /* SigningRoundHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016AB454C00000200000043 /* SigningRoundHandoff.swift */; };
@@ -297,7 +298,8 @@
 		7D5345414C00000200000004 /* VaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultTests.swift; sourceTree = "<group>"; };
 		7D5041535300000200000060 /* VaultPassphrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPassphrase.swift; sourceTree = "<group>"; };
 		7D5041535300000200000062 /* PassphraseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseTests.swift; sourceTree = "<group>"; };
-		C1EA12180000000200000003 /* SigningRoundCleanupDeadlineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundCleanupDeadlineTests.swift; sourceTree = "<group>"; };
+		C1EA12180000000200000013 /* SigningRoundCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundCoordinatorTests.swift; sourceTree = "<group>"; };
+		C1EA12180000000200000014 /* SigningRoundFakes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundFakes.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000042 /* PresentationPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresentationPreferencesTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000043 /* SharedSpendCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedSpendCoordinator.swift; sourceTree = "<group>"; };
 		C016AB454C00000200000043 /* SigningRoundHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningRoundHandoff.swift; sourceTree = "<group>"; };
@@ -394,7 +396,8 @@
 				498E0850C9A2731CAE603C54 /* response-limits.json */,
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5041535300000200000062 /* PassphraseTests.swift */,
-				C1EA12180000000200000003 /* SigningRoundCleanupDeadlineTests.swift */,
+				C1EA12180000000200000013 /* SigningRoundCoordinatorTests.swift */,
+				C1EA12180000000200000014 /* SigningRoundFakes.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
 				F20261201000000200000002 /* HomePresentationEffectsTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
@@ -860,7 +863,8 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				B26121200000000100000001 /* QrBoundaryVectorTests.swift in Sources */,
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
-				C1EA12180000000100000003 /* SigningRoundCleanupDeadlineTests.swift in Sources */,
+				C1EA12180000000100000013 /* SigningRoundCoordinatorTests.swift in Sources */,
+				C1EA12180000000100000014 /* SigningRoundFakes.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
 				F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */,
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,

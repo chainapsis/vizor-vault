@@ -795,7 +795,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testCapacityReached: (() throws -> Bool)?
   private var testSelectedWalletReady: (() -> Bool)?
   private var testCapabilities: (() -> [String: Any])?
-  private(set) var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() -> Void)? {
     get { lifecycle.testBeforeLock }
     set { lifecycle.testBeforeLock = newValue }
@@ -831,7 +830,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testCapacityReached: (() throws -> Bool)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
-       testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testSigningRounds: IOSSigningRoundCoordinator? = nil, testAddressWork: IOSPrivateWork? = nil,
        testSessionSnapshot: IOSSessionSnapshot? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
@@ -846,7 +844,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testCapacityReached = testCapacityReached
     self.testSelectedWalletReady = testSelectedWalletReady
     self.testCapabilities = testCapabilities
-    self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
     if let testAddressWork { addressWork = testAddressWork }
     if let testSessionSnapshot { sessionSnapshot = testSessionSnapshot }
