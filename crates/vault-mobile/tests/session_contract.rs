@@ -57,7 +57,7 @@ fn set_stored_auto_lock_delay(seconds: u64) {
     let mut out = 0u32;
     // SAFETY: out is a writable local and the stored delay is validated by Rust.
     let status = unsafe {
-        vault_mobile::vault_policy_setting(2, 3, u32::try_from(seconds).unwrap(), &mut out)
+        vault_mobile::vault_policy_setting(2, 3, u32::try_from(seconds).unwrap(), 1, &mut out)
     };
     assert_eq!(status, VaultNativeStatus::Ok);
 }
