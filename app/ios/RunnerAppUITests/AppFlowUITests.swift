@@ -7764,26 +7764,45 @@ final class AppFlowUITests: XCTestCase {
     return role
   }
 
+  /// Waits until the action holds one frame, so a tap cannot land on a moving
+  /// target. Time decides, not a reading count: one reading takes several
+  /// accessibility queries, which can each be slow on a loaded host.
   private func waitForStableAction(identifier: String) -> Bool {
-    let deadline = Date().addingTimeInterval(5)
-    var previous: CGRect?
-    var unchanged = 0
+    let requiredStillness: TimeInterval = 0.6
+    let requiredReadings = 3
+    let unavailableLimit: TimeInterval = 5
+    func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+    let started = now()
+    let deadline = started + 20
+    var lastAvailable = started
+    var still: (frame: CGRect, since: TimeInterval, readings: Int)?
     var samples: [String] = []
-    while Date() < deadline {
+    while now() < deadline {
       guard let current = uniqueAction(identifier: identifier) else {
-        previous = nil
-        unchanged = 0
-        samples.append("unavailable")
+        still = nil
+        samples.append(String(format: "%.3f unavailable", now() - started))
+        // Callers scroll again when the action stays out of reach.
+        if now() - lastAvailable >= unavailableLimit { break }
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         continue
       }
+      let readStarted = now()
       let frame = current.frame
-      samples.append("type=\(current.elementType.rawValue) " +
+      let readEnded = now()
+      lastAvailable = readEnded
+      samples.append(String(format: "%.3f-%.3f ", readStarted - started, readEnded - started) +
+        "type=\(current.elementType.rawValue) " +
         [frame.origin.x, frame.origin.y, frame.width, frame.height]
           .map { String(format: "%.17g", Double($0)) }.joined(separator: ","))
-      unchanged = frame == previous ? unchanged + 1 : 0
-      if unchanged >= 3 { return true }
-      previous = frame
+      if let run = still, run.frame == frame {
+        still = (frame, run.since, run.readings + 1)
+        // Count only the time between the first and latest reads. The length of
+        // a slow read says nothing about when its frame was sampled.
+        if run.readings + 1 >= requiredReadings,
+           readStarted - run.since >= requiredStillness { return true }
+      } else {
+        still = (frame, readEnded, 1)
+      }
       RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
     let geometry = XCTAttachment(
