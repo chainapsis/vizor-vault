@@ -26,6 +26,28 @@ Wallet change turns a capability on or off, update that list and the commit in
 the same change. A support-matrix gap that Wallet closes is removed from the
 matrix, not overridden here.
 
+That record does not notice a change made only in Wallet. To compare two commits,
+which need not match each other or the recorded one, run:
+
+```bash
+python3 scripts/check-wallet-parity.py --wallet-repo <vizor-wallet-clone> \
+  --vault-commit <full-sha> --wallet-commit <full-sha>
+```
+
+It reads both sides from Git objects: this record and the support matrix at the
+Vault commit, and Wallet's signer capability fixture and Rust table, imported
+matrix, `CLOSED_GAPS` and `PENDING` at the Wallet commit. It fails on a
+capability or matrix row that differs between the two, naming it with both
+commits. A gap in `CLOSED_GAPS` or a row in `PENDING` is Wallet's own listed
+exception. It needs a Wallet clone, so the host lane does not run it.
+
+Wallet's SDK refresh runs the same comparison with `--refresh`, before the
+Vault matrix replaces the one Wallet imported. Row differences are then what
+the refresh brings in, so they are listed by row id and do not fail. Capability
+differences still fail, and so does a `CLOSED_GAPS` or `PENDING` entry that does
+not fit either matrix. A gap that Vault dropped is listed with its row, to be
+removed from `CLOSED_GAPS` together with the import.
+
 Vault statuses: **works**; **partial** (Wallet does not build every listed row,
 or the feature is limited by design); **not built** (the Wallet capability is
 off for Vault); **not supported**, **out of scope**, **on hold** and
