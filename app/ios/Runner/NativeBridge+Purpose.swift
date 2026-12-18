@@ -810,10 +810,9 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
       }
-      let refusal = admissionFailure(VAULT_ADMIT_READ)
-      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(failure: refusal ?? .inactive,
-          message: "Vault inventory is unavailable now.")); return
+      guard !refuses(VAULT_ADMIT_READ, result, "Vault inventory is unavailable now.") else { return }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: .inactive, message: "Vault inventory is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -837,10 +836,9 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault capacity takes no arguments.")); return
       }
-      let refusal = admissionFailure(VAULT_ADMIT_READ)
-      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(failure: refusal ?? .inactive,
-          message: "Vault capacity is unavailable now.")); return
+      guard !refuses(VAULT_ADMIT_READ, result, "Vault capacity is unavailable now.") else { return }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: .inactive, message: "Vault capacity is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }

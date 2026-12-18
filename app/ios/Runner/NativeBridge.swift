@@ -625,7 +625,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
   func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String) -> Bool {
     guard let failure = admissionFailure(purpose) else { return false }
-    result(Self.flutterError(failure: failure, message: message))
+    // Rust's storage reason keeps its own message; it is never reported as a busy owner.
+    result(Self.flutterError(failure: failure, message: failure == .storage ? "Custody cleanup was not confirmed." : message))
     return true
   }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)

@@ -133,6 +133,7 @@ class VaultObservationChannelTest {
             f.storage.block()
             f.ui.step()
             assertEquals("vault_storage", f.error)
+            assertEquals("Custody cleanup was not confirmed.", f.message)
             assertEquals(listOf("inspect", "error"), f.events)
         }
     }
