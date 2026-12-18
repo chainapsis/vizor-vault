@@ -257,7 +257,6 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
       expect(find.text(ScreenCopy.checkingRequest), findsOneWidget);
       if (_capture) {
         await captureDesignSurface(

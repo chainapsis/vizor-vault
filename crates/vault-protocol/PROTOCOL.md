@@ -52,7 +52,15 @@ version 3 PCZT is limited to 8 KiB. Other PCZTs are limited to 64 KiB.
 [`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies the
 action, signature and review item limits of every payment member of a round,
 version 7 included, for Vault and for producers. `CompactSignerView` bounds a
-member's PCZT before it is built. `CompactSignerView::fit_one_request` plans a
+member's PCZT before it is built, as the sum of its fields on the wire. The
+producer states the content that sets a field's size: amounts, coin output
+indices, address and memo bytes, which spends are signed and keep the SDK's
+ZIP 32 key path, which outputs keep their ciphertext, and which carry no key
+derivation. An amount, index, signature, key path, ciphertext or derivation it
+does not state counts at its largest size, so the bound is never below the
+PCZT. A key path takes 48 bytes in every signed spend, and Vault does not read
+it in a payment. One send therefore holds at most 56 Orchard notes without key
+paths and 54 with them. `CompactSignerView::fit_one_request` plans a
 request under the same policy: it applies that check, the version 7 count and
 byte limits, and the round's member, fact, signature, Quantum-Safe input, PCZT
 budget and framing limits. Review byte budgets and linked intermediates depend
