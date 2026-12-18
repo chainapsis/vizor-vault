@@ -829,7 +829,7 @@ void main() {
         {'pool': 'orchard', 'action_index': 0},
       ];
       json['resource_usage'] = {
-        'signer_pczt_bytes': ResponseLimits.maximumSignerPcztBytes,
+        'signer_pczt_bytes': 65536,
         'total_actions': 17,
         'required_signatures': 1,
         'review_cbor_bytes': 8192,
@@ -916,8 +916,7 @@ void main() {
       (value) => value['conventional_fee_zat'] = -1,
       (value) => value['fee_overpay_zat'] = 1.0,
       (value) => ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
-      (value) => (value['resource_usage'] as Map)['signer_pczt_bytes'] =
-          ResponseLimits.maximumSignerPcztBytes + 1,
+      (value) => (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
       (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
       (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] =
           ResponseLimits.maximumReviewCborBytes + 1,

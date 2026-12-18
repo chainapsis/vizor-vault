@@ -292,20 +292,26 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
     );
 
     review.outputs[expandable_index].address.pop();
+    // Full members before the last one, which is trimmed to land the whole
+    // round review exactly on its limit.
+    let full = MAX_OUTPUT_BYTES.div_ceil(MAX_REVIEW_JSON_BYTES) - 1;
     let first = review.clone();
-    let mut second = review;
+    let mut last = review;
     let aggregate = [0x11; 32];
     let request_digest = [0x12; 32];
-    let encode_pair = |second: &SpendReview, cap| {
+    let encode_round = |last: &SpendReview, cap| {
         let mut facts = projection_facts(&aggregate, &request_digest);
-        facts.member_count = 2;
+        facts.member_count = full as u32 + 1;
         encode_round_review_json_with_cap(
             facts,
-            [(0, &first), (1, second)]
+            std::iter::repeat_n(&first, full)
+                .chain(std::iter::once(last))
+                .collect::<Vec<_>>()
                 .into_iter()
+                .enumerate()
                 .map(|(ordinal, review)| {
                     (
-                        ordinal,
+                        ordinal as u32,
                         vault_core::signing_round_verification::SigningMemberReview::Payment(
                             review,
                         ),
@@ -315,11 +321,11 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
             cap,
         )
     };
-    let oversized_wrapper = encode_pair(&second, MAX_OUTPUT_BYTES + 4096).unwrap();
+    let oversized_wrapper = encode_round(&last, MAX_OUTPUT_BYTES + 4096).unwrap();
     let wrapper_overage = oversized_wrapper.len() - MAX_OUTPUT_BYTES;
     assert!(wrapper_overage > 0);
     let mut wrapper_padding = wrapper_overage;
-    for output in &mut second.outputs {
+    for output in &mut last.outputs {
         let removed = wrapper_padding.min(output.address.len() - 1);
         output.address.truncate(output.address.len() - removed);
         wrapper_padding -= removed;
@@ -327,19 +333,19 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
     assert_eq!(wrapper_padding, 0);
 
     assert_eq!(
-        encode_pair(&second, MAX_OUTPUT_BYTES).unwrap().len(),
+        encode_round(&last, MAX_OUTPUT_BYTES).unwrap().len(),
         MAX_OUTPUT_BYTES
     );
-    second.outputs[0].address.push('x');
+    last.outputs[0].address.push('x');
     // Measure the complete wrapper through strict readback with exactly
-    // one test-only byte of headroom. Neither member hits its own limit.
-    assert!(member_len(&second, 1, hash) < MAX_REVIEW_JSON_BYTES);
+    // one test-only byte of headroom. No member hits its own limit.
+    assert!(member_len(&last, full as u32, hash) < MAX_REVIEW_JSON_BYTES);
     assert_eq!(
-        encode_pair(&second, MAX_OUTPUT_BYTES + 1).unwrap().len(),
+        encode_round(&last, MAX_OUTPUT_BYTES + 1).unwrap().len(),
         MAX_OUTPUT_BYTES + 1
     );
     assert!(matches!(
-        encode_pair(&second, MAX_OUTPUT_BYTES),
+        encode_round(&last, MAX_OUTPUT_BYTES),
         Err(VaultNativeStatus::ResponseLimit)
     ));
 }

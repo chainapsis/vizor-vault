@@ -36,9 +36,16 @@ pub use resource_policy::{
 };
 
 // Provisional software limits. Physical camera/device testing may lower them.
-/// One ordinary signer PCZT. A single child may fill a whole signing request,
-/// so a one-transaction Gift Card group of 100 cards fits one approval.
-pub const MAX_PCZT_BYTES: usize = MAX_SIGNING_TOTAL_PCZT_BYTES;
+//
+// Every byte budget of a signing request follows from one root, the QR
+// transport envelope (`UNIFIED_TRANSPORT.envelope_bytes`). Raising capacity
+// means raising that root: the PCZT budgets below and the review budgets in
+// [`signing_limits`] scale with it. Action and signature limits are per
+// transaction and stay independent of it.
+
+/// One ordinary signer PCZT: half the envelope, so the largest PCZT leaves
+/// room in its request for another nearly as large.
+pub const MAX_PCZT_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes / 2;
 /// Display-only recovery warning boundary for an own transparent address: an index
 /// strictly greater than this may lie beyond where an ordinary restore scans. It is no
 /// admission limit; every non-hardened index stays valid and signable. Each review
@@ -60,7 +67,12 @@ pub const MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS: usize = UNIFIED_TRANSPORT.i
 pub const MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES: usize =
     UNIFIED_TRANSPORT.cumulative_ur_bytes;
 pub const MAX_SIGNING_ENVELOPE_BYTES: usize = UNIFIED_TRANSPORT.envelope_bytes;
-pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize = 130_843;
+/// All PCZTs of one signing request: what the envelope leaves after the
+/// round request around two children, the fewest that reach the budget
+/// under [`MAX_PCZT_BYTES`]. More children carry more framing; the envelope
+/// limit still applies to the whole request.
+pub const MAX_SIGNING_TOTAL_PCZT_BYTES: usize =
+    UNIFIED_TRANSPORT.envelope_bytes - round_request_framing(2, MAX_PCZT_BYTES - 1);
 /// Shared transport ceilings for ordinary and post-quantum responses. An ordinary
 /// response envelope is further bounded by [signing_limits::ORDINARY_RESPONSE].
 pub const MAX_SIGNING_RESPONSE_SOURCE_PARTS: u32 = UNIFIED_TRANSPORT.source_parts;
@@ -138,6 +150,19 @@ const fn response_limit(bytes: usize) -> ResponseLimit {
     }
 }
 
+/// Canonical CBOR bytes of a round request around `children` children whose
+/// PCZTs are at most `largest_pczt` bytes, excluding the PCZT bytes: the
+/// operation ID, network, account and children keys, then per child its
+/// ordinal, request ID, PCZT head and request hash.
+const fn round_request_framing(children: usize, largest_pczt: usize) -> usize {
+    const ROUND_FIELDS: usize = 1 + (1 + 2 + 32) + (1 + 1) + (1 + 2 + 32) + 1;
+    const CHILD_FIELDS: usize = 1 + 1 + (1 + 2 + 32) + 1 + (1 + 2 + 32);
+    let ordinal = cbor_head_bytes(children - 1);
+    ROUND_FIELDS
+        + cbor_head_bytes(children)
+        + children * (CHILD_FIELDS + ordinal + cbor_head_bytes(largest_pczt))
+}
+
 /// Canonical CBOR head length of an unsigned value.
 const fn cbor_head_bytes(value: usize) -> usize {
     if value < 24 {
@@ -206,11 +231,30 @@ pub mod signing_limits {
     // measured the member and signature caps. Do not scale them with those counts.
     pub const FACTS: usize = 5_120;
     pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
-    // The JSON caps follow the per-pool action limit instead: a payment
-    // member grows by about 1.7 KiB per output, 219,743 bytes for 128 outputs
-    // on the host, and the round review holds one such member.
-    pub const REVIEW_JSON_BYTES: usize = 2 * MEMBER_JSON_BYTES;
-    pub const MEMBER_JSON_BYTES: usize = 256 * 1024;
+    // A review grows with the PCZT it describes, so its budgets follow the
+    // PCZT budgets. The factors are the most review bytes per compact signer
+    // PCZT byte measured through the mobile adapter over Gift Card
+    // transactions of 1 to 60 cards with 1 to 4 change outputs, from either
+    // pool, with empty and 512-byte memos, packed up to the envelope: JSON
+    // 3.698 (one card and one change output, the most fixed review per byte)
+    // and CBOR 1.342. Each factor is rounded up, then given an eighth more.
+    const REVIEW_JSON_PER_PCZT_BYTE: (usize, usize) = (15, 4);
+    const REVIEW_CBOR_PER_PCZT_BYTE: (usize, usize) = (11, 8);
+    const REVIEW_HEADROOM: (usize, usize) = (9, 8);
+
+    const fn review_budget(pczt_bytes: usize, (num, den): (usize, usize)) -> usize {
+        let (more, than) = REVIEW_HEADROOM;
+        (pczt_bytes * num).div_ceil(den) * more / than
+    }
+
+    /// The whole round review JSON of a request filled to its PCZT budget.
+    pub const REVIEW_JSON_BYTES: usize = review_budget(
+        super::MAX_SIGNING_TOTAL_PCZT_BYTES,
+        REVIEW_JSON_PER_PCZT_BYTE,
+    );
+    /// One member's review JSON, for a PCZT at its limit.
+    pub const MEMBER_JSON_BYTES: usize =
+        review_budget(super::MAX_PCZT_BYTES, REVIEW_JSON_PER_PCZT_BYTE);
 
     pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
     pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
@@ -224,16 +268,12 @@ pub mod signing_limits {
     pub const MAX_SIDE: usize = 117;
     pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
 
-    /// A 100-card Gift Card group with four change outputs takes 104 actions in
-    /// one pool; rounded up to the next power of two. Action indexes stay below
-    /// 256, so the response bound keeps its two-byte index width.
-    pub const MAX_ACTIONS_PER_POOL: usize = 128;
-    const _: () = assert!(MAX_ACTIONS_PER_POOL <= 256);
-    pub const MAX_TOTAL_ACTIONS: usize = 2 * MAX_ACTIONS_PER_POOL;
-    /// A shielded action contributes at most one input and one output item.
-    pub const MAX_REVIEW_ITEMS: usize = 2 * MAX_TOTAL_ACTIONS;
-    /// 97,526 bytes for 128 outputs on the host, about 760 bytes per output.
-    pub const MAX_REVIEW_CBOR_BYTES: usize = 128 * 1024;
+    pub const MAX_ACTIONS_PER_POOL: usize = 64;
+    pub const MAX_TOTAL_ACTIONS: usize = 128;
+    pub const MAX_REVIEW_ITEMS: usize = 128;
+    /// One member's review CBOR, for a PCZT at its limit.
+    pub const MAX_REVIEW_CBOR_BYTES: usize =
+        review_budget(super::MAX_PCZT_BYTES, REVIEW_CBOR_PER_PCZT_BYTE);
     pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
     pub const MAX_INTERMEDIATES: usize = 64;
     pub const MAX_PQ_OUTPUTS: usize = 16;
@@ -314,7 +354,7 @@ pub const MAX_SIGNING_ROUND_MEMBERS: usize = 64;
 /// response: the largest signature count measured on devices.
 pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 817;
 pub const MAX_UFVK_BYTES: usize = 1024;
-pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = 64 * 1024;
+pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

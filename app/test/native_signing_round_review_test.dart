@@ -94,12 +94,13 @@ void main() {
       );
     }
 
-    int bytes(int count) => JsonUtf8Encoder().convert(source(count)).length;
-
     const limit = ResponseLimits.maximumMembers;
-    // The member cap binds first for ordinary members: the round review
-    // holds a full Gift Card group, so it outgrows 64 small members.
-    expect(bytes(limit), lessThanOrEqualTo(ResponseLimits.maximumReviewBytes));
+    // The round review budget follows the request's PCZT budget, so small
+    // members reach the member cap first.
+    expect(
+      JsonUtf8Encoder().convert(source(limit)).length,
+      lessThanOrEqualTo(ResponseLimits.maximumReviewBytes),
+    );
     expect(parse(limit).members, hasLength(limit));
     expect(() => parse(limit + 1), throwsFormatException);
   });

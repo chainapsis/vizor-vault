@@ -275,12 +275,9 @@ fn independent_request_structural_boundaries() {
         Err(Error::InvalidSigningRound(_))
     ));
     assert!(ordinary(&[65535, 65309]).is_err());
-    // One child may fill the whole PCZT budget of a request.
-    let single = ordinary(&[MAX_PCZT_BYTES]).unwrap();
-    assert!(single.encode_sensitive().unwrap().len() <= MAX_SIGNING_ENVELOPE_BYTES);
     assert!(matches!(
-        ordinary(&[MAX_PCZT_BYTES + 1]),
-        Err(Error::PcztTooLarge(bytes)) if bytes == MAX_PCZT_BYTES + 1
+        ordinary(&[65537]),
+        Err(Error::PcztTooLarge(65537))
     ));
     let narrow = ordinary(&[38285, 38287]).unwrap();
     assert!(matches!(

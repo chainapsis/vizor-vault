@@ -116,16 +116,16 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def test_current_generator_keeps_exact_identity_and_boundary_accounting(self):
         raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "246fcf7d3af4199156b4fd69eede7c00ea41d254c711cba9dd97ad60993d709e")
+                         "d3e57fd2f461083d62ddeaf08b4d29817fe7db554351bffb103f54c31dde4f01")
         manifest = json.loads(raw)
         self.assertEqual(manifest["recovery"]["sourceParts"], 105)
         self.assertEqual([case["expectedTerminal"] for case in manifest["cases"]],
                          ["preflightComplete", "resource_limit", "invalid_input", "resource_limit"])
         self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 1572864,
             "envelopeBytes": 131072, "fragmentDataBytes": 1024,
-            "fragmentTextBytes": 4096, "pcztBytes": 130843, "sourceParts": 256})
+            "fragmentTextBytes": 4096, "pcztBytes": 65536, "sourceParts": 256})
         self.assertEqual([record["pcztBytes"] for record in manifest["cases"]],
-                         [130843, 130844, None, None])
+                         [65536, 65537, None, None])
         for record in [*manifest["cases"], manifest["recovery"]]:
             payload = (self.fixture / record["payload"]).read_bytes()
             frames = (self.fixture / record["frames"]).read_bytes()
@@ -234,7 +234,7 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
             copied = Path(temporary) / "fixture"
             shutil.copytree(self.fixture, copied)
             manifest = json.loads((copied / "manifest.json").read_text())
-            manifest["limits"]["pcztBytes"] = 130_842
+            manifest["limits"]["pcztBytes"] = 65_535
             (copied / "manifest.json").write_text(json.dumps(manifest))
             with self.assertRaisesRegex(RuntimeError, "manifest digest"):
                 LANE["validate_fixture_root"](copied)

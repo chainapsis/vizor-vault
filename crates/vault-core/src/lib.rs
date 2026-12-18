@@ -68,7 +68,7 @@ pub use vault_protocol::{
     SigningRequest, SigningResponse, VaultAccountIndex,
 };
 
-pub const MAX_PCZT_BYTES: usize = vault_protocol::MAX_PCZT_BYTES;
+pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const ACCOUNT_INDEX: u32 = VaultAccountIndex::SELECTED.value();
 
 pub fn zip32_account(index: VaultAccountIndex) -> zip32::AccountId {

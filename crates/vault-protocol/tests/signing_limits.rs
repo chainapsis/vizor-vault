@@ -34,3 +34,32 @@ fn pq_uses_the_same_transport_and_its_own_response_budget() {
     let response = limits::PQ_RESPONSE;
     assert_eq!((response.bytes, response.frames), (131_072, 219));
 }
+
+#[test]
+fn every_byte_budget_follows_the_transport_envelope() {
+    use vault_protocol::{MAX_PCZT_BYTES, signing_limits as limits};
+    assert_eq!(MAX_PCZT_BYTES, MAX_SIGNING_ENVELOPE_BYTES / 2);
+    assert_eq!(
+        (MAX_PCZT_BYTES, MAX_SIGNING_TOTAL_PCZT_BYTES),
+        (65_536, 130_843)
+    );
+    // Review budgets: the PCZT budget times its factor, plus an eighth.
+    assert_eq!(
+        (
+            limits::MAX_REVIEW_CBOR_BYTES,
+            limits::MEMBER_JSON_BYTES,
+            limits::REVIEW_JSON_BYTES
+        ),
+        (
+            (65_536usize * 11).div_ceil(8) * 9 / 8,
+            (65_536usize * 15).div_ceil(4) * 9 / 8,
+            (130_843usize * 15).div_ceil(4) * 9 / 8,
+        )
+    );
+    println!(
+        "review CBOR {}, member JSON {}, round review JSON {}",
+        limits::MAX_REVIEW_CBOR_BYTES,
+        limits::MEMBER_JSON_BYTES,
+        limits::REVIEW_JSON_BYTES
+    );
+}

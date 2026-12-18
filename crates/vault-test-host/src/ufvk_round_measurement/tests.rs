@@ -202,8 +202,7 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
     .unwrap();
     assert_eq!(larger.metadata.actual_members, 41);
     assert_eq!(larger.metadata.actual_signatures, 98);
-    // Larger than any single PCZT the former 64 KiB child cap allowed.
-    assert!(larger.metadata.combined_pczt_bytes > 64 * 1024);
+    assert!(larger.metadata.combined_pczt_bytes > MAX_PCZT_BYTES);
     assert!(larger.metadata.combined_pczt_bytes <= MAX_SIGNING_TOTAL_PCZT_BYTES);
 }
 

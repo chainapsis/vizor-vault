@@ -263,50 +263,37 @@ fn governance_raw_preflight_preserves_bounded_unrelated_metadata() {
     preflight_spend(&bytes, MAX_PCZT_BYTES).unwrap();
 }
 
-/// Postcard's unsigned LEB128 length prefix.
-fn varint_length(mut value: usize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    while value >= 0x80 {
-        bytes.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    bytes.push(value as u8);
-    bytes
-}
-
 #[test]
 fn rejects_actions_length_above_allocation_ceiling_before_elements() {
     // `actions` is the first Orchard-v2 Bundle field. A postcard Vec
     // starts with its declared length, so this deliberately omits every
-    // element: the field-aware wrapper must reject one over the ceiling
-    // from the length prefix itself, before the Vec can reserve or read an
-    // action.
-    let mut bytes = varint_length(MAX_PREFLIGHT_ACTIONS + 1);
-    bytes.resize(bytes.len() + MAX_PREFLIGHT_ACTIONS + 1, 0);
+    // element: the field-aware wrapper must reject 65 from the length
+    // prefix itself, before the Vec can reserve or read an action.
+    let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS + 1).expect("small limit")];
+    bytes.resize(MAX_PREFLIGHT_ACTIONS + 2, 0);
     let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
     let state = PreflightState::default();
     let error = Bundle::deserialize(Limited::new(&mut deserializer, &state))
-        .expect_err("one action over the ceiling must exceed it");
+        .expect_err("65 actions must exceed the allocation ceiling");
     assert_eq!(error, postcard::Error::SerdeDeCustom);
     assert!(state.exceeded.get());
 }
 
 #[test]
 fn sapling_spend_and_output_lengths_are_bounded_before_allocation() {
-    let (at, over) = (MAX_PREFLIGHT_ACTIONS, MAX_PREFLIGHT_ACTIONS + 1);
     for (prefix, count, exceeds) in [
-        (vec![], at, false),
-        (vec![], over, true),
-        (vec![0], at, false),
-        (vec![0], over, true),
+        (vec![], 64, false),
+        (vec![], 65, true),
+        (vec![0], 64, false),
+        (vec![0], 65, true),
     ] {
         // Sapling Bundle begins with spends then outputs. An empty first
         // vector permits testing the second length without any elements.
         let mut bytes = prefix;
-        bytes.extend(varint_length(count));
+        bytes.push(count);
         // postcard caps its sequence hint at remaining input bytes.
         // Supply that many inert bytes so the claimed length is visible.
-        bytes.resize(bytes.len() + count, 0);
+        bytes.resize(bytes.len() + usize::from(count), 0);
         let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
         let state = PreflightState::default();
         let error = <pczt::sapling::Bundle>::deserialize(Limited::new(&mut deserializer, &state))
@@ -322,8 +309,8 @@ fn sapling_spend_and_output_lengths_are_bounded_before_allocation() {
 fn allows_actions_length_at_allocation_ceiling() {
     // With no encoded elements, the parse must fail as input exhaustion,
     // rather than as a collection-limit violation at the inclusive ceiling.
-    let mut bytes = varint_length(MAX_PREFLIGHT_ACTIONS);
-    bytes.resize(bytes.len() + MAX_PREFLIGHT_ACTIONS, 0);
+    let mut bytes = vec![u8::try_from(MAX_PREFLIGHT_ACTIONS).expect("small limit")];
+    bytes.resize(MAX_PREFLIGHT_ACTIONS + 1, 0);
     let mut deserializer = postcard::Deserializer::from_bytes(&bytes);
     let state = PreflightState::default();
     let error = Bundle::deserialize(Limited::new(&mut deserializer, &state))

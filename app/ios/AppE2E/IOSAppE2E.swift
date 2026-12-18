@@ -3614,8 +3614,8 @@ enum IOSAppE2E {
       precondition(positions.count == 1)
 
       let manifestData = Self.readResource(relative: "manifest.json", maximum: 16 * 1024)
-      precondition(manifestData.count == 6_946
-        && Self.digest(manifestData) == "246fcf7d3af4199156b4fd69eede7c00ea41d254c711cba9dd97ad60993d709e")
+      precondition(manifestData.count == 6_931
+        && Self.digest(manifestData) == "d3e57fd2f461083d62ddeaf08b4d29817fe7db554351bffb103f54c31dde4f01")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "cases", "limits", "metadataMutation", "notEstablished", "recovery", "schema",
@@ -3632,12 +3632,12 @@ enum IOSAppE2E {
         && manifest["sourcePcztSha256"] as? String == "382ec66b1e97706dbff095ae100fc6baf21275ea1b0d57b8990c98b7c5266bf3")
       let limits = manifest["limits"] as! [String: Any]
       precondition(limits as NSDictionary == [
-        "pcztBytes": 130_843, "envelopeBytes": 131_072, "fragmentDataBytes": 1_024,
+        "pcztBytes": 65_536, "envelopeBytes": 131_072, "fragmentDataBytes": 1_024,
         "sourceParts": 256, "fragmentTextBytes": 4_096, "cumulativeUrBytes": 1_572_864,
       ] as NSDictionary)
       let mutation = manifest["metadataMutation"] as! [String: Any]
       precondition(mutation["scope"] as? String == "global proprietary"
-        && mutation["exactPcztBytes"] as? Int == 130_843
+        && mutation["exactPcztBytes"] as? Int == 65_536
         && mutation["maxKeyBytes"] as? Int == 1_024
         && mutation["maxValueBytes"] as? Int == 1_024
         && mutation["economicInvariant"] as? Bool == true
@@ -3653,14 +3653,14 @@ enum IOSAppE2E {
         loaded.append(Self.loadSpec(record))
       }
       precondition(loaded[0].category == "review" && loaded[0].expectedTerminal == "preflightComplete"
-        && loaded[0].sourceParts == 128 && loaded[0].acceptedAttempts == 128
-        && loaded[0].deliveredAttempts == 128
-        && loaded[0].expectedReviewSha256 == "41a043d408a980f976cdeae892505648b12e5466faf2e05b0cb7cd0f70ffc1c4"
+        && loaded[0].sourceParts == 65 && loaded[0].acceptedAttempts == 65
+        && loaded[0].deliveredAttempts == 65
+        && loaded[0].expectedReviewSha256 == "5e3b2c44772dc7c59d6d83adc03060285533caca33a2f116447edec718019dce"
         && loaded[0].expectedReview?["review_hash"] as? String
-          == "f2a5f63e25c9c872078ceca0b8ce3fe2407449db2901540d2099bb0b432ccc27"
+          == "161330e7037ff3f75f29b9b7220a6cfaf2795a42c7f8799a5e6f0cb6c792e284"
         && loaded[1].category == "resource_limit" && loaded[1].expectedTerminal == "resource_limit"
-        && loaded[1].sourceParts == 128 && loaded[1].acceptedAttempts == 127
-        && loaded[1].deliveredAttempts == 128
+        && loaded[1].sourceParts == 65 && loaded[1].acceptedAttempts == 64
+        && loaded[1].deliveredAttempts == 65
         && loaded[2].category == "invalid_input" && loaded[2].expectedTerminal == "invalid_input"
         && loaded[2].sourceParts == 128 && loaded[2].acceptedAttempts == 127
         && loaded[2].deliveredAttempts == 128

@@ -10,7 +10,7 @@ object ResponseLimits {
     const val maximumMembers = 64
     const val maximumMetadataBytes = 4096
     const val maximumResponseSlots = 512
-    const val maximumReviewBytes = 524288
+    const val maximumReviewBytes = 551994
     const val maximumSide = 117
     const val ordinaryResponseBytes = 57570
     const val ordinaryResponseFrames = 96

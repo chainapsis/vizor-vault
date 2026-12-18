@@ -1,7 +1,7 @@
 // Generated from fixtures/mobile/response-limits.json by response_limits_fixture_matches_rust.
 abstract final class ResponseLimits {
   static const maximumAccountedReviewBytes = 2787347;
-  static const maximumActionsPerPool = 128;
+  static const maximumActionsPerPool = 64;
   static const maximumBallots = 168000000;
   static const maximumCoarserCycles = 2;
   static const maximumCycleFrames = 128;
@@ -10,7 +10,7 @@ abstract final class ResponseLimits {
   static const maximumFirstOfPair = 64;
   static const maximumFrames = 219;
   static const maximumIntermediates = 64;
-  static const maximumMemberJsonBytes = 262144;
+  static const maximumMemberJsonBytes = 276480;
   static const maximumMembers = 64;
   static const maximumMetadataBytes = 4096;
   static const maximumMoney = 2100000000000000;
@@ -20,16 +20,16 @@ abstract final class ResponseLimits {
   static const maximumRequiredSignatures = 64;
   static const maximumResponseSlots = 512;
   static const maximumReviewAddressBytes = 512;
-  static const maximumReviewBytes = 524288;
-  static const maximumReviewCborBytes = 131072;
-  static const maximumReviewItems = 512;
+  static const maximumReviewBytes = 551994;
+  static const maximumReviewCborBytes = 101376;
+  static const maximumReviewItems = 128;
   static const maximumRoundAddressBytes = 128;
   static const maximumRoundNameBytes = 384;
   static const maximumSequenceNumber = 1024;
   static const maximumSide = 117;
   static const maximumSignatures = 817;
-  static const maximumSignerPcztBytes = 130843;
-  static const maximumTotalActions = 256;
+  static const maximumSignerPcztBytes = 65536;
+  static const maximumTotalActions = 128;
   static const ordinaryResponseBytes = 57570;
   static const ordinaryResponseFrames = 96;
   static const pqResponseBytes = 131072;
