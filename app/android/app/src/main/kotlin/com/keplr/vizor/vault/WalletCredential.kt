@@ -43,17 +43,9 @@ internal enum class WalletSigningPolicy(val wire: Byte, val channelValue: String
     }
 }
 
-internal enum class WalletCredentialMethod(val wire: Byte) {
-    PIN(1), PASSWORD(2);
-
-    companion object {
-        fun fromWire(value: Byte): WalletCredentialMethod? = entries.firstOrNull { it.wire == value }
-    }
-}
-
 internal fun walletCredentialMethod(bytes: ByteArray): WalletCredentialMethod? = when {
-    bytes.size == 6 && bytes.all { it.toInt() in 48..57 } -> WalletCredentialMethod.PIN
-    bytes.size in 8..64 && bytes.all { it.toInt() in 0x21..0x7e } &&
+    bytes.size == VaultLimits.PIN_DIGITS && bytes.all { it.toInt() in 48..57 } -> WalletCredentialMethod.PIN
+    bytes.size in VaultLimits.PASSWORD_MIN_BYTES..VaultLimits.PASSWORD_MAX_BYTES && bytes.all { it.toInt() in 0x21..0x7e } &&
         bytes.any { it.toInt().toChar().isLetter() } &&
         bytes.any { it.toInt().toChar().isDigit() } &&
         bytes.any { !it.toInt().toChar().isLetterOrDigit() } -> WalletCredentialMethod.PASSWORD
@@ -74,7 +66,7 @@ internal data class WalletCredentialBinding(
     companion object {
         fun parse(bytes: ByteArray): WalletCredentialBinding? {
             if (bytes.size != 17) return null
-            val method = WalletCredentialMethod.fromWire(bytes[0]) ?: return null
+            val method = WalletCredentialMethod.entries.firstOrNull { it.wire == bytes[0] } ?: return null
             val id = bytes.copyOfRange(1, 17)
             if (id.all { it == 0.toByte() }) { id.fill(0); return null }
             return WalletCredentialBinding(method, id)

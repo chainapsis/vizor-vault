@@ -131,12 +131,11 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id }
         val response = current?.response
-        val metadata = response?.metadata
         fun reject(code: VaultFailureCode) {
             try { completion(failure(code)) } finally { originalUse.close() }
         }
-        if (current == null || response == null || metadata == null || response.displayId != displayId ||
-            !originalCurrent() || !retained(current) || metadata.countForSlot(index) == null) {
+        if (current == null || response == null || response.metadata == null || response.displayId != displayId ||
+            !originalCurrent() || !retained(current)) {
             reject(VaultFailureCode.CANCELLED); return
         }
         if (!live(current)) { reject(VaultFailureCode.INACTIVE); return }
@@ -166,7 +165,7 @@ internal class AndroidSigningRoundAdapter(
                         try {
                             if (operation !== current || current.response !== response || response.displayId != displayId ||
                                 !originalCurrent() || !retained(current)) fail(VaultFailureCode.CANCELLED)
-                            produced = parseRoundResponseFrame(packet, index, metadata)
+                            produced = parseRoundResponseFrame(packet)
                             if (!live(current)) fail(VaultFailureCode.INACTIVE)
                             checkNotNull(produced)
                         } finally { packet.fill(0) }

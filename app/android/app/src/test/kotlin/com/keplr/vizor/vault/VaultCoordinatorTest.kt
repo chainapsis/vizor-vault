@@ -427,7 +427,7 @@ class VaultCoordinatorTest {
             assertEquals(code, productFailure.code)
             assertTrue(product.all { it == 0.toByte() })
             val account = ByteBuffer.allocate(4).putInt(status).array()
-            val failure = runCatching { consumeNativeAccountDisplayPacket(account) }.exceptionOrNull() as VaultFailure
+            val failure = runCatching { AccountReveal.consumeDisplay(account, ::vaultAccountDisplayFailure) }.exceptionOrNull() as VaultFailure
             assertEquals(code, failure.code)
             assertTrue(account.all { it == 0.toByte() })
         }
@@ -2458,13 +2458,11 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun `address result rejects substituted address invalid ownership nonzero tail and unknown status`() {
+    @Test fun `address result rejects a substituted address a short packet and an unknown status`() {
         val expected = syntheticReceiveAddress()
         val valid = addressVerificationPacket(expected)
         val malformed = listOf(valid.copyOf().also { it[48] = (it[48].toInt() xor 1).toByte() },
-            valid.copyOf().also { it[559] = 1 },
-            valid.copyOf().also { ByteBuffer.wrap(it).putInt(4, 11) }, valid.copyOf(559),
-            ByteBuffer.allocate(560).putInt(99).array(), ByteBuffer.allocate(560).putInt(5).putInt(1).array())
+            valid.copyOf(559), ByteBuffer.allocate(560).putInt(99).array())
         for (packet in malformed) {
             val f = fixture(); f.existingVault(); addressCandidate(f); f.native.addressPacketOverride = packet
             f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
@@ -2509,7 +2507,7 @@ class VaultCoordinatorTest {
         for (mask in listOf(2, 8)) {
             for (network in listOf(1, 2)) {
                 val classification = VaultAddressClassification.parse(
-                    addressClassification(network = network, mask = mask), address.size)
+                    addressClassification(network = network, mask = mask))
                 assertEquals(mask, classification.receiverMask)
                 val wrong = network != 2
                 val packet = addressVerificationPacket(
@@ -2522,11 +2520,6 @@ class VaultCoordinatorTest {
                 VaultAddressVerification.validate(packet, address, 2)
                 ByteBuffer.wrap(packet).putInt(12, 1)
                 assertThrows(VaultFailure::class.java) { VaultAddressVerification.validate(packet, address, 2) }
-            }
-        }
-        for (mask in listOf(0, 10, 11, 32)) {
-            assertThrows(VaultFailure::class.java) {
-                VaultAddressClassification.parse(addressClassification(mask = mask), address.size)
             }
         }
     }

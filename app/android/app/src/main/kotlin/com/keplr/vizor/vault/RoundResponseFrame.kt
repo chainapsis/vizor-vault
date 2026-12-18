@@ -10,24 +10,13 @@ internal class RoundResponseFrame(
     override fun close() { modules.fill(0) }
 }
 
-internal fun parseRoundResponseFrame(
-    packet: ByteArray, requested: Int, metadata: RoundResponseMetadata,
-): RoundResponseFrame {
-    fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
-    if (packet.size < 16) invalid()
+internal fun parseRoundResponseFrame(packet: ByteArray): RoundResponseFrame {
+    if (packet.size < 16) throw VaultFailure(VaultFailureCode.NATIVE)
     val value = ByteBuffer.wrap(packet)
     val status = value.int
+    if (status != 0) throw VaultFailure(roundPacketFailure(status))
     val index = value.int; val count = value.int; val side = value.int
-    if (status != 0) {
-        if (packet.size != 16 || listOf(index, count, side).any { it != 0 }) invalid()
-        throw VaultFailure(roundPacketFailure(status))
-    }
-    val expectedCount = metadata.countForSlot(requested) ?: invalid()
-    val maximumSide = if (metadata.isPrimarySlot(requested)) metadata.maxSide else ResponseLimits.maximumSide
-    if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
-        index != requested || count != expectedCount ||
-        side !in 21..minOf(ResponseLimits.maximumSide, maximumSide) || side % 4 != 1 || packet.size != 16 + side * side) invalid()
-    for (offset in 16 until packet.size) if (packet[offset] != 0x30.toByte() && packet[offset] != 0x31.toByte()) invalid()
+    if (packet.size != 16 + side * side) throw VaultFailure(VaultFailureCode.NATIVE)
     return RoundResponseFrame(index, count, side, packet.copyOfRange(16, packet.size))
 }
 

@@ -91,7 +91,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_publishVaultFile<
     _object: JObject<'local>,
     directory: JByteArray<'local>,
     temporary: JByteArray<'local>,
-    target: jint,
+    target: JByteArray<'local>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         let bounded = |array: &JByteArray<'_>, maximum| {
@@ -107,7 +107,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_publishVaultFile<
         let Some(temporary) = bounded(&temporary, 128) else {
             return 3;
         };
-        let Some(target) = VaultPublishTarget::parse(target, &temporary) else {
+        let Some(target) = bounded(&target, 128) else {
+            return 3;
+        };
+        let Some(target) = VaultPublishTarget::parse(&target, &temporary) else {
             return 3;
         };
         if !directory.starts_with(b"/") {
@@ -130,15 +133,15 @@ enum VaultPublishTarget {
 }
 
 impl VaultPublishTarget {
-    fn parse(wire: jint, temporary: &[u8]) -> Option<Self> {
-        let (target, prefix, middle_suffix) = match wire {
-            1 => (Self::Record, b".vault-".as_slice(), b".tmp".as_slice()),
-            2 => (
+    fn parse(name: &[u8], temporary: &[u8]) -> Option<Self> {
+        let (target, prefix, middle_suffix) = match name {
+            b"vault.bin" => (Self::Record, b".vault-".as_slice(), b".tmp".as_slice()),
+            b"vault.expected" => (
                 Self::Expectation,
                 b".expected-".as_slice(),
                 b".tmp".as_slice(),
             ),
-            3 => (
+            b"vault.creation.pending" => (
                 Self::PendingCreation,
                 b".creation-".as_slice(),
                 b".prepare.tmp".as_slice(),

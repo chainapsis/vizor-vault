@@ -24,17 +24,32 @@ thread_local! {
 }
 
 const MAX_PACKET: usize = 4096;
-const OK: u32 = 0;
-const MISMATCH: u32 = 1;
-const DUPLICATE: u32 = 2;
-const FULL: u32 = 3;
-const DELAYED: u32 = 4;
-const STORAGE: u32 = 5;
-const STALE: u32 = 6;
-const PENDING: u32 = 7;
-const INVALID: u32 = 8;
+pub(crate) const OK: u32 = 0;
+pub(crate) const MISMATCH: u32 = 1;
+pub(crate) const DUPLICATE: u32 = 2;
+pub(crate) const FULL: u32 = 3;
+pub(crate) const DELAYED: u32 = 4;
+pub(crate) const STORAGE: u32 = 5;
+pub(crate) const STALE: u32 = 6;
+pub(crate) const PENDING: u32 = 7;
+pub(crate) const INVALID: u32 = 8;
 const EMPTY_TOKEN: [u8; 32] = [0; 32];
-const VAULT_AVATAR_COUNT: usize = 15;
+pub(crate) const VAULT_AVATAR_COUNT: usize = 15;
+
+// What a credential entry is for: the first byte of the reserve command's last field.
+pub(crate) const ENTRY_UNLOCK: u8 = 1;
+pub(crate) const ENTRY_OLD_PASSCODE: u8 = 3;
+pub(crate) const ENTRY_NEW_PASSCODE: u8 = 4;
+pub(crate) const ENTRY_DELETE: u8 = 5;
+pub(crate) const ENTRY_ADD: u8 = 6;
+
+// What a one-use read grant is for: the first byte of its intent. 5 is not accepted.
+pub(crate) const READ_ORDINARY_SIGN: u8 = 1;
+pub(crate) const READ_SHARED_SPEND_FINISH: u8 = 2;
+pub(crate) const READ_SIGNING_ROUND_FINISH: u8 = 3;
+pub(crate) const READ_PHRASE: u8 = 4;
+/// The account QR with post-quantum keys.
+pub(crate) const READ_PQ_ACCOUNT_QR: u8 = 6;
 
 static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
 static WORKERS: AtomicUsize = AtomicUsize::new(0);

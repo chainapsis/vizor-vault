@@ -6,6 +6,9 @@
 //! the session fence in the same critical section, and `admitted` stays false
 //! until that Lock drains and a safe foreground check follows.
 
+/// The delays a user can choose.
+pub(crate) const AUTO_LOCK_DELAYS_SECONDS: [u64; 3] = [0, 30, 60];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Presence {
     #[default]

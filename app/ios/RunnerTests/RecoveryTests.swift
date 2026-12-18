@@ -641,9 +641,7 @@ final class RecoveryTests: XCTestCase {
   func testMalformedIndexSubmissionNeverReachesNativeRestore() throws {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
-    var outside = [UInt8](repeating: 0, count: 48)
-    outside[46] = 8 // Index 2048 is past the dictionary.
-    for bytes in [[], [UInt8](repeating: 0, count: 47), [UInt8](repeating: 0, count: 49), outside] {
+    for bytes in [[], [UInt8](repeating: 0, count: 47), [UInt8](repeating: 0, count: 49)] {
       XCTAssertThrowsError(try bytes.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }) {
         XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
       }

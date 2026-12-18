@@ -659,7 +659,7 @@ final class MultiWalletTests: XCTestCase {
   }
 
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11").bytes
+    Data([origin]) + Data("2026-11".utf8)
   }
 
   private struct PublicAdditionDraft {
@@ -1122,18 +1122,6 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertThrowsError(try (bytes + Data(repeating: 0, count: 5)).withUnsafeBytes {
       try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-  }
-
-  func testAdditionMetadataUsesFixedEightByteContract() throws {
-    for origin in [UInt8(1), 2] {
-      let metadata = try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11")
-      XCTAssertEqual(metadata.bytes, Data([origin]) + Data("2026-11".utf8))
-      XCTAssertEqual(try IOSWalletAdditionMetadata(metadata.bytes), metadata)
-      XCTAssertThrowsError(try IOSWalletAdditionMetadata(metadata.bytes + Data(repeating: 0, count: 5)))
-    }
-    XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 0, setupMonth: "2026-11"))
-    XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 3, setupMonth: "2026-11"))
-    XCTAssertThrowsError(try IOSWalletAdditionMetadata(origin: 2, setupMonth: "2026-13"))
   }
 
   func testNumberedNativePINNameUsesVault() {
@@ -3860,7 +3848,7 @@ final class MultiWalletTests: XCTestCase {
     let returnedToChoice = expectation(description: "Restore Set Back returns to method choice")
     let completed = expectation(description: "resumed restore completed")
     var controllers: [IOSCredentialPrompt] = []
-    var storedMetadata: IOSWalletAdditionMetadata?
+    var storedMetadata: Data?
     var aborts = 0
     var committer: IOSMultiWalletRecoveryCommitter!
     committer = IOSMultiWalletRecoveryCommitter(
@@ -3879,7 +3867,7 @@ final class MultiWalletTests: XCTestCase {
       commitAuthorized: { authorization, proof, _, _, current in
         XCTAssertTrue(current())
         XCTAssertEqual(authorization, Data(repeating: 7, count: 32))
-        storedMetadata = try IOSWalletAdditionMetadata(proof.additionMetadata)
+        storedMetadata = proof.additionMetadata
         return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
       }, cleanupLock: {}, abortDraft: { _ in aborts += 1; return 0 })
     try committer.chooseSetupCredential(.pin, useBiometrics: false) {
@@ -3901,7 +3889,7 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [prompts[2]], timeout: 1)
     enter([1, 2, 3, 4, 5, 6], in: controllers[1])
     wait(for: [completed], timeout: 2)
-    XCTAssertEqual(storedMetadata?.origin, 2)
+    XCTAssertEqual(storedMetadata?.first, 2)
     XCTAssertEqual(aborts, 0)
   }
 

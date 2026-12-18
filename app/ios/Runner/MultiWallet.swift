@@ -107,29 +107,6 @@ final class IOSWalletReply {
   deinit { close() }
 }
 
-struct IOSWalletAdditionMetadata: Equatable {
-  let origin: UInt8
-  let setupMonth: String
-
-  init(origin: UInt8, setupMonth: String) throws {
-    guard [UInt8(1), 2].contains(origin), IOSVaultSetupMonth.isCanonical(setupMonth) else {
-      throw IOSVaultFailure.invalidInput
-    }
-    self.origin = origin
-    self.setupMonth = setupMonth
-  }
-
-  init(_ bytes: Data) throws {
-    guard bytes.count == 8,
-          let setupMonth = String(bytes: bytes[1..<8], encoding: .ascii) else {
-      throw IOSVaultFailure.invalidInput
-    }
-    try self.init(origin: bytes[0], setupMonth: setupMonth)
-  }
-
-  var bytes: Data { Data([origin]) + Data(setupMonth.utf8) }
-}
-
 struct IOSWalletPresentation: Equatable {
   let name: String
   let avatar: UInt8
@@ -182,26 +159,6 @@ struct IOSWalletSelectionSession: Equatable {
   }
 
   var wire: String { bytes.map { String(format: "%02x", $0) }.joined() }
-}
-
-enum IOSWalletOutcome: UInt32 {
-  case ok = 0
-  case mismatch = 1
-  case duplicate = 2
-  case full = 3
-  case delayed = 4
-  case storage = 5
-  case stale = 6
-  case pending = 7
-  case invalid = 8
-}
-
-enum IOSWalletAttemptKind: UInt8 {
-  case unlock = 1
-  case add = 6
-  case oldPasscode = 3
-  case newPasscode = 4
-  case delete = 5
 }
 
 enum IOSWalletNative {
@@ -499,18 +456,13 @@ final class IOSWalletRootStore {
   }
 }
 
-enum IOSWalletCredentialMethod: UInt8, Equatable {
-  case pin = 1
-  case password = 2
-}
-
 /// Bounded native credential storage. UIKit renders only bullets for PINs and
 /// clears the secure password field before this owner is transferred.
 final class IOSWalletPIN {
-  static let pinCount = 6
+  static let pinCount = Int(VAULT_LIMIT_PIN_DIGITS)
   static let count = pinCount
-  static let passwordMinimum = 8
-  static let passwordMaximum = 64
+  static let passwordMinimum = Int(VAULT_LIMIT_PASSWORD_MIN_BYTES)
+  static let passwordMaximum = Int(VAULT_LIMIT_PASSWORD_MAX_BYTES)
   let method: IOSWalletCredentialMethod
   private let bytes = IOSWalletBytes(count: passwordMaximum)
   private(set) var length = 0
@@ -1346,7 +1298,6 @@ final class IOSMultiWalletStore {
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard current() else { throw IOSVaultFailure.cancelled }
-    _ = try IOSWalletAdditionMetadata(metadata)
     guard withUnsafeBytes(of: draftToken, { $0.count == 32 && $0.contains { $0 != 0 } }),
           authorization.count == 32, authorization.contains(where: { $0 != 0 }) else {
       throw IOSVaultFailure.invalidInput
