@@ -628,7 +628,8 @@ For signing, the Vault accepts `vv-round-request`. It refuses the
 [retired flat request types](#refused-message-types). The UR type selects the decoder.
 After selecting the expected family it validates the entire CBOR for
 canonicality, resource bounds, defined keys and child shapes. Unknown
-`vv-*` types, and round PCZT encodings other than 1, 2 and 3, are refused before review
+`vv-*` types, round PCZT encodings other than 1, 2 and 3, and consensus branches
+this Vault does not support are refused before review
 with local `UnsupportedVersion` (`23`) and the existing
 `unsupportedRequestVersion` update guidance. Other unsupported
 UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
