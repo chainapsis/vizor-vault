@@ -138,7 +138,7 @@ class SelectedScanStateTest {
     }
 
     @Test fun onlyUnifiedRefusalsCanStartANumericFailure() {
-        for (status in listOf(12L, 17L, 18L, 32L, 33L, 35L)) {
+        for (status in listOf(12L, 17L, 18L, 32L, 33L, 36L)) {
             val box = mailbox()
             assertThrows(VaultFailure::class.java) { box.failure(key, "error", VaultFailureCode.NATIVE, status) }
             assertTrue(box.hasContractFault)
