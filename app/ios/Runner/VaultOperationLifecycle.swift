@@ -300,9 +300,6 @@ extension IOSVaultCoordinator {
           authorizationGrant.isEmpty
           || self.releaseSelectedGrant(
             authorizationGrant, allowConsumed: true)
-        #if DEBUG
-          if case .addressVerify = intent { self.resources.beforeAddressDelivery?() }
-        #endif
         DispatchQueue.main.async {
           self.finishSelectedRead(
             operation, result: result, grantReleased: grantReleased)
@@ -768,7 +765,6 @@ extension IOSVaultCoordinator {
       if case .read(.signingRoundFinish(let owner)) = operation.intent {
         owner.close()
       }
-      if case .read(.addressVerify(let input)) = operation.intent { input.close() }
       if case .read(.phrase(let owner)) = operation.intent { owner.close() }
       if case .read(.viewingInstall(let owner)) = operation.intent {
         _ = owner.cancel()
@@ -827,10 +823,6 @@ extension IOSVaultCoordinator {
       return true
     case .exportAccount(let owner):
       return owner.requestCancellation()
-    case .read(.addressVerify(let input)):
-      return input.withToken {
-        VaultNativeStatusTable.releasedStatuses.contains(resources.sessions.cancelHandle($0))
-      } ?? false
     }
   }
 
@@ -840,7 +832,7 @@ extension IOSVaultCoordinator {
       case .failure(let failure): completion(.failure(failure))
       case .success(.created): completion(.success(nil))
       case .success(.display(let buffer)): completion(.success(buffer))
-      case .success(.address), .success(.phrase), .success(.inventory),
+      case .success(.phrase), .success(.inventory),
         .success(.signingRoundReview), .success(.signingRoundResponse),
         .success(.viewingPrepared),
         .success(.creationViewingPrepared),

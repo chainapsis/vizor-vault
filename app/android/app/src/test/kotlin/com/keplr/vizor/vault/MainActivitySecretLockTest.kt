@@ -84,10 +84,7 @@ class MainActivitySecretLockTest {
                 .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
             // This fixture has no JNI. Inject the address owner's Rust boundary
             // too; an unimplemented workFaults call must not invent a fault here.
-            val addresses = AndroidVaultAddressScan(coordinator, scheduler, { false }, { false },
-                { error("No address scan") }, { error("No address classification") },
-                { error("No address camera") }, {}, { 0 }, { _, _ -> }, {}, { 2 },
-                TestPrivateWork(), { error("No address root in this phrase fixture") })
+            val addresses = idleAddressScans(scheduler)
             MainActivity::class.java.getDeclaredField("addressScans\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(addresses))
             assertFalse("The injected native boundary starts healthy", addresses.hasCleanupFault)
