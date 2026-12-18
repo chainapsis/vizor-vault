@@ -67,10 +67,10 @@ extension NativeBridge {
           vault.redisplaySigningRound(response: response, diagnostics: diagnostics, completion: completion)
         }
       },
-      frame: { [unowned self] response, index, metadata, owner, fence, diagnostics, completion in
+      frame: { [unowned self] response, index, owner, fence, diagnostics, completion in
         vault.withStorageOwner(owner) {
-          vault.signingRoundFrame(response: response, index: index, metadata: metadata,
-            fence: fence, diagnostics: diagnostics, completion: completion)
+          vault.signingRoundFrame(response: response, index: index, fence: fence,
+            diagnostics: diagnostics, completion: completion)
         }
       },
       clearCamera: { [unowned self] in clearSigningRoundCamera($0) },

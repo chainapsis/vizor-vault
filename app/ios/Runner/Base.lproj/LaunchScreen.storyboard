@@ -33,7 +33,7 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchImage" width="168" height="185"/>
+        <image name="LaunchImage" width="88" height="88"/>
         <namedColor name="VaultLaunchGround">
             <color red="0.9686274509803922" green="0.9686274509803922" blue="0.9686274509803922" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>

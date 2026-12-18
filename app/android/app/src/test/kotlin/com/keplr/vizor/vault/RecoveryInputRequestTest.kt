@@ -35,14 +35,6 @@ class RecoveryInputRequestTest {
                 assertNull(RecoveryInputRequest.parse("recoveryInput.submit", fields + ("token" to ByteArray(size))))
             for (size in listOf(0, 47, 49))
                 assertNull(RecoveryInputRequest.parse("recoveryInput.submit", fields + ("indices" to ByteArray(size))))
-            for (position in 0 until 24) {
-                indices[position * 2] = 8
-                assertNull(RecoveryInputRequest.parse("recoveryInput.submit", fields))
-                indices[position * 2] = 7
-                indices[position * 2 + 1] = 255.toByte()
-                assertNotNull(RecoveryInputRequest.parse("recoveryInput.submit", fields))
-                indices.fill(0)
-            }
             assertNull(RecoveryInputRequest.parse("recoveryInput.begin", fields))
             assertNull(RecoveryInputRequest.parse("recoveryInput.submit", fields + ("extra" to true)))
         } finally { token.fill(0); indices.fill(0) }

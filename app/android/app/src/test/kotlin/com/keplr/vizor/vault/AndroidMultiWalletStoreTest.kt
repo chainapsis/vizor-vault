@@ -1048,7 +1048,6 @@ class AndroidMultiWalletStoreTest {
             ByteArray(48),
             ByteArray(51),
             ByteArray(53),
-            ByteArray(52).also { it[4] = 8 },
         )
         for (packet in packets) {
             val fixture = fixture()
@@ -1505,7 +1504,6 @@ class AndroidMultiWalletStoreTest {
             ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
             ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
             ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
-            ByteArray(4) + syntheticReceiveAddressDisplay() to VaultFailureCode.NATIVE,
         )
         for ((packet, code) in cases) {
             val fixture = fixture(); fixture.installRootAndDocument()

@@ -367,17 +367,9 @@ enum NativePaymentFixtures {
       guard parsed == nil else { throw Failure.control }
     }
     let raw = item.raw
-    for (key, value) in [("member_count", 0), ("member_count", IOSSigningRoundLimits.maximumMembers + 1),
-                         ("operation_id", nil), ("request_digest", nil)] as [(String, Any?)] {
+    for key in ["member_count", "operation_id", "request_digest"] {
       var changed = raw
-      changed[key] = value
-      try expectRefused(changed)
-    }
-    for (key, value) in [("canonical_bytes", IOSSigningRoundLimits.maximumResponseBytes + 1), ("fragment_count", IOSSigningRoundLimits.maximumFrames + 1)] {
-      var changed = raw
-      var geometry = try XCTUnwrap(raw["projected_response_geometry"] as? Object)
-      geometry[key] = value
-      changed["projected_response_geometry"] = geometry
+      changed[key] = nil
       try expectRefused(changed)
     }
   }
@@ -493,35 +485,6 @@ final class SharedSpendTests: XCTestCase {
     return true
   }
 
-  func testResponseGeometryRequiresExactlyTheGeneratedKeys() throws {
-    func check(_ cases: [[String: Any]], binding: [UInt8]) throws {
-      let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
-      let review = try XCTUnwrap(valid["review"] as? [String: Any])
-      XCTAssertNotNil(parseRequestReview(review, binding: binding))
-      let field = "projected_response_geometry"
-      let keys = SigningReviewKeys.projectedResponseGeometry
-      let original = try XCTUnwrap(review[field] as? [String: Any])
-      XCTAssertEqual(Set(original.keys), keys)
-      var changed = review
-      for key in keys {
-        var missing = original
-        missing.removeValue(forKey: key)
-        changed[field] = missing
-        XCTAssertNil(parseRequestReview(changed, binding: binding), "\(field).\(key)")
-      }
-      var extra = original
-      extra["unexpected"] = NSNull()
-      changed[field] = extra
-      XCTAssertNil(parseRequestReview(changed, binding: binding), field)
-    }
-    for payment in [try OrdinarySendAdapterContract.load(), try BatchReviewAdapterContract.load()] {
-      try check(payment.cases, binding: payment.binding)
-    }
-    for family in try VotingReviewAdapterContract.load() {
-      try check(family.cases, binding: family.binding)
-    }
-  }
-
   func testActualSingleAndMultiVotingAdapterMutations() throws {
     for family in try VotingReviewAdapterContract.load() {
       for item in family.cases {
@@ -529,8 +492,8 @@ final class SharedSpendTests: XCTestCase {
         let id = try XCTUnwrap(item["id"] as? String)
         let review = try XCTUnwrap(item["review"] as? [String: Any])
         let parsed = parseRequestReview(review, binding: family.binding)
-        // Rust owns the review contract; Swift refuses only the response QR geometry.
-        XCTAssertEqual(parsed != nil, id != "oversized_geometry", "\(family.name):\(id)")
+        // Rust owns the review contract, the response QR geometry included.
+        XCTAssertNotNil(parsed, "\(family.name):\(id)")
         if let parsed {
           XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review))
           XCTAssertEqual(parsed.binding, family.binding)
@@ -547,8 +510,8 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRequestReview(review, binding: corpus.binding)
-      // Rust owns the review contract; Swift refuses only the response QR geometry.
-      XCTAssertEqual(parsed != nil, id != "oversized_geometry", id)
+      // Rust owns the review contract, the response QR geometry included.
+      XCTAssertNotNil(parsed, id)
       if let parsed {
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
         XCTAssertEqual(parsed.binding, corpus.binding, id)
@@ -564,8 +527,8 @@ final class SharedSpendTests: XCTestCase {
       let id = try XCTUnwrap(item["id"] as? String)
       let review = try XCTUnwrap(item["review"] as? [String: Any])
       let parsed = parseRequestReview(review, binding: corpus.binding)
-      // Rust owns the review contract; Swift refuses only the response QR geometry.
-      XCTAssertEqual(parsed != nil, id != "oversized_geometry", id)
+      // Rust owns the review contract, the response QR geometry included.
+      XCTAssertNotNil(parsed, id)
       if let parsed {
         // Parser-only mutations do not bypass Rust's precommit projection gate.
         XCTAssertEqual(NSDictionary(dictionary: parsed.review), NSDictionary(dictionary: review), id)
@@ -699,14 +662,6 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  private func acceptsOnlyIntegerNumberTokens(_ source: String) -> Bool {
-    Data(source.utf8).withUnsafeBytes {
-      IOSSigningRoundReview.hasOnlyIntegerNumberTokens(UnsafeBufferPointer(
-        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ))
-    }
-  }
-
   // Verified, lossless current producer capture; no historical fallback.
   private func currentPaymentFixture() -> (review: [String: Any], binding: [UInt8]) {
     let corpus = try! OrdinarySendAdapterContract.load()
@@ -774,11 +729,57 @@ final class SharedSpendTests: XCTestCase {
     ))!
   }
 
+  func testSigningRoundMetadataMatchesOnlyItsReview() throws {
+    let exact = roundFrameEnvelope()
+    for key in ["operationId", "requestDigest", "aggregateReviewHash", "itemCount", "canonicalBytes",
+                "frameCount", "maxSide", "coarserFrameCounts", "repairFrameCount"] {
+      var value = exact; value.removeValue(forKey: key); XCTAssertNil(parseRoundFrames(value), key)
+    }
+    let review = roundReview(operationId: String(repeating: "ab", count: 32))
+    XCTAssertTrue(try XCTUnwrap(parseRoundFrames(exact)).matches(review))
+    let zero = String(repeating: "00", count: 32)
+    for (key, other) in [("operationId", zero), ("requestDigest", zero), ("aggregateReviewHash", zero),
+                         ("itemCount", 2), ("canonicalBytes", 2), ("frameCount", 2)] as [(String, Any)] {
+      var value = exact; value[key] = other
+      XCTAssertFalse(try XCTUnwrap(parseRoundFrames(value)).matches(review), key)
+    }
+  }
+
+  func testSigningRoundIndexedCFrameCopiesTheRustMatrixAndDisposesOnce() throws {
+    func check(len: Int = 117 * 117, status: UInt32 = 0, expect: IOSVaultFailure? = nil) throws {
+      let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 117 * 117)
+      bytes.initialize(repeating: 0x31, count: 117 * 117)
+      let native = VaultRoundFrameResult(status: status, modules: VaultMobileBuffer(data: bytes, len: len),
+        index: 86, frame_count: 128, side: 117)
+      var frees = 0
+      let buffer = IOSSigningRoundFrameBuffer(native, free: { owned in
+        frees += 1; XCTAssertEqual(owned.data, bytes); bytes.deallocate()
+      })
+      switch buffer.copy() {
+      case .failure(let failure): XCTAssertEqual(failure, expect)
+      case .success(let frame):
+        XCTAssertNil(expect)
+        XCTAssertEqual(frame.size, 117)
+        XCTAssertEqual(frame.count, 128)
+        XCTAssertEqual(frame.typedData()?.data, Data(repeating: 0x31, count: 117 * 117))
+        frame.close(); XCTAssertNil(frame.string())
+      }
+      buffer.close(); buffer.close(); XCTAssertEqual(frees, 1)
+      XCTAssertEqual(buffer.copy().failure, .native)
+    }
+    try check()
+    try check(len: 117 * 117 - 1, expect: .native)
+    for (status, error): (UInt32, IOSVaultFailure) in [(4, .busy), (5, .expired), (9, .storage),
+      (11, .rustStatus(11)), (13, .rustStatus(13)), (20, .rustStatus(20)), (21, .rustStatus(21))] {
+      try check(status: status, expect: error)
+    }
+  }
+
   func testSigningRoundFramesParseAuthoritativeNativeCamelCaseOnly() {
     let parsed = parseRoundFrames(roundFrameEnvelope())
-    XCTAssertEqual(parsed?.operationId, String(repeating: "ab", count: 32))
+    XCTAssertEqual(parsed?.identity.operationId, String(repeating: "ab", count: 32))
     XCTAssertEqual(parsed?.identity.requestDigest, String(repeating: "ab", count: 32))
-    XCTAssertEqual(parsed?.count, 1)
+    XCTAssertEqual(parsed?.identity.frameCount, 1)
     XCTAssertEqual(parsed?.identity.maxSide, 21)
     XCTAssertEqual(parsed?.identity.canonicalBytes, 1)
 
@@ -795,330 +796,24 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseRoundFrames(legacy))
   }
 
-  func testSigningRoundMetadataRejectsOldFramesAndEveryMalformedGeometryField() {
-    let exact = roundFrameEnvelope()
-    XCTAssertEqual(exact.count, 12)
-    for key in exact.keys { var value = exact; value.removeValue(forKey: key); XCTAssertNil(parseRoundFrames(value), key) }
-    for (key, bad): (String, Any) in [
-      ("ok", 1), ("kind", "signingResponse"), ("protocolVersion", true),
-      ("itemCount", 0), ("itemCount", IOSSigningRoundLimits.maximumMembers + 1), ("canonicalBytes", 0), ("canonicalBytes", IOSSigningRoundLimits.maximumEnvelopeBytes + 1),
-      ("frameCount", 0), ("frameCount", IOSSigningRoundLimits.maximumFrames + 1), ("frameCount", true), ("frameCount", 1.5),
-      ("maxSide", 20), ("maxSide", 22), ("maxSide", 121), ("maxSide", "21"),
-      ("requestDigest", String(repeating: "AB", count: 32)), ("requestDigest", NSNull()),
-    ] { var value = exact; value[key] = bad; XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)") }
-    var eager = exact; eager["frames"] = [["size":21,"modules":String(repeating:"0",count:441)]]
-    XCTAssertNil(parseRoundFrames(eager))
-    // This parser has no purpose. Structural acceptance alone cannot authorize
-    // publication; matches(_:) requires a family-bounded captured review.
-    var maximum = exact; maximum["frameCount"] = IOSSigningRoundLimits.maximumFrames; maximum["maxSide"] = IOSSigningRoundLimits.maximumSide; maximum["canonicalBytes"] = IOSSigningRoundLimits.maximumEnvelopeBytes
-    XCTAssertNotNil(parseRoundFrames(maximum))
-    XCTAssertFalse(parseRoundFrames(maximum)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
-    XCTAssertTrue(parseRoundFrames(exact)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
-    var wrong = exact; wrong["aggregateReviewHash"] = String(repeating:"00",count:32)
-    XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
-    wrong = exact; wrong["requestDigest"] = String(repeating:"00",count:32)
-    XCTAssertFalse(parseRoundFrames(wrong)!.matches(roundReview(operationId:String(repeating:"ab",count:32))))
-  }
-
-  func testIndependentProducerFixtureAndDerivedResponseBounds() {
-    let fixture = currentPaymentFixture()
-    XCTAssertNotNil(
-      parseRequestReview(fixture.review, binding: fixture.binding),
-      "The current JSON fixture preserves the standard-input native binding baseline."
-    )
-
-    var derivedAtLimit = fixture.review
-    var geometry = derivedAtLimit["projected_response_geometry"] as! [String: Any]
-    // Synthetic adapter cap control, not a new producer/encoder capture.
-    geometry["canonical_bytes"] = IOSSigningRoundLimits.maximumResponseBytes
-    geometry["fragment_count"] = IOSSigningRoundLimits.maximumFrames
-    derivedAtLimit["projected_response_geometry"] = geometry
-    let reviewAtLimit = try! XCTUnwrap(
-      parseRequestReview(derivedAtLimit, binding: fixture.binding)
-    )
-
-    var finalAtLimit = roundFrameEnvelope(
-      frameCount: IOSSigningRoundLimits.maximumFrames, maxSide: IOSSigningRoundLimits.maximumSide, canonicalBytes: geometry["canonical_bytes"] as! Int
-    )
-    finalAtLimit["operationId"] = derivedAtLimit["operation_id"]
-    finalAtLimit["aggregateReviewHash"] = derivedAtLimit["review_binding"]
-    finalAtLimit["requestDigest"] = derivedAtLimit["request_digest"]
-    let metadataAtLimit = try! XCTUnwrap(parseRoundFrames(finalAtLimit))
-    XCTAssertTrue(metadataAtLimit.matches(reviewAtLimit))
-
-    var derivedOneOver = derivedAtLimit
-    geometry["fragment_count"] = IOSSigningRoundLimits.maximumFrames + 1
-    derivedOneOver["projected_response_geometry"] = geometry
-    XCTAssertNil(parseRequestReview(derivedOneOver, binding: fixture.binding))
-
-    var wrongProjection = finalAtLimit
-    wrongProjection["frameCount"] = IOSSigningRoundLimits.maximumFrames - 1
-    XCTAssertFalse(try! XCTUnwrap(parseRoundFrames(wrongProjection)).matches(reviewAtLimit))
-    wrongProjection = finalAtLimit
-    wrongProjection["canonicalBytes"] = IOSSigningRoundLimits.maximumResponseBytes + 1
-    XCTAssertNil(parseRoundFrames(wrongProjection))
-    wrongProjection["canonicalBytes"] = (geometry["canonical_bytes"] as! Int) - 1
-    XCTAssertFalse(try! XCTUnwrap(parseRoundFrames(wrongProjection)).matches(reviewAtLimit))
-
-    var wrongSide = finalAtLimit
-    wrongSide["maxSide"] = IOSSigningRoundLimits.maximumSide + 4
-    XCTAssertNil(parseRoundFrames(wrongSide))
-  }
-
-  private func assertResponseFamilyBounds(
-    _ source: [String: Any], binding: [UInt8], bytes: Int, frames: Int,
-    file: StaticString = #filePath, line: UInt = #line
-  ) throws {
-    func projection(_ byteCount: Int, _ frameCount: Int) -> [String: Any] {
-      var value = source
-      value["projected_response_geometry"] = [
-        "canonical_bytes": byteCount, "fragment_count": frameCount,
-        "max_qr_side": NSNull(), "qr_payload_bytes": NSNull(),
-      ]
-      return value
-    }
-    // These controls test adapter admission and exact metadata matching. The
-    // encoder owns fragment derivation.
-    let piece = IOSSigningRoundLimits.responseFragmentBytes
-    for (byteCount, frameCount) in [(1, 1), (bytes, (bytes + piece - 1) / piece), (bytes, frames)] {
-      let parsed = try XCTUnwrap(parseRequestReview(projection(byteCount, frameCount), binding: binding),
-        file: file, line: line)
-      var metadata = roundFrameEnvelope(frameCount: frameCount, maxSide: 117, canonicalBytes: byteCount)
-      metadata["operationId"] = source["operation_id"]
-      metadata["requestDigest"] = source["request_digest"]
-      metadata["aggregateReviewHash"] = source["review_binding"]
-      metadata["itemCount"] = source["member_count"]
-      XCTAssertTrue(try XCTUnwrap(parseRoundFrames(metadata), file: file, line: line).matches(parsed),
-        file: file, line: line)
-      // At the envelope ceiling, +1 must fail parsing. Use an in-range
-      // mismatch as well so the exact review binding is still exercised.
-      var wrongBytes = byteCount + 1
-      if byteCount == IOSSigningRoundLimits.maximumEnvelopeBytes {
-        var oversized = metadata
-        oversized["canonicalBytes"] = wrongBytes
-        XCTAssertNil(parseRoundFrames(oversized), file: file, line: line)
-        wrongBytes = byteCount - 1
-      }
-      for (key, mismatch) in [("canonicalBytes", wrongBytes), ("frameCount", frameCount == 1 ? 2 : frameCount - 1)] {
-        var wrong = metadata; wrong[key] = mismatch
-        XCTAssertFalse(try XCTUnwrap(parseRoundFrames(wrong), file: file, line: line).matches(parsed),
-          key, file: file, line: line)
-      }
-    }
-    for (byteCount, frameCount) in [(0, 1), (1, 0), (bytes + 1, frames), (bytes, frames + 1)] {
-      XCTAssertNil(parseRequestReview(projection(byteCount, frameCount), binding: binding),
-        "bytes=\(byteCount), frames=\(frameCount)", file: file, line: line)
-    }
-    for key in ["max_qr_side", "qr_payload_bytes"] {
-      var value = projection(bytes, frames)
-      var geometry = value["projected_response_geometry"] as! [String: Any]
-      geometry.removeValue(forKey: key); value["projected_response_geometry"] = geometry
-      XCTAssertNil(parseRequestReview(value, binding: binding), key, file: file, line: line)
-      geometry[key] = 1; value["projected_response_geometry"] = geometry
-      XCTAssertNil(parseRequestReview(value, binding: binding), key, file: file, line: line)
-    }
-  }
-
-  func testUnknownPurposeHasNoResponseLimits() {
-    for purpose in ["", "unknown", "payment ", "PAYMENT", "voting"] {
-      XCTAssertFalse(IOSSigningRoundLimits.supportsPurpose(purpose))
-    }
-  }
-
-  func testPaymentResponseFamilyByteAndFrameBoundaries() throws {
-    let fixture = currentPaymentFixture()
-    try assertResponseFamilyBounds(fixture.review, binding: fixture.binding, bytes: IOSSigningRoundLimits.maximumResponseBytes, frames: IOSSigningRoundLimits.maximumFrames)
-  }
-
-  func testVotingResponseFamilyByteAndFrameBoundaries() throws {
-    try assertResponseFamilyBounds(votingRoundProjection(),
-      binding: [UInt8](repeating: 0x12, count: 32), bytes: IOSSigningRoundLimits.maximumResponseBytes, frames: IOSSigningRoundLimits.maximumFrames)
-  }
-
   func testResponseMetadataMatchesRust() throws {
     let corpus = try IndependentAdapterCaptures.load("response-metadata")
     let cases = try XCTUnwrap(corpus["cases"] as? [[String: Any]])
     var accepted = Set<String>()
     for row in cases {
       let raw = try XCTUnwrap(row["metadata"] as? [String: Any])
-      let parsed = parseRoundFrames(raw)
-      let expected = try XCTUnwrap(row["accepted"] as? Bool)
-      let id = try XCTUnwrap(row["id"] as? String)
-      XCTAssertEqual(parsed != nil, expected, id)
-      if let parsed {
-        accepted.insert(try XCTUnwrap(row["family"] as? String))
-        XCTAssertEqual(parsed.count, raw["frameCount"] as? Int)
-        XCTAssertEqual(parsed.identity.coarserFrameCounts, raw["coarserFrameCounts"] as? [Int])
-        XCTAssertEqual(parsed.identity.repairFrameCount, raw["repairFrameCount"] as? Int)
-      }
+      // Rust publishes only accepted metadata; Dart refuses the others.
+      guard row["accepted"] as? Bool == true else { continue }
+      let parsed = try XCTUnwrap(parseRoundFrames(raw))
+      accepted.insert(try XCTUnwrap(row["family"] as? String))
+      XCTAssertEqual(parsed.identity.frameCount, raw["frameCount"] as? Int)
+      XCTAssertEqual(parsed.identity.coarserFrameCounts, raw["coarserFrameCounts"] as? [Int])
+      XCTAssertEqual(parsed.identity.repairFrameCount, raw["repairFrameCount"] as? Int)
     }
     XCTAssertEqual(accepted, ["ordinary", "bonsai"])
   }
 
-  func testSigningRoundIndexedCFrameChecksASCIIShapeAndDisposesOnce() {
-    // A 12,800-byte round: 22 frames, cycles of 64 and 128, then 297 slots of repair tail.
-    let metadata=parseRoundFrames(roundFrameEnvelope(frameCount:22,maxSide:117,canonicalBytes:12_800,
-      coarserFrameCounts:[64,128],repairFrameCount:297))!.identity
-    func check(
-      _ index:Int, mutate:(inout VaultRoundFrameResult)->Void = {_ in},
-      expect:IOSVaultFailure?=nil
-    ) {
-      let bytes=UnsafeMutablePointer<UInt8>.allocate(capacity:117*117)
-      bytes.initialize(repeating:0x31,count:117*117)
-      var native=VaultRoundFrameResult(status:0,modules:VaultMobileBuffer(data:bytes,len:117*117),
-        index:UInt32(index),frame_count:22,side:117)
-      mutate(&native)
-      var frees=0
-      let buffer=IOSSigningRoundFrameBuffer(native,free:{owned in
-        frees+=1;XCTAssertEqual(owned.data,bytes);bytes.update(repeating:0,count:117*117);bytes.deallocate()
-      })
-      let result=buffer.copy(index:index, metadata:metadata)
-      if let expect {XCTAssertEqual(result.failure,expect)}
-      else {
-        let frame=try! result.get()
-        XCTAssertEqual(frame.typedData()?.data,Data(repeating:0x31,count:117*117))
-        frame.close();XCTAssertNil(frame.string())
-      }
-      buffer.close();buffer.close();XCTAssertEqual(frees,1)
-      XCTAssertEqual(buffer.copy(index:index, metadata:metadata).failure,.native)
-    }
-    for index in [0,11,21] {check(index)}
-    check(22,expect:.native)
-    check(22,mutate:{$0.frame_count=64})
-    check(85,mutate:{$0.frame_count=64})
-    check(86,mutate:{$0.frame_count=128})
-    check(213,mutate:{$0.frame_count=128})
-    check(214,mutate:{$0.frame_count=128},expect:.native)
-    // The primary playback's repair tail comes last.
-    check(214)
-    check(510)
-    check(511,expect:.native)
-    check(0,mutate:{$0.index=1},expect:.native)
-    check(0,mutate:{$0.frame_count=21},expect:.native)
-    check(0,mutate:{$0.side=113},expect:.native)
-    check(0,mutate:{$0.side=121},expect:.native)
-    check(0,mutate:{$0.modules.len-=1},expect:.native)
-    check(0,mutate:{$0.modules.data![0]=1},expect:.native)
-    check(0,mutate:{$0.status=5},expect:.native)
-    for (status,error):(UInt32,IOSVaultFailure) in [(4,.busy),(5,.expired),(9,.storage),(11,.rustStatus(11)),(13,.rustStatus(13)),(20,.rustStatus(20)),(21,.rustStatus(21))] {
-      var failure=VaultRoundFrameResult();failure.status=status
-      let buffer=IOSSigningRoundFrameBuffer(failure,free:{XCTAssertNil($0.data);XCTAssertEqual($0.len,0)})
-      XCTAssertEqual(buffer.copy(index:0, metadata:metadata).failure,error)
-      buffer.close()
-    }
-  }
-
-  /// The schedules Rust's metadata gives (fixtures/mobile/response-schedules.json).
-  private func responseSchedules() throws -> [[String: Any]] {
-    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
-      forResource: "response-schedules", withExtension: "json"))
-    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    return try XCTUnwrap(root["cases"] as? [[String: Any]])
-  }
-
-  func testSigningRoundMetadataAcceptsExactlyTheRustByteLimit() throws {
-    let url = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
-      forResource: "response-limits", withExtension: "json"))
-    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    let limits = try XCTUnwrap(root["platform"] as? [String: Int])
-    let maximum = try XCTUnwrap(limits["maximumMetadataBytes"])
-    var bytes = Array(try JSONSerialization.data(withJSONObject: roundFrameEnvelope()))
-    XCTAssertLessThan(bytes.count, maximum)
-    bytes += Array(repeating: 0x20, count: maximum - bytes.count)
-    XCTAssertNotNil(bytes.withUnsafeBufferPointer { IOSSigningRoundMetadata(bytes: $0) })
-    bytes.append(0x20)
-    XCTAssertNil(bytes.withUnsafeBufferPointer { IOSSigningRoundMetadata(bytes: $0) })
-  }
-
-  func testSigningRoundSlotLookupsFollowTheScheduleRustSends() throws {
-    let cases = try responseSchedules()
-    XCTAssertFalse(cases.isEmpty)
-    for shape in cases {
-      let bytes = try XCTUnwrap(shape["canonicalBytes"] as? Int)
-      var envelope = roundFrameEnvelope(
-        frameCount: try XCTUnwrap(shape["frameCount"] as? Int), maxSide: 117, canonicalBytes: bytes)
-      envelope["coarserFrameCounts"] = shape["coarserFrameCounts"]
-      envelope["repairFrameCount"] = shape["repairFrameCount"]
-      let metadata = try XCTUnwrap(parseRoundFrames(envelope), "\(bytes) bytes").identity
-      let starts = try XCTUnwrap(shape["starts"] as? [[Any]])
-      let slots = try XCTUnwrap(shape["slotCount"] as? Int)
-      for (part, start) in starts.enumerated() {
-        let first = try XCTUnwrap(start[0] as? Int), count = try XCTUnwrap(start[1] as? Int)
-        let primary = try XCTUnwrap(start[2] as? Bool)
-        let end = part + 1 < starts.count ? try XCTUnwrap(starts[part + 1][0] as? Int) : slots
-        for index in [first, end - 1] {
-          XCTAssertEqual(metadata.countForSlot(index), count, "\(bytes) bytes, slot \(index)")
-          XCTAssertEqual(metadata.isPrimarySlot(index), primary, "\(bytes) bytes, slot \(index)")
-        }
-      }
-      XCTAssertNil(metadata.countForSlot(slots))
-      XCTAssertNil(metadata.countForSlot(-1))
-      // Flutter requests every slot of the schedule; the request parser admits each one.
-      let request: [String: Any] = [
-        "version": 1, "id": String(repeating: "a", count: 64),
-        "displayId": String(repeating: "b", count: 64), "index": slots - 1,
-      ]
-      XCTAssertEqual(IOSSigningRoundRequest.frame(request)?.index, slots - 1, "\(bytes) bytes")
-    }
-  }
-
-  func testSigningRoundScheduleOutsideTheTransportLimitsIsRefused() {
-    // The three cycles use 72 of the 512 playback slots.
-    var limit = roundFrameEnvelope(frameCount: 12, maxSide: 117, canonicalBytes: 4000)
-    limit["coarserFrameCounts"] = [20, 40]
-    limit["repairFrameCount"] = 440
-    XCTAssertEqual(parseRoundFrames(limit)?.identity.repairFrameCount, 440)
-    for (key, bad) in [
-      ("coarserFrameCounts", [12] as Any), ("coarserFrameCounts", [40, 20]), ("coarserFrameCounts", [20, 129]),
-      ("coarserFrameCounts", [20, 40, 80]), ("coarserFrameCounts", [20, "40"] as [Any]),
-      // Cycles that leave no unique fragments, so no repair tail fits at all.
-      ("coarserFrameCounts", [127, 128]),
-      ("coarserFrameCounts", NSNull()), ("repairFrameCount", -1), ("repairFrameCount", 441),
-      ("repairFrameCount", NSNull()), ("repairFrameCount", 1.5),
-    ] {
-      var value = limit
-      value[key] = bad
-      XCTAssertNil(parseRoundFrames(value), "\(key): \(bad)")
-    }
-    // Only a pair has the tighter first-cycle limit. Large responses use one cycle.
-    func cycles(_ coarser: [Int]) -> IOSSigningRoundMetadata? {
-      parseRoundFrames(roundFrameEnvelope(frameCount: 40, maxSide: 117, canonicalBytes: 24_000,
-        coarserFrameCounts: coarser, repairFrameCount: 0))
-    }
-    XCTAssertNotNil(cycles([120]))
-    XCTAssertNotNil(cycles([64, 128]))
-    XCTAssertNil(cycles([65, 128]))
-    XCTAssertNil(cycles([100, 117]))
-    XCTAssertNil(cycles([100, 128]))
-  }
-
-  func testSigningRoundRepairFramesAreBoundedByThePrimarySide() {
-    let metadata = parseRoundFrames(roundFrameEnvelope(frameCount: 14, maxSide: 101, canonicalBytes: 7_890,
-      coarserFrameCounts: [40, 79], repairFrameCount: 378))!.identity
-    func copy(_ index: Int, count: Int, side: Int) -> IOSVaultFailure? {
-      let length = side * side
-      let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: length)
-      bytes.initialize(repeating: 0x30, count: length)
-      let native = VaultRoundFrameResult(status: 0, modules: VaultMobileBuffer(data: bytes, len: length), index: UInt32(index), frame_count: UInt32(count), side: UInt32(side))
-      let buffer = IOSSigningRoundFrameBuffer(native, free: { owned in
-        XCTAssertEqual(owned.data, bytes)
-        bytes.deallocate()
-      })
-      defer { buffer.close() }
-      let result = buffer.copy(index: index, metadata: metadata)
-      if case .success(let frame) = result { frame.close(); return nil }
-      return result.failure
-    }
-    for index in [0, 133, 150, 510] {
-      XCTAssertNil(copy(index, count: 14, side: 101), "slot \(index)")
-      XCTAssertEqual(copy(index, count: 14, side: 105), .native, "slot \(index)")
-    }
-    XCTAssertNil(copy(14, count: 40, side: 117))
-    XCTAssertNil(copy(54, count: 79, side: 117))
-    XCTAssertEqual(copy(511, count: 14, side: 101), .native)
-  }
-
-  func testIndependentReviewRequiresCheckedCorrelationFacts() throws {
+  func testIndependentReviewRequiresCorrelationFacts() throws {
     let exact = votingRoundProjection()
     XCTAssertEqual(exact.count, 11)
     let parsed = try XCTUnwrap(parseVotingRound(exact))
@@ -1128,37 +823,12 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(parsed.memberCount, 2)
     XCTAssertEqual(parsed.canonicalBytes, geometry["canonical_bytes"] as? Int)
     XCTAssertEqual(parsed.fragmentCount, geometry["fragment_count"] as? Int)
-    for bad: Any in [0, IOSSigningRoundLimits.maximumMembers + 1, true, 1.5, "2", NSNull()] {
-      var value = exact; value["member_count"] = bad; XCTAssertNil(parseVotingRound(value))
-    }
-    for key in ["operation_id", "request_digest", "member_count", "purpose", "projected_response_geometry"] {
+    for key in ["operation_id", "request_digest", "member_count", "projected_response_geometry"] {
       var value = exact; value.removeValue(forKey: key); XCTAssertNil(parseVotingRound(value), key)
     }
     for key in ["operation_id", "request_digest"] {
       var value = exact; value[key] = 1; XCTAssertNil(parseVotingRound(value), key)
     }
-  }
-
-  func testSigningRoundReviewEnforcesTheRustMemberLimit() {
-    func projection(memberCount: Int) -> [String: Any] {
-      var value = votingRoundProjection()
-      var content = value["content"] as! [String: Any]
-      let template = (content["members"] as! [[String: Any]])[0]
-      content["members"] = (0..<memberCount).map { ordinal in
-        var member = template
-        member["ordinal"] = ordinal
-        return member
-      }
-      content["raw_amount_zat"] = 19_000_000 * memberCount
-      content["delegated_amount_zat"] = IOSSigningRoundLimits.votingUnitZat * memberCount
-      content["ballot_count"] = memberCount
-      value["member_count"] = memberCount
-      value["content"] = content
-      return value
-    }
-
-    XCTAssertNotNil(parseVotingRound(projection(memberCount: IOSSigningRoundLimits.maximumMembers)))
-    XCTAssertNil(parseVotingRound(projection(memberCount: IOSSigningRoundLimits.maximumMembers + 1)))
   }
 
   func testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity() {
@@ -1174,63 +844,6 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(content?["delegated_amount_zat"] as? Int, 25_000_000)
     XCTAssertEqual(content?["ballot_count"] as? Int, 2)
     XCTAssertEqual((content?["hotkey_receiver"] as? String)?.count, 86)
-  }
-
-  func testVotingMemberRejectsOnlyDecimalNumberTokens() throws {
-    var value = votingRoundProjection()
-    mutateVotingMember(&value, index: 1) { $0["schema_version"] = "memberSchema" }
-    // JSONSerialization can print 1.0 as 1. Preserve the exact wire token.
-    let template = String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
-    func accepts(_ token: String) -> Bool {
-      let json = template.replacingOccurrences(of: #""memberSchema""#, with: token)
-      return Data(json.utf8).withUnsafeBytes {
-        IOSSigningRoundReview(bytes: $0.bindMemory(to: UInt8.self),
-                              binding: [UInt8](repeating: 0x12, count: 32)) != nil
-      }
-    }
-    // Rust owns the member schema value; the adapter keeps only the integer-token rule.
-    for token in ["0", "1", "2", #""1""#, "true", "null"] {
-      XCTAssertTrue(accepts(token), token)
-    }
-    for token in ["1.0", "2.0"] {
-      XCTAssertFalse(accepts(token), token)
-    }
-  }
-
-  func testSigningRoundVotingReviewLeavesArithmeticToRustAndRejectsJSONTypeDrift() {
-    var wrongAggregate = votingRoundProjection()
-    var content = wrongAggregate["content"] as! [String: Any]
-    content["delegated_amount_zat"] = 37_500_000
-    wrongAggregate["content"] = content
-    XCTAssertNotNil(parseVotingRound(wrongAggregate))
-
-    let wire = String(data: try! JSONSerialization.data(
-      withJSONObject: votingRoundProjection(), options: .sortedKeys
-    ), encoding: .utf8)!
-    let aggregate = "\"raw_amount_zat\":38000000"
-    XCTAssertTrue(wire.contains(aggregate))
-    for floating in ["\"raw_amount_zat\":38000000.0", "\"raw_amount_zat\":38e6", "\"raw_amount_zat\":38E6"] {
-      let drifted = wire.replacingOccurrences(of: aggregate, with: floating)
-      XCTAssertNil(Data(drifted.utf8).withUnsafeBytes {
-        IOSSigningRoundReview(bytes: UnsafeBufferPointer(
-          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-        ), binding: [UInt8](repeating: 0x12, count: 32))
-      })
-    }
-
-    var oversizedCanonical = votingRoundProjection()
-    var geometry = oversizedCanonical["projected_response_geometry"] as! [String: Any]
-    geometry["canonical_bytes"] = IOSSigningRoundLimits.maximumResponseBytes + 1
-    oversizedCanonical["projected_response_geometry"] = geometry
-    XCTAssertNil(parseVotingRound(oversizedCanonical))
-  }
-
-  func testSigningRoundIntegerTokenPreflightSkipsStringsAndChecksBoundaries() {
-    XCTAssertTrue(acceptsOnlyIntegerNumberTokens("[0,-1,9223372036854775807]"))
-    XCTAssertTrue(acceptsOnlyIntegerNumberTokens(#"{"text":"1.0 \"2e3\" \\ 4E5","value":1}"#))
-    XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[1.0]"))
-    XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[-1e0]"))
-    XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[1E+0]"))
   }
 
   func testResponseFrameRouterForwardsOnlyParsedRequestsAndPreservesDeferredReplies() {

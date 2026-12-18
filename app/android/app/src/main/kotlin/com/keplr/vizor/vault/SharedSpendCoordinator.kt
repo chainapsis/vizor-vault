@@ -103,7 +103,6 @@ internal class AndroidSharedSpendCoordinator(
         val packet = try { native.redisplay(displayToken, acknowledgement) }
             finally { displayToken.fill(0); acknowledgement.fill(0) }
         try {
-            if (packet.size !in 5..(ResponseLimits.maximumMetadataBytes + 4)) fail(VaultFailureCode.NATIVE)
             requireStatus(packet)
             val metadata = RoundResponseMetadata.parse(decodeObject(packet.copyOfRange(4, packet.size)),
                 checkNotNull(current.nativeOperationId))
@@ -142,15 +141,14 @@ internal class AndroidSharedSpendCoordinator(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id }
         val response = current?.response
-        val metadata = response?.metadata
         val refusal = when {
-            current == null || response == null || metadata == null || response.displayId != displayId ||
-                !originalCurrent() || !retained(current) || metadata.countForSlot(index) == null -> VaultFailureCode.CANCELLED
+            current == null || response?.metadata == null || response.displayId != displayId ||
+                !originalCurrent() || !retained(current) -> VaultFailureCode.CANCELLED
             !live(current) -> VaultFailureCode.INACTIVE
             current.frameRunning -> VaultFailureCode.BUSY
             else -> null
         }
-        if (refusal != null || current == null || response == null || metadata == null) {
+        if (refusal != null || current == null || response == null) {
             try { completion(failure(refusal ?: VaultFailureCode.CANCELLED)) } finally { originalUse.close() }
             return
         }
@@ -174,7 +172,7 @@ internal class AndroidSharedSpendCoordinator(
                         try {
                             if (operation !== current || current.response !== response || response.displayId != displayId ||
                                 !originalCurrent() || !retained(current)) fail(VaultFailureCode.CANCELLED)
-                            produced = parseRoundResponseFrame(packet, index, metadata)
+                            produced = parseRoundResponseFrame(packet)
                             if (!live(current)) fail(VaultFailureCode.INACTIVE)
                             checkNotNull(produced)
                         } finally { packet.fill(0) }

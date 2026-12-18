@@ -72,15 +72,7 @@ internal class AndroidRecoverySession(
     private var wordDisplayConsumed = false
 
     init {
-        val data = payload(native.dictionary(), null, 20 * 1024)
-        dictionary = try {
-            val words = data.toString(Charsets.US_ASCII).trimEnd('\n').split('\n')
-            if (words.size != 2048 || words.toSet().size != 2048 ||
-                words != words.sorted() || words.any { it.length !in 1..8 || it.any { c -> c !in 'a'..'z' } }) {
-                throw VaultFailure(VaultFailureCode.NATIVE)
-            }
-            words
-        } finally { data.fill(0) }
+        dictionary = consumeRecoveryDictionary(native.dictionary())
         if (mode == Mode.CREATE) {
             try {
                 takeDraft { native.create() }
@@ -129,7 +121,7 @@ internal class AndroidRecoverySession(
     fun adoptRestoreIndices(ownedByChannel: ByteArray) {
         requireLive()
         if (mode != Mode.RESTORE || phase != Phase.ENTERING || selectedCount != 0 || token != null ||
-            ownedByChannel.size != 48 || (0 until 24).any { readIndex(ownedByChannel, it) >= 2048 })
+            ownedByChannel.size != 48)
             throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         ownedByChannel.copyInto(indices)
         selectedCount = 24
@@ -314,7 +306,6 @@ internal class AndroidRecoverySession(
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         val words = payload(native.words(current), 48)
         try {
-            if ((0 until 24).any { readIndex(words, it) >= 2048 }) throw VaultFailure(VaultFailureCode.NATIVE)
             words.copyInto(indices)
             selectedCount = 24
         } finally { words.fill(0) }

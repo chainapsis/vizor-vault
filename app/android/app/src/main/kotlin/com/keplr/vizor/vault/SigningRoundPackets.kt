@@ -75,7 +75,6 @@ internal sealed class SigningRoundPackets(
             }
             if (outcome != if (replacementCandidate) 3 else 1) fail(VaultFailureCode.NATIVE)
             requireToken(candidate); requireToken(binding)
-            if (bytes !in 1..ResponseLimits.maximumReviewBytes) fail(VaultFailureCode.NATIVE)
             val snapshot = native.preparedReview(candidate) ?: fail(VaultFailureCode.NATIVE)
             val root = try {
                 if (snapshot.size < 68) fail(VaultFailureCode.NATIVE)

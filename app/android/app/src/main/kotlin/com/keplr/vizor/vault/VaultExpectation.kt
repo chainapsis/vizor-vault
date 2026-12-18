@@ -13,18 +13,12 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /// The native-selected protocol network (wire values from `vault_signer_network`).
 /// Only explicit Settings activation changes it; QR data never selects it.
-internal enum class VaultNetwork(val wire: Byte, val label: String) {
-    MAINNET(1, "mainnet"),
-    TESTNET(2, "testnet"),
-    ;
+internal val VaultNetwork.label get() = name.lowercase(java.util.Locale.ROOT)
 
-    companion object {
-        fun fromWire(value: Int): VaultNetwork =
-            entries.singleOrNull { it.wire.toInt() == value } ?: throw VaultFailure(VaultFailureCode.NATIVE)
+internal fun VaultNetwork.Companion.fromWire(value: Int): VaultNetwork =
+    VaultNetwork.entries.singleOrNull { it.wire.toInt() == value } ?: throw VaultFailure(VaultFailureCode.NATIVE)
 
-        fun selected(): VaultNetwork = fromWire(NativeBridge.signerNetwork())
-    }
-}
+internal fun VaultNetwork.Companion.selected(): VaultNetwork = fromWire(NativeBridge.signerNetwork())
 
 /// One custody directory, independent of the selected signing network.
 internal object VaultNamespace {
@@ -76,24 +70,12 @@ internal interface VaultExpectations {
 
 internal object VaultExpectationCodec {
     const val BYTES = 16
-    private val domain = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0)
-    fun encode(profile: AndroidVaultProfile, network: VaultNetwork) = ByteArray(BYTES).apply {
-        domain.copyInto(this)
-        this[9] = 2
-        this[10] = profile.tag
-        this[11] = network.wire
-    }
+    fun encode(profile: AndroidVaultProfile, network: VaultNetwork): ByteArray =
+        VAULT_MARKER_HEAD + byteArrayOf(profile.tag, network.wire, 0, 0, 0, 0)
     fun decodeForm(bytes: ByteArray): AndroidVaultStorageForm {
-        if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(domain) || bytes[8] != 0.toByte()) {
-            throw VaultFailure(VaultFailureCode.CORRUPT)
-        }
-        val profile = AndroidVaultProfile.fromTag(bytes[10])
-        if (bytes[9] != 2.toByte() || !(12..<BYTES).all { bytes[it] == 0.toByte() }) {
-            throw VaultFailure(VaultFailureCode.CORRUPT)
-        }
-        val network = VaultNetwork.entries.singleOrNull { it.wire == bytes[11] }
-            ?: throw VaultFailure(VaultFailureCode.CORRUPT)
-        return AndroidVaultStorageForm.bound(profile, network)
+        for (profile in AndroidVaultProfile.entries) for (network in VaultNetwork.entries)
+            if (encode(profile, network).contentEquals(bytes)) return AndroidVaultStorageForm.bound(profile, network)
+        throw VaultFailure(VaultFailureCode.CORRUPT)
     }
     /// The current bytes retain their network binding unchanged.
     fun decode(bytes: ByteArray, network: VaultNetwork): AndroidVaultProfile =

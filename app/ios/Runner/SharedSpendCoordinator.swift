@@ -30,8 +30,7 @@ final class IOSSigningRoundCoordinator {
                  @escaping () -> Void, @escaping (IOSSigningRoundFinishOutcome) -> Void) -> Void
     var redisplay: (VaultRoundResponseHandle, IOSVaultStorageGate.Owner, IOSPhraseDiagnosticTrace,
                     @escaping (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void) -> Void
-    var frame: (VaultRoundResponseHandle, Int, IOSSigningRoundMetadata.Identity,
-                IOSVaultStorageGate.Owner, IOSSigningRoundFrameFence, IOSPhraseDiagnosticTrace,
+    var frame: (VaultRoundResponseHandle, Int, IOSVaultStorageGate.Owner, IOSSigningRoundFrameFence, IOSPhraseDiagnosticTrace,
                 @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) -> Void
     var clearCamera: (String) -> Void
     var concealDisplay: (String) -> Void

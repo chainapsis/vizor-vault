@@ -175,7 +175,8 @@ pub extern "C" fn vault_lifecycle_event(
         LIFECYCLE_ACTIVE => report(AutoLockEvent::Active, now_ms, facts, 0),
         LIFECYCLE_INACTIVE => report(AutoLockEvent::Inactive, now_ms, facts, 0),
         LIFECYCLE_BACKGROUND => {
-            let delay_seconds = Some(arg).filter(|delay| matches!(delay, 0 | 30 | 60));
+            let delay_seconds = Some(arg)
+                .filter(|delay| super::auto_lock::AUTO_LOCK_DELAYS_SECONDS.contains(delay));
             let _network_entry = crate::network_api::entry();
             let event = AutoLockEvent::Background { delay_seconds };
             let mut result = report(event, now_ms, facts, 0);

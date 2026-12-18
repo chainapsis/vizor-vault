@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 
 internal object AutoLockDelay {
     const val DEFAULT = 30
-    fun valid(value: Any?): Boolean = value is Int && value in setOf(0, 30, 60)
+    fun valid(value: Any?): Boolean = value is Int && value in AUTO_LOCK_DELAYS
 }
 
 internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val flags: Int = 0,

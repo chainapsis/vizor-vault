@@ -199,4 +199,86 @@ internal object VaultLimits {
     const val SETUP_DRAFT_MS = 300000L
     const val WALLET_DOCUMENT_BYTES = 1652
     const val WALLET_COUNTER_BYTES = 128
+    const val VAULT_PAYLOAD_BYTES = 80
+    const val SECURITY_LOG_BYTES = 211
+    const val SECURITY_LOG_MAX_DAY = 2932896
+    const val SECURITY_LOG_MAX_COUNT = 255
+    const val VAULT_NAME_BYTES = 128
+    const val AVATARS = 15
+    const val PIN_DIGITS = 6
+    const val PASSWORD_MIN_BYTES = 8
+    const val PASSWORD_MAX_BYTES = 64
+    const val PASSPHRASE_BYTES = 256
+    const val UR_FRAGMENT_BYTES = 4096
+    const val SCANNED_ADDRESS_BYTES = 512
+}
+
+internal val VAULT_MARKER_HEAD = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 2)
+internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
+
+internal enum class VaultUrMessageType(val nativeValue: Int) {
+    UNKNOWN(0),
+    ACCOUNT(1),
+    SIGN_REQUEST(2),
+    SIGN_RESPONSE(3),
+    ROUND_REQUEST(4),
+    ROUND_RESPONSE(5),
+    BATCH_REQUEST(6),
+    BATCH_RESPONSE(7),
+    UNSUPPORTED_PROTOCOL(8),
+    ;
+    companion object
+}
+
+internal enum class VaultNetwork(val wire: Byte) {
+    MAINNET(1),
+    TESTNET(2),
+    ;
+    companion object
+}
+
+internal enum class AndroidAccountExportKind(val nativeValue: Int) {
+    ACCOUNT(1),
+    RECEIVE_ADDRESS(2),
+    ;
+    companion object
+}
+
+internal enum class WalletCredentialMethod(val wire: Byte) {
+    PIN(1),
+    PASSWORD(2),
+    ;
+    companion object
+}
+
+internal enum class SecurityEventKind(val tag: Int) {
+    CREATED(1),
+    RESTORED(2),
+    SIGNED(3),
+    NETWORK(4),
+    IGNORED(5),
+    SETTINGS(6),
+    PHRASE_VIEWED(7),
+    FAILED_UNLOCK(8),
+    ;
+    companion object
+}
+
+internal enum class ReadPurpose(val wire: Byte) {
+    ORDINARY_SIGN(1),
+    SHARED_SPEND_FINISH(2),
+    SIGNING_ROUND_FINISH(3),
+    PHRASE(4),
+    PQ_ACCOUNT_QR(6),
+    ;
+    companion object
+}
+
+internal enum class PrivacyInventory(val code: Int) {
+    DEFERRED(0),
+    EMPTY(1),
+    OCCUPIED(2),
+    UNAVAILABLE(3),
+    ;
+    companion object
 }

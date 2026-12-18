@@ -230,13 +230,12 @@ extension IOSVaultCoordinator {
   /// Acquires the original counted use before enqueueing on the existing
   /// custody queue. Disposal and the originating Main callback precede release.
   func signingRoundFrame(response: VaultRoundResponseHandle, index: Int,
-                         metadata: IOSSigningRoundMetadata.Identity,
                          fence: IOSSigningRoundFrameFence,
                          diagnostics: IOSPhraseDiagnosticTrace,
                          completion: @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     diagnostics.mark("signing-response-frame-0")
-    guard fence.isCurrent, metadata.countForSlot(index) != nil else {
+    guard fence.isCurrent else {
       diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); return
     }
@@ -251,7 +250,7 @@ extension IOSVaultCoordinator {
       if custody.isCurrent, fence.isCurrent, self.requests.admission.isCurrent(ticket) {
         diagnostics.mark("signing-response-frame-0")
         let buffer = IOSSigningRoundFrameBuffer(self.requests.sessions.responseFrameRound(handle.value, UInt32(index)))
-        parsed = buffer.copy(index: index, metadata: metadata)
+        parsed = buffer.copy()
         if case .failure(let failure) = parsed {
           diagnostics.fail(failure.diagnosticReason, nativeStatus: buffer.nativeStatus)
         }
@@ -759,12 +758,9 @@ extension IOSVaultCoordinator {
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     guard withUnsafeBytes(of: handle, { $0.contains(where: { $0 != 0 }) }),
-          let input = candidate.withBytes({ bytes -> IOSAddressVerificationInput? in
-            guard (1...512).contains(bytes.count),
-                  let classified = IOSAddressClassification.classify(bytes),
-                  classified.status == 0, classified.category == 1 else { return nil }
-            return IOSAddressVerificationInput(handle, bytes, expectedNetwork: network.rawValue)
-          }) ?? nil else { completion(.failure(.native)); return }
+          let input = candidate.withBytes({
+            IOSAddressVerificationInput(handle, $0, expectedNetwork: network.rawValue)
+          }) else { completion(.failure(.native)); return }
     let accepted = requests.admission.transitionWithTicket { admissionTicket in
       guard let ticket = requests.lifetime.reserve(deadline: deadline) else { return false }
       let operation = Operation(ticket: ticket, intent: .read(.addressVerify(input)), custody: custody) { result in

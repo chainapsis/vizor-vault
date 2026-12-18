@@ -83,6 +83,6 @@ class VotingReviewAdapterContractTest {
     @Test fun changedMultiMemberOrderIsRejected() = runCase("member_order", false, "producer_row_03_voting_member_ordinals")
     @Test fun conflictingRawTotalIsRejected() = runCase("raw_total_conflict", false, "producer_row_23_voting_totals")
     @Test fun conflictingDelegatedTotalIsRejected() = runCase("delegated_total_conflict", false, "producer_row_23_voting_totals")
-    @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
+    @Test fun responseGeometryBoundsAreLeftWithRust() = runCase("oversized_geometry", true)
     @Test fun status30KeepsTheExistingShortPacketFailure() = runCase("status_30", false)
 }

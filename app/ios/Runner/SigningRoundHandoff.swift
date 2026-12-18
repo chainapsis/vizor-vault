@@ -132,9 +132,7 @@ extension IOSSigningRoundCoordinator {
 
   private static func progress(_ result: VaultRoundScanResult) -> IOSSelectedScanMailbox.Progress? {
     let incomplete = result.status == VaultStatusCode.pending && [UInt32(1), 2].contains(result.frame_state)
-    guard incomplete || result.status == 0 && result.frame_state == 3,
-          (1...UInt32(IOSSigningRoundLimits.requestUniqueFragments)).contains(result.unique_fragments),
-          (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else { return nil }
+    guard incomplete || result.status == 0 && result.frame_state == 3 else { return nil }
     return .init(unique: result.unique_fragments, expected: result.expected_fragments)
   }
 
@@ -368,14 +366,14 @@ extension IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     if operation?.id == id, operation?.scan != nil { completion(.failure(.busy)); return }
     guard let current = operation, current.id == id, let response = current.response,
-          response.displayId == displayId, let metadata = response.metadata, !response.framePending,
-          let count = metadata.identity.countForSlot(index), retained(current) else {
+          response.displayId == displayId, response.metadata != nil, !response.framePending,
+          retained(current) else {
       completion(.failure(operation == nil ? .cancelled : .native)); return
     }
     guard native.foreground() else { completion(.failure(.inactive)); return }
     let fence = response.fence
     response.framePending = true
-    native.frame(response.handle.value, index, metadata.identity, current.storageOwner, fence,
+    native.frame(response.handle.value, index, current.storageOwner, fence,
                  response.diagnostics) { [self] result in
       precondition(Thread.isMainThread)
       response.framePending = false
@@ -393,7 +391,7 @@ extension IOSSigningRoundCoordinator {
         guard let modules = frame.typedData() else { completion(.failure(.native)); return }
         completion(.success([
           "version": 1, "id": id, "displayId": displayId,
-          "index": index, "count": count, "size": frame.size, "modules": modules,
+          "index": index, "count": frame.count, "size": frame.size, "modules": modules,
         ]))
       }
     }

@@ -84,7 +84,7 @@ internal sealed class SigningRoundLifecycle(
         try {
             val packet = reader.review(handle)
             try {
-                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
+                check(packet.size > 68)
                 check(ByteBuffer.wrap(packet).int == 0)
                 check(handle.indices.all { packet[it + 4] == handle[it] })
                 check(review.binding.indices.all { packet[it + 36] == review.binding[it] })
@@ -169,7 +169,7 @@ internal sealed class SigningRoundLifecycle(
         if (operation != null || fault) { abandonScan(); fail(VaultFailureCode.STORAGE) }
         val alias = randomId()
         // Install cleanup identity and mailbox before exposing or scheduling selected work.
-        val key = try { capture.selectRequest(capture.source, alias, first.unique, first.expected, SelectedScanTransportBounds.ROUND) }
+        val key = try { capture.selectRequest(capture.source, alias, first.unique, first.expected) }
         catch (failure: Exception) { abandonScan(); throw failure }
         val current = Operation(id).also { operation = it }
         val scan = Scan(id, alias, first.scan.copyOf(), false).also { current.scan = it }
@@ -210,10 +210,7 @@ internal sealed class SigningRoundLifecycle(
             value.position(36)
             val unique = value.int; val expected = value.int
             val state = value.int
-            if (!matches || unique !in 0..ResponseLimits.requestUniqueFragments ||
-                expected !in 0..ResponseLimits.requestSourceParts ||
-                state !in 1..3 ||
-                (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
+            if (!matches || (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
             // Rust already consumed this frame. Inactivity that began meanwhile
             // must not discard its result; the original ownership still applies.
             if (!retained(current)) fail(VaultFailureCode.CANCELLED)

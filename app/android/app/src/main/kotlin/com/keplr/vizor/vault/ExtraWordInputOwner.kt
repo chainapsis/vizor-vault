@@ -71,7 +71,8 @@ internal class ExtraWordInputOwner(
         token = null; capability.fill(0)
         val primary = fields["primary"] as? ByteArray
         val confirmation = fields["confirmation"] as? ByteArray
-        if (primary == null || confirmation == null || primary.size > 256 || confirmation.size > 256) {
+        if (primary == null || confirmation == null ||
+            primary.size > VaultLimits.PASSPHRASE_BYTES || confirmation.size > VaultLimits.PASSPHRASE_BYTES) {
             close { reply(failure(id, VaultFailure(VaultFailureCode.STORAGE))) }; return
         }
         if (!foreground()) {

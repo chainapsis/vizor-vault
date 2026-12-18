@@ -34,17 +34,12 @@ final class IOSSelectedScanMailbox {
   struct Progress: Equatable {
     let unique: UInt32
     let expected: UInt32
-    func valid(signingRound: Bool) -> Bool {
-      (1...(signingRound ? UInt32(IOSSigningRoundLimits.requestUniqueFragments) : 256)).contains(unique) &&
-        (1...(signingRound ? UInt32(IOSSigningRoundLimits.requestSourceParts) : 128)).contains(expected)
-    }
     var wire: [String: Any] { ["uniqueFragments": unique, "expectedFragments": expected] }
   }
   enum Phase: String { case scanning, scanReady, error, revoked }
   let id: String
   let handle: String
   let generation: Int64
-  private let signingRound: Bool
   private(set) var revision: Int64 = 1
   private(set) var consumed = false
   private(set) var phase: Phase = .scanning
@@ -57,21 +52,18 @@ final class IOSSelectedScanMailbox {
   var currentProgress: Progress { progress }
   var isRetired: Bool { retired }
 
-  init?(id: String, handle: String, generation: Int64, signingRound: Bool,
-        progress: Progress,
+  init?(id: String, handle: String, generation: Int64, progress: Progress,
         changed: @escaping ([String: Any]) -> Void) {
     guard IOSUnifiedScanCommand.identity(id) != nil,
-          IOSUnifiedScanCommand.identity(handle) != nil, generation > 0,
-          progress.valid(signingRound: signingRound) else { return nil }
+          IOSUnifiedScanCommand.identity(handle) != nil, generation > 0 else { return nil }
     self.id = id; self.handle = handle; self.generation = generation
-    self.signingRound = signingRound
     self.progress = progress; self.changed = changed
   }
 
   @discardableResult
   func publishProgress(_ value: Progress) -> Bool {
     precondition(Thread.isMainThread)
-    guard !retired, phase == .scanning, value.valid(signingRound: signingRound), value.unique >= progress.unique,
+    guard !retired, phase == .scanning, value.unique >= progress.unique,
           value.expected == progress.expected else { return false }
     if value == progress { return true }
     guard advance() else { return false }
@@ -82,7 +74,7 @@ final class IOSSelectedScanMailbox {
   @discardableResult
   func publishReady(_ value: Progress, captureClosed: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
-    guard !retired, value.valid(signingRound: signingRound) else { return false }
+    guard !retired else { return false }
     if phase == .scanReady { return progress == value }
     guard phase == .scanning else { return false }
     guard captureClosed() else { return false }

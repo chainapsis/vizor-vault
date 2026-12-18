@@ -115,27 +115,12 @@ extension SharedSpendTests {
     }
   }
 
-  private var progressBounds: [(UInt32, UInt32, Bool)] { [
-    (0, 180, false), (181, 0, false), (0, 0, false), (181, 180, true), (512, 180, true),
-    (513, 180, false), (512, 256, true), (512, 257, false),
-  ] }
-
-  func testSigningRoundProgressAcceptsIndependentNativeBounds() {
+  func testUnifiedAdoptionNamesItsScanOrCancelsIt() {
     onMain {
-      for (unique, expected, accepted) in progressBounds {
-        let f = IOSSigningRoundFake(self), alias = f.begin()
-        XCTAssertEqual(f.rounds.acceptFrame(
-          roundScan(10, state: 1, unique: unique, expected: expected), handle: alias) != nil, accepted)
-      }
-    }
-  }
-
-  func testSigningRoundUnifiedAdoptionUsesIndependentProgressBounds() {
-    onMain {
-      for (unique, expected, accepted) in progressBounds {
+      for (state, accepted) in [(UInt32(1), true), (4, false)] {
         let f = IOSSigningRoundFake(self)
         _ = f.effects.bind(VAULT_WORK_UNIFIED_SCAN, root: f.owner, protect: {}, retire: { _ in })
-        let result = f.rounds.adoptUnified(id: f.id, result: roundScan(10, state: 1, unique: unique, expected: expected),
+        let result = f.rounds.adoptUnified(id: f.id, result: roundScan(10, state: state, unique: 181, expected: 180),
           storageOwner: f.owner, selectedHandle: String(repeating: "1", count: 64), stopped: nil,
           registerCamera: { _ in true }, cameraStoppedNative: { _ in self.roundHidden(11) })
         XCTAssertEqual((try? result.get()) != nil, accepted)
@@ -299,7 +284,7 @@ extension SharedSpendTests {
       let display = response!["displayId"] as! String
       var frame: [String: Any]?
       func load() { f.rounds.frame(id: f.id, displayId: display, index: 0) { failure = $0.failure; frame = try? $0.get() } }
-      func modules() -> IOSSharedSpendFrame { .init(size: 21, modules: [UInt8](repeating: 0x31, count: 441)) }
+      func modules() -> IOSSharedSpendFrame { .init(size: 21, count: 1, modules: [UInt8](repeating: 0x31, count: 441)) }
       f.foreground = false; load()
       XCTAssertEqual(failure, .inactive); XCTAssertTrue(f.frames.isEmpty)
       f.foreground = true; load(); f.foreground = false
@@ -328,7 +313,7 @@ extension SharedSpendTests {
       f.rounds.frame(id: f.id, displayId: display, index: 31) { replies += 1; first = try? $0.get() }
       f.rounds.frame(id: f.id, displayId: display, index: 30) { overlap = $0.failure }
       XCTAssertEqual(overlap, .native); XCTAssertEqual(f.frameIndexes, [31])
-      let frame = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x31, count: 441))
+      let frame = IOSSharedSpendFrame(size: 21, count: 32, modules: [UInt8](repeating: 0x31, count: 441))
       f.frames.removeFirst()(.success(frame))
       XCTAssertEqual(Set(first!.keys), ["version", "id", "displayId", "index", "count", "size", "modules"])
       XCTAssertEqual(first?["index"] as? Int, 31); XCTAssertEqual(first?["count"] as? Int, 32)
@@ -342,7 +327,7 @@ extension SharedSpendTests {
       f.rounds.concealResponse(id: f.id, displayId: display) { hidden = try? $0.get()["status"] as? String }
       XCTAssertNil(hidden, "Hiding is answered only after the frame worker ends")
       XCTAssertTrue(f.rounds.hasPrivatePresentation)
-      let late = IOSSharedSpendFrame(size: 21, modules: [UInt8](repeating: 0x30, count: 441))
+      let late = IOSSharedSpendFrame(size: 21, count: 32, modules: [UInt8](repeating: 0x30, count: 441))
       f.frames.removeFirst()(.success(late))
       XCTAssertEqual(stale, .cancelled); XCTAssertNil(late.string())
       XCTAssertFalse(f.rounds.hasPrivatePresentation)

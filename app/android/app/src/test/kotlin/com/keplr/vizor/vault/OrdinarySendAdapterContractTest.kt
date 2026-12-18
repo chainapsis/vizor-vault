@@ -78,7 +78,7 @@ class OrdinarySendAdapterContractTest {
     @Test fun missingOwnershipClaimIsForwardedForDartToReject() = runCase("missing_ownership_claim", true)
     @Test fun conflictingFeeFlagIsRejected() = runCase("conflicting_fee_flag", false,
         producerTest = "producer_row_09_payment_fee_warning")
-    @Test fun oversizedGeometryIsRejected() = runCase("oversized_geometry", false)
+    @Test fun responseGeometryBoundsAreLeftWithRust() = runCase("oversized_geometry", true)
     @Test fun status33KeepsItsRefusalAndNeverPublishesReview() = runCase("status_33", false)
     @Test fun refusalWithNonzeroBindingIsMalformed() = runCase("status_33", false,
         packetMutation = { it.also { bytes -> bytes[36] = 1 } }, expectedFailure = VaultFailureCode.NATIVE)

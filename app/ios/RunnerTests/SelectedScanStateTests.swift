@@ -11,25 +11,7 @@ final class SelectedScanStateTests: XCTestCase {
     return IOSSelectedScanCommand.parse(method: method, arguments: map)!
   }
   private func mailbox(changed: @escaping ([String: Any]) -> Void = { _ in }) -> IOSSelectedScanMailbox {
-    IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: true, progress: .init(unique: 1, expected: 3), changed: changed)!
-  }
-
-  func testNativeCapturedFamilyBoundsMailboxBeforePublication() {
-    for signingRound in [false, true] {
-      // This mailbox carries both ordinary and PQ progress. Rust enforces
-      // the smaller ordinary limit before publishing to the shared mailbox.
-      let expected: UInt32 = signingRound ? 256 : 128
-      let maximumUnique: UInt32 = signingRound ? 512 : 256
-      let state = IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: signingRound, progress: .init(unique: 1, expected: expected), changed: { _ in })!
-      XCTAssertTrue(state.publishProgress(.init(unique: maximumUnique, expected: expected)))
-      XCTAssertFalse(state.publishProgress(.init(unique: maximumUnique + 1, expected: expected)))
-      var captureProofsConsumed = 0
-      XCTAssertFalse(state.publishReady(
-        .init(unique: maximumUnique, expected: expected + 1),
-        captureClosed: { captureProofsConsumed += 1; return true }))
-      XCTAssertEqual(captureProofsConsumed, 0)
-      XCTAssertNil(IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: signingRound, progress: .init(unique: 1, expected: expected + 1), changed: { _ in }))
-    }
+    IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, progress: .init(unique: 1, expected: 3), changed: changed)!
   }
 
   func testCommandsAreExactLocalObservationMaps() {
@@ -113,19 +95,10 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertNil(state.read(wrong))
   }
 
-  func testProgressCountsUseIndependentPositiveCappedDomains() throws {
+  func testProgressCountsAreIndependent() throws {
     func state(unique: UInt32, expected: UInt32) -> IOSSelectedScanMailbox? {
-      IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, signingRound: true, progress: .init(unique: unique, expected: expected), changed: { _ in })
+      IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, progress: .init(unique: unique, expected: expected), changed: { _ in })
     }
-
-    XCTAssertNil(state(unique: 0, expected: 1))
-    XCTAssertNil(state(unique: 1, expected: 0))
-    XCTAssertNil(state(unique: 0, expected: 0))
-    XCTAssertNil(state(unique: 513, expected: 180))
-    XCTAssertNotNil(state(unique: 512, expected: 181))
-    XCTAssertNotNil(state(unique: 512, expected: 256))
-    XCTAssertNil(state(unique: 513, expected: 256))
-    XCTAssertNil(state(unique: 512, expected: 257))
 
     let beyondSourceCount = try XCTUnwrap(state(unique: 181, expected: 180))
     XCTAssertTrue(beyondSourceCount.publishProgress(.init(unique: 512, expected: 180)))

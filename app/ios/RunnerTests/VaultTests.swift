@@ -1303,7 +1303,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11").bytes
+    Data([origin]) + Data("2026-11".utf8)
   }
 
   private func actualMultiWalletStore(
@@ -3755,7 +3755,7 @@ final class VaultTests: XCTestCase {
           }
         },
         redisplay: { production.redisplay($0, $1, $2, $3) },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        frame: { _, _, _, _, _, done in done(.failure(.unavailable)) },
         clearCamera: { _ in }, concealDisplay: { _ in }, endKeepAwake: { _ in }, event: { _ in },
         makeAlias: {
           aliases += 1
@@ -3863,7 +3863,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(actual.status, 0)
     if let bytes = actual.metadata_json.data {
       let metadata = IOSSigningRoundMetadata(bytes: UnsafeBufferPointer(start: bytes, count: actual.metadata_json.len))
-      XCTAssertEqual(metadata?.operationId, (ready["review"] as? [String: Any])?["operation_id"] as? String)
+      XCTAssertEqual(metadata?.identity.operationId, (ready["review"] as? [String: Any])?["operation_id"] as? String)
       XCTAssertEqual(metadata?.identity.aggregateReviewHash, ready["binding"] as? String)
       metadata?.close()
     } else { XCTFail("Original response metadata was lost") }
