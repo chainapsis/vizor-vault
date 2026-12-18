@@ -83,10 +83,17 @@ impl Protection {
         };
         if status == 0 {
             Ok(())
-        } else {
+        } else if status == 2 {
+            // Callback code 2 is a confirmed protection mismatch; any other
+            // nonzero answer means the check could not establish mismatch.
             Err(io::Error::new(
                 ErrorKind::PermissionDenied,
                 ProtectionFailure,
+            ))
+        } else {
+            Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "storage protection check failed",
             ))
         }
     }

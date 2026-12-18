@@ -324,7 +324,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Err(error) => return Err(error),
         };
         let counter = reserved.budget.seal(&root)?;
-        let original_document = reserved.snapshot.clone();
+        let original_document = reserved.snapshot.to_vec();
         let staged = match &publication {
             Publication::Open(
                 _,
@@ -343,7 +343,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 },
             ) => write.bytes().to_vec(),
             Publication::Removal(removal) => removal.bytes().to_vec(),
-            _ => reserved.snapshot,
+            _ => reserved.snapshot.to_vec(),
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
         let session_fence = reserved.session_fence;

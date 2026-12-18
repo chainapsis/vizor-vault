@@ -324,7 +324,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let counter = prepared.counter.clone();
     let document = prepared.document.clone();
     let changes_document = document != prepared.original_document;
-    let mut held = gate()?;
+    let held = gate()?;
     if held.epoch != epoch || !held.busy {
         drop(held);
         drop(prepared);

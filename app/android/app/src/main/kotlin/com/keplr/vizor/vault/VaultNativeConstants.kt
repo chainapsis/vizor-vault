@@ -285,6 +285,19 @@ internal object WalletObserveFlag {
     const val UNCERTAIN = 32
 }
 
+internal object WalletSettlementResult {
+    const val UNCHANGED = 0
+    const val COMMITTED_CHANGED = 1
+    const val UNCERTAIN = 2
+    const val UNKNOWN_HANDLE = 3
+}
+
+internal object WalletRootFact {
+    const val ABSENT = 0
+    const val KEYCHAIN = 1
+    const val WRAPPED_KEY = 2
+}
+
 internal val VAULT_MARKER_HEAD = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 2)
 internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
 

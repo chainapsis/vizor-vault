@@ -83,7 +83,7 @@ fn call(command: u32, f: [&[u8]; 8]) -> Reply {
                 Ok(())
             })
             .unwrap();
-            raw_call(0, f)
+            raw_call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
         }
         2 => {
             if !(f[1].is_empty() && f[2].is_empty()) {

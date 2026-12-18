@@ -57,6 +57,14 @@ pub(crate) enum RootFact {
 }
 
 impl RootFact {
+    pub(crate) const fn code(self) -> u8 {
+        match self {
+            Self::Absent => 0,
+            Self::Keychain => 1,
+            Self::WrappedKey => 2,
+        }
+    }
+
     pub(crate) const fn from_code(code: u8) -> Option<Self> {
         match code {
             0 => Some(Self::Absent),
@@ -488,8 +496,6 @@ impl WalletFiles {
                         } else {
                             OrphanState::Both
                         }
-                    } else if journal_pending || journal_finished {
-                        OrphanState::RootOnly
                     } else {
                         OrphanState::RootOnly
                     }
@@ -497,10 +503,10 @@ impl WalletFiles {
                     OrphanState::CustodyMissing
                 } else if journal_finished {
                     OrphanState::Corrupt
-                } else if counter_present {
-                    OrphanState::Unavailable
-                } else {
+                } else if journal_pending && !counter_present {
                     OrphanState::InterruptedSetup
+                } else {
+                    OrphanState::Unavailable
                 }
             }
         };
@@ -567,6 +573,7 @@ impl WalletFiles {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn latch_uncertainty(&mut self) {
         self.uncertain = true;
     }
@@ -584,10 +591,9 @@ impl WalletFiles {
         envelope: &[u8],
         store_id: &[u8; 16],
     ) -> io::Result<()> {
+        Self::require_store_id(store_id)?;
+        Self::validate_root_record(envelope)?;
         self.require_available()?;
-        if envelope.len() != ROOT_RECORD_BYTES {
-            return Err(invalid());
-        }
         if self.document()?.is_some() || self.root_record()?.is_some() {
             return Err(storage_error());
         }
@@ -608,16 +614,37 @@ impl WalletFiles {
             self.uncertain = true;
             return Err(storage_error());
         }
-        let finished = Self::journal_bytes(store_id, true);
-        if self
-            .directory
-            .write_atomic_disposition(JOURNAL, &finished)
-            .is_err()
-            || self.read_back(JOURNAL, &finished).is_err()
-        {
-            self.uncertain = true;
+        self.finish_root(store_id)
+    }
+
+    /// Recovery for an uncertain store with a wrapped root and no document:
+    /// rereads root.bin and the journal, accepts only the exact same envelope,
+    /// finishes a pending journal, and clears uncertainty without deleting the
+    /// root. Any mismatch reports storage and keeps the root and latch untouched.
+    pub(crate) fn recover_root_record(
+        &mut self,
+        envelope: &[u8],
+        store_id: &[u8; 16],
+    ) -> io::Result<()> {
+        Self::require_store_id(store_id)?;
+        Self::validate_root_record(envelope)?;
+        if self.document()?.is_some() {
             return Err(storage_error());
         }
+        let Some(existing) = self.root_record()? else {
+            return Err(storage_error());
+        };
+        if &existing[..] != envelope {
+            return Err(storage_error());
+        }
+        let journal = self.validated_journal()?.ok_or_else(storage_error)?;
+        if &journal[9..] != store_id {
+            return Err(storage_error());
+        }
+        if journal[8] == 0 {
+            self.finish_root(store_id)?;
+        }
+        self.uncertain = false;
         Ok(())
     }
 }

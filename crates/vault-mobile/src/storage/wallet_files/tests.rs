@@ -253,7 +253,16 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
         Ok(())
     })
     .unwrap();
-    // Key made but no root.bin is an interrupted setup that may be cleaned up.
+    // Key alone without a pending journal is not cleanable; key + pending
+    // journal is the only interrupted-setup cleanup case.
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| {
+        let observed = files.observe(RootFact::WrappedKey);
+        assert_eq!(observed.state, OrphanState::Unavailable);
+        assert_eq!(observed.flags, 0);
+        Ok(())
+    })
+    .unwrap();
     let f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
     crate::storage::with_wallet(|files| {
@@ -347,8 +356,9 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
 fn root_record_write_requires_empty_store_and_matching_pending_journal() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();
-    let old = vec![1u8; ROOT_RECORD_BYTES];
-    let new = vec![2u8; ROOT_RECORD_BYTES];
+    let old = valid_root_record();
+    let mut new = valid_root_record();
+    new[50] ^= 1;
     let store_id = id(7);
     // A live document refuses any wrapped root replacement.
     f.store("root.bin", &old);
@@ -524,6 +534,44 @@ fn journal_and_document_write_faults_read_back_and_latch_after_rename() {
     });
     crate::storage::with_wallet(|files| {
         assert!(files.create_document(&Fixture::document(&id(5)), &id(5)).is_err());
+        assert!(files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn finish_root_variants_read_back_and_latch_after_rename() {
+    use crate::storage::files::arm_fault_after;
+    let _guard = crate::global_c_abi_test_guard();
+    for via_finish_root in [false, true] {
+        let f = Fixture::new();
+        crate::storage::with_wallet(|files| files.prepare_root(&id(6))).unwrap();
+        arm_fault_after(FaultStage::AfterRename, 0, || {
+            Err(io::Error::other("finish root write failure"))
+        });
+        crate::storage::with_wallet(|files| {
+            let result = if via_finish_root {
+                files.finish_root(&id(6))
+            } else {
+                files.finish_root_if_present(&id(6))
+            };
+            assert!(result.is_err());
+            assert!(files.is_uncertain());
+            Ok(())
+        })
+        .unwrap();
+        let _ = f;
+    }
+    // Readback mismatch on the finished journal also latches uncertainty.
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(6))).unwrap();
+    let path = f.path("root.prepare");
+    arm_fault_after(FaultStage::AfterRename, 0, move || {
+        fs::write(&path, vec![0u8; JOURNAL_BYTES])
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.finish_root(&id(6)).is_err());
         assert!(files.is_uncertain());
         Ok(())
     })

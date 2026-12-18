@@ -277,6 +277,13 @@ enum {
 #define VAULT_WALLET_OBSERVE_JOURNAL_PENDING 8u
 #define VAULT_WALLET_OBSERVE_JOURNAL_FINISHED 16u
 #define VAULT_WALLET_OBSERVE_UNCERTAIN 32u
+#define VAULT_WALLET_SETTLEMENT_UNCHANGED 0u
+#define VAULT_WALLET_SETTLEMENT_COMMITTED_CHANGED 1u
+#define VAULT_WALLET_SETTLEMENT_UNCERTAIN 2u
+#define VAULT_WALLET_SETTLEMENT_UNKNOWN_HANDLE 3u
+#define VAULT_WALLET_ROOT_FACT_ABSENT 0u
+#define VAULT_WALLET_ROOT_FACT_KEYCHAIN 1u
+#define VAULT_WALLET_ROOT_FACT_WRAPPED_KEY 2u
 /* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
@@ -341,10 +348,12 @@ typedef struct VaultNativeLeaseResult {
  * The protection callbacks are iOS-only; Android passes NULL and Rust enforces
  * permissions directly under no-backup storage. apply runs before the first
  * byte of a new temporary and when a directory is first created; verify runs
- * on every read and on the target immediately after rename. Callbacks never
- * re-enter Rust, receive no secret and run on the existing worker, never the
- * main thread. A missing iOS callback or either nonzero answer is a storage
- * failure. Install each area once per process on the worker. */
+ * on every read and on the target immediately after rename. Callback result 0
+ * is success, 2 is a confirmed protection mismatch, and any other nonzero
+ * answer is an unavailable/unread check (not a confirmed mismatch). Callbacks
+ * never re-enter Rust, receive no secret and run on the existing worker, never
+ * the main thread. A missing iOS callback or nonzero answer is a storage
+ * failure. Install each area once per process on the worker; retry unavailable. */
 typedef struct VaultStorageProtection {
   void *context;
   uint32_t (*apply)(void *context, const char *path, uint32_t directory);
@@ -495,7 +504,7 @@ typedef struct VaultNativeFinishResult {
  * with root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7,
  * 36 read the validated 103-byte wrapped root record into extra.
  * Commands 2,3,4,5,7,10,12,14,16,26 and 33 carry no document or counter field
- * (fields 2 and 3 must be empty): Rust reads the wallet files under the installed
+ * (zero-based fields 1 and 2 must be empty): Rust reads the wallet files under the installed
  * vault area. Non-empty document/counter fields answer invalid input. Reserve persists
  * and reads back the counter under GATE before returning a token. Probe fields:
  * root,empty,empty,credential,material,clock,token,empty. Commit writes the counter,
@@ -506,7 +515,7 @@ typedef struct VaultNativeFinishResult {
  * retired handle remembers its real result. Cancel takes only token field 6 and
  * answers ok with that result byte; pending drains answer pending. A commit
  * reply without an extra result byte means uncertain.
- * Command 8 takes root field 0 and clock field 5, fields 2/3 empty; it validates
+ * Command 8 takes root field 0 and clock field 5, fields 1/2 empty; it validates
  * the stored document and counter in one storage hold, refuses/pends while an entry
  * is busy or staged, skips counter discard and latch clear when no document exists,
  * and clears uncertainty only after authenticated validation.
@@ -547,8 +556,11 @@ typedef struct VaultNativeFinishResult {
  * Rust reads the document and counter from the installed vault files. Its clock is
  * required only for conservative recovery of an absent auxiliary counter.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
- * Native owner persists reservation before probe and both staged files before ACK.
- * Existing document/counter bytes must be supplied from post-fsync readback. */
+ * Native owner passes no document or counter bytes; Rust owns the installed
+ * vault files, readback and fences. Commit and reserve hold GATE across their
+ * storage-leaf work (GATE -> storage leaf order; only protection callbacks inside,
+ * no re-entry or thread hop). Command 0 requires root fact field 7 byte; command
+ * 7 answers storage without a document, so observe with command 34 first. */
 VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
 
 /* Exact originating request handle, never an authentication lease. */

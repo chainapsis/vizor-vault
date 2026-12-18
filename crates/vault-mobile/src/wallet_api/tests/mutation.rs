@@ -1573,3 +1573,196 @@ fn removal_ack_polls_through_pending_to_ok_without_replaying_commit() {
     );
     call(6, [&[]; 8]);
 }
+
+fn revoke_selection_after_counter_rename() {
+    use crate::storage::files::{FaultStage, arm_fault};
+    arm_fault(FaultStage::AfterRename, || {
+        selection::revoke_action_epoch_for_test();
+        Ok(())
+    });
+}
+
+#[test]
+fn staged_recheck_refuses_document_write_after_lock_for_add_rename_passcode_delete() {
+    let _serial = crate::global_c_abi_test_guard();
+    // Add (setup ticket, Publication::Open).
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+    let authorized = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(authorized.code, OK);
+    let staged = call(
+        9,
+        [
+            &root,
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            material().as_slice(),
+            &[],
+            &authorized.token,
+            &[],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    revoke_selection_after_counter_rename();
+    let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(refused.code, STALE);
+    assert_eq!(refused.extra.as_slice(), &[UNCHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(empty)
+    );
+
+    // Rename (WalletAction, Publication::Changed).
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let staged = call(
+        12,
+        [
+            &root,
+            &added.doc,
+            &added.counter,
+            &[],
+            b"Retry rename",
+            &clock(),
+            &call(15, [&[]; 8]).extra,
+            &[2],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    revoke_selection_after_counter_rename();
+    let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(refused.code, STALE);
+    assert_eq!(refused.extra.as_slice(), &[UNCHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(added.doc)
+    );
+
+    // Passcode change (WalletAction, Publication::Changed).
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
+    assert_eq!(auth.code, OK);
+    let now = clock();
+    let reserved = call(
+        2,
+        [&root, &old.doc, &old.counter, &[], &[], &now, &auth.token, &[4]],
+    );
+    assert_eq!(reserved.code, OK);
+    let prepared = call(
+        3,
+        [
+            &root,
+            &old.doc,
+            &reserved.counter,
+            b"123456",
+            &[],
+            &now,
+            &reserved.token,
+            &[],
+        ],
+    );
+    assert_eq!(prepared.code, PENDING);
+    revoke_selection_after_counter_rename();
+    let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(refused.code, STALE);
+    assert_eq!(refused.extra.as_slice(), &[UNCHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(old.doc)
+    );
+
+    // Delete (WalletAction, Publication::Removal).
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+    revoke_selection_after_counter_rename();
+    let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(refused.code, STALE);
+    assert_eq!(refused.extra.as_slice(), &[UNCHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(added.doc)
+    );
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn expired_durable_add_remembers_committed_changed_for_cancel() {
+    use std::time::Duration;
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+    let authorized = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(authorized.code, OK);
+    let staged = call(
+        9,
+        [
+            &root,
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            material().as_slice(),
+            &[],
+            &authorized.token,
+            &[],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(committed.code, OK);
+    assert_eq!(committed.extra.as_slice(), &[COMMITTED_CHANGED]);
+    gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1));
+    let next = call(15, [&[]; 8]);
+    assert_ne!(next.code, STORAGE, "expiry must not wedge an unrelated command");
+    let remembered = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(remembered.code, OK);
+    assert_eq!(remembered.extra.as_slice(), &[COMMITTED_CHANGED]);
+    call(6, [&[]; 8]);
+}

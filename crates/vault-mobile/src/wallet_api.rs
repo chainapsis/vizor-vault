@@ -115,7 +115,7 @@ enum AdditionLifetime {
 }
 
 struct Reserved {
-    snapshot: Vec<u8>,
+    snapshot: Zeroizing<Vec<u8>>,
     budget: AttemptBudget,
     reservation: AttemptReservation,
     operation: Operation,
@@ -289,14 +289,10 @@ impl WalletTransitionGate {
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
         gate.entry_deadline = None;
-        let remembered = gate.entry.as_ref().map(|(token, entry)| {
-            let result = match entry {
-                Entry::Prepared(prepared) => settlement_state(prepared),
-                Entry::Cancelling(_, result) => *result,
-                Entry::Reserved(_) => SettlementResult::Unchanged,
-            };
-            (token.bytes, result)
-        });
+        let remembered = gate
+            .entry
+            .as_ref()
+            .map(|(token, entry)| (token.bytes, entry_disposition(entry)));
         if let Some(value) = remembered {
             gate.last_retired = Some(value);
         }
@@ -620,6 +616,22 @@ fn settlement_state(prepared: &Prepared) -> SettlementResult {
     }
 }
 
+fn entry_disposition(entry: &Entry) -> SettlementResult {
+    match entry {
+        Entry::Prepared(prepared) => {
+            if prepared.receipt.is_some() && prepared.document != prepared.original_document {
+                SettlementResult::CommittedChanged
+            } else if prepared.document == prepared.original_document {
+                SettlementResult::Unchanged
+            } else {
+                SettlementResult::Uncertain
+            }
+        }
+        Entry::Cancelling(_, result) => *result,
+        Entry::Reserved(_) => SettlementResult::Unchanged,
+    }
+}
+
 fn remember_retired(handle: &[u8], result: SettlementResult) {
     if handle.len() != 32 {
         return;
@@ -631,14 +643,6 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
     }
 }
 
-fn remembered_retired(handle: &[u8]) -> Option<SettlementResult> {
-    gate().ok().and_then(|gate| {
-        gate.last_retired
-            .as_ref()
-            .filter(|(bytes, _)| bytes.as_slice() == handle)
-            .map(|(_, result)| *result)
-    })
-}
 
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
@@ -667,6 +671,7 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
         // The document may already hold a durable mutation whose ACK has not
         // arrived. Invalidate the selected key and require authenticated storage
         // reconciliation instead of claiming that no mutation happened.
+        remember_retired(&handle_bytes, result);
         drop(entry);
         let _ = selection::lock();
         return Err(MultiWalletError::InvalidDocument);
@@ -776,6 +781,7 @@ fn retire_cancel_claim(
 
 // Native owns the wall-clock deadline timer. Every ABI entry additionally expires
 // forgotten authorizations and staged secret owners before admitting another call.
+#[cfg(test)]
 fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
     expire_pending_for(now, None)
 }
@@ -829,11 +835,7 @@ fn expire_pending_for(
     };
     if let Some((_worker, epoch, handle, entry)) = expired {
         let handle_bytes = handle.bytes;
-        let result = match &entry {
-            Entry::Prepared(prepared) => settlement_state(prepared),
-            Entry::Cancelling(_, result) => *result,
-            Entry::Reserved(_) => SettlementResult::Unchanged,
-        };
+        let result = entry_disposition(&entry);
         let pending = if matches!(
             &entry,
             Entry::Prepared(Prepared {
@@ -847,7 +849,20 @@ fn expire_pending_for(
             let _ = selection::lock();
             false
         } else {
-            retire_claim(epoch, handle, entry)?
+            match retire_claim(epoch, handle, entry) {
+                Ok(pending) => pending,
+                Err(MultiWalletError::InvalidDocument) => {
+                    // The active selection was already locked by retire_claim
+                    // and the real result remembered; expiry must not fail the
+                    // unrelated next command with STORAGE.
+                    remember_retired(&handle_bytes, result);
+                    false
+                }
+                Err(error) => {
+                    remember_retired(&handle_bytes, result);
+                    return Err(error);
+                }
+            }
         };
         if !pending {
             remember_retired(&handle_bytes, result);
@@ -965,19 +980,13 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
         }
         0 => {
-            if f[..7].iter().any(|field| !field.is_empty())
-                || f[7].len() > 1
-                || (f[7].len() == 1
-                    && crate::storage::wallet_files::RootFact::from_code(f[7][0]).is_none())
+            if f[7].len() != 1
+                || f[..7].iter().any(|field| !field.is_empty())
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let root_fact = if f[7].is_empty() {
-                crate::storage::wallet_files::RootFact::Absent
-            } else {
-                crate::storage::wallet_files::RootFact::from_code(f[7][0])
-                    .ok_or(MultiWalletError::InvalidInput)?
-            };
+            let root_fact = crate::storage::wallet_files::RootFact::from_code(f[7][0])
+                .ok_or(MultiWalletError::InvalidInput)?;
             let _exclusive = storage_writer_exclusion()?;
             crate::storage::with_wallet(|files| {
                 if !matches!(
@@ -1059,8 +1068,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             let store_id: [u8; 16] = f[7].try_into().expect("fixed store id");
             let _exclusive = storage_writer_exclusion()?;
-            crate::storage::with_wallet(|files| files.write_root_record(f[0], &store_id))
-                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            crate::storage::with_wallet(|files| {
+                if files.is_uncertain() {
+                    files.recover_root_record(f[0], &store_id)
+                } else {
+                    files.write_root_record(f[0], &store_id)
+                }
+            })
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
         }
         36 => {

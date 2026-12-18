@@ -15,10 +15,12 @@ use crate::viewing_api::{
 use crate::storage::wallet_files::{
     OBSERVE_COUNTER, OBSERVE_DOCUMENT, OBSERVE_JOURNAL_FINISHED, OBSERVE_JOURNAL_PENDING,
     OBSERVE_ROOT_RECORD, OBSERVE_UNCERTAIN, OrphanState, ROOT_RECORD_BYTES as WALLET_ROOT_RECORD_BYTES,
+    RootFact,
 };
 use crate::wallet_api::{
-    VAULT_WALLET_COMMAND_COMMIT, VAULT_WALLET_COMMAND_OBSERVE,
-    VAULT_WALLET_COMMAND_READ_ROOT_RECORD, VAULT_WALLET_COMMAND_ROOT_RECORD,
+    COMMITTED_CHANGED, UNCERTAIN, UNCHANGED, UNKNOWN_HANDLE, VAULT_WALLET_COMMAND_COMMIT,
+    VAULT_WALLET_COMMAND_OBSERVE, VAULT_WALLET_COMMAND_READ_ROOT_RECORD,
+    VAULT_WALLET_COMMAND_ROOT_RECORD,
 };
 use vault_store::multi_wallet::{
     ACTIVITY_MAX_DAY, COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
@@ -229,6 +231,25 @@ fn groups() -> Vec<Group> {
                 ("JOURNAL_PENDING", OBSERVE_JOURNAL_PENDING as u64),
                 ("JOURNAL_FINISHED", OBSERVE_JOURNAL_FINISHED as u64),
                 ("UNCERTAIN", OBSERVE_UNCERTAIN as u64),
+            ],
+        },
+        Group {
+            kotlin: "WalletSettlementResult",
+            c: "WALLET_SETTLEMENT_",
+            rows: vec![
+                ("UNCHANGED", UNCHANGED as u64),
+                ("COMMITTED_CHANGED", COMMITTED_CHANGED as u64),
+                ("UNCERTAIN", UNCERTAIN as u64),
+                ("UNKNOWN_HANDLE", UNKNOWN_HANDLE as u64),
+            ],
+        },
+        Group {
+            kotlin: "WalletRootFact",
+            c: "WALLET_ROOT_FACT_",
+            rows: vec![
+                ("ABSENT", RootFact::Absent.code() as u64),
+                ("KEYCHAIN", RootFact::Keychain.code() as u64),
+                ("WRAPPED_KEY", RootFact::WrappedKey.code() as u64),
             ],
         },
     ]

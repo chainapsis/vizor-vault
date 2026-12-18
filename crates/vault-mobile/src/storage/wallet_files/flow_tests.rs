@@ -62,6 +62,12 @@ impl Fixture {
         self.directory.join(name)
     }
 
+    fn store(&self, name: &str, bytes: &[u8]) {
+        let path = self.directory.join(name);
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         fs::read(self.path(name)).ok()
     }
@@ -140,7 +146,7 @@ fn material() -> Zeroizing<[u8; 80]> {
 
 fn bootstrap(f: &Fixture) -> (Vec<u8>, Vec<u8>) {
     assert_eq!(call(6, [&[]; 8]).code, 0);
-    let root = call(0, [&[]; 8]).extra.to_vec();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
     let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
     assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
     assert_eq!(f.read("root.prepare"), None);
@@ -546,7 +552,7 @@ fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
         FaultStage::BeforeDirectorySync,
     ] {
         let _guard = crate::global_c_abi_test_guard();
-        let f = Fixture::new();
+        let mut f = Fixture::new();
         let (root, empty) = bootstrap(&f);
         let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
         arm_fault_after(stage, 1, || {
@@ -824,7 +830,7 @@ fn observe_and_root_record_commands_report_android_wrapped_states() {
         let empty = observe(0);
         assert_eq!(empty.code, crate::wallet_api::OK);
         assert_eq!(empty.extra.as_slice(), &[OrphanState::Absent.code(), 0]);
-        let root = call(0, [&[]; 8]).extra.to_vec();
+        let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
         let pending = observe(0);
         assert_eq!(
             pending.extra.as_slice(),
@@ -920,12 +926,19 @@ fn observe_and_root_record_commands_report_android_wrapped_states() {
 #[test]
 fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
     let _guard = crate::global_c_abi_test_guard();
+    let missing = Fixture::new();
+    assert_eq!(
+        call(0, [&[]; 8]).code,
+        crate::wallet_api::INVALID,
+        "root fact is mandatory"
+    );
+    drop(missing);
     let f = Fixture::new();
-    let first = call(0, [&[]; 8]);
+    let first = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
     assert_eq!(first.code, crate::wallet_api::OK);
     let first_journal = f.read("root.prepare").unwrap();
     // Pending-only setup is cleaned through clear_prepare_only and reconciled.
-    let second = call(0, [&[]; 8]);
+    let second = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
     assert_eq!(second.code, crate::wallet_api::OK);
     let second_journal = f.read("root.prepare").unwrap();
     assert_ne!(first_journal, second_journal);
@@ -934,14 +947,14 @@ fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
         Ok(())
     })
     .unwrap();
-    let third = call(0, [&[]; 8]);
+    let third = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
     assert_eq!(third.code, crate::wallet_api::OK);
     assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
     assert!(with_wallet(|files| Ok(files.root_record()?.is_none())).unwrap());
 
     // An existing wrapped root refuses command 0 and preserves its journal.
     let f = Fixture::new();
-    let generated = call(0, [&[]; 8]).extra.to_vec();
+    let generated = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
     let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&generated)
         .unwrap()
         .store_id();
@@ -951,14 +964,14 @@ fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
         crate::wallet_api::OK
     );
     let journal = f.read("root.prepare").unwrap();
-    let refused = call(0, [&[]; 8]);
+    let refused = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
     assert_eq!(refused.code, crate::wallet_api::STORAGE);
     assert_eq!(f.read("root.prepare"), Some(journal));
     assert_eq!(f.read("root.bin"), Some(record));
 
     // A native root fact present with a pending journal also refuses unchanged.
     let f = Fixture::new();
-    let generated = call(0, [&[]; 8]).extra.to_vec();
+    let generated = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
     let _ = generated;
     let journal = f.read("root.prepare").unwrap();
     let refused = call(0, [&[], &[], &[], &[], &[], &[], &[], &[1]]);
@@ -967,12 +980,12 @@ fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
 
     // A stray counter blocks empty reconciliation and is not cleared with the journal.
     let f = Fixture::new();
-    let generated = call(0, [&[]; 8]).extra.to_vec();
+    let generated = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
     let _ = generated;
     let journal = f.read("root.prepare").unwrap();
     let counter = vec![4u8; COUNTER_BYTES];
     f.store("attempts.bin", &counter);
-    let refused = call(0, [&[]; 8]);
+    let refused = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
     assert_eq!(refused.code, crate::wallet_api::STORAGE);
     assert_eq!(f.read("root.prepare"), Some(journal));
     assert_eq!(f.read("attempts.bin"), Some(counter));
@@ -1131,5 +1144,114 @@ fn counter_write_stage_matrix_fails_without_token_and_keeps_durable_state() {
             "{stage:?}"
         );
         assert_eq!(f.read("wallets.bin"), Some(empty), "{stage:?}");
+    }
+}
+
+#[test]
+fn root_record_retry_recovers_post_rename_faults_and_keeps_root_on_mismatch() {
+    let _guard = crate::global_c_abi_test_guard();
+    for journal_fault in [false, true] {
+        let f = Fixture::new();
+        let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
+        let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+            .unwrap()
+            .store_id();
+        let record = wrapped_root_record();
+        if journal_fault {
+            arm_fault_after(FaultStage::AfterRename, 1, || {
+                Err(io::Error::other("journal finish fault"))
+            });
+        } else {
+            arm_fault(FaultStage::AfterRename, || {
+                Err(io::Error::other("root record fault"))
+            });
+        }
+        let failed = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
+        assert_eq!(failed.code, crate::wallet_api::STORAGE);
+        assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+        assert_eq!(f.read("root.bin"), Some(record.clone()));
+        // Retrying the same command rereads and finishes without deleting root.
+        let retried = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
+        assert_eq!(retried.code, crate::wallet_api::OK);
+        assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+        assert_eq!(f.read("root.bin"), Some(record.clone()));
+        let created = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(created.code, crate::wallet_api::OK);
+        assert!(f.read("wallets.bin").is_some());
+        assert_eq!(f.read("root.bin"), Some(record));
+    }
+    // A readback corruption stays a definite corrupt state and never deletes
+    // the existing root; retry with a different envelope is refused unchanged.
+    let f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    let path = f.path("root.bin");
+    arm_fault(FaultStage::AfterRename, move || {
+        fs::write(&path, vec![0u8; ROOT_RECORD_BYTES])
+    });
+    let failed = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
+    assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    let retried = call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]);
+    assert_eq!(retried.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_eq!(f.read("root.bin"), Some(vec![0u8; ROOT_RECORD_BYTES]));
+    let observed = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(observed.extra[0], OrphanState::Corrupt.code());
+}
+
+#[test]
+fn protection_unread_keeps_counter_but_confirmed_mismatch_discards_it() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static STATUS: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn apply(
+        _: *mut std::ffi::c_void,
+        _: *const std::ffi::c_char,
+        _: u32,
+    ) -> u32 {
+        0
+    }
+    unsafe extern "C" fn verify(
+        context: *mut std::ffi::c_void,
+        path: *const std::ffi::c_char,
+        directory: u32,
+    ) -> u32 {
+        if directory != 0 {
+            return 0;
+        }
+        // SAFETY: installed descriptor keeps this C string live for the call.
+        let Ok(path) = (unsafe { std::ffi::CStr::from_ptr(path) }).to_str() else {
+            return 0;
+        };
+        if path.ends_with("/attempts.bin") {
+            // SAFETY: the test passes the address of STATUS as context.
+            return unsafe { &*(context as *const AtomicU32) }.load(Ordering::SeqCst);
+        }
+        0
+    }
+    for confirmed in [false, true] {
+        let _guard = crate::global_c_abi_test_guard();
+        STATUS.store(0, Ordering::SeqCst);
+        let protection = crate::storage::VaultStorageProtection {
+            context: std::ptr::addr_of!(STATUS) as *mut std::ffi::c_void,
+            apply: Some(apply),
+            verify: Some(verify),
+        };
+        let f = Fixture::with_protection(&protection);
+        let (root, empty) = bootstrap(&f);
+        occupy(&f, &root, &empty);
+        let existing = f.read("attempts.bin").unwrap();
+        STATUS.store(if confirmed { 2 } else { 1 }, Ordering::SeqCst);
+        let validated = call(8, [&root, &[], &[], &[], &[], &clock(), &[], &[]]);
+        if confirmed {
+            assert_eq!(validated.code, crate::wallet_api::OK);
+            assert_eq!(f.read("attempts.bin"), None);
+        } else {
+            assert_eq!(validated.code, crate::wallet_api::STORAGE);
+            assert_eq!(f.read("attempts.bin"), Some(existing));
+        }
     }
 }
