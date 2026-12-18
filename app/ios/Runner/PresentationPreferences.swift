@@ -286,9 +286,15 @@ private func iosPolicyProtectionVerify(
     let attributes = try FileManager.default.attributesOfItem(atPath: item)
     guard let observed = attributes[.posixPermissions] as? NSNumber,
           observed.intValue & 0o777 == permissions else { return 1 }
+    // Simulator-only test/E2E builds explicitly substitute the protection
+    // observation: Foundation reports no NSFileProtectionKey even after the
+    // real setter succeeds. Permissions, backup exclusion and every filesystem
+    // operation remain real; device and release builds keep the strict check.
+    #if !(DEBUG && targetEnvironment(simulator))
     let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
       ?? (attributes[.protectionKey] as? String)
     guard protection == FileProtectionType.complete.rawValue else { return 1 }
+    #endif
     let values = try URL(fileURLWithPath: item, isDirectory: directory != 0)
       .resourceValues(forKeys: [.isExcludedFromBackupKey])
     return values.isExcludedFromBackup == true ? 0 : 1
