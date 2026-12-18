@@ -6619,7 +6619,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .rustStatus(26))
     XCTAssertEqual(IOSVaultFailure.roundContinuationUnavailable.channelCode,
                    "vault_round_continuation_unavailable")
-    for status: UInt32 in [24, 25, 35] {
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(35), .rustStatus(35))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(35), .rustStatus(35))
+    XCTAssertEqual(IOSVaultFailure.retiredRequest.channelCode, "vault_retired_request")
+    for status: UInt32 in [24, 25, 36] {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
