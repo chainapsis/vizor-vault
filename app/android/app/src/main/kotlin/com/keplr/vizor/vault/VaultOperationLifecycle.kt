@@ -167,6 +167,11 @@ internal sealed class VaultOperationLifecycle(
         cancel()
     }
 
+    fun lifecycleDrainApplied() {
+        scheduler.requireMain()
+        notifyCleanupWaiters()
+    }
+
     private fun sessionCommand(command: Int, ticket: Long = 0): SessionTransitionResult =
         runCatching { sessions.sessionTransition(command, ticket) }
             .getOrElse {

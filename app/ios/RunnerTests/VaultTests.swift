@@ -5856,6 +5856,317 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
+  func testBackgroundHiddenCloseAnswersCancelWaiterOnceOnlyAfterDrain() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    openHiddenVault(coordinator)
+    let drainEntered = expectation(description: "background DRAIN waits in worker")
+    let drainRelease = DispatchSemaphore(value: 0)
+    let hold = NSLock()
+    var held = false
+    sessions.lifecycleEventOverride = { event, nowMs, facts, arg in
+      if event == VAULT_LIFECYCLE_DRAIN {
+        hold.lock()
+        let first = !held
+        held = true
+        hold.unlock()
+        if first {
+          drainEntered.fulfill()
+          _ = drainRelease.wait(timeout: .now() + 8)
+        }
+      }
+      return vault_lifecycle_event(event, nowMs, facts, arg)
+    }
+    defer { drainRelease.signal() }
+    let answered = expectation(description: "cancel waiter answered after background DRAIN")
+    answered.assertForOverFulfill = true
+    var callbacks = 0
+    var synchronous = true
+    var observed: (busy: Bool, kind: IOSPassphraseContextKind)?
+    onMain { enterBackground(coordinator) }
+    wait(for: [drainEntered], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.isBusy, "background hidden close is pending")
+      coordinator.cancel { result in
+        callbacks += 1
+        XCTAssertNil(result.failure)
+        XCTAssertFalse(synchronous, "cancel waiter must wait for DRAIN")
+        observed = (coordinator.isBusy, coordinator.passphraseContextKind())
+        answered.fulfill()
+      }
+      synchronous = false
+      XCTAssertEqual(callbacks, 0, "cancel waiter is answered only after DRAIN")
+      XCTAssertTrue(coordinator.isBusy)
+    }
+    drainRelease.signal()
+    wait(for: [answered], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(observed?.busy, false)
+    XCTAssertEqual(observed?.kind, .base)
+    onMain {
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      XCTAssertEqual(coordinator.passphraseContextKind(), .base)
+    }
+  }
+
+  func testBackgroundHiddenCloseCleanupFaultAnswersWaiterWithStorageOnce() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    onMain { coordinator.didBecomeActive() }
+    openHiddenVault(coordinator)
+    let drainEntered = expectation(description: "faulted DRAIN waits in worker")
+    let drainRelease = DispatchSemaphore(value: 0)
+    let hold = NSLock()
+    var held = false
+    sessions.lifecycleEventOverride = { event, nowMs, facts, arg in
+      // The real Rust DRAIN owns the failure: advance its clock past the close deadline.
+      if event == VAULT_LIFECYCLE_DRAIN {
+        hold.lock()
+        let first = !held
+        held = true
+        hold.unlock()
+        if first {
+          drainEntered.fulfill()
+          _ = drainRelease.wait(timeout: .now() + 8)
+        }
+        return vault_lifecycle_event(event, nowMs + 1_000_000, facts, arg)
+      }
+      return vault_lifecycle_event(event, nowMs, facts, arg)
+    }
+    defer { drainRelease.signal() }
+    let answered = expectation(description: "failed cleanup waiter answered after DRAIN")
+    answered.assertForOverFulfill = true
+    var callbacks = 0
+    var observed: [IOSVaultFailure?] = []
+    var synchronous = true
+    onMain { enterBackground(coordinator) }
+    wait(for: [drainEntered], timeout: 8)
+    onMain {
+      XCTAssertTrue(coordinator.isBusy)
+      coordinator.cancel { result in
+        callbacks += 1
+        observed.append(result.failure)
+        XCTAssertFalse(synchronous, "cleanup fault is reported after DRAIN")
+        answered.fulfill()
+      }
+      synchronous = false
+      XCTAssertEqual(callbacks, 0)
+    }
+    drainRelease.signal()
+    wait(for: [answered], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(observed.count, 1)
+    XCTAssertEqual(observed.first ?? nil, .storage)
+    onMain {
+      XCTAssertTrue(coordinator.hasCleanupFault)
+      XCTAssertFalse(coordinator.isBusy)
+    }
+  }
+
+  func testHiddenContextUserLockFinishesAccountCleanupAndAllowsNewExport() throws {
+    try assertHiddenAccountCleanup(autoLock: false)
+  }
+
+  func testHiddenContextAutoLockFinishesAccountCleanupAndAllowsNewExport() throws {
+    try assertHiddenAccountCleanup(autoLock: true)
+  }
+
+  private func openHiddenVault(_ coordinator: IOSVaultCoordinator) {
+    let opened = expectation(description: "hidden context opens")
+    beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
+    submitPassphrase(coordinator, first: "public close fixture", confirmation: "public close fixture") { _ in }
+    wait(for: [opened], timeout: 8)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+  }
+
+  private func assertHiddenAccountCleanup(autoLock: Bool) throws {
+    let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission)
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let bridge = NativeBridge(
+      testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let peer = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, peer)
+    defer { onMain { context.close() } }
+    awaitPrivacyTuple(peer)
+    onMain {
+      _ = context.root.view
+      bridge.didBecomeActive()
+      coordinator.didBecomeActive()
+      bridge.testAllScenesBackground = { true }
+      bridge.testProtectedDataAvailable = { true }
+    }
+    openHiddenVault(coordinator)
+    // A real Flutter engine receives the updated hidden-context session state
+    // before it starts an account reveal. Relay one harmless channel reply to
+    // publish that state through the same native channel wrapper.
+    _ = bridgeCall(peer, "endQrPresentation", [
+      "version": 1, "id": String(repeating: "d", count: 64),
+    ])
+    var firstCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
+    var secondCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
+    let firstVerification = expectation(description: "account reveal waits for verification")
+    let secondVerification = expectation(description: "replacement export reaches verification")
+    let firstOutcome = expectation(description: "account reveal reaches verification or replies")
+    firstOutcome.assertForOverFulfill = false
+    let secondOutcome = expectation(description: "replacement reveal reaches verification or replies")
+    secondOutcome.assertForOverFulfill = false
+    var verifications = 0
+    onMain {
+      coordinator.installSelectedVerification { _, completion in
+        verifications += 1
+        if verifications == 1 {
+          firstCompletion = completion
+          firstVerification.fulfill()
+          firstOutcome.fulfill()
+        } else {
+          secondCompletion = completion
+          secondVerification.fulfill()
+          secondOutcome.fulfill()
+        }
+      }
+    }
+    let firstId = String(repeating: "a", count: 64)
+    var firstReply: Any?
+    let firstReplyDone = expectation(description: "cancelled account reveal answered")
+    onMain {
+      peer.call("revealAccount", arguments: ["version": 1, "id": firstId]) { value in
+        firstReply = value
+        firstReplyDone.fulfill()
+        firstOutcome.fulfill()
+      }
+    }
+    wait(for: [firstOutcome], timeout: 8)
+    if let firstReply {
+      let error = firstReply as? FlutterError
+      XCTFail("account reveal was refused before verification: code=\(error?.code ?? "nil") message=\(error?.message ?? "nil")")
+      return
+    }
+    wait(for: [firstVerification], timeout: 8)
+    onMain { XCTAssertTrue(bridge.hasAccountReveal) }
+
+    if autoLock {
+      let entered = expectation(description: "background DRAIN waits in worker")
+      let release = DispatchSemaphore(value: 0)
+      let hold = NSLock()
+      var held = false
+      sessions.lifecycleEventOverride = { event, nowMs, facts, arg in
+        if event == VAULT_LIFECYCLE_DRAIN {
+          hold.lock()
+          let first = !held
+          held = true
+          hold.unlock()
+          if first {
+            entered.fulfill()
+            _ = release.wait(timeout: .now() + 8)
+          }
+        }
+        return vault_lifecycle_event(event, nowMs, facts, arg)
+      }
+      defer { release.signal() }
+      onMain {
+        bridge.didEnterBackground()
+        XCTAssertTrue(bridge.hasAccountReveal, "background retirement starts account cleanup")
+        XCTAssertTrue(coordinator.isBusy, "hidden close is pending")
+      }
+      wait(for: [entered], timeout: 8)
+      onMain { firstCompletion?(.failure(.cancelled)) }
+      wait(for: [firstReplyDone], timeout: 8)
+      onMain {
+        XCTAssertTrue(bridge.hasAccountReveal, "account cleanup waits for hidden close DRAIN")
+        XCTAssertTrue(coordinator.isBusy)
+      }
+      release.signal()
+    } else {
+      var lockReply: Any?
+      let lockDone = expectation(description: "explicit lock settled")
+      onMain {
+        peer.call("lockVaultWallet", arguments: ["version": 1]) { value in
+          lockReply = value
+          lockDone.fulfill()
+        }
+        XCTAssertTrue(bridge.hasAccountReveal, "lock retirement starts account cleanup")
+      }
+      onMain { firstCompletion?(.failure(.cancelled)) }
+      wait(for: [firstReplyDone], timeout: 8)
+      wait(for: [lockDone], timeout: 8)
+      XCTAssertEqual((lockReply as? [String: Any])?["status"] as? String, "locked")
+    }
+    let cleanupFinished = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !bridge.hasAccountReveal }
+    }, evaluatedWith: nil)
+    wait(for: [cleanupFinished], timeout: 8)
+    onMain {
+      XCTAssertFalse(bridge.hasAccountReveal)
+      XCTAssertFalse(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      bridge.didBecomeActive()
+      coordinator.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    if !autoLock {
+      let unlocked = expectation(description: "locked selection unlocked through native flow")
+      var inspectReply: Any?
+      onMain {
+        peer.call("vaultInspect", arguments: ["version": 2]) { value in
+          inspectReply = value
+          unlocked.fulfill()
+        }
+      }
+      waitForWalletPIN(in: context.root)
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      wait(for: [unlocked], timeout: 8)
+      XCTAssertEqual((inspectReply as? [String: Any])?["status"] as? String, "opened")
+    }
+    let coverReleased = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { !bridge.requiresPrivacyCover }
+    }, evaluatedWith: nil)
+    wait(for: [coverReleased], timeout: 8)
+    XCTAssertEqual(coordinator.passphraseContextKind(), .base)
+    _ = bridgeCall(peer, "endQrPresentation", [
+      "version": 1, "id": String(repeating: "e", count: 64),
+    ])
+    let secondId = String(repeating: "b", count: 64)
+    var secondReply: Any?
+    let secondReplyDone = expectation(description: "replacement reveal answered")
+    onMain {
+      peer.call("revealAccount", arguments: ["version": 1, "id": secondId]) { value in
+        secondReply = value
+        secondReplyDone.fulfill()
+        secondOutcome.fulfill()
+      }
+    }
+    wait(for: [secondOutcome], timeout: 8)
+    if let secondReply {
+      XCTFail("replacement export was refused: \(secondReply)")
+      return
+    }
+    wait(for: [secondVerification], timeout: 8)
+    XCTAssertEqual(sessions.pairingExportBegins.count, 2)
+    onMain { secondCompletion?(.failure(.cancelled)) }
+    wait(for: [secondReplyDone], timeout: 8)
+    onMain {
+      XCTAssertFalse(bridge.hasAccountReveal)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+  }
+
   func testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(sessions: sessions)
