@@ -903,6 +903,17 @@ timer changes nothing. The worker step may erase secrets, so it never runs on th
 main thread; it reads no native fact. Android keeps this driver for the whole
 process, so a Lock finishes after the last Activity is gone.
 
+The same result orders what leaving the foreground does. Inactivity, background,
+a device that became unsafe and a replaced or destroyed screen each return their
+effects: retire registered work, end the flows of that screen, stop the protected
+operation, release the camera and reset a session that nothing owns. Native
+covers the screen and records the OS fact first, then runs them. Registered work
+that stays live keeps its operation, and an OS permission prompt keeps its own
+request. Background also closes the extra-word vault by itself, even during
+grace, and asks native to hold the process while a Lock, that close or a native
+cleanup is owed. A kept signing display and the grace period owe nothing. A
+foreground return resets a session that nothing owns on both platforms.
+
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only
 the facts it alone can see: foreground safety, a native cleanup fault, a

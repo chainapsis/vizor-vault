@@ -212,7 +212,6 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
 internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
     private val owners = linkedSetOf<PrivateWorkRegistration>()
     val hasWork: Boolean get() = owners.isNotEmpty()
-    val hasLiveWork: Boolean get() = owners.any { it.live }
     fun ownsRoot(root: AndroidVaultStorageGate.Owner): Boolean = root.privateWork in owners
 
     fun begin(kind: Int, retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {

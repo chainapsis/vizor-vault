@@ -3853,7 +3853,7 @@ final class VaultTests: XCTestCase {
     defer {
       onMain {
         sessions.preparedRoundReviewOverride = nil
-        rounds.interrupt(); vault.didEnterBackground()
+        rounds.interrupt(); vault.stop()
       }
       awaitCleanup(vault)
       withExtendedLifetime(bridge) {}
@@ -4067,7 +4067,7 @@ final class VaultTests: XCTestCase {
         blocked.reviewSigningRound(
           token: token, deadline: IOSMonotonicClock.now() + 120
         ) { XCTAssertEqual($0.failure, .busy) }
-        blocked.didEnterBackground()
+        blocked.stop()
       }
       XCTAssertEqual(blockedSessions.roundReviews, 0)
       XCTAssertEqual(blockedSessions.resets, 0)
@@ -4704,7 +4704,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(coordinator.isBusy)
       coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
       coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
-      coordinator.didEnterBackground()
+      coordinator.stop()
       coordinator.cancel { XCTAssertNil($0.failure); cancelled.fulfill() }
       XCTAssertTrue(coordinator.isBusy)
     }
@@ -4738,7 +4738,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(marker.present)
     let events = keychain.events
     onMain {
-      coordinator.didEnterBackground(); coordinator.didBecomeActive()
+      coordinator.stop(); coordinator.didBecomeActive()
       coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .storage) }
       coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
     }
@@ -5737,8 +5737,8 @@ final class VaultTests: XCTestCase {
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [reading], timeout: 8)
     onMain {
-      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false)
-      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.stop()
+      coordinator.stop()
       coordinator.cancelPassphrase(id: "passphrase") { result in
         XCTAssertEqual(try? result.get(), true)
         drained.fulfill()
@@ -5769,7 +5769,7 @@ final class VaultTests: XCTestCase {
     wait(for: [opened], timeout: 8)
     let closed = expectation(description: "background close drain")
     onMain {
-      coordinator.didEnterBackground(allowIdleReset: false)
+      enterBackground(coordinator)
       func observe() {
         if !coordinator.isBusy && coordinator.passphraseContextKind() == .base { closed.fulfill(); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: observe)
@@ -5777,8 +5777,14 @@ final class VaultTests: XCTestCase {
       observe()
     }
     wait(for: [closed], timeout: 8)
-    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseBegins, 0, "Background closes without a second event")
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
+  }
+
+  /// Both calls iOS makes for a real background, with a grace period.
+  private func enterBackground(_ coordinator: IOSVaultCoordinator) {
+    coordinator.lifecycleDriver.didEnterBackground(delaySeconds: 30)
+    coordinator.stop()
   }
 
   func testPassphraseSelectionSurvivesInactivityAndStillClosesOnBackground() throws {
@@ -5794,7 +5800,7 @@ final class VaultTests: XCTestCase {
     beginPassphrase(coordinator) { result in XCTAssertNil(result.failure); opened.fulfill() }
     submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in }
     wait(for: [opened], timeout: 8)
-    onMain { coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false) }
+    onMain { coordinator.stop() }
     awaitCleanup(coordinator)
     onMain {
       XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
@@ -5802,8 +5808,8 @@ final class VaultTests: XCTestCase {
     }
     let closed = expectation(description: "actual background closes the selected context")
     onMain {
-      coordinator.didEnterBackground(allowIdleReset: false)
-      coordinator.didEnterBackground(allowIdleReset: false)
+      enterBackground(coordinator)
+      enterBackground(coordinator)
       func observe() {
         if !coordinator.isBusy && coordinator.passphraseContextKind() == .base {
           closed.fulfill(); return
@@ -5813,7 +5819,7 @@ final class VaultTests: XCTestCase {
       observe()
     }
     wait(for: [closed], timeout: 8)
-    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseBegins, 0)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -5835,9 +5841,9 @@ final class VaultTests: XCTestCase {
     }
     let closed = expectation(description: "native owner closes despite unavailable public status")
     onMain {
-      coordinator.didEnterBackground(allowIdleReset: false)
+      enterBackground(coordinator)
       func observe() {
-        if sessions.passphraseCloseBegins > 0, !coordinator.isBusy {
+        if !coordinator.isBusy {
           closed.fulfill()
           return
         }
@@ -5848,7 +5854,7 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
     sessions.passphraseStatusOverride = nil
     onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .base) }
-    XCTAssertEqual(sessions.passphraseCloseBegins, 1)
+    XCTAssertEqual(sessions.passphraseCloseBegins, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -6151,7 +6157,7 @@ final class VaultTests: XCTestCase {
     sessions.onCancel = { XCTAssertNil(words?.wordIndex(at: 23)); events.append("cancel") }
     let cleanup = expectation(description: "background phrase cleanup joined")
     onMain {
-      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.stop()
       coordinator.closePhrase(id: "phrase") { result in
         XCTAssertEqual(try? result.get(), true); cleanup.fulfill()
       }
@@ -6195,8 +6201,8 @@ final class VaultTests: XCTestCase {
     wait(for: [reading], timeout: 8)
     onMain {
       inactive = true
-      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: true)
-      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: true)
+      coordinator.suspend()
+      coordinator.suspend()
     }
     resume.signal()
     wait(for: [premature], timeout: 0.2)
@@ -6253,9 +6259,9 @@ final class VaultTests: XCTestCase {
 
     wait(for: [reading], timeout: 8)
     onMain {
-      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false)
-      coordinator.didEnterBackground(allowIdleReset: false)
-      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.stop()
+      coordinator.stop()
+      coordinator.stop()
     }
     resume.signal()
     wait(for: [cancelled], timeout: 8)
@@ -6393,7 +6399,7 @@ final class VaultTests: XCTestCase {
     } }
     wait(for: [reading], timeout: 8)
     onMain {
-      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.stop()
       coordinator.closePhrase(id: "phrase") { XCTAssertNil($0.failure); acknowledged = true; drained.fulfill() }
       coordinator.didBecomeActive()
       coordinator.revealTestPhrase(id: "replacement", conceal: { _ in }) { XCTAssertEqual($0.failure, .busy) }
@@ -6871,7 +6877,7 @@ final class VaultTests: XCTestCase {
     onMain { owner.verify(id: "address") { XCTAssertEqual($0.failure, .cancelled); cancelled.fulfill() } }
     wait(for: [reading], timeout: 8)
     onMain {
-      active = false; owner.interrupt(); coordinator.didEnterBackground(allowIdleReset: false)
+      active = false; owner.interrupt(); coordinator.stop()
       owner.acknowledgeHidden(id: "address") { result in XCTAssertNil(result.failure); acknowledged = true; hidden.fulfill() }
       XCTAssertFalse(acknowledged)
       XCTAssertTrue(owner.hasOwner)
@@ -6897,7 +6903,7 @@ final class VaultTests: XCTestCase {
     wait(for: [processed], timeout: 8)
     onMain {
       active = false
-      coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false)
+      coordinator.stop()
       owner.interrupt()
     }
     resume.signal(); wait(for: [delivered], timeout: 8)
@@ -7752,7 +7758,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingExports, 0)
     XCTAssertEqual(sessions.pairingRenders, 0)
     XCTAssertNil(handle)
-    onMain { coordinator.willResignActive(preserveAdmittedOperation: true) }
+    onMain { coordinator.suspend() }
     XCTAssertTrue(captured.isCurrent(), "Authentication-owned inactivity preserves the exact admitted parent")
     onMain { coordinator.didBecomeActive() }
     let pin = IOSWalletPIN()
@@ -7818,7 +7824,7 @@ final class VaultTests: XCTestCase {
     wait(for: [handlerEntered], timeout: 8)
     let captured = try XCTUnwrap(request)
     XCTAssertTrue(captured.isCurrent())
-    onMain { coordinator.didEnterBackground() }
+    onMain { coordinator.stop() }
     XCTAssertFalse(captured.isCurrent())
     XCTAssertEqual(callbacks, 0, "Cancellation must retain custody until pending native authentication drains")
     XCTAssertEqual(sessions.pairingExportCancels, 0)
@@ -8052,7 +8058,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual($0.failure, .cancelled); settled.fulfill()
     } }
     wait(for: [entered], timeout: 8)
-    onMain { coordinator.willResignActive(allowIdleReset: false, preserveAdmittedOperation: false) }
+    onMain { coordinator.stop() }
     released.signal()
     wait(for: [settled], timeout: 8)
     awaitCleanup(coordinator)
@@ -8795,7 +8801,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [finishing], timeout: 8)
-    onMain { coordinator.didEnterBackground() }
+    onMain { coordinator.stop() }
     release.signal()
     wait(for: [terminal], timeout: 8)
     awaitCleanup(coordinator)
@@ -8838,7 +8844,7 @@ final class VaultTests: XCTestCase {
       terminal.fulfill()
     } }
     wait(for: [rendering], timeout: 8)
-    onMain { coordinator.didEnterBackground() }
+    onMain { coordinator.stop() }
     release.signal()
     wait(for: [terminal], timeout: 8)
     awaitCleanup(coordinator)
@@ -8896,13 +8902,13 @@ final class VaultTests: XCTestCase {
     let lifetime = IOSVaultLifetime()
     lifetime.didBecomeActive()
     let first = lifetime.reserve()!
-    lifetime.willResignActive(preserveAdmittedOperation: true)
+    lifetime.suspend()
     XCTAssertTrue(lifetime.isCurrent(first))
     XCTAssertFalse(lifetime.finishIfActive(first))
     lifetime.didBecomeActive()
     XCTAssertTrue(lifetime.finishIfActive(first))
     let second = lifetime.reserve()!
-    lifetime.didEnterBackground()
+    lifetime.stop()
     XCTAssertFalse(lifetime.isCurrent(second))
     lifetime.didBecomeActive()
     let replacement = lifetime.reserve()!
@@ -8915,7 +8921,7 @@ final class VaultTests: XCTestCase {
     let lifetime = IOSVaultLifetime()
     lifetime.didBecomeActive()
     let old = lifetime.reserve()!
-    lifetime.willResignActive()
+    lifetime.stop()
     var commits = 0
     XCTAssertNil(lifetime.commitIfActive(old) { commits += 1 })
     lifetime.didBecomeActive()
@@ -13510,21 +13516,18 @@ final class VaultTests: XCTestCase {
     let delivered = expectation(description: "account reveal ready")
     onMain { coordinator.exportAccount(id: Self.accountRevealId) { _ in delivered.fulfill() } }
     wait(for: [delivered], timeout: 8)
-    onMain { coordinator.willResignActive(preserveAdmittedOperation: false) }
+    onMain { coordinator.stop() }
     awaitCleanup(coordinator)
     onMain {
-      coordinator.didEnterBackground()
-      coordinator.didEnterBackground()
-      coordinator.willResignActive(preserveAdmittedOperation: false)
+      coordinator.stop()
+      coordinator.stop()
+      coordinator.stop()
+      XCTAssertEqual(sessions.resets, 0, "Rust asks for the idle reset by itself")
+      XCTAssertFalse(coordinator.isBusy)
+      coordinator.resetIdleSession()
       XCTAssertEqual(sessions.resets, 1)
-      coordinator.didBecomeActive()
-      coordinator.didEnterBackground()
-      // Nothing was open, so Rust holds no fence. The callbacks are still due.
-      XCTAssertEqual(coordinator.sessionTransitions.state().flags & VAULT_SESSION_CLOSE_PENDING, 0)
-      XCTAssertTrue(coordinator.isBusy)
+      XCTAssertFalse(coordinator.hasCleanupFault)
     }
-    awaitCleanup(coordinator)
-    onMain { XCTAssertEqual(sessions.resets, 2) }
   }
 
   func testBackgroundErasesDeliveredViewingKeyHandleWithoutSecondCompletion() throws {
@@ -13542,7 +13545,7 @@ final class VaultTests: XCTestCase {
     } }
     wait(for: [done], timeout: 8)
     onMain {
-      coordinator.didEnterBackground()
+      coordinator.stop()
       XCTAssertNil(handle?.withBytes { $0.count })
     }
     awaitCleanup(coordinator)

@@ -694,6 +694,11 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
     let idle = IDLE_LEAVE | LIFECYCLE_EFFECT_IDLE_RESET;
     let safe = VAULT_FACT_DEVICE_SAFE;
     assert_eq!(effects_at(LIFECYCLE_INACTIVE, 0, safe, 0), idle);
+    assert_eq!(
+        effects_at(LIFECYCLE_INACTIVE, 0, safe, 0),
+        IDLE_LEAVE,
+        "one inactive interval resets once"
+    );
     // Each native owner alone keeps the session; none of them keeps itself.
     for owned in [
         VAULT_FACT_CLEANUP_FAULT,
@@ -702,10 +707,12 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
         VAULT_FACT_CAMERA_OWNER,
         VAULT_FACT_PRESENTATION,
     ] {
+        effects_at(LIFECYCLE_ACTIVE, 0, safe, 0);
         let effects = effects_at(LIFECYCLE_INACTIVE, 0, safe | owned, 0);
         assert_eq!(effects, IDLE_LEAVE, "fact {owned}");
     }
     // The permission prompt caused this inactivity, so its request survives.
+    effects_at(LIFECYCLE_ACTIVE, 0, safe, 0);
     let prompt = safe | VAULT_FACT_ROOT | VAULT_FACT_PERMISSION_PROMPT;
     assert_eq!(
         effects_at(LIFECYCLE_INACTIVE, 0, prompt, 0),
@@ -891,11 +898,11 @@ fn background_closes_the_extra_word_vault_during_grace() {
 #[test]
 fn a_detached_screen_ends_its_owners_and_a_destroyed_one_leaves_nothing() {
     let _global = crate::global_c_abi_test_guard();
-    let replaced = LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_END_OWNERS;
+    let replaced = LIFECYCLE_EFFECT_END_OWNERS;
     assert_eq!(effects_at(LIFECYCLE_DETACHED, 0, FRONT, 0), replaced);
     assert_eq!(
         effects_at(LIFECYCLE_DETACHED, 0, FRONT, 1),
-        replaced | LEAVE_EFFECTS
+        replaced | IDLE_LEAVE
     );
     assert!(!lock_fence());
 }

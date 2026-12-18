@@ -1004,14 +1004,14 @@ class MainActivitySecretLockTest {
                 attempt = { _, _ -> error("Lifecycle must not authenticate") },
                 cancel = { done -> cancellations++; done(Result.success(Unit)) },
                 completed = { record.completed("cancelled") }))
-            val retire = MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity",
-                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-            retire.invoke(f.activity, false, false)
+            val lifecycle = f.activity.lifecycleDriver
+            lifecycle.start(f.activity.lifecycleHost)
+            lifecycle.pause(f.activity.lifecycleHost)
             assertTrue(registry.hasPrivateWork)
             assertTrue("The actual reveal credential parent survives transient inactivity", checkNotNull(root.privateWork).live)
             assertEquals(0, cancellations)
             f.work.retire(PrivateWorkRetirement.BACKGROUND)
-            retire.invoke(f.activity, false, true)
+            lifecycle.stop(f.activity.lifecycleHost)
             org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
             f.scheduler.drain()
             assertEquals(1, cancellations)
@@ -1037,12 +1037,12 @@ class MainActivitySecretLockTest {
         scan.root = f.root(scope)
         assertEquals(PrivateWorkCode.UNIFIED_SCAN, scan.root.privateWork?.kind)
         scan.start()
-        val retire = MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity",
-            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-        retire.invoke(f.activity, false, false)
+        val lifecycle = f.activity.lifecycleDriver
+        lifecycle.start(f.activity.lifecycleHost)
+        lifecycle.pause(f.activity.lifecycleHost)
         assertTrue("The live exact root retains admission before preview mount", scan.cameras.hasOwner)
         f.work.retire(PrivateWorkRetirement.BACKGROUND)
-        retire.invoke(f.activity, false, true)
+        lifecycle.stop(f.activity.lifecycleHost)
         assertFalse(scan.coordinator.allowsCamera(scan.alias))
         assertTrue("The queued stop still owes its exact never-started receipt", scan.cameras.hasOwner)
         scan.scheduler.drain()
@@ -1121,10 +1121,8 @@ class MainActivitySecretLockTest {
                 attempt = { _, _ -> error("A setting failure cannot authenticate") },
                 cancel = { done -> cancellations++; done(Result.success(Unit)) },
                 completed = { record.completed("cancelled") }))
-            val failure = MainActivity::class.java.getDeclaredMethod("cancelCredentialForScreenOff", Boolean::class.javaPrimitiveType)
-                .apply { isAccessible = true }
             val settings = AndroidAutoLockSettings({ throw VaultPresentationStorageException() }, { it }, { true },
-                { failure.invoke(f.activity, false) })
+                { f.activity.lifecycleDriver.lockImmediately() })
             val reply = object : io.flutter.plugin.common.MethodChannel.Result {
                 override fun success(result: Any?) = fail("A failed read must not return a default")
                 override fun error(code: String, message: String?, details: Any?) { assertEquals("auto_lock_unavailable", code) }

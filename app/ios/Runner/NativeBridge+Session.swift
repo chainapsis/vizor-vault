@@ -282,7 +282,33 @@ extension NativeBridge {
     switch effect {
     case VAULT_LIFECYCLE_EFFECT_RETIRE:
       revokeQrKeepAwake()
+      scanPreviewPresentation.clearAll()
+      let qrRevoked = session.qrPresentation?.revokeAll() == true
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+      if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: lifecycleGate.foregroundActive ? "inactive" : "background") }
+      #else
+      _ = qrRevoked
+      #endif
       session.privateWorkEffects.applyRetirements()
+      addressScans.applyRetirements()
+    case VAULT_LIFECYCLE_EFFECT_END_OWNERS:
+      session.credentialOperations.revoke(reason: "detached")
+      retireWalletCredentialWork(session.call)
+      if session.setupFlow?.isTerminal == false { session.setupFlow?.interrupt(.recoveryInterrupted) }
+      session.wordDisplayBorrow?.end("interrupted")
+      session.phrasePresenter?.interrupt()
+    case VAULT_LIFECYCLE_EFFECT_STOP:
+      session.multiWalletMutationLock.lock()
+      session.credentialBackgroundEpoch &+= 1
+      session.multiWalletMutationLock.unlock()
+      cameraPermission.interrupt()
+      vault.stop()
+      // A foreground that stays owes its owners a resume after the Lock.
+      session.multiWalletForegroundResumePending = lifecycleGate.foregroundActive
+    case VAULT_LIFECYCLE_EFFECT_RELEASE_CAMERA: break // Each scan owner stops its own camera.
+    case VAULT_LIFECYCLE_EFFECT_IDLE_RESET: vault.resetIdleSession()
+    case VAULT_LIFECYCLE_EFFECT_HOLD: beginBackgroundHold()
+    case VAULT_LIFECYCLE_EFFECT_RELEASE: endBackgroundHold()
     case VAULT_LIFECYCLE_EFFECT_PUBLISH: publishMultiWalletRetirement(session.call)
     case VAULT_LIFECYCLE_EFFECT_RESUME: resumeCustodyIfReady(session.call)
     case VAULT_LIFECYCLE_EFFECT_REFRESH_COVER:
@@ -339,20 +365,20 @@ extension NativeBridge {
     #endif
     guard allScenesBackground else { return }
     signingRounds.reportBackgroundDisplay()
-    // Failure is strict immediate lock, never a silently restored grace default.
-    let delay = Result { try session.readAutoLockDelay() }
-    if session.lifecycle.didEnterBackground(delaySeconds: try? delay.get()) { retireSensitiveState() }
-    if case .failure = delay { session.lifecycle.lockImmediately() }
-    // Retirement has enqueued its cleanup; the drain check queues behind it.
-    holdBackgroundRetirement()
+    installCredentialCover(session.call)
+    leaveForeground()
+    // A preference that cannot be read locks at once, never as a grace default.
+    session.lifecycle.didEnterBackground(delaySeconds: try? session.readAutoLockDelay())
+    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    recordE2EBackground()
+    #endif
   }
 
-  /// Background retirement hands Rust cleanup and Lock to async workers. Ask
-  /// iOS to defer suspension until they settle; a grace-period Lock is not held.
-  private func holdBackgroundRetirement() {
+  private func beginBackgroundHold() {
     precondition(Thread.isMainThread)
     guard session.backgroundRetirementTask == .invalid else { return }
-    let expire: () -> Void = { [weak self] in self?.endBackgroundRetirement() }
+    let expire: () -> Void = { [weak self] in self?.endBackgroundHold() }
     #if DEBUG
     let task = testBeginBackgroundTask?(expire) ?? UIApplication.shared.beginBackgroundTask(
       withName: "VaultBackgroundRetirement", expirationHandler: expire)
@@ -360,37 +386,11 @@ extension NativeBridge {
     let task = UIApplication.shared.beginBackgroundTask(
       withName: "VaultBackgroundRetirement", expirationHandler: expire)
     #endif
-    guard task != .invalid else { return }
     session.backgroundRetirementTask = task
-    observeBackgroundRetirementDrain()
   }
 
-  /// Every owner retired above stays pending until its exact cleanup receipt.
-  private var backgroundRetirementPending: Bool {
-    session.lifecycle.draining || session.sessionLockInFlight || session.walletAttempt != nil ||
-      session.walletPasscodeChange != nil || session.biometricSettings != nil || vault.isBusy ||
-      session.recoveryAdmission.isBusy || session.setupFlow?.isTerminal == false ||
-      session.phraseAdmission.isBusy || session.passphraseAdmission.isBusy ||
-      (signingRounds.hasOwner && !signingRounds.hasSigningDisplay) || addressScans.hasOwner || unifiedScans.hasOwner
-  }
-
-  /// Each check first drains work already queued on the Rust worker.
-  private func observeBackgroundRetirementDrain() {
-    rustQueue.async {
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.session.backgroundRetirementTask != .invalid else { return }
-        if self.backgroundRetirementPending {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.observeBackgroundRetirementDrain()
-          }
-        } else {
-          self.endBackgroundRetirement()
-        }
-      }
-    }
-  }
-
-  private func endBackgroundRetirement() {
+  /// Rust releases the hold; iOS may expire it first.
+  private func endBackgroundHold() {
     precondition(Thread.isMainThread)
     let task = session.backgroundRetirementTask
     guard task != .invalid else { return }
@@ -407,38 +407,25 @@ extension NativeBridge {
       (!scenes.isEmpty || UIApplication.shared.applicationState == .background)
   }
 
+  /// Locks and stops everything when this process can no longer show private work.
   func resetSensitiveState() {
     installCredentialCover(self.session.call)
-    session.lifecycle.lockImmediately()
-    retireSensitiveState()
+    leaveForeground()
+    session.lifecycle.lockImmediately(screenLost: true)
+    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
   }
 
-  private func retireSensitiveState() {
-    installCredentialCover(self.session.call)
-    session.privateWorkEffects.applyRetirements()
-    addressScans.applyRetirements()
-    session.multiWalletMutationLock.lock()
-    session.credentialBackgroundEpoch &+= 1
-    session.multiWalletMutationLock.unlock()
-    revokeQrKeepAwake()
+  /// Records the OS fact. Queued native work of the old foreground is refused.
+  private func leaveForeground() {
     session.connectionPath.didBecomeInactive()
-    scanPreviewPresentation.clearAll()
-    // Close the admission gate before waiting on the Rust queue. Native work
-    // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
+    vault.suspend()
     session.multiWalletForegroundResumePending = false
-    let qrRevoked = session.qrPresentation?.revokeAll() == true
-    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-    if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
-    else { IOSAppE2E.recordPresentationBackgroundIfPending() }
-    #endif
-    cameraPermission.interrupt()
-    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = session.privateWorkEffects.hasWork || session.phraseAdmission.unavailable || session.passphraseAdmission.unavailable || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
-    // Invalidate protected retrieval before waiting on Rust. Authentication runs
-    // on its own worker, so this queue never waits on a Keychain prompt.
-    vault.didEnterBackground(allowIdleReset: !externalOwner)
-    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+  }
+
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+  private func recordE2EBackground() {
+    IOSAppE2E.recordPresentationBackgroundIfPending()
     let recordSigningRoundBackgroundDrain = {
       var passphraseContext = vault_passphrase_context_status()
       let passphraseContextStatus = passphraseContext.status
@@ -460,8 +447,8 @@ extension NativeBridge {
     } else {
       recordSigningRoundBackgroundDrain()
     }
-    #endif
   }
+  #endif
 
   func willResignActive() {
     let priorCoverReason = session.wordCoverReason
@@ -471,32 +458,17 @@ extension NativeBridge {
     session.recoveryPresenter?.suspendRestoreWakeHold()
     session.privacyCover.require(republish: lifecycleGate.foregroundActive)
     session.lifecycle.send(VAULT_LIFECYCLE_INACTIVE)
-    session.privateWorkEffects.applyRetirements()
-    addressScans.applyRetirements()
-    revokeQrKeepAwake()
-    session.connectionPath.didBecomeInactive()
-    scanPreviewPresentation.clearAll()
     cameraPermission.willResignActive()
     session.credentialOperations.suspend()
-    lifecycleGate.didBecomeInactive()
-    session.multiWalletForegroundResumePending = false
-    let qrRevoked = session.qrPresentation?.revokeAll() == true
-    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-    if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
-    #endif
+    leaveForeground()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = session.phraseAdmission.unavailable || session.passphraseAdmission.unavailable || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
-    // Temporary inactivity (for example Control Center) keeps native setup
-    // behind the privacy cover. Actual background retires it in resetSensitiveState().
-    vault.willResignActive(allowIdleReset: !externalOwner, preserveAdmittedOperation: session.privateWorkEffects.hasLiveWork)
-    unifiedScans.didBecomeInactive()
   }
 
   func didBecomeActive() {
     bindPrivacyWindow(self.session.call)
+    lifecycleGate.didBecomeActive()
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
     session.connectionPath.didBecomeActive()
-    lifecycleGate.didBecomeActive()
     session.credentialOperations.resume()
     session.recoveryPresenter?.resume()
     session.multiWalletForegroundResumePending = true
@@ -641,11 +613,7 @@ extension NativeBridge {
   func bindPrivacyWindow(_: SessionCall) {
     let next = session.recoveryPresentationSource()?.viewIfLoaded?.window
     guard session.privacyWindow !== next else { return }
-    session.credentialOperations.revoke(reason: "detached")
-    retireWalletCredentialWork(self.session.call)
-    if session.setupFlow?.isTerminal == false { session.setupFlow?.interrupt(.recoveryInterrupted) }
-    session.wordDisplayBorrow?.end("interrupted")
-    session.phrasePresenter?.interrupt()
+    session.lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     session.privacyWindow = next
     session.privacyCover.require(republish: true)
   }

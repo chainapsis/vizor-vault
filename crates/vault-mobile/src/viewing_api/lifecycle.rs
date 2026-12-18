@@ -171,10 +171,14 @@ pub extern "C" fn vault_lifecycle_event(
         LIFECYCLE_DRAIN => drain(now_ms),
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
+        // Native already covered the screen it is replacing.
         LIFECYCLE_DETACHED => VaultLifecycleResult::new(
-            LIFECYCLE_EFFECT_COVER
-                | LIFECYCLE_EFFECT_END_OWNERS
-                | if arg != 0 { LEAVE_EFFECTS } else { 0 },
+            LIFECYCLE_EFFECT_END_OWNERS
+                | if arg != 0 {
+                    LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
+                } else {
+                    0
+                },
             0,
         ),
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
@@ -200,6 +204,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
     let owner = &mut *owner;
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
+    let was_foreground = owner.auto_lock.is_foreground();
     let decision = decide(owner, event, now_ms, device_safe);
     let control = &mut owner.session_control;
     let mut flags = 0;
@@ -226,6 +231,10 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         result.reply = control.reply(arg, owner.generation);
     }
     result.effects = effects(owner, event, facts, arg != 0, &decision);
+    if event == AutoLockEvent::Inactive && !was_foreground {
+        // One inactive interval resets once, however often the OS reports it.
+        result.effects &= !LIFECYCLE_EFFECT_IDLE_RESET;
+    }
     if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
         hold(owner, now_ms, facts, &mut result);
     }

@@ -338,7 +338,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       nonmutating set { owner.multiWalletMutationEpoch = newValue }
     }
     var sessionLockPending: Bool { owner.sessionLockPending }
-    var sessionLockInFlight: Bool { owner.sessionLockInFlight }
     var backgroundRetirementTask: UIBackgroundTaskIdentifier {
       get { owner.backgroundRetirementTask }
       nonmutating set { owner.backgroundRetirementTask = newValue }
@@ -585,6 +584,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations || cameraPermission.isPending),
       (VAULT_FACT_UNREGISTERED, credentialOperations.hasPrivateWork && !privateWorkEffects.hasWork),
       (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
+      (VAULT_FACT_PERMISSION_PROMPT, cameraPermission.isPending),
     ])
   }
   /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
@@ -956,13 +956,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if let display = accountDisplayId {
       cancelDisplayedAccount(PurposeCall(), id: display)
     }
-    credentialOperations.revoke(reason: "detached")
-    retireWalletCredentialWork(SessionCall())
-    if setupFlow?.isTerminal == false { setupFlow?.interrupt(.recoveryInterrupted) }
-    wordDisplayBorrow?.end("interrupted")
+    lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     wordDisplayEngine = nil
     phraseAuthorizationReady = nil
-    phrasePresenter?.interrupt()
     privacyCover.detach()
     if let previous = recoveryPresentationSource(), previous !== successor, let view = previous.viewIfLoaded {
       view.endEditing(true); view.isHidden = true

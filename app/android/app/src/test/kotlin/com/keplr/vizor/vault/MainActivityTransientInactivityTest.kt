@@ -68,6 +68,7 @@ class MainActivityTransientInactivityTest {
             val kind = scopeKind.enumConstants!!.single { (it as Enum<*>).name == "SHARED_SPEND" }
             val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
             set("nativeScope", scopeType.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, id, owner, 1L))
+            activity.lifecycleDriver.start(activity.lifecycleHost)
             set("isForeground", true)
         }
         fun get(name: String): Any? = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)

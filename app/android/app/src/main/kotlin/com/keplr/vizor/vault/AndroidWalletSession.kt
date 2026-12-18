@@ -37,7 +37,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val credentialOperationChannel: CredentialOperationChannel?
     protected abstract val launchDrawHold: LaunchDrawHold?
     protected abstract val appPrivacyCover: AppPrivacyCover
-    protected abstract fun retirePrivateForInactivity(preserveNativeVault: Boolean, stopped: Boolean): Unit
     protected abstract fun coverReviewDisplay(): Unit
     protected abstract fun cancelBiometricConfigurationForLifecycle(): Unit
 
@@ -162,8 +161,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         runCatching { activity.sessionPresentationDriver.snapshot(true) }
         runCatching { appPrivacyCover.protectForOsTransition() }
         runCatching { credentialOperations?.transportFailed() }
-        runCatching { retirePrivateForInactivity(preserveNativeVault = false, stopped = true) }
-        runCatching { activity.lifecycleDriver.lockImmediately() }
+        runCatching { activity.lifecycleDriver.lockImmediately(screenLost = true) }
     }
     fun publishSessionState(): Boolean {
         if (sessionDeliveryFailed) return false
@@ -187,7 +185,17 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             bit(AdmissionFact.ROOT_REGISTERED, gate.currentOwner?.let(privateWorkEffects::ownsRoot) == true) or
             bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations || cameraPermission.isPending) or
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
-            bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held)
+            bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held) or
+            bit(AdmissionFact.PERMISSION_PROMPT, cameraPermission.awaitsResume) or
+            bit(AdmissionFact.CAMERA_RETAINED, retainsCapture())
+    }
+
+    /** The capture of another root owes nothing to this one's cleanup. */
+    private fun retainsCapture(): Boolean {
+        val scope = nativeScope ?: return false
+        val capture = activity.scanSession.currentCapture
+        return privateWorkEffects.ownsRoot(scope.owner) &&
+            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
     }
 
     /** Runs one effect of a lifecycle result. Rust chose it and its order. */
@@ -195,11 +203,24 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         when (effect) {
             LifecycleEffect.COVER -> appPrivacyCover.selectionTransition(selectionRetired = true)
             LifecycleEffect.RETIRE -> {
+                activity.frozenPreview.clearAll()
+                activity.scanSession.currentCapture?.pauseTorch()
                 requestKeepAwake.revokeAll()
                 qrPresentation.revokeAll()
                 privateWorkEffects.applyRetirements()
-                walletFlow?.close()
+                activity.addressScans.applyRetirements()
             }
+            LifecycleEffect.END_OWNERS -> {
+                walletFlow?.close()
+                activity.setupSession.interruptSetupFlow()
+                recoveryOwner?.interrupt()
+                wordDisplay?.interrupt()
+                extraWordInput?.close()
+                activity.scanSession.interruptScanOwners()
+            }
+            LifecycleEffect.STOP -> activity.stopProtectedWork()
+            LifecycleEffect.RELEASE_CAMERA -> activity.cameraAdmissions.invalidate()?.invoke()
+            LifecycleEffect.IDLE_RESET -> activity.resetIdleSession()
             LifecycleEffect.PUBLISH -> if (credentialOperationChannel != null) publishSessionState()
             LifecycleEffect.RESUME -> activity.resumeAfterLifecycleLock()
             LifecycleEffect.REFRESH_COVER -> appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)

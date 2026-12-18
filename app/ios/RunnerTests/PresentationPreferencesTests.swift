@@ -292,6 +292,7 @@ private final class AutoLockHarness {
   var protectedData = true
   var locks = 0
   var retirements = 0
+  private var stopped = false
   var callbacks: [() -> Void] = []
   let owner: IOSLifecycleDriver
   init() {
@@ -302,12 +303,16 @@ private final class AutoLockHarness {
     now = { [weak self] in self?.clock ?? 0 }
     scheduled = { [weak self] in self?.callbacks.append($0) }
     owner.deviceSafe = { [weak self] in self?.protectedData == true }
-    owner.effect = { [weak self] in if $0 == VAULT_LIFECYCLE_EFFECT_PUBLISH { self?.locks += 1 } }
+    owner.effect = { [weak self] in
+      if $0 == VAULT_LIFECYCLE_EFFECT_PUBLISH { self?.locks += 1 }
+      if $0 == VAULT_LIFECYCLE_EFFECT_STOP { self?.stopped = true }
+    }
   }
   @discardableResult func background(_ seconds: Int?) -> Bool {
-    let entered = owner.didEnterBackground(delaySeconds: seconds)
-    if entered { retirements += 1 }
-    return entered
+    stopped = false
+    owner.didEnterBackground(delaySeconds: seconds)
+    if stopped { retirements += 1 }
+    return stopped
   }
   static func foreground() {
     drain()
@@ -353,9 +358,10 @@ final class LifecycleDriverTests: XCTestCase {
     let owner = driver()
     var effects: [UInt32] = []
     owner.effect = { effects.append($0) }
-    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 127, reply: 0, flags: 0, ticket: 0, wake_ms: 1_500)
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 8191, reply: 0, flags: 0, ticket: 0, wake_ms: 1_500)
     owner.lockImmediately(); owner.lockImmediately()
-    XCTAssertEqual(effects, [1, 2, 4, 8, 16, 32, 64, 1, 2, 4, 8, 16, 32, 64])
+    let order = (0..<13).map { UInt32(1) << $0 }
+    XCTAssertEqual(effects, order + order)
     XCTAssertEqual(timers.map(\.0), [1.5, 1.5])
     XCTAssertEqual(cancelled, 1)
     script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult()
@@ -373,7 +379,7 @@ final class LifecycleDriverTests: XCTestCase {
     XCTAssertEqual(replies, ["c2"], "A refusal answers at once")
     // A reply on another event is never for a ticket, even if its argument matches.
     script[VAULT_LIFECYCLE_BACKGROUND] = VaultLifecycleResult(status: 9, effects: 0, reply: 3, flags: 0, ticket: 0, wake_ms: 10)
-    _ = owner.didEnterBackground(delaySeconds: 9)
+    owner.didEnterBackground(delaySeconds: 9)
     XCTAssertEqual(replies, ["c2"])
     script[VAULT_LIFECYCLE_WAKE] = VaultLifecycleResult(status: 0, effects: 0, reply: 1, flags: 0, ticket: 0, wake_ms: 0)
     timers.last?.1(); timers.last?.1()
