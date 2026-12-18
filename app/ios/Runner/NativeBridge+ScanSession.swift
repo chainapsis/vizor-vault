@@ -161,10 +161,9 @@ extension NativeBridge {
             diagnostics: diagnostics, completion: completion)
         }
       },
-      frame: { [unowned self] response, index, metadata, owner, fence, diagnostics, completion in
+      frame: { [unowned self] response, index, owner, fence, diagnostics, completion in
         self.vault.withStorageOwner(owner) {
-          self.vault.signingRoundFrame(response: response, index: index, metadata: metadata,
-            fence: fence,
+          self.vault.signingRoundFrame(response: response, index: index, fence: fence,
             diagnostics: diagnostics, completion: completion)
         }
       },

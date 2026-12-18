@@ -241,13 +241,12 @@ extension IOSVaultCoordinator {
   /// Acquires the original counted use before enqueueing on the existing
   /// custody queue. Disposal and the originating Main callback precede release.
   func signingRoundFrame(response: VaultRoundResponseHandle, index: Int,
-                         metadata: IOSSigningRoundMetadata.Identity,
                          fence: IOSSigningRoundFrameFence,
                          diagnostics: IOSPhraseDiagnosticTrace,
                          completion: @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     diagnostics.mark("signing-response-frame-0")
-    guard fence.isCurrent, metadata.countForSlot(index) != nil else {
+    guard fence.isCurrent else {
       diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); return
     }
@@ -262,7 +261,7 @@ extension IOSVaultCoordinator {
       if custody.isCurrent, fence.isCurrent, self.requests.admission.isCurrent(ticket) {
         diagnostics.mark("signing-response-frame-0")
         let buffer = IOSSigningRoundFrameBuffer(self.requests.sessions.responseFrameRound(handle.value, UInt32(index)))
-        parsed = buffer.copy(index: index, metadata: metadata)
+        parsed = buffer.copy()
         if case .failure(let failure) = parsed {
           diagnostics.fail(failure.diagnosticReason, nativeStatus: buffer.nativeStatus)
         }

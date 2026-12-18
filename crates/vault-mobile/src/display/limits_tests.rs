@@ -2,7 +2,6 @@
 //! response_limits_fixture_matches_rust. Mobile builds need no JSON parser or file access.
 
 use super::*;
-use crate::spend_api::{PAYMENT_PURPOSE, VOTING_PURPOSE};
 use std::{collections::BTreeMap, fs, path::Path};
 use vault_protocol::signing_limits as policy;
 
@@ -18,28 +17,25 @@ fn pin(path: &str, expected: &str) -> String {
     actual
 }
 
-/// Kotlin and Swift use the transport ceilings. Flutter reads the full table.
-const NATIVE_LIMITS: [&str; 16] = [
-    "maximumCoarserCycles",
-    "maximumCycleFrames",
+/// Flutter reads the full table. Kotlin and Swift pin only what they or their tests read.
+const KOTLIN_LIMITS: [&str; 9] = [
     "maximumEnvelopeBytes",
-    "maximumFirstOfPair",
     "maximumFrames",
     "maximumMembers",
     "maximumMetadataBytes",
-    "maximumResponseSlots",
     "maximumReviewBytes",
     "maximumSide",
-    "maximumResponseBytes",
-    "repairSlotsPerFragment",
     "requestSourceParts",
     "requestUniqueFragments",
-    "responseUniqueFragments",
     "votingUnitZat",
 ];
-
-/// Only the iOS shared-spend tests read the response fragment size.
-const SWIFT_LIMITS: [&str; 1] = ["responseFragmentBytes"];
+const SWIFT_LIMITS: [&str; 5] = [
+    "maximumFrames",
+    "maximumResponseBytes",
+    "maximumReviewBytes",
+    "requestSourceParts",
+    "votingUnitZat",
+];
 
 #[test]
 fn response_limits_fixture_matches_rust() {
@@ -127,46 +123,30 @@ fn response_limits_fixture_matches_rust() {
     let fixture: serde_json::Value = serde_json::from_str(&json).unwrap();
     let platform: BTreeMap<String, u64> =
         serde_json::from_value(fixture["platform"].clone()).unwrap();
-    // Rust selects the actual limit and checks it before publishing a review.
-    let purposes = [PAYMENT_PURPOSE, VOTING_PURPOSE]
-        .map(|p| format!("{p:?}"))
-        .join(", ");
-    let kotlin = format!(
-        "\n    internal fun supportsPurpose(purpose: String?): Boolean = when (purpose) {{\n        {purposes} -> true\n        else -> false\n    }}\n"
-    );
-    let swift = format!(
-        "\n  static func supportsPurpose(_ purpose: String) -> Bool {{\n    [{purposes}].contains(purpose)\n  }}\n"
-    );
-    let dart = String::new();
-
-    for key in NATIVE_LIMITS.iter().chain(&SWIFT_LIMITS) {
+    for key in KOTLIN_LIMITS.iter().chain(&SWIFT_LIMITS) {
         assert!(platform.contains_key(*key), "unknown native limit {key}");
     }
-    let swift_limits: Vec<&str> = NATIVE_LIMITS.iter().chain(&SWIFT_LIMITS).copied().collect();
     let all: Vec<&str> = platform.keys().map(String::as_str).collect();
-    for (path, header, declaration, suffix, selector, keys) in [
+    for (path, header, declaration, suffix, keys) in [
         (
             "app/android/app/src/main/kotlin/com/keplr/vizor/vault/ResponseLimits.kt",
             "package com.keplr.vizor.vault\n\nobject ResponseLimits",
             "    const val",
             "",
-            kotlin,
-            NATIVE_LIMITS.as_slice(),
+            KOTLIN_LIMITS.as_slice(),
         ),
         (
             "app/ios/Runner/ResponseLimits.swift",
             "enum IOSSigningRoundLimits",
             "  static let",
             "",
-            swift,
-            swift_limits.as_slice(),
+            SWIFT_LIMITS.as_slice(),
         ),
         (
             "app/lib/core/qr/response_limits.dart",
             "abstract final class ResponseLimits",
             "  static const",
             ";",
-            dart,
             all.as_slice(),
         ),
     ] {
@@ -179,7 +159,6 @@ fn response_limits_fixture_matches_rust() {
         {
             source.push_str(&format!("{declaration} {key} = {value}{suffix}\n"));
         }
-        source.push_str(&selector);
         source.push_str("}\n");
         pin(path, &source);
     }

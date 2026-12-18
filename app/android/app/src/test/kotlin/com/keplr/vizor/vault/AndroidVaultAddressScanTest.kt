@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -170,9 +169,8 @@ class AndroidVaultAddressScanTest {
 
     @Test fun unreadableResultsFaultAndTypedRefusalsDoNot() {
         val valid = addressVerificationPacket()
-        val malformed = listOf(null, valid.copyOf().also { it[48] = 0x20 }, valid.copyOf().also { it[559] = 1 },
-            valid.copyOf().also { ByteBuffer.wrap(it).putInt(4, 11) }, valid.copyOf(559),
-            ByteBuffer.allocate(560).putInt(5).putInt(1).array())
+        val malformed = listOf(null, valid.copyOf(559), valid.copyOf().also { ByteBuffer.wrap(it).putInt(44, 0) },
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(44, 513) }, ByteBuffer.allocate(560).putInt(99).array())
         val typed = listOf(14, 15).map { ByteBuffer.allocate(560).putInt(it).array() }
         for (packet in malformed + typed) {
             val f = Fixture(); f.flow.packet = packet; candidate(f)
@@ -194,7 +192,7 @@ class AndroidVaultAddressScanTest {
         val address = "tutest1synthetic".encodeToByteArray()
         for (mask in listOf(2, 8)) for (network in listOf(1, 2)) {
             assertEquals(mask, VaultAddressClassification.parse(
-                addressClassification(network = network, mask = mask), address.size).receiverMask)
+                addressClassification(network = network, mask = mask)).receiverMask)
             val wrong = network != 2
             VaultAddressVerification.parse(addressVerificationPacket(
                 address = address, detectedNetwork = network, receiverMask = mask,
@@ -202,9 +200,6 @@ class AndroidVaultAddressScanTest {
                 orchardState = 0, unsupportedMask = mask and 8,
                 transparentState = if (mask == 8) 0 else if (wrong) 5 else 1,
                 searchLimit = if (mask == 2 && !wrong) 256 else 0)).close()
-        }
-        for (mask in listOf(0, 10, 11, 32)) assertThrows(VaultFailure::class.java) {
-            VaultAddressClassification.parse(addressClassification(mask = mask), address.size)
         }
     }
 

@@ -32,8 +32,7 @@ internal data class RecoveryInputRequest(
             val revision = positive(fields["revision"]) ?: return null
             val token = fields["token"] as? ByteArray
             val indices = fields["indices"] as? ByteArray
-            if (submit && (token?.size != 32 || indices?.size != 48 ||
-                    indices.indices.any { it % 2 == 0 && (indices[it].toInt() and 255) >= 8 })) return null
+            if (submit && (token?.size != 32 || indices?.size != 48)) return null
             return RecoveryInputRequest(method, fields["id"] as String, generation, revision,
                 fields["operation"] as String, token, indices)
         }

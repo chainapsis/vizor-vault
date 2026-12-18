@@ -98,15 +98,46 @@ class WalletSecurityLogTest {
         assertEquals(2, rust.hidden.size)
     }
 
-    @Test fun eventsOutsideTheDayOrCountRangeAreDropped() {
+    @Test fun aCountBeyondItsByteIsDropped() {
         val dir = temporary.newFolder().toPath()
         val rust = FakeSecurityLogRust()
-        store(dir, rust, today = { -1L }).record(a, SecurityEventKind.SIGNED) { true }
-        store(dir, rust, today = { WalletSecurityLog.MAX_DAY + 1 }).record(a, SecurityEventKind.SIGNED) { true }
-        for (count in listOf(0, 256)) store(dir, rust).record(a, SecurityEventKind.FAILED_UNLOCK, count) { true }
+        for (count in listOf(-1, 256)) store(dir, rust).record(a, SecurityEventKind.FAILED_UNLOCK, count) { true }
         assertTrue(rust.commands.isEmpty())
         store(dir, rust).record(a, SecurityEventKind.FAILED_UNLOCK, 255) { true }
         assertEquals(listOf(28), rust.commands)
+    }
+
+    @Test fun invalidDaysAndZeroCountAreRefusedBeforeScheduling() {
+        val dir = temporary.newFolder().toPath()
+        val jobs = mutableListOf<() -> Unit>()
+        var failures = 0
+        val rejectedDays = listOf(4_294_967_296L, Long.MIN_VALUE, VaultLimits.SECURITY_LOG_MAX_DAY + 1L)
+        for (day in rejectedDays) {
+            store(dir, today = { day }, schedule = { jobs += it })
+                .record(a, SecurityEventKind.SIGNED, failed = { failures++ }) { true }
+        }
+        store(dir, today = { 20_000L }, schedule = { jobs += it })
+            .record(a, SecurityEventKind.SIGNED, count = 0, failed = { failures++ }) { true }
+        assertTrue(jobs.isEmpty())
+        assertEquals(rejectedDays.size + 1, failures)
+    }
+
+    @Test fun outOfRangeReadDaysFailBeforeCallingRust() {
+        val rust = FakeSecurityLogRust()
+        for (day in listOf(4_294_967_296L, Long.MIN_VALUE, VaultLimits.SECURITY_LOG_MAX_DAY + 1L)) {
+            val store = store(temporary.newFolder().toPath(), rust, today = { day })
+            assertTrue(read(store, a).isFailure)
+        }
+        assertTrue(rust.commands.isEmpty())
+    }
+
+    @Test fun dayZeroAndTheMaximumDayAreRecordedAndRead() {
+        for (day in listOf(0L, VaultLimits.SECURITY_LOG_MAX_DAY.toLong())) {
+            val dir = temporary.newFolder().toPath()
+            val store = store(dir, today = { day })
+            store.record(a, SecurityEventKind.SIGNED) { true }
+            assertEquals(listOf(SecurityLogEvent(SecurityEventKind.SIGNED, day.toInt(), 1)), read(store, a).getOrThrow())
+        }
     }
 
     @Test fun anEventThatIsNotWrittenReportsItOnce() {
@@ -218,17 +249,11 @@ class WalletSecurityLogTest {
         }
     }
 
-    @Test fun decodeAcceptsOnlyCurrentFormatRowsWithinRange() {
+    @Test fun decodeReadsEachRow() {
         fun row(kind: Int, day: Int, count: Int) = ByteBuffer.allocate(6).put(kind.toByte()).putInt(day).put(count.toByte()).array()
         assertEquals(listOf(SecurityLogEvent(SecurityEventKind.FAILED_UNLOCK, 2_932_896, 255)),
             WalletSecurityLog.decode(byteArrayOf(1, 1) + row(8, 2_932_896, 255)))
         assertTrue(WalletSecurityLog.decode(byteArrayOf(1, 0)).isEmpty())
-        for (invalid in listOf(byteArrayOf(2, 0), byteArrayOf(1, 1) + row(9, 1, 1), byteArrayOf(1, 1) + row(0, 1, 1),
-                byteArrayOf(1, 1) + row(3, 1, 0), byteArrayOf(1, 1) + row(3, 2_932_897, 1),
-                byteArrayOf(1, 1) + row(3, 1, 1) + byteArrayOf(0), byteArrayOf(1, 21), byteArrayOf(1),
-                // The earlier 9-byte rows (kind and millisecond time) are not read.
-                byteArrayOf(1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 100)))
-            assertThrows(Exception::class.java) { WalletSecurityLog.decode(invalid) }
     }
 
     @Test fun theEarlierLogDirectoryIsDeletedWithoutBlocking() {

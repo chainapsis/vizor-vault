@@ -155,7 +155,7 @@ final class IOSCredentialOperationOwner {
       token.erase(); _ = operation.cancel(false, nil); return
     }
     operation.eraseToken(); operation.token = token
-    let delay = operation.delayDeadline.map { max(0, min(3_600_000, Int(ceil(($0 - now()) * 1000)))) } ?? 0
+    let delay = operation.delayDeadline.map { max(0, Int(ceil(($0 - now()) * 1000))) } ?? 0
     let feedback: String
     switch prompt.feedback {
     case .none: feedback = "none"
@@ -234,8 +234,7 @@ final class IOSCredentialOperationOwner {
     }
     if prompt.purpose == .set && credentialMethod == .password {
       let matches = packet.withInput(fields["confirmation"]) { bytes -> Bool? in
-        guard (8...64).contains(bytes.count), bytes.allSatisfy({ (0x21...0x7e).contains($0) }) else { return nil }
-        return owned.withBytes { first in
+        owned.withBytes { first in
           guard first.count == bytes.count else { return false }
           var difference: UInt8 = 0
           for index in 0..<bytes.count { difference |= first[index] ^ bytes[index] }

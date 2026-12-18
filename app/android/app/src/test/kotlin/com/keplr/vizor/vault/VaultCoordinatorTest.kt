@@ -427,7 +427,7 @@ class VaultCoordinatorTest {
             assertEquals(code, productFailure.code)
             assertTrue(product.all { it == 0.toByte() })
             val account = ByteBuffer.allocate(4).putInt(status).array()
-            val failure = runCatching { consumeNativeAccountDisplayPacket(account) }.exceptionOrNull() as VaultFailure
+            val failure = runCatching { AccountReveal.consumeDisplay(account, ::vaultAccountDisplayFailure) }.exceptionOrNull() as VaultFailure
             assertEquals(code, failure.code)
             assertTrue(account.all { it == 0.toByte() })
         }

@@ -105,7 +105,7 @@ internal object NativeBridge {
     // Status, then the display of the account QR with Quantum-Safe keys. The
     // protected record of a fresh purpose-6 read stays in this direct buffer.
     external fun vaultPqAccountQr(authenticated: ByteBuffer): ByteArray
-    external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: Int): Int
+    external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: ByteArray): Int
     external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray
     external fun stepVaultRemovalFiles(token: ByteArray, stage: Int): Int
     external fun closeVaultRemovalFiles(token: ByteArray): Int

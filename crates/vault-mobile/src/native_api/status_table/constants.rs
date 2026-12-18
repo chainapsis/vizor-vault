@@ -1,11 +1,15 @@
 //! The numbers Rust owns and native relays. One table writes the C definitions
 //! Swift reads and the Kotlin objects, so neither platform spells a number.
+use super::enums;
 use crate::viewing_api::{
     address_flow::*, admission::*, lifecycle::*, presentation::*, privacy, private_work::*,
     session::*,
 };
-use vault_store::multi_wallet::{COUNTER_BYTES, DOCUMENT_BYTES};
-use vault_store::native_vault::BackupQuizOutcome;
+use vault_store::multi_wallet::{
+    ACTIVITY_MAX_DAY, COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
+    PIN_DIGITS, WALLET_NAME_MAX_BYTES, security_log_sealed_bytes,
+};
+use vault_store::native_vault::{BackupQuizOutcome, PAYLOAD_BYTES};
 
 pub(super) const KOTLIN: &str =
     "app/android/app/src/main/kotlin/com/keplr/vizor/vault/VaultNativeConstants.kt";
@@ -70,9 +74,10 @@ fn groups() -> Vec<Group> {
         group!("LifecycleEvent", "LIFECYCLE_",
             LIFECYCLE_ACTIVE LIFECYCLE_INACTIVE LIFECYCLE_BACKGROUND LIFECYCLE_LOCK_NOW
             LIFECYCLE_WAKE LIFECYCLE_ADMISSION LIFECYCLE_DRAIN LIFECYCLE_USER_LOCK
-            LIFECYCLE_CLOSE_HIDDEN LIFECYCLE_SCAN_START LIFECYCLE_CAMERA_CLOSED
-            LIFECYCLE_ADDRESS_VERIFY LIFECYCLE_SCAN_CANCEL LIFECYCLE_FLOW_END
-            LIFECYCLE_WORK_FAILED LIFECYCLE_WORK_DONE LIFECYCLE_HIDDEN LIFECYCLE_EFFECTS_DONE),
+            LIFECYCLE_CLOSE_HIDDEN LIFECYCLE_SETTLE LIFECYCLE_SCAN_START
+            LIFECYCLE_CAMERA_CLOSED LIFECYCLE_ADDRESS_VERIFY LIFECYCLE_SCAN_CANCEL
+            LIFECYCLE_FLOW_END LIFECYCLE_WORK_FAILED LIFECYCLE_WORK_DONE LIFECYCLE_HIDDEN
+            LIFECYCLE_EFFECTS_DONE),
         group!("LifecycleEffect", "LIFECYCLE_EFFECT_",
             LIFECYCLE_EFFECT_COVER LIFECYCLE_EFFECT_RETIRE LIFECYCLE_EFFECT_PUBLISH
             LIFECYCLE_EFFECT_RESUME LIFECYCLE_EFFECT_REFRESH_COVER LIFECYCLE_EFFECT_KEEP_FRAME
@@ -84,7 +89,8 @@ fn groups() -> Vec<Group> {
             FLOW_DRAINED FLOW_CLOSED),
         group!("LifecycleReply", "LIFECYCLE_REPLY_",
             LIFECYCLE_REPLY_LOCKED LIFECYCLE_REPLY_BUSY LIFECYCLE_REPLY_STORAGE
-            LIFECYCLE_REPLY_INTERRUPTED LIFECYCLE_REPLY_CLOSED LIFECYCLE_REPLY_NOT_OPEN),
+            LIFECYCLE_REPLY_INTERRUPTED LIFECYCLE_REPLY_CLOSED LIFECYCLE_REPLY_NOT_OPEN
+            LIFECYCLE_REPLY_SETTLED),
         group!("LifecycleFlag", "LIFECYCLE_FLAG_",
             LIFECYCLE_FLAG_ADMITTED LIFECYCLE_FLAG_ENTERED LIFECYCLE_FLAG_DRAIN),
         privacy,
@@ -95,7 +101,7 @@ fn groups() -> Vec<Group> {
             VAULT_FACT_FOREGROUND VAULT_FACT_CLEANUP_FAULT VAULT_FACT_ROOT
             VAULT_FACT_OPERATION VAULT_FACT_CAMERA_OWNER VAULT_FACT_PRESENTATION
             VAULT_FACT_ROOT_REGISTERED VAULT_FACT_EXCLUSIVE VAULT_FACT_UNREGISTERED
-            VAULT_FACT_UNCOVERED VAULT_FACT_DEVICE_SAFE),
+            VAULT_FACT_UNCOVERED VAULT_FACT_DEVICE_SAFE VAULT_FACT_STALE),
         group!("AdmissionCode", "ADMISSION_",
             VAULT_ADMISSION_OK VAULT_ADMISSION_STORAGE VAULT_ADMISSION_INACTIVE
             VAULT_ADMISSION_BUSY),
@@ -128,6 +134,23 @@ fn groups() -> Vec<Group> {
                 ),
                 ("WALLET_DOCUMENT_BYTES", DOCUMENT_BYTES as u64),
                 ("WALLET_COUNTER_BYTES", COUNTER_BYTES as u64),
+                ("VAULT_PAYLOAD_BYTES", PAYLOAD_BYTES as u64),
+                ("SECURITY_LOG_BYTES", security_log_sealed_bytes() as u64),
+                ("SECURITY_LOG_MAX_DAY", u64::from(ACTIVITY_MAX_DAY)),
+                ("SECURITY_LOG_MAX_COUNT", u64::from(u8::MAX)),
+                ("VAULT_NAME_BYTES", WALLET_NAME_MAX_BYTES as u64),
+                ("AVATARS", crate::wallet_api::VAULT_AVATAR_COUNT as u64),
+                ("PIN_DIGITS", PIN_DIGITS as u64),
+                ("PASSWORD_MIN_BYTES", PASSWORD_MIN_BYTES as u64),
+                ("PASSWORD_MAX_BYTES", PASSWORD_MAX_BYTES as u64),
+                (
+                    "PASSPHRASE_BYTES",
+                    vault_store::passphrase::MAX_RAW_PASSPHRASE_BYTES as u64,
+                ),
+                (
+                    "UR_FRAGMENT_BYTES",
+                    vault_protocol::MAX_UR_FRAGMENT_BYTES as u64,
+                ),
             ],
         },
     ]
@@ -144,7 +167,7 @@ pub(super) fn kotlin(header: &str) -> String {
         }
         out.push_str("}\n");
     }
-    out
+    out + &enums::kotlin()
 }
 
 pub(super) fn c() -> String {

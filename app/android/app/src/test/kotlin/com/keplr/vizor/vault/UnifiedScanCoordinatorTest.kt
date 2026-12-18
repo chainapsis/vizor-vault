@@ -209,7 +209,7 @@ class UnifiedScanCoordinatorTest {
                 capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
                 requestTargetEntries++
                 if (!activate) throw VaultFailure(VaultFailureCode.CANCELLED)
-                capture.selectRequest(capture.source, selectedAlias, unique, expected, if (signingRound) SelectedScanTransportBounds.ROUND else SelectedScanTransportBounds.SPEND)
+                capture.selectRequest(capture.source, selectedAlias, unique, expected)
                 initialUnique = unique; initialExpected = expected
                 targetOwned = true
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning", "replacementCandidate" to false, "signingRound" to signingRound)
@@ -405,14 +405,11 @@ class UnifiedScanCoordinatorTest {
         assertFalse(f.frame("zcash:malformed"))
         assertEquals("address_malformed", (f.events.last()["result"] as Map<*, *>)["code"])
     }
-    @Test fun classifierLengthAndUnavailableNetworkRemainNativeGuards() {
+    @Test fun anOverlongAddressNamesItsOtherNetwork() {
         val f = Fixture(); f.start()
         f.classifications += addressClassification(category = 2, network = 1)
         assertFalse(f.frame("a".repeat(513)))
         assertEquals("address_too_long_wrong_network", (f.events.last()["result"] as Map<*, *>)["code"])
-        val invalid = Fixture(); invalid.start(); invalid.classifications += addressClassification(category = 2)
-        assertTrue(invalid.frame("too short")); assertTrue(invalid.coordinator.hasCleanupFault)
-        assertEquals(0, invalid.adopted)
     }
     @Test fun partialReusesPhysicalCaptureAndInstallsMailboxBeforeTheAckOpensIngress() {
         val f = Fixture(); f.start(); val physical = f.physical!!

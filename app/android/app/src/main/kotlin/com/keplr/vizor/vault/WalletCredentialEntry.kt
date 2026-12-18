@@ -45,10 +45,7 @@ internal class WalletCredentialEntry(
                     if (!matches) return Input.ConfirmationMismatch
                 }
             } else if (purpose == WalletPasscodePurpose.SET) {
-                if (confirmation == null ||
-                    walletCredentialMethod(confirmation) != WalletCredentialMethod.PASSWORD) {
-                    return Input.Invalid
-                }
+                if (confirmation == null) return Input.Invalid
                 if (!equalCredential(primary, confirmation)) return Input.ConfirmationMismatch
             } else if (confirmation != null) return Input.Invalid
             val submitted = primary.copyOf()

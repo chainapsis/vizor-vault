@@ -101,7 +101,7 @@ class QrCameraViewHandoffTest {
         }
         fun pause(): SelectedScanBinding {
             record.fence {}
-            return record.selectRequest(record.source, "33".repeat(32), 1, 3, SelectedScanTransportBounds.SPEND)
+            return record.selectRequest(record.source, "33".repeat(32), 1, 3)
         }
         fun transfer(binding: SelectedScanBinding) = checkNotNull(cameras.transferConsumer(physical, binding.handle))
         fun activityField(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
@@ -409,7 +409,7 @@ class QrCameraViewHandoffTest {
             f.record.fence {}
             f.stream.value = PreviewView.StreamState.STREAMING
             assertTrue(f.messages.isEmpty())
-            val binding = f.record.selectRequest(f.record.source, "33".repeat(32), 1, 3, SelectedScanTransportBounds.SPEND)
+            val binding = f.record.selectRequest(f.record.source, "33".repeat(32), 1, 3)
             val consumer = f.transfer(binding)
             assertFalse(f.view.rebindConsumer(f.record, 1, 3))
             assertTrue(f.messages.isEmpty())
@@ -427,7 +427,7 @@ class QrCameraViewHandoffTest {
             f.record.fence {}
             f.stream.value = PreviewView.StreamState.STREAMING
             f.stream.value = PreviewView.StreamState.IDLE
-            val binding = f.record.selectRequest(f.record.source, "33".repeat(32), 1, 3, SelectedScanTransportBounds.SPEND)
+            val binding = f.record.selectRequest(f.record.source, "33".repeat(32), 1, 3)
             f.transfer(binding)
             assertTrue(f.view.rebindConsumer(f.record, 1, 2))
             assertTrue(f.messages.isEmpty())
@@ -554,7 +554,7 @@ class QrCameraViewHandoffTest {
             field("captureRecord").set(view, record)
             field("endpoint").set(view, endpoint)
             record.fence {}
-            record.selectRequest(record.source, "33".repeat(32), 1, 3, SelectedScanTransportBounds.SPEND)
+            record.selectRequest(record.source, "33".repeat(32), 1, 3)
             analyzing.set(true)
         }
         private fun field(name: String) = QrCameraView::class.java.getDeclaredField(name).apply { isAccessible = true }

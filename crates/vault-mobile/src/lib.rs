@@ -217,15 +217,22 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
     .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
 }
 
+// Native message types that `UrMessageType` does not have.
+pub(crate) const UR_SIGN_REQUEST: u32 = 2;
+pub(crate) const UR_SIGN_RESPONSE: u32 = 3;
+pub(crate) const UR_BATCH_REQUEST: u32 = 6;
+pub(crate) const UR_BATCH_RESPONSE: u32 = 7;
+pub(crate) const UR_UNSUPPORTED_PROTOCOL: u32 = 8;
+
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
     // Only the four flat signing headers retain their native refusal code.
     // No body from these headers is parsed or admitted.
     let header = &bytes[..bytes.len().min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES)];
     for (prefix, kind) in [
-        (b"ur:vv-sign-request/".as_slice(), 2),
-        (b"ur:vv-sign-response/".as_slice(), 3),
-        (b"ur:vv-batch-request/".as_slice(), 6),
-        (b"ur:vv-batch-response/".as_slice(), 7),
+        (b"ur:vv-sign-request/".as_slice(), UR_SIGN_REQUEST),
+        (b"ur:vv-sign-response/".as_slice(), UR_SIGN_RESPONSE),
+        (b"ur:vv-batch-request/".as_slice(), UR_BATCH_REQUEST),
+        (b"ur:vv-batch-response/".as_slice(), UR_BATCH_RESPONSE),
     ] {
         if header.starts_with(prefix) {
             return kind;
@@ -233,13 +240,15 @@ pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
     }
     let kind = vault_protocol::ur_message_type_bytes(bytes);
     match kind {
-        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
+        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => {
+            UR_UNSUPPORTED_PROTOCOL
+        }
         kind => kind as u32,
     }
 }
 
 pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
-    if native_ur_message_type(fragment.as_bytes()) == 8 {
+    if native_ur_message_type(fragment.as_bytes()) == UR_UNSUPPORTED_PROTOCOL {
         VaultNativeStatus::UnsupportedVersion
     } else {
         VaultNativeStatus::UnsupportedRequest

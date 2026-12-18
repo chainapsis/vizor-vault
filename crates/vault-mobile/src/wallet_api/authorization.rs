@@ -2,14 +2,20 @@ use super::*;
 use vault_store::multi_wallet::AttemptKind;
 
 pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    // Read purposes: 1 ordinary signing, 2 shared spend, 3 signing round, 4 recovery
-    // phrase, 6 account QR with post-quantum keys. Purpose 5 is not accepted.
     // Each one-use grant is bound to its intent.
     let read_intent = if f[7] == [7] {
         let intent: [u8; 33] = f[4]
             .try_into()
             .map_err(|_| MultiWalletError::InvalidInput)?;
-        if !matches!(intent[0], 1 | 2 | 3 | 4 | 6) || intent[1..] == EMPTY_TOKEN {
+        if !matches!(
+            intent[0],
+            READ_ORDINARY_SIGN
+                | READ_SHARED_SPEND_FINISH
+                | READ_SIGNING_ROUND_FINISH
+                | READ_PHRASE
+                | READ_PQ_ACCOUNT_QR
+        ) || intent[1..] == EMPTY_TOKEN
+        {
             return Err(MultiWalletError::InvalidInput);
         }
         Some(intent)
@@ -38,10 +44,10 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         ));
     }
     let kind = match f[7] {
-        [1] => AttemptKind::Unlock,
-        [6] | [6, 1] | [4] => AttemptKind::Duplicate,
-        [3] => AttemptKind::Change,
-        [5] => AttemptKind::Delete,
+        [ENTRY_UNLOCK] => AttemptKind::Unlock,
+        [ENTRY_ADD] | [ENTRY_ADD, 1] | [ENTRY_NEW_PASSCODE] => AttemptKind::Duplicate,
+        [ENTRY_OLD_PASSCODE] => AttemptKind::Change,
+        [ENTRY_DELETE] => AttemptKind::Delete,
         [7] | [8] | [9] => AttemptKind::Reauthorize,
         _ => return Err(MultiWalletError::InvalidInput),
     };
@@ -72,31 +78,31 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         Err(error) => return Err(error),
     };
     let operation = match f[7] {
-        [1] => {
+        [ENTRY_UNLOCK] => {
             Operation::Open(selection::begin_setup().map_err(|_| MultiWalletError::StaleSelection)?)
         }
-        [6] | [6, 1] => {
+        [ENTRY_ADD] | [ENTRY_ADD, 1] => {
             let ticket = if document.occupied() == 0 {
                 selection::begin_setup()
             } else {
                 selection::take_addition_setup()
             }
             .map_err(|_| MultiWalletError::StaleSelection)?;
-            let lifetime = if f[7] == [6, 1] {
+            let lifetime = if f[7] == [ENTRY_ADD, 1] {
                 AdditionLifetime::RecoveryOwner
             } else {
                 AdditionLifetime::Immediate
             };
             Operation::Add(ticket, lifetime)
         }
-        [3] => {
+        [ENTRY_OLD_PASSCODE] => {
             let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
             if !selection::document_is_current(&action, &document) {
                 return Err(MultiWalletError::StaleSelection);
             }
             Operation::BeginChange(action)
         }
-        [4] => {
+        [ENTRY_NEW_PASSCODE] => {
             let (handle, auth) = gate
                 .change
                 .as_ref()
@@ -107,7 +113,7 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let (_, auth) = gate.change.take().ok_or(MultiWalletError::StaleSelection)?;
             Operation::Change(auth)
         }
-        [5] => {
+        [ENTRY_DELETE] => {
             let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
             if !selection::document_is_current(&action, &document) {
                 return Err(MultiWalletError::StaleSelection);

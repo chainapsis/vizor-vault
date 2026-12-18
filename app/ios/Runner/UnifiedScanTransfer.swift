@@ -235,38 +235,34 @@ extension IOSUnifiedScanCoordinator {
     let bytes = Array(fragment.utf8)
     let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
       bytes.allSatisfy { $0 < 128 }
-    let messageType = boundedAscii ? scan.classifyRequestType(bytes) : VAULT_UR_UNKNOWN.rawValue
+    let messageType = boundedAscii ? scan.classifyRequestType(bytes) : VaultUrMessageType.unknown.rawValue
     let header = boundedAscii ? fragment.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first?.lowercased() : nil
     if boundedAscii && (header == "ur:vv-sign-request" || header == "ur:vv-batch-request" ||
-      messageType == VAULT_UR_SIGN_REQUEST.rawValue || messageType == VAULT_UR_BATCH_REQUEST.rawValue) {
+      messageType == VaultUrMessageType.signRequest.rawValue || messageType == VaultUrMessageType.batchRequest.rawValue) {
       scan.retireNeutral(current, failure: .unsupportedRequest, terminalCode: "unsupported_qr")
       return .inactive
     }
-    if messageType == VAULT_UR_UNSUPPORTED_PROTOCOL.rawValue {
+    if messageType == VaultUrMessageType.unsupportedProtocol.rawValue {
       scan.retireNeutral(current, failure: .unsupportedVersion)
       return .inactive
     }
-    let requestTypes = [VAULT_UR_ROUND_REQUEST.rawValue]
+    let requestTypes = [VaultUrMessageType.roundRequest.rawValue]
     let isRequest = boundedAscii && requestTypes.contains(messageType) && fragment == fragment.lowercased()
     if isRequest && current.purpose == .address {
       scan.retireNeutral(current, failure: .unsupportedRequest,
         terminalCode: "scan_purpose_request_not_allowed")
       return .inactive
     }
-    if boundedAscii && ((!requestTypes.contains(messageType) && messageType != VAULT_UR_UNKNOWN.rawValue) ||
-                        (messageType == VAULT_UR_UNKNOWN.rawValue && fragment.hasPrefix("ur:"))) {
+    if boundedAscii && ((!requestTypes.contains(messageType) && messageType != VaultUrMessageType.unknown.rawValue) ||
+                        (messageType == VaultUrMessageType.unknown.rawValue && fragment.hasPrefix("ur:"))) {
       scan.retireNeutral(current, failure: .unsupportedRequest)
       return .inactive
     }
     var isAddress = false
     var classifiedInput = false
-    if !isRequest, (1...4096).contains(bytes.count),
-       bytes.allSatisfy({ $0 <= 0x7f }) {
+    if !isRequest, boundedAscii {
       classifiedInput = true
       guard let classified = scan.classifyAddress(bytes) else {
-        scan.retireNeutral(current, failure: .storage); return .inactive
-      }
-      guard classified.accepts(candidateLength: bytes.count) else {
         scan.retireNeutral(current, failure: .storage); return .inactive
       }
       if classified.status != 0 {
@@ -295,13 +291,10 @@ extension IOSUnifiedScanCoordinator {
       }
     }
     guard isRequest || isAddress else {
-      if !classifiedInput && bytes.count <= 4096 && bytes.contains(where: { !(0x21...0x7e).contains($0) }) {
+      if !classifiedInput && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes && bytes.contains(where: { !(0x21...0x7e).contains($0) }) {
         guard publishGuidance(("unsupported_qr", nil), on: current) else { return .inactive }
       }
       return .unsupported
-    }
-    guard !isAddress || bytes.count <= 512 else {
-      scan.retireNeutral(current, failure: .storage); return .inactive
     }
     current.lastGuidance = nil
     current.selection = isRequest ? .request : .address
@@ -403,7 +396,6 @@ extension IOSUnifiedScanCoordinator {
               let mailbox = IOSSelectedScanMailbox(
                 id: current.id, handle: selected.selectedHandle,
                 generation: current.generation,
-                signingRound: current.requestType == VAULT_UR_ROUND_REQUEST.rawValue,
                 progress: .init(unique: unique, expected: expected),
                 changed: self.scan.selectedStateChanged) else {
           self.scan.cancelSelected(selection, current.id, selected.selectedHandle, false) { _ in }
@@ -446,7 +438,7 @@ extension IOSUnifiedScanCoordinator {
         }
       }
     case .request:
-      guard current.requestType == VAULT_UR_ROUND_REQUEST.rawValue else {
+      guard current.requestType == VaultUrMessageType.roundRequest.rawValue else {
         fail(.unsupportedRequest)
         return
       }

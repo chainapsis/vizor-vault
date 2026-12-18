@@ -10,7 +10,7 @@ use vault_store::{
 
 pub(super) mod address_flow;
 pub(super) mod admission;
-mod auto_lock;
+pub(crate) mod auto_lock;
 mod installation;
 mod invalidation;
 pub(super) mod lifecycle;

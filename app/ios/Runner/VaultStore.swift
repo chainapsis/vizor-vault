@@ -385,7 +385,7 @@ final class IOSVaultCoordinator {
     if case .failure(let failure) = outcome, diagnostics?.wire == nil { diagnostics?.fail(failure.diagnosticReason) }
     networkActivation = nil
     scope.owner.close()
-    completion(outcome)
+    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { _ in completion(outcome) }
   }
 
   /// Metadata inventory never prompts. A supported stored vault is published

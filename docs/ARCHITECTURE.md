@@ -903,6 +903,11 @@ timer changes nothing. The worker step may erase secrets, so it never runs on th
 main thread; it reads no native fact. Android keeps this driver for the whole
 process, so a Lock finishes after the last Activity is gone.
 
+A finished network switch asks the same entry before it replies. Rust answers
+once no Lock or hidden close is still draining, so the caller's next request is
+not refused as busy. It does not wait for a Lock's own answer, which may be
+waiting for the switch's cleanup.
+
 A receive-address check uses the same entry, from its scan to the hidden
 acknowledgement.
 [`address_flow`](../crates/vault-mobile/src/viewing_api/address_flow.rs) keeps
@@ -919,8 +924,9 @@ only native ends the ticket. An event with a stale ticket changes nothing.
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only
 the facts it alone can see: foreground safety, a native cleanup fault, a
-reserved storage root, unregistered native work, a camera owner and an
-outstanding preview or hidden acknowledgement. Rust adds its session, Auto-lock
+reserved storage root, unregistered native work, a camera owner, an outstanding
+preview or hidden acknowledgement, and whether the read being answered was
+interrupted after it began. That read is inactive, not busy. Rust adds its session, Auto-lock
 and registered work, and answers in one order: storage fault, then inactive,
 then busy. A wallet switch, addition or user close is busy while a signing
 round or unified scan is registered. Background retirement closes the hidden

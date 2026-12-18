@@ -619,10 +619,6 @@ pub(super) fn status_sets(
             vec![BindingMismatch, NetworkMismatch],
         ),
         (
-            "addressClassificationErrors",
-            vec![InvalidInput, Unavailable, Internal, ResourceLimit],
-        ),
-        (
             "sessionTransitionStatuses",
             vec![Ok, InvalidInput, InvalidHandle, Pending, Internal],
         ),

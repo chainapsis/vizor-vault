@@ -138,14 +138,7 @@ final class IOSRecoverySession {
     case .create: phase = .revealing
     case .restore: phase = .entering
     }
-    dictionary = try Self.withResult(native.dictionary(), maximum: 20 * 1024) { bytes in
-      guard let text = String(bytes: bytes, encoding: .ascii), text.last == "\n" else { throw IOSVaultFailure.native }
-      let words = text.dropLast().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-      guard words.count == 2048, Set(words).count == 2048, words == words.sorted(),
-            words.allSatisfy({ (1...8).contains($0.utf8.count) && $0.utf8.allSatisfy { (97...122).contains($0) } })
-      else { throw IOSVaultFailure.native }
-      return words
-    }
+    dictionary = try IOSRecoveryDictionary.load(native.dictionary())
     if mode == .create {
       do {
         var result = native.create()
@@ -195,8 +188,7 @@ final class IOSRecoverySession {
   func adoptRestoreIndices(_ bytes: UnsafeBufferPointer<UInt8>) throws {
     try requireLive()
     guard mode == .restore, phase == .entering, selectedCount == 0, token == nil,
-          bytes.count == 48,
-          (0..<24).allSatisfy({ bytes[$0 * 2] < 8 }) else { throw IOSVaultFailure.invalidInput }
+          bytes.count == 48 else { throw IOSVaultFailure.invalidInput }
     for index in 0..<48 { indices[index] = bytes[index] }
     selectedCount = 24
     do {
@@ -393,8 +385,6 @@ final class IOSRecoverySession {
   private func readWords() throws {
     guard let token else { throw IOSVaultFailure.native }
     try Self.withResult(native.words(token), exact: 48) { bytes in
-      guard (0..<24).allSatisfy({ Int(bytes[$0 * 2]) * 256 + Int(bytes[$0 * 2 + 1]) < 2048 })
-      else { throw IOSVaultFailure.native }
       indices.pointer.update(from: bytes.baseAddress!, count: 48)
     }
     try requireLive()

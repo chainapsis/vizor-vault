@@ -16,8 +16,8 @@ pub use name::{
     is_valid_wallet_name,
 };
 pub use security_log::{
-    ACTIVITY_KINDS, ACTIVITY_MAX_DAY, ACTIVITY_RETENTION_DAYS, ACTIVITY_ROWS, activity_append,
-    activity_visible,
+    ACTIVITY_KINDS, ACTIVITY_MAX_DAY, ACTIVITY_RETENTION_DAYS, ACTIVITY_ROWS, ActivityKind,
+    activity_append, activity_visible,
 };
 
 /// Size of every sealed security log file.
@@ -111,8 +111,12 @@ pub enum CredentialMethod {
     Password = 2,
 }
 
+pub const PIN_DIGITS: usize = 6;
+pub const PASSWORD_MIN_BYTES: usize = 8;
+pub const PASSWORD_MAX_BYTES: usize = 64;
+
 fn password_is_valid(password: &[u8]) -> bool {
-    (8..=64).contains(&password.len())
+    (PASSWORD_MIN_BYTES..=PASSWORD_MAX_BYTES).contains(&password.len())
         && password.iter().all(|byte| (0x21..=0x7e).contains(byte))
         && password.iter().any(u8::is_ascii_alphabetic)
         && password.iter().any(u8::is_ascii_digit)
@@ -127,7 +131,7 @@ pub struct Passcode {
 impl Passcode {
     /// The caller must erase its input buffer after this intentional native-only copy.
     pub fn from_digits(digits: &[u8]) -> Result<Self, MultiWalletError> {
-        if digits.len() != 6 || !digits.iter().all(u8::is_ascii_digit) {
+        if digits.len() != PIN_DIGITS || !digits.iter().all(u8::is_ascii_digit) {
             return Err(MultiWalletError::InvalidPasscode);
         }
         Ok(Self {

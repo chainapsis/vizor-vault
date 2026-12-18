@@ -41,7 +41,7 @@ extension SharedSpendTests {
         review: { _, _, _, done in reviewRead = done },
         finish: { _, _, _, _, admit, done in admit(); done(.success(self.roundReplay(30).response)) },
         redisplay: { _, _, _, _, done in done(.success(self.roundFrames())) },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        frame: { _, _, _, _, _, done in done(.failure(.unavailable)) },
         cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in }, event: { _ in })
       let fixture = VaultTests.extraWordCloseBridgeFixture(rounds, storageGate: gate, workEffects: workEffects)

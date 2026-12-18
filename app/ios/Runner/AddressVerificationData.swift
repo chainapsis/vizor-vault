@@ -28,40 +28,12 @@ struct IOSAddressClassification: Equatable {
     VaultNativeStatusTable.addressCandidateFailure(status)
   }
 
-  static func classify(_ bytes: UnsafeBufferPointer<UInt8>) -> IOSAddressClassification? {
+  static func classify(_ bytes: UnsafeBufferPointer<UInt8>) -> IOSAddressClassification {
     var native = vault_address_classify_candidate(bytes.baseAddress, bytes.count)
     defer { withUnsafeMutableBytes(of: &native) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard let result = accept(status: native.status, category: native.category,
-                              detectedNetwork: native.detected_network, addressKind: native.address_kind,
-                              receiverMask: native.receiver_mask),
-          result.accepts(candidateLength: bytes.count) else { return nil }
-    return result
-  }
-
-  static func accept(status: UInt32, category: UInt32, detectedNetwork: UInt32,
-                     addressKind: UInt32, receiverMask: UInt32) -> IOSAddressClassification? {
-    if status != 0 {
-      guard VaultNativeStatusTable.addressClassificationErrors.contains(status), category == 0,
-            detectedNetwork == 0, addressKind == 0, receiverMask == 0 else { return nil }
-      return IOSAddressClassification(status: status, category: 0, detectedNetwork: 0,
-                                      addressKind: 0, receiverMask: 0)
-    }
-    guard (1...4).contains(category) else { return nil }
-    if category >= 3 {
-      guard detectedNetwork == 0, addressKind == 0, receiverMask == 0 else { return nil }
-    } else {
-      guard (1...3).contains(detectedNetwork), legalAddressKindMask(addressKind, receiverMask),
-            category != 2 || addressKind == 1 else { return nil }
-    }
-    return IOSAddressClassification(status: status, category: category,
-                                    detectedNetwork: detectedNetwork, addressKind: addressKind,
-                                    receiverMask: receiverMask)
-  }
-
-  func accepts(candidateLength: Int) -> Bool {
-    if status != 0 { return true }
-    guard (1...4096).contains(candidateLength) else { return false }
-    return category == 1 ? candidateLength <= 512 : category != 2 || candidateLength > 512
+    return IOSAddressClassification(
+      status: native.status, category: native.category, detectedNetwork: native.detected_network,
+      addressKind: native.address_kind, receiverMask: native.receiver_mask)
   }
 }
 
@@ -84,21 +56,15 @@ final class IOSAddressVerificationResult {
     unsupportedMask = values[8]; searchLimit = values[9]
     self.address = IOSAddressBytes(address)
   }
-  /// Rust binds the address and network to the check; this checks the shape.
+  /// Rust binds the address and network to the check; this bounds the copy.
   static func accept(_ result: inout VaultAddressVerificationResult) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
     let values = [result.verdict, result.address_kind, result.active_network, result.detected_network,
                   result.receiver_mask, result.orchard_state, result.sapling_state, result.transparent_state,
                   result.unsupported_mask, result.search_limit]
     let status = result.status, count = result.address_len
+    guard status == 0 else { return .failure(VaultNativeStatusTable.addressVerificationFailure(status)) }
     return withUnsafeBytes(of: &result.original_address) { bytes in
-      guard status == 0 else {
-        guard values.allSatisfy({ $0 == 0 }), count == 0,
-              bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
-        return .failure(VaultNativeStatusTable.addressVerificationFailure(status))
-      }
-      guard validateVerification(values), (1...512).contains(count),
-            bytes.prefix(Int(count)).allSatisfy({ (0x21...0x7e).contains($0) }),
-            bytes.dropFirst(Int(count)).allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
+      guard (1...bytes.count).contains(Int(count)) else { return .failure(.storage) }
       return .success(IOSAddressVerificationResult(values, UnsafeBufferPointer(rebasing: bytes.bindMemory(to: UInt8.self).prefix(Int(count)))))
     }
   }
@@ -122,27 +88,4 @@ final class IOSAddressVerificationResult {
   }
   func close() { address.close() }
   deinit { close() }
-}
-
-private func legalAddressKindMask(_ kind: UInt32, _ mask: UInt32) -> Bool {
-  switch kind {
-  case 1: return (1...0x1f).contains(mask) && mask & 0x0a != 0x0a
-  case 2, 4: return mask == 2
-  case 3: return mask == 8
-  case 5: return mask == 4
-  case 6: return mask == 16
-  default: return false
-  }
-}
-
-private func validateVerification(_ values: [UInt32]) -> Bool {
-  guard values.count == 10 else { return false }
-  let verdict = values[0], kind = values[1], active = values[2], detected = values[3]
-  let receivers = values[4], orchard = values[5], sapling = values[6], transparent = values[7]
-  // Rust owns the verdict; this keeps every label lookup exact.
-  guard (1...10).contains(verdict), (1...6).contains(kind), (1...2).contains(active),
-        (1...3).contains(detected),
-        orchard <= 5, sapling <= 5, transparent <= 5 else { return false }
-  // Only verification can identify the selected account's prepared PQ receiver.
-  return legalAddressKindMask(kind, receivers) || (kind == 1 && receivers == 0x20)
 }

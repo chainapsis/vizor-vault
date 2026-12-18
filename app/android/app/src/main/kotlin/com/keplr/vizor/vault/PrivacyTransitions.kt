@@ -2,8 +2,6 @@ package com.keplr.vizor.vault
 
 import java.nio.ByteBuffer
 
-internal enum class PrivacyInventory(val code: Int) { DEFERRED(0), EMPTY(1), OCCUPIED(2), UNAVAILABLE(3) }
-
 internal data class PrivacyTransitionResult(
     val reply: Int, val owner: Long, val tuple: AppPrivacyTuple, val flags: Int,
 ) {

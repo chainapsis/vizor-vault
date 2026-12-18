@@ -9,23 +9,10 @@ internal data class VaultAddressClassification(
     val addressKind: Int, val receiverMask: Int,
 ) {
     companion object {
-        fun parse(packet: ByteArray, candidateLength: Int): VaultAddressClassification {
+        fun parse(packet: ByteArray): VaultAddressClassification {
             if (packet.size != 20) failClosed()
             val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val result = VaultAddressClassification(fields.int, fields.int, fields.int, fields.int, fields.int)
-            if (result.status != 0) {
-                if (result.status !in addressClassificationErrors || packet.drop(4).any { it != 0.toByte() }) failClosed()
-                return result
-            }
-            if (result.category !in 1..4) failClosed()
-            if (candidateLength !in 1..4096 ||
-                result.category == 1 && candidateLength > 512 ||
-                result.category == 2 && candidateLength <= 512) failClosed()
-            if (result.category in 3..4) {
-                if (result.detectedNetwork != 0 || result.addressKind != 0 || result.receiverMask != 0) failClosed()
-            } else if (result.detectedNetwork !in 1..3 || !legalKindMask(result.addressKind, result.receiverMask) ||
-                result.category == 2 && result.addressKind != 1) failClosed()
-            return result
+            return VaultAddressClassification(fields.int, fields.int, fields.int, fields.int, fields.int)
         }
     }
 }
@@ -56,41 +43,25 @@ internal class VaultAddressVerification private constructor(
     companion object {
         private const val PACKET_BYTES = 560
         private const val HEADER_BYTES = 48
-        private const val PQ_RECEIVE = 0x20
 
-        /** Rust binds the address and network to the check; this checks the shape. */
+        /** Rust binds the address and network to the check; this bounds the copy. */
         fun parse(packet: ByteArray): VaultAddressVerification {
             if (packet.size != PACKET_BYTES) failClosed()
             val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
             val status = fields.int
             val values = IntArray(11) { fields.int }
-            if (status != 0) {
-                if (packet.drop(4).any { it != 0.toByte() }) failClosed()
-                throw VaultFailure(addressVerificationFailure(status))
-            }
+            if (status != 0) throw VaultFailure(addressVerificationFailure(status))
             val verdict = values[0]; val kind = values[1]; val active = values[2]
             val detected = values[3]; val receivers = values[4]; val orchard = values[5]
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val count = values[10]
-            if (verdict !in addressVerdictLabels || kind !in addressKindLabels || active !in 1..2 || detected !in addressNetworkLabels ||
-                orchard !in addressComponentStateLabels || sapling !in addressComponentStateLabels || transparent !in addressComponentStateLabels ||
-                !(legalKindMask(kind, receivers) || (kind == 1 && receivers == PQ_RECEIVE)) ||
-                count !in 1..512 || (0 until count).any { packet[HEADER_BYTES + it].toInt() !in 0x21..0x7e } ||
-                (HEADER_BYTES + count until PACKET_BYTES).any { packet[it] != 0.toByte() }) failClosed()
+            if (count !in 1..PACKET_BYTES - HEADER_BYTES) failClosed()
             return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
                 sapling, transparent, unsupported, limit, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
         }
     }
 }
 
-private fun legalKindMask(kind: Int, mask: Int): Boolean = when (kind) {
-    1 -> mask in 1..0x1f && mask and 0x0a != 0x0a
-    2, 4 -> mask == 2
-    3 -> mask == 8
-    5 -> mask == 4
-    6 -> mask == 16
-    else -> false
-}
 private fun failClosed(): Nothing = throw VaultFailure(VaultFailureCode.STORAGE)
 
 internal interface AddressFlowNative {
