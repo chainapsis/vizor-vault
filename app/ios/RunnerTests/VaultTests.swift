@@ -4149,6 +4149,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testSigningAndAccountDisplayPreserveRequestRefusals() {
+    XCTAssertEqual(IOSVaultReadStatus.signingFailure(1), .rustStatus(1))
     XCTAssertEqual(IOSVaultReadStatus.signingFailure(3), .rustStatus(3))
     XCTAssertEqual(IOSVaultReadStatus.accountDisplayFailure(3), .rustStatus(3))
     XCTAssertEqual(IOSVaultReadStatus.signingFailure(21), .rustStatus(21))
