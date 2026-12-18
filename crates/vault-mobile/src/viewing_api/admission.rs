@@ -60,6 +60,10 @@ pub const VAULT_FACT_DELIBERATE: u32 = 1 << 15;
 pub const VAULT_FACT_CAPTURE_CLOSED: u32 = 1 << 16;
 pub(super) const KNOWN_FACTS: u32 = (1 << 17) - 1;
 
+pub(super) fn decide_start(owner: &ViewingOwner, facts: u32) -> u32 {
+    decide(owner, VAULT_ADMIT_START, facts)
+}
+
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;
 pub const VAULT_ADMISSION_INACTIVE: u32 = 2;

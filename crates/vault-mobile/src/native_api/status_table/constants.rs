@@ -2,6 +2,12 @@
 //! Swift reads and the Kotlin objects, so neither platform spells a number.
 use super::enums;
 use crate::round_api::flow::*;
+use crate::storage::{
+    VAULT_POLICY_OP_BOOTSTRAP, VAULT_POLICY_OP_READ, VAULT_POLICY_OP_READ_CACHED,
+    VAULT_POLICY_OP_SET, VAULT_POLICY_SETTING_AUTO_LOCK,
+    VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, VAULT_STORAGE_AREA_POLICY,
+    VAULT_STORAGE_AREA_SECURITY_LOG, VAULT_STORAGE_AREA_VAULT,
+};
 use crate::viewing_api::{
     address_flow::*, admission::*, lifecycle::*, presentation::*, privacy, private_work::*,
     session::*, unified_flow::*,
@@ -152,6 +158,13 @@ fn groups() -> Vec<Group> {
         group!("AdmissionCode", "ADMISSION_",
             VAULT_ADMISSION_OK VAULT_ADMISSION_STORAGE VAULT_ADMISSION_INACTIVE
             VAULT_ADMISSION_BUSY),
+        group!("StorageArea", "STORAGE_AREA_",
+            VAULT_STORAGE_AREA_VAULT VAULT_STORAGE_AREA_SECURITY_LOG VAULT_STORAGE_AREA_POLICY),
+        group!("PolicySetting", "POLICY_SETTING_",
+            VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION VAULT_POLICY_SETTING_AUTO_LOCK),
+        group!("PolicyOp", "POLICY_OP_",
+            VAULT_POLICY_OP_BOOTSTRAP VAULT_POLICY_OP_READ VAULT_POLICY_OP_SET
+            VAULT_POLICY_OP_READ_CACHED),
         group!("QrDisplay", "QR_",
             VAULT_QR_ACCOUNT VAULT_QR_RESPONSE VAULT_QR_BOOST VAULT_QR_HELD
             VAULT_QR_SHOW VAULT_QR_BRIGHT),

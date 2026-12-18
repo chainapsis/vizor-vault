@@ -24,14 +24,6 @@ final class IOSRustAdmission {
     return body()
   }
 
-  /// Serialize an optional policy transaction without cancelling existing work
-  /// when its native idle admission returns busy before any mutation starts.
-  func withPolicyBarrier<T>(_ body: () -> T) -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return body()
-  }
-
   func transition<T>(_ body: () -> T) -> T {
     transitionWithTicket { _ in body() }
   }

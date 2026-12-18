@@ -372,8 +372,7 @@ extension NativeBridge {
     signingRounds.reportBackgroundDisplay()
     installCredentialCover(session.call)
     leaveForeground()
-    // A preference that cannot be read locks at once, never as a grace default.
-    session.lifecycle.didEnterBackground(delaySeconds: try? session.readAutoLockDelay())
+    session.lifecycle.didEnterBackground()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     recordE2EBackground()

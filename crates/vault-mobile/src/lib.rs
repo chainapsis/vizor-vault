@@ -38,6 +38,7 @@ pub mod round_api;
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 mod spend_api;
+mod storage;
 mod unified_scan_api;
 #[cfg(target_os = "android")]
 mod vault_android;
@@ -57,13 +58,10 @@ pub use native_api::{
     VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult, VaultNativeStatus,
     VaultNativeToken, vault_native_cancel_handle,
 };
-pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
 pub use pq_transparent_api::vault_custody_pq_account_qr;
-#[cfg(not(test))]
-pub use round_abi::vault_unified_scan_adopt_round;
 pub use round_abi::{
     VaultRoundAbortResult, VaultRoundCommitResult, VaultRoundDeliveryResult,
     VaultRoundDisplayResult, VaultRoundFrameResult, VaultRoundHiddenAcknowledgeResult,
@@ -76,106 +74,10 @@ pub use round_abi::{
     vault_round_mark_delivery_lost, vault_round_phase, vault_round_prepare_hidden,
     vault_round_prepared_review, vault_round_prepared_state, vault_round_redisplay,
     vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
-    vault_round_scan_status, vault_round_terminal_cancel,
+    vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
-#[cfg(not(test))]
+pub use storage::{vault_policy_setting, vault_storage_install};
 pub use unified_scan_api::vault_unified_scan_adopt_address;
-pub use viewing_api::admission::{
-    VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CAPTURE_CLOSED, VAULT_FACT_DELIBERATE,
-    VAULT_FACT_DEVICE_SAFE,
-};
-
-#[cfg(test)]
-pub(crate) fn vault_unified_scan_begin() -> VaultNativeLeaseResult {
-    let _network_entry = network_api::entry();
-    match catch_unwind(unified_scan_api::begin_bare_for_test)
-        .unwrap_or(Err(VaultNativeStatus::Internal))
-    {
-        Ok(lease) => VaultNativeLeaseResult::success(lease),
-        Err(status) => VaultNativeLeaseResult::failure(status),
-    }
-}
-
-#[cfg(test)]
-#[allow(unsafe_op_in_unsafe_fn)]
-pub(crate) unsafe fn vault_unified_scan_adopt_address(
-    neutral: VaultNativeToken,
-    ticket: u64,
-    address: *const u8,
-    len: usize,
-) -> VaultNativeStatus {
-    let _network_entry = network_api::entry();
-    catch_unwind(AssertUnwindSafe(|| {
-        if len > vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES {
-            return Err(VaultNativeStatus::ResourceLimit);
-        }
-        if address.is_null() || len == 0 {
-            return Err(VaultNativeStatus::InvalidInput);
-        }
-        // SAFETY: The bounded caller-owned bytes satisfy the test entry contract.
-        let bytes = unsafe { std::slice::from_raw_parts(address, len) };
-        crate::address_api::candidate(bytes)?;
-        viewing_api::unified_flow::arm_test_adoption(
-            neutral,
-            ticket,
-            viewing_api::unified_flow::UNIFIED_KIND_ADDRESS,
-            bytes,
-        )?;
-        viewing_api::unified_flow::adopt_address(ticket)
-    }))
-    .unwrap_or(Err(VaultNativeStatus::Internal))
-    .err()
-    .unwrap_or(VaultNativeStatus::Ok)
-}
-
-#[cfg(test)]
-#[allow(unsafe_op_in_unsafe_fn)]
-pub(crate) unsafe fn vault_unified_scan_adopt_round(
-    neutral: VaultNativeToken,
-    fragment: *const u8,
-    len: usize,
-) -> VaultRoundScanResult {
-    let _network_entry = network_api::entry();
-    catch_unwind(AssertUnwindSafe(|| {
-        if fragment.is_null() || len == 0 || len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-            return VaultRoundScanResult::error(if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-                VaultNativeStatus::ResourceLimit
-            } else {
-                VaultNativeStatus::InvalidInput
-            });
-        }
-        // SAFETY: The checked region is readable and immutable for this call.
-        let bytes = unsafe { std::slice::from_raw_parts(fragment, len) };
-        let holds_neutral = OWNER
-            .get_or_init(|| Mutex::new(SessionOwner::default()))
-            .lock()
-            .ok()
-            .is_some_and(|session| {
-                matches!(
-                    &session.state,
-                    SessionState::UnifiedScan(current)
-                        if current.token.as_slice() == neutral.bytes.as_slice()
-                )
-            });
-        if !holds_neutral {
-            return VaultRoundScanResult::error(VaultNativeStatus::InvalidHandle);
-        }
-        let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
-        if ticket == 0 {
-            return VaultRoundScanResult::error(VaultNativeStatus::Internal);
-        }
-        if let Err(status) = viewing_api::unified_flow::arm_test_adoption(
-            neutral,
-            ticket,
-            viewing_api::unified_flow::UNIFIED_KIND_REQUEST,
-            bytes,
-        ) {
-            return VaultRoundScanResult::error(status);
-        }
-        crate::round_abi::adopt_unified_round_ticket(ticket)
-    }))
-    .unwrap_or_else(|_| VaultRoundScanResult::error(VaultNativeStatus::Internal))
-}
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
     vault_custody_create, vault_custody_dictionary, vault_custody_network_status,
@@ -186,7 +88,8 @@ pub use vault_api::{
 pub use viewing_api::admission::{
     VAULT_ADMISSION_BUSY, VAULT_ADMISSION_INACTIVE, VAULT_ADMISSION_OK, VAULT_ADMISSION_STORAGE,
     VAULT_ADMIT_CAMERA, VAULT_ADMIT_CLOSE, VAULT_ADMIT_OWNED, VAULT_ADMIT_READ, VAULT_ADMIT_RESUME,
-    VAULT_ADMIT_START, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_FOREGROUND,
+    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CAPTURE_CLOSED,
+    VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE, VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND,
     VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING,
     VAULT_RETAIN_ROOT_LOST, vault_admission, vault_qr_display, vault_work_retained,
 };
@@ -375,6 +278,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 #[cfg(test)]
 fn reset_process_owner_for_test() {
     one_time_policy::POLICY.reset_for_test();
+    storage::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()
