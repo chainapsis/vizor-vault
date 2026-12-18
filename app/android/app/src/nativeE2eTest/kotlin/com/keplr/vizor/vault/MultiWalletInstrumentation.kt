@@ -892,8 +892,17 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
         fun mainField(name: String): Any? = MainActivity::class.java.getDeclaredField(name)
             .apply { isAccessible = true }.get(activity)
-        fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
-            .apply { isAccessible = true }.get(owner)
+        fun field(owner: Any, name: String): Any? {
+            var type: Class<*>? = owner.javaClass
+            while (type != null) {
+                try {
+                    return type.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+                } catch (_: NoSuchFieldException) {
+                    type = type.superclass
+                }
+            }
+            error("Missing field $name")
+        }
         fun authCount(event: String): Int {
             val events = activity.testAuth.snapshot()
             return (0 until events.length()).count { events.getJSONObject(it).getString("event") == event }
@@ -901,11 +910,23 @@ class MultiWalletInstrumentation : Instrumentation() {
 
         step = "actual-keystore-dart-home"
         awaitCondition(step) { node(FlutterControlId.HOME_DISMISS_INTRODUCTION.value) != null ||
-            node(FlutterControlId.ACTION_SCAN_REQUEST.value) != null || node(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value) != null }
+            node(FlutterControlId.ACTION_SCAN_REQUEST.value) != null ||
+            node(FlutterControlId.HOME_CONNECTION_WARNING.value) != null ||
+            node(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value) != null }
+        if (node(FlutterControlId.ACTION_SCAN_REQUEST.value) == null &&
+            node(FlutterControlId.HOME_CONNECTION_WARNING.value) != null) {
+            click(FlutterControlId.HOME_CONNECTION_WARNING.value)
+            awaitCondition("actual-keystore-dart-home-connection-warning") {
+                node(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value) != null
+            }
+        }
         if (node(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value) != null)
             click(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING.value)
         if (node(FlutterControlId.HOME_DISMISS_INTRODUCTION.value) != null)
             click(FlutterControlId.HOME_DISMISS_INTRODUCTION.value)
+        awaitCondition("actual-keystore-dart-home-scan") {
+            node(FlutterControlId.ACTION_SCAN_REQUEST.value) != null
+        }
         val source = targetContext.assets.open("${NativeRoundFixture.BASE}-request-frames.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
         }
@@ -962,8 +983,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         var responseBytes = 0
         runOnMainSync {
             val shared = (checkNotNull(mainField("sharedSpends\$delegate")) as Lazy<*>).value!!
-            val rounds = checkNotNull(field(shared, "rounds"))
-            val owner = checkNotNull(field(rounds, "operation"))
+            val owner = checkNotNull(field(shared, "operation"))
             val response = checkNotNull(field(owner, "response"))
             frameCount = field(response, "frameCount") as Int
             responseBytes = field(response, "canonicalBytes") as Int
@@ -1455,14 +1475,16 @@ class MultiWalletInstrumentation : Instrumentation() {
                         override fun reset(): Boolean = error("Unexpected reset")
                     }
                     val coordinatorGate = AndroidVaultStorageGate()
+                    val coordinatorOwner = coordinatorGate.reserveOwner()
                     val coordinator = AndroidVaultCoordinator(
                         store = { scopedOwner -> AndroidMultiWalletStore(targetContext, scopedOwner, keys,
                             wallet = observedWallet, ensureStorage = { true },
                             selectionAdmission = SessionSelection()) },
                         admission = AndroidRustAdmission(), scheduler = SystemVaultScheduler(), sessions = sessions,
-                        owner = coordinatorGate::reserveOwner, onCustodyAdmission = {},
+                        owner = { coordinatorOwner }, onCustodyAdmission = {},
                     )
                     runOnMainSync { coordinator.resume() }
+                    try {
                     fun verifyPreparedAddress(network: String, ids: List<String>) {
                         val rootReads = keys.loads
                         val selectedReads = successfulSelectedPayloadReads
@@ -1508,6 +1530,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     try { check(NativeBridge.networkSwitchCommit(restoreToken) == 0) }
                     finally { restoreToken.fill(0) }
                     verifyPreparedAddress("mainnet", listOf("6c", "6d"))
+                    } finally { coordinatorOwner.close() }
                 } finally {
                     generation.fill(0); authorization.fill(0); lifetime.cancel(ticket)
                 }
@@ -1622,6 +1645,18 @@ class MultiWalletInstrumentation : Instrumentation() {
                     step = "recovery-entry-lock-revokes-claimed-permission"
                     WalletNative.lockUntilSettled(current = { owner.isCurrent })
                     WalletNative.call(18).use { retired -> check(retired.outcome == 6) }
+                    record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
+                        val originalDocument = Files.readAllBytes(directory.resolve("wallets.bin"))
+                        val attempts = directory.resolve("attempts.bin")
+                        Files.write(attempts, byteArrayOf(1, 2, 3))
+                        val delayed = delayedAction(1, first)
+                        check(delayed.first == 4 && delayed.second == 3_600_000L) {
+                            "unexpected delayed outcome=${delayed.first} wait=${delayed.second}"
+                        }
+                        check(Files.size(attempts) == 128L)
+                        check(originalDocument.contentEquals(Files.readAllBytes(directory.resolve("wallets.bin"))))
+                        originalDocument.fill(0)
+                    }
                 } finally {
                     runOnMainSync { activity.finish() }
                     waitForIdleSync()
@@ -1632,16 +1667,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     Files.deleteIfExists(foreignVault)
                     Files.deleteIfExists(foreignRoot)
                 }
-            }
-            record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
-                val originalDocument = Files.readAllBytes(directory.resolve("wallets.bin"))
-                val attempts = directory.resolve("attempts.bin")
-                Files.write(attempts, byteArrayOf(1, 2, 3))
-                val delayed = delayedAction(1, first)
-                check(delayed.first == 4 && delayed.second == 3_600_000L)
-                check(Files.size(attempts) == 128L)
-                check(originalDocument.contentEquals(Files.readAllBytes(directory.resolve("wallets.bin"))))
-                originalDocument.fill(0)
             }
         } finally {
             publicFixtureRoot.fill(0)
