@@ -51,7 +51,7 @@ mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
 #[path = "spend/shape.rs"]
 mod shape;
-pub use shape::{CompactSignerView, SpendShape};
+pub use shape::{CompactSignerView, ReviewItemRule, SpendShape};
 #[path = "spend/v7.rs"]
 pub(crate) mod v7;
 
@@ -1151,6 +1151,7 @@ fn raw_spend_shape(pczt: &Pczt, required_signatures: usize) -> Result<SpendShape
         transparent_outputs: pczt.transparent().outputs().len(),
         transparent_actions: transparent_logical_actions(pczt)?,
         required_signatures,
+        ..SpendShape::default()
     })
 }
 
