@@ -40,8 +40,8 @@ Map<String, Object?> _presented(NativeSigningRoundReview review) => {
   'total_leaving_zat': review.totalLeavingZat,
   'fee_above_standard': review.feeAboveStandard,
   'change_index_unusual': review.changeIndexUnusual,
-  'external_outgoing_zat': review.externalOutgoingZat,
-  'payment_output_zat': review.paymentOutputZat,
+  'external_outgoing_zat': review.presentation.externalOutgoingZat,
+  'unlisted_change_zat': review.presentation.unlistedChangeZat,
   'internal_output_zat': review.internalOutputZat,
   'shielded_value_increase_zat': review.shieldedValueIncreaseZat,
   'has_external_payment': review.hasExternalPayment,
@@ -63,6 +63,10 @@ Map<String, Object?> _presented(NativeSigningRoundReview review) => {
         'moves_between_pools': member.review.review.movesBetweenPools,
         'orchard_to_ironwood_zat':
             member.review.review.orchardToIronwoodOutput?.amountZat,
+        'destination_zat': member.amounts.destinationZat,
+        'change_zat': member.amounts.changeZat,
+        'retained_zat': member.amounts.retainedZat,
+        'unlisted_change_zat': member.amounts.unlistedChangeZat,
         'recipients': [
           for (final output in member.review.review.paymentDestinations)
             if (!review.isIntermediateOutput(member.ordinal, output))

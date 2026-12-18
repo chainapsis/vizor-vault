@@ -23,7 +23,9 @@ void main() {
     String action = 'Send',
     bool crossPool = false,
     List<VerifiedValueOutput>? outputs,
+    int headlineAmountZat = 200000,
   }) => VerifiedValueFlowFacts(
+    headlineAmountZat: headlineAmountZat,
     source: VerifiedValueSource(
       accountLabel: accountLabel,
       selectedInputZat: 1000000,

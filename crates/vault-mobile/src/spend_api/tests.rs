@@ -255,6 +255,7 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
             ordinal,
             change_index_unusual: false,
             coin_funding: presentation::member_coin_funding(review),
+            amounts: member_amounts(review).unwrap(),
             review: RoundMemberJson::new(review, *hash.as_bytes()),
         })
         .unwrap()
@@ -398,6 +399,7 @@ fn round_projection_strict_validator_rejects_key_hex_scope_and_ordinal_mutations
         ordinal: 0,
         change_index_unusual: false,
         coin_funding: presentation::member_coin_funding(&review),
+        amounts: member_amounts(&review).unwrap(),
         review: RoundMemberJson::new(&review, *hash.as_bytes()),
     }];
     for mutate in [
@@ -543,6 +545,7 @@ fn round_projection_strict_validator_binds_each_opaque_count_pool_and_presence()
         ordinal: 0,
         change_index_unusual: false,
         coin_funding: presentation::member_coin_funding(&review),
+        amounts: member_amounts(&review).unwrap(),
         review: RoundMemberJson::new(&review, *hash.as_bytes()),
     }];
     assert_eq!(strict_round_review_json(&bytes, &expected, &facts), Ok(()));
@@ -650,5 +653,226 @@ fn round_projection_capped_writer_rejects_plus_one_without_partial_write() {
         )
         .unwrap_err(),
         VaultNativeStatus::ResponseLimit
+    );
+}
+
+fn amounts_case(roles: &[(OutputRole, ReviewPool, u64)], sapling: bool) -> SpendReview {
+    let (mut review, _) = payment_review();
+    let template = review.outputs[0].clone();
+    review.outputs = roles
+        .iter()
+        .enumerate()
+        .map(
+            |(index, &(role, pool, amount_zat))| vault_core::spend::SpendOutput {
+                pool,
+                action_index: index as u32,
+                role,
+                amount_zat,
+                ..template.clone()
+            },
+        )
+        .collect();
+    review
+        .required_signatures
+        .retain(|s| s.pool != ReviewPool::Sapling);
+    review
+        .action_counts
+        .retain(|c| c.pool != ReviewPool::Sapling);
+    if sapling {
+        review.required_signatures.push(SignatureLocation {
+            pool: ReviewPool::Sapling,
+            action_index: 0,
+        });
+        review.action_counts.push(ActionCount {
+            pool: ReviewPool::Sapling,
+            actions: 2,
+        });
+    }
+    review
+}
+
+#[test]
+fn member_amounts_equal_the_member_output_facts() {
+    use OutputRole::{ClaimedOwnPayment, ExternalPayment, OwnedExternalPayment, OwnedInternal};
+    use ReviewPool::{Ironwood, Sapling, Transparent};
+    let amounts = |destination_zat, change_zat, retained_zat, unlisted_change_zat| MemberAmounts {
+        destination_zat,
+        change_zat,
+        retained_zat,
+        unlisted_change_zat,
+    };
+    for (name, outputs, sapling, expected) in [
+        // Paying outputs are the destination; owned change is listed separately.
+        (
+            "send with change",
+            vec![
+                (ExternalPayment, Ironwood, 200),
+                (OwnedExternalPayment, Ironwood, 30),
+                (ClaimedOwnPayment, Transparent, 40),
+                (OwnedInternal, Ironwood, 700),
+                (OwnedInternal, Ironwood, 50),
+            ],
+            false,
+            amounts(240, 750, 750, 750),
+        ),
+        // A zero-value external payment still makes the member a payment.
+        (
+            "zero payment",
+            vec![(ExternalPayment, Ironwood, 0), (OwnedInternal, Ironwood, 9)],
+            false,
+            amounts(0, 9, 9, 9),
+        ),
+        // An owned self-payment is the destination of a move.
+        (
+            "owned destination",
+            vec![
+                (OwnedExternalPayment, Transparent, 300),
+                (OwnedInternal, Ironwood, 60),
+            ],
+            false,
+            amounts(300, 60, 60, 60),
+        ),
+        // Without destinations, every owned output is the moved value and no
+        // change is listed apart from it.
+        (
+            "internal move",
+            vec![(OwnedInternal, Ironwood, 500), (OwnedInternal, Ironwood, 5)],
+            false,
+            amounts(505, 505, 505, 0),
+        ),
+        // A shielded Sapling move lists every valued output as a destination.
+        (
+            "sapling move",
+            vec![
+                (OwnedExternalPayment, Sapling, 400),
+                (OwnedExternalPayment, Sapling, 0),
+                (OwnedInternal, Sapling, 80),
+            ],
+            true,
+            amounts(480, 80, 480, 0),
+        ),
+        // An owned transparent payment keeps a Sapling member a payment.
+        (
+            "sapling public owned payment",
+            vec![
+                (OwnedExternalPayment, Transparent, 120),
+                (OwnedExternalPayment, Sapling, 0),
+                (OwnedInternal, Sapling, 15),
+            ],
+            true,
+            amounts(120, 15, 15, 15),
+        ),
+    ] {
+        let review = amounts_case(&outputs, sapling);
+        assert_eq!(member_amounts(&review).unwrap(), expected, "{name}");
+    }
+}
+
+/// Prepared rounds with aggregate pools and intermediates are covered by the
+/// live review display tests.
+#[test]
+fn round_amounts_equal_member_facts() {
+    let (review, hash) = payment_review();
+    let aggregate = [0x51; 32];
+    let request_digest = [0x52; 32];
+    let bytes = encode_round_review_json(
+        projection_facts(&aggregate, &request_digest),
+        std::iter::once((
+            0,
+            vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
+            hash,
+        )),
+    )
+    .unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    let presentation = &value["content"]["presentation"];
+    // These facts carry no aggregate pools.
+    assert_eq!(presentation["external_outgoing_zat"], 0);
+    let member = member_amounts(&review).unwrap();
+    assert_eq!(
+        value["content"]["members"][0]["amounts"],
+        json!({
+            "destination_zat": member.destination_zat,
+            "change_zat": member.change_zat,
+            "retained_zat": member.retained_zat,
+            "unlisted_change_zat": member.unlisted_change_zat,
+        })
+    );
+    // One member without verified intermediates lists its own change.
+    assert_eq!(
+        presentation["unlisted_change_zat"],
+        member.unlisted_change_zat
+    );
+    let change: u64 = review
+        .outputs
+        .iter()
+        .filter(|output| output.role == OutputRole::OwnedInternal)
+        .map(|output| output.amount_zat)
+        .sum();
+    assert!(change > 0);
+    assert_eq!(member.change_zat, change);
+}
+
+#[test]
+fn round_projection_strict_validator_rejects_tampered_amounts() {
+    let (review, hash) = payment_review();
+    let aggregate = [0x61; 32];
+    let request_digest = [0x62; 32];
+    let bytes = encode_round_review_json(
+        projection_facts(&aggregate, &request_digest),
+        std::iter::once((
+            0,
+            vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
+            hash,
+        )),
+    )
+    .unwrap();
+    let facts = projection_facts(&aggregate, &request_digest);
+    let expected = [RoundMemberEnvelope {
+        ordinal: 0,
+        change_index_unusual: false,
+        coin_funding: presentation::member_coin_funding(&review),
+        amounts: member_amounts(&review).unwrap(),
+        review: RoundMemberJson::new(&review, *hash.as_bytes()),
+    }];
+    assert_eq!(strict_round_review_json(&bytes, &expected, &facts), Ok(()));
+    let original: Value = serde_json::from_slice(&bytes).unwrap();
+    for pointer in [
+        "/content/presentation/external_outgoing_zat",
+        "/content/presentation/unlisted_change_zat",
+        "/content/members/0/amounts/destination_zat",
+        "/content/members/0/amounts/change_zat",
+        "/content/members/0/amounts/retained_zat",
+        "/content/members/0/amounts/unlisted_change_zat",
+    ] {
+        let mut changed = original.clone();
+        let field = changed.pointer_mut(pointer).unwrap();
+        *field = json!(field.as_u64().unwrap() + 1);
+        let mut missing = original.clone();
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        missing
+            .pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key)
+            .unwrap();
+        for tampered in [changed, missing] {
+            assert_eq!(
+                strict_round_review_json(
+                    &serde_json::to_vec(&tampered).unwrap(),
+                    &expected,
+                    &facts
+                ),
+                Err(VaultNativeStatus::BindingMismatch),
+                "{pointer}"
+            );
+        }
+    }
+    let mut extra = original.clone();
+    extra["content"]["members"][0]["amounts"]["fee_zat"] = json!(0);
+    assert_eq!(
+        strict_round_review_json(&serde_json::to_vec(&extra).unwrap(), &expected, &facts),
+        Err(VaultNativeStatus::BindingMismatch)
     );
 }

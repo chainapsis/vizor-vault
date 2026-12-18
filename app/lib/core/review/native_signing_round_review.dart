@@ -44,18 +44,59 @@ final class NativeSigningRoundIntermediate {
   final int valueZat;
 }
 
+/// Display amounts Rust derives from one member's verified outputs. Rust
+/// rereads each against the member before native receives the review.
+final class MemberReviewAmounts {
+  const MemberReviewAmounts({
+    required this.destinationZat,
+    required this.changeZat,
+    required this.retainedZat,
+    required this.unlistedChangeZat,
+  });
+
+  factory MemberReviewAmounts._decode(Object? raw) {
+    final value = _object(raw);
+    _keys(value, const {
+      'destination_zat',
+      'change_zat',
+      'retained_zat',
+      'unlisted_change_zat',
+    });
+    return MemberReviewAmounts(
+      destinationZat: _uint(value['destination_zat'], _maximumMoney),
+      changeZat: _uint(value['change_zat'], _maximumMoney),
+      retainedZat: _uint(value['retained_zat'], _maximumMoney),
+      unlistedChangeZat: _uint(value['unlisted_change_zat'], _maximumMoney),
+    );
+  }
+
+  /// The paying outputs, or the owned destinations of a move.
+  final int destinationZat;
+
+  /// Owned internal outputs.
+  final int changeZat;
+
+  /// What returns to this vault: change, or every output of a Sapling move.
+  final int retainedZat;
+
+  /// Change that is not already shown as a destination.
+  final int unlistedChangeZat;
+}
+
 final class NativeSigningRoundMember {
   const NativeSigningRoundMember._({
     required this.ordinal,
     required this.reviewHashHex,
     required this.changeIndexUnusual,
     required this.coinFunding,
+    required this.amounts,
     required this.review,
   });
   final int ordinal;
   final String reviewHashHex;
   final bool changeIndexUnusual;
   final CoinFunding? coinFunding;
+  final MemberReviewAmounts amounts;
   final NativeSpendReview review;
 }
 
@@ -245,8 +286,7 @@ final class NativeSigningRoundReview {
   List<NativeSigningRoundMember> get members => _paymentContent.members;
   List<NativeSigningRoundIntermediate> get intermediates =>
       _paymentContent.intermediates;
-  int get externalOutgoingZat =>
-      pools.fold(0, (sum, pool) => sum + pool.externalOutputZat);
+  int get externalOutgoingZat => presentation.externalOutgoingZat;
 
   /// Whether the verified round consumes this output as dependency funding.
   bool isIntermediateOutput(int parentOrdinal, SpendOutput output) =>
@@ -256,16 +296,6 @@ final class NativeSigningRoundReview {
             link.pool == output.pool &&
             link.actionIndex == output.actionIndex,
       );
-
-  /// Verified payment output value, including owned external self-payments.
-  int get paymentOutputZat => members.fold(0, (sum, member) {
-    final review = member.review.review;
-    if (intermediates.isEmpty) return sum + review.externalPaymentZat;
-    return sum +
-        review.paymentDestinations
-            .where((output) => !isIntermediateOutput(member.ordinal, output))
-            .fold<int>(0, (memberSum, output) => memberSum + output.amountZat);
-  });
 
   /// Whether any member contains a verified externally owned payment output,
   /// or a Quantum-Safe payment claimed as this vault's that still counts as
@@ -390,6 +420,8 @@ final class PaymentPresentation {
     this.coinFunding,
     this.coinWarning,
     this.publicRecipientCount,
+    this.externalOutgoingZat,
+    this.unlistedChangeZat,
   );
 
   final PaymentAction action;
@@ -398,6 +430,12 @@ final class PaymentPresentation {
   final CoinFunding? coinFunding;
   final CoinWarning? coinWarning;
   final int? publicRecipientCount;
+
+  /// External outputs across the verified aggregate pools.
+  final int externalOutgoingZat;
+
+  /// Round change outside the shown destinations and verified intermediates.
+  final int unlistedChangeZat;
 
   factory PaymentPresentation._decode(Object? raw, {required bool coinFunded}) {
     final value = _object(raw);
@@ -424,6 +462,8 @@ final class PaymentPresentation {
       'action',
       'headline_zat',
       'recipient_count',
+      'external_outgoing_zat',
+      'unlisted_change_zat',
       if (coinFunded) ...{'coin_funding', 'coin_warning'},
       if (batch) 'public_recipient_count',
     });
@@ -443,6 +483,8 @@ final class PaymentPresentation {
       coinFunded ? _coinFunding(value['coin_funding'], aggregate: true) : null,
       warning,
       batch ? _uint(value['public_recipient_count'], recipients) : null,
+      _uint(value['external_outgoing_zat'], _maximumMoney),
+      _uint(value['unlisted_change_zat'], _maximumMoney),
     );
   }
 }
@@ -518,6 +560,7 @@ _PaymentContent _payment(
     _keys(envelope, {
       'ordinal',
       'change_index_unusual',
+      'amounts',
       'review',
       if (coinFunded) 'coin_funding',
     });
@@ -529,6 +572,7 @@ _PaymentContent _payment(
         reviewHashHex: reviewHash,
         changeIndexUnusual: terminalChangeIndexUnusual,
         coinFunding: coinFunded ? _coinFunding(envelope['coin_funding']) : null,
+        amounts: MemberReviewAmounts._decode(envelope['amounts']),
         review: decoded,
       ),
     );

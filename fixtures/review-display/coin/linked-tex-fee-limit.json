@@ -24,7 +24,14 @@
       "fee_zat": 549999,
       "members": [
         {
+          "amounts": {
+            "change_zat": 500000,
+            "destination_zat": 950000,
+            "retained_zat": 500000,
+            "unlisted_change_zat": 500000
+          },
           "change_index_unusual": false,
+          "coin_funding": "quantum_safe",
           "ordinal": 0,
           "review": {
             "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
@@ -138,7 +145,14 @@
           }
         },
         {
+          "amounts": {
+            "change_zat": 0,
+            "destination_zat": 1,
+            "retained_zat": 0,
+            "unlisted_change_zat": 0
+          },
           "change_index_unusual": false,
+          "coin_funding": "transparent",
           "ordinal": 1,
           "review": {
             "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
@@ -266,8 +280,12 @@
       ],
       "presentation": {
         "action": "tex_payment",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "tex_payment",
+        "external_outgoing_zat": 950001,
         "headline_zat": 1,
-        "recipient_count": 2
+        "recipient_count": 2,
+        "unlisted_change_zat": 0
       },
       "total_leaving_zat": 1500000,
       "verified_intermediates": [

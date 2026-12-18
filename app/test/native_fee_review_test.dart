@@ -21,6 +21,7 @@ import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
 
+import 'support/spend_review_fixtures.dart';
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
@@ -308,6 +309,7 @@ void main() {
                     padding: const EdgeInsets.all(20),
                     child: SpendReviewDetails(
                       review: review,
+                      retainedZat: syntheticRetainedZat(review),
                       outputs: verifiedSpendOutputs(
                         review,
                         AccountDisplayName.defaultAccount0,
@@ -369,10 +371,16 @@ void main() {
                           action: ScreenCopy.youSend,
                           accountName: AccountDisplayName.defaultAccount0,
                           review: isRound ? null : direct,
+                          memberAmounts: syntheticMemberAmounts(
+                            isRound ? null : direct,
+                          ),
                           roundReview: isRound ? round : null,
                           detailsContent: isRound
                               ? SigningRoundReviewBody(review: round)
-                              : SpendReviewBody(review: direct),
+                              : SpendReviewBody(
+                                  review: direct,
+                                  retainedZat: syntheticRetainedZat(direct),
+                                ),
                         ),
                       ),
                     ),
@@ -428,7 +436,11 @@ void main() {
                     action: ScreenCopy.youSend,
                     accountName: AccountDisplayName.defaultAccount0,
                     review: review,
-                    detailsContent: SpendReviewBody(review: review),
+                    memberAmounts: syntheticMemberAmounts(review),
+                    detailsContent: SpendReviewBody(
+                      review: review,
+                      retainedZat: syntheticRetainedZat(review),
+                    ),
                   ),
                 ),
               ),
@@ -452,9 +464,13 @@ void main() {
         repeatIndependentRoundMembers(_feeRound('nu7-high'), count: 2),
       );
       final Widget body = switch (surface) {
-        'spend' => SpendReviewBody(review: spend),
+        'spend' => SpendReviewBody(
+          review: spend,
+          retainedZat: syntheticRetainedZat(spend),
+        ),
         'spend-no-summary-fee' => SpendReviewBody(
           review: spend,
+          retainedZat: syntheticRetainedZat(spend),
           showFee: false,
         ),
         _ => SigningRoundReviewBody(review: round),
@@ -514,7 +530,7 @@ void main() {
                     name: 'Vault 1',
                     shortId: null,
                     child: SigningIntentReview(
-                      amountZat: round.paymentOutputZat,
+                      amountZat: round.presentation.headlineZat,
                       action: ScreenCopy.youSend,
                       accountName: AccountDisplayName.defaultAccount0,
                       roundReview: round,
@@ -532,7 +548,7 @@ void main() {
           expect(headline, findsOneWidget);
           expect(
             tester.widget<CurrentReviewActionAmount>(headline).amountZat,
-            round.paymentOutputZat,
+            round.presentation.headlineZat,
           );
           final cards = tester
               .widgetList<VerifiedRecipient>(find.byType(VerifiedRecipient))
@@ -576,7 +592,9 @@ void main() {
           );
           expect(
             semanticHeadline.label,
-            contains(formatZat(round.paymentOutputZat, denomination: 'ZEC')),
+            contains(
+              formatZat(round.presentation.headlineZat, denomination: 'ZEC'),
+            ),
           );
           expect(find.text(ScreenCopy.memoDataDetails), findsOneWidget);
           final details = find.text(ScreenCopy.transactionDetails);

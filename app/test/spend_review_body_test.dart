@@ -48,6 +48,7 @@ Widget frame(
           padding: const EdgeInsets.all(24),
           child: SpendReviewBody(
             review: review,
+            retainedZat: syntheticRetainedZat(review),
             accountName: accountName,
             detailsSemanticsIdentifier:
                 VaultSemanticIds.reviewTransactionDetails,
@@ -101,6 +102,7 @@ void main() {
               padding: const EdgeInsets.all(24),
               child: SpendReviewDetails(
                 review: review,
+                retainedZat: syntheticRetainedZat(review),
                 outputs: verifiedSpendOutputs(
                   review,
                   AccountDisplayName.defaultAccount0,
@@ -161,6 +163,7 @@ void main() {
                   padding: const EdgeInsets.symmetric(horizontal: 36),
                   child: SpendReviewDetails(
                     review: review,
+                    retainedZat: syntheticRetainedZat(review),
                     outputs: verifiedSpendOutputs(
                       review,
                       AccountDisplayName.defaultAccount0,

@@ -8,6 +8,7 @@ import 'package:vizor_vault/core/review/signing_review_keys.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 
+import 'support/synthetic_round_amounts.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/independent_adapter_fixtures.dart';
@@ -988,6 +989,7 @@ void main() {
     pool['net_zat'] =
         ((pool['input_zat'] as int) - (pool['owned_output_zat'] as int))
             .toString();
+    withSyntheticRoundAmounts(source);
     final single = NativeSigningRoundReview.fromNative(
       source,
       expectedBinding: source['review_binding'] as String,
@@ -999,7 +1001,7 @@ void main() {
     expect(single.memberCount, 1);
     expect(single.members.map((member) => member.ordinal), [0]);
     expect(single.externalOutgoingZat, 0);
-    expect(single.paymentOutputZat, amount);
+    expect(single.members.single.amounts.destinationZat, amount);
 
     final repeatedSource = repeatIndependentRoundMembers(source, count: 2);
     final repeated = NativeSigningRoundReview.fromNative(
@@ -1009,6 +1011,9 @@ void main() {
     expect(repeated.memberCount, 2);
     expect(repeated.members.map((member) => member.ordinal), [0, 1]);
     expect(repeated.externalOutgoingZat, 0);
-    expect(repeated.paymentOutputZat, amount * 2);
+    expect(repeated.members.map((member) => member.amounts.destinationZat), [
+      amount,
+      amount,
+    ]);
   });
 }

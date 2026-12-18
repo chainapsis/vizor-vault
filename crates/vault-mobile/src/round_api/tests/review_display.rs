@@ -40,12 +40,35 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/review-display")
 }
 
+/// The projected review carries the amounts the typed-model projection derives.
+fn assert_amounts_match(path: &str, capture: &CapturedRoundReview) {
+    let content = &capture.parsed["content"];
+    let display = &capture.display;
+    for key in ["external_outgoing_zat", "unlisted_change_zat"] {
+        assert_eq!(content["presentation"][key], display[key], "{path} {key}");
+    }
+    let members = content["members"].as_array().unwrap();
+    let rows = display["members"].as_array().unwrap();
+    assert_eq!(members.len(), rows.len(), "{path}");
+    for (member, row) in members.iter().zip(rows) {
+        for key in [
+            "destination_zat",
+            "change_zat",
+            "retained_zat",
+            "unlisted_change_zat",
+        ] {
+            assert_eq!(member["amounts"][key], row[key], "{path} {key}");
+        }
+    }
+}
+
 /// Writes or checks the display file of one independent native review.
 pub(super) fn check_referenced(path: &str, capture: &CapturedRoundReview) {
     assert!(
         REFERENCED.contains(&path),
         "unlisted review display: {path}"
     );
+    assert_amounts_match(path, capture);
     let file = json!({
         "review_path": format!("independent-native-reviews/{path}"),
         "display": capture.display,
@@ -55,6 +78,7 @@ pub(super) fn check_referenced(path: &str, capture: &CapturedRoundReview) {
 
 fn check_embedded(path: &str, capture: &CapturedRoundReview) {
     assert!(EMBEDDED.contains(&path), "unlisted review display: {path}");
+    assert_amounts_match(path, capture);
     let file = json!({
         "review": capture.parsed,
         "display": capture.display,
@@ -135,7 +159,8 @@ pub(super) fn project<'a>(
     };
     let terminal = aggregate.member_change_index_reviews();
     let mut rows = Vec::new();
-    let mut payment_output = 0u64;
+    let mut any_shown = false;
+    let mut unlisted_change = 0u64;
     let mut internal_output = 0u64;
     let mut shielded_increase = 0u64;
     let mut has_external_payment = false;
@@ -187,11 +212,44 @@ pub(super) fn project<'a>(
             .copied()
             .filter(|output| !is_intermediate(ordinal, output))
             .collect();
-        payment_output += if intermediates.is_empty() {
-            review.external_payment_zat
+        // The rows a payment review lists: a Sapling move lists every valued
+        // output, anything else its destinations.
+        let shown: Vec<&SpendOutput> = if sapling_move {
+            review
+                .outputs
+                .iter()
+                .filter(|output| output.amount_zat > 0)
+                .collect()
         } else {
-            recipients.iter().map(|output| output.amount_zat).sum()
+            destinations.clone()
         };
+        let paying: Vec<&SpendOutput> = destinations
+            .iter()
+            .copied()
+            .filter(|output| {
+                matches!(
+                    output.role,
+                    OutputRole::ExternalPayment | OutputRole::ClaimedOwnPayment
+                )
+            })
+            .collect();
+        let change: u64 = internal.iter().map(|output| output.amount_zat).sum();
+        let total: u64 = review.outputs.iter().map(|output| output.amount_zat).sum();
+        let destination = if !paying.is_empty() {
+            paying.iter().map(|output| output.amount_zat).sum()
+        } else if sapling_move || destinations.is_empty() {
+            total
+        } else {
+            destinations.iter().map(|output| output.amount_zat).sum()
+        };
+        any_shown |= shown.iter().any(|output| !is_intermediate(ordinal, output));
+        if !sapling_move {
+            unlisted_change += internal
+                .iter()
+                .filter(|output| !is_intermediate(ordinal, output))
+                .map(|output| output.amount_zat)
+                .sum::<u64>();
+        }
         has_external_payment |= recipients.iter().any(|output| {
             matches!(
                 output.role,
@@ -249,6 +307,10 @@ pub(super) fn project<'a>(
             "sapling_move": sapling_move,
             "moves_between_pools": moves_between_pools,
             "orchard_to_ironwood_zat": orchard_to_ironwood(review),
+            "destination_zat": destination,
+            "change_zat": change,
+            "retained_zat": if sapling_move { total } else { change },
+            "unlisted_change_zat": if !shown.is_empty() && !sapling_move { change } else { 0 },
             "recipients": recipients.iter().map(|output| output_row(output)).collect::<Vec<_>>(),
             "internal_outputs": internal.iter().map(|output| output_row(output)).collect::<Vec<_>>(),
         }));
@@ -264,7 +326,7 @@ pub(super) fn project<'a>(
             .iter()
             .map(|pool| pool.external_output_zat())
             .sum::<u64>(),
-        "payment_output_zat": payment_output,
+        "unlisted_change_zat": if any_shown { unlisted_change } else { 0 },
         "internal_output_zat": internal_output,
         "shielded_value_increase_zat": shielded_increase,
         "has_external_payment": has_external_payment,
@@ -345,6 +407,74 @@ fn linked_transparent_parent_display_matches_live_owner() {
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
     check_embedded(EMBEDDED[0], &capture);
+}
+
+/// The strict read-back refuses a tampered display amount on the round and on
+/// each member of a linked round, whose intermediate is excluded from change.
+#[test]
+fn linked_round_readback_refuses_tampered_amounts() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
+    let begun = prepare_request(
+        fixture.request.clone(),
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let parsed: Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    let external: u64 = snapshot
+        .pools()
+        .iter()
+        .map(|pool| pool.external_output_zat())
+        .sum();
+    assert!(external > 0);
+    assert_eq!(
+        parsed["content"]["presentation"]["external_outgoing_zat"],
+        external
+    );
+    // The parent's change remains; its transparent output funds the child.
+    assert!(
+        parsed["content"]["presentation"]["unlisted_change_zat"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    drop(snapshot);
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+    let mut pointers = vec![
+        "/content/presentation/external_outgoing_zat".to_owned(),
+        "/content/presentation/unlisted_change_zat".to_owned(),
+    ];
+    for member in 0..2 {
+        for key in [
+            "destination_zat",
+            "change_zat",
+            "retained_zat",
+            "unlisted_change_zat",
+        ] {
+            pointers.push(format!("/content/members/{member}/amounts/{key}"));
+        }
+    }
+    for pointer in pointers {
+        let target = pointer.clone();
+        crate::spend_api::mutate_next_round_projection(Box::new(move |actual| {
+            let field = actual.pointer_mut(&target).unwrap();
+            *field = json!(field.as_u64().unwrap() + 1);
+        }));
+        assert!(
+            matches!(
+                prepare_request(
+                    fixture.request.clone(),
+                    SpendPolicy::provisional(crate::selected_network()),
+                    limits(),
+                ),
+                Err(VaultNativeStatus::BindingMismatch)
+            ),
+            "{pointer}"
+        );
+    }
 }
 
 const ABOVE_STANDARD_FEE_INPUT: &str = "above-standard-fee.signer.pczt";

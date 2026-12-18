@@ -53,6 +53,9 @@ void main() {
                           isPassphraseWallet: hidden,
                           roundReview: voting ? round : null,
                           review: voting ? null : spend,
+                          memberAmounts: syntheticMemberAmounts(
+                            voting ? null : spend,
+                          ),
                           detailsContent: const SizedBox.shrink(),
                         ),
                       ),

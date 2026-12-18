@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/spend_review_fixtures.dart';
 import 'support/design_capture.dart';
 import 'support/payment_round_test_fixtures.dart';
 
@@ -99,6 +100,7 @@ void main() {
                     padding: const EdgeInsets.all(24),
                     child: SpendReviewBody(
                       review: review,
+                      retainedZat: syntheticRetainedZat(review),
                       showSigningAccount: false,
                       detailsSemanticsIdentifier:
                           VaultSemanticIds.reviewTransactionDetails,
