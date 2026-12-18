@@ -237,6 +237,12 @@ extension IOSVaultCoordinator {
 
   func passphraseContextKind() -> IOSPassphraseContextKind { walletContext()?.kind ?? .unavailable }
 
+  /// An extra-word open still in progress owns its own custody root.
+  var passphraseOpenInProgress: Bool {
+    guard let operation = operationState.operation, case .read(.passphrase) = operation.intent else { return false }
+    return true
+  }
+
   func closePassphraseContext(completion: ((Result<Bool, IOSVaultFailure>) -> Void)?) {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault else {
