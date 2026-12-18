@@ -3897,6 +3897,12 @@ final class VaultTests: XCTestCase {
     wait(for: [redisplayed], timeout: 15)
     XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
     onMain { XCTAssertTrue(rounds.hasOwner); XCTAssertTrue(root.isCurrent); XCTAssertFalse(rounds.hasCleanupFault) }
+    let followingBegin = vault_custody_round_scan_begin()
+    XCTAssertEqual(followingBegin.status, 0)
+    var following: Result<IOSSigningRoundCoordinator.Adoption, IOSVaultFailure>!
+    onMain { following = rounds.adopt(id: id, begin: followingBegin, storageOwner: root) }
+    XCTAssertNoThrow(try following.get())
+    XCTAssertEqual(vault_round_phase(), VAULT_ROUND_PHASE_SCANNING, "A following scan starts after the close settles")
   }
 
   func testStoragePreparationRequiresExplicitSuccessForEachOperation() {
