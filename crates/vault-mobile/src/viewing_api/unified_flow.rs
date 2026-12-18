@@ -1844,6 +1844,7 @@ fn notice_buffer(ticket: u64, ios: bool) -> crate::VaultMobileBuffer {
         );
     } else if (snapshot.phase == UNIFIED_PHASE_CLOSING || snapshot.phase == UNIFIED_PHASE_DRAINED)
         && (snapshot.refusal != 0 || snapshot.guidance != FLOW_CODE_NONE)
+        && !(snapshot.refusal == 0 && snapshot.guidance == FLOW_CODE_CANCELLED)
         && !flow.notice_error
     {
         flow.notice_error = true;

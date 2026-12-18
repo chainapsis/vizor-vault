@@ -830,6 +830,22 @@ fn cancelled_hidden_open_scan_is_refused() {
 }
 
 #[test]
+fn cancelled_flow_failure_is_not_an_error_event() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    let failed = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_CANCELLED, 0);
+    assert_eq!(failed.status, VaultNativeStatus::Ok);
+    let notice = crate::vault_flow_notice(ticket);
+    // SAFETY: The buffer is released once below.
+    let text = unsafe { std::slice::from_raw_parts(notice.data, notice.len) };
+    assert!(!std::str::from_utf8(text).unwrap().contains("error"));
+    // SAFETY: The pointer came from this library and is released once here.
+    unsafe { crate::vault_mobile_free(notice) };
+    finish_close(ticket, false, false);
+}
+
+#[test]
 fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
