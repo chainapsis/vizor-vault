@@ -60,7 +60,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         if (requestedCase == "actual-keystore-last-removal") {
             removalPhase = arguments?.getString("phase").also {
                 check(it in setOf("create", "remove", "reopen", "restore", "open-restored",
-                    "remove-restored", "create-again", "open-created", "setup-retirement"))
+                    "remove-restored", "create-again", "open-created", "setup-retirement", "duplicate-pin"))
             }
             if (removalPhase == "setup-retirement") {
                 retirementStage = arguments?.getString("stage").also {
@@ -420,6 +420,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             waitForIdleSync()
         }
         fun openedHome() {
+            awaitCondition("h1-credential-dismissed") { !CredentialUi(this).isVisible() }
             awaitCondition("h1-unlock-delivered-to-home") {
                 var settled = false
                 onMain { settled = !activity.nativeVault.isBusy && activity.admissionRefusal(Admit.START) == null &&
@@ -498,17 +499,15 @@ class MultiWalletInstrumentation : Instrumentation() {
                 })
             }
             CredentialUi(this).back()
+            awaitCondition("setup-duplicate-back-returns-to-setup-lock") {
+                flutterNode("vault.screen.setup_lock") != null
+            }
+            clickFlutter("vault.action.back")
             // Cancellation revokes the claimed owner and leaves a public Welcome.
             awaitCondition("setup-duplicate-cancelled-returned-to-welcome") {
                 recoveryOwner(activity) == null &&
                     flutterNode("vault.screen.welcome") != null
             }
-            clickFlutter("vault.action.back")
-            awaitCondition("setup-cancelled-explicit-back-to-entry") {
-                CredentialUi(this).hasLabel("Vizor Vault")
-            }
-            submitPasscode()
-            openedHome()
         }
         fun fillPublicRestore() {
             val input = RecoveryInputUi(this, activity)
@@ -599,7 +598,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             }
         }
         val setup = phase in setOf("create", "restore", "create-again")
-        val coldPIN = phase in setOf("remove", "open-restored", "remove-restored", "open-created")
+        val coldPIN = phase in setOf("remove", "open-restored", "remove-restored", "open-created", "duplicate-pin")
         try {
             if (phase == "setup-retirement") {
                 val stage = checkNotNull(retirementStage)
@@ -643,11 +642,15 @@ class MultiWalletInstrumentation : Instrumentation() {
                 awaitCondition(step) { CredentialUi(this).isVisible() }
                 submitPasscode()
                 openedHome()
+                if (phase == "duplicate-pin") {
+                    checkDuplicateBeforeWords()
+                }
                 if (phase in setOf("remove", "remove-restored")) {
-                    if (phase == "remove") checkDuplicateBeforeWords()
                     var removal: Result<Unit>? = null
+                    step = "h1-removal-request"
                     onMain { activity.presentActualSystemRemoval { removal = it } }
                     awaitCondition("h1-real-removal-pin") { CredentialUi(this).isVisible() }
+                    step = "h1-real-removal-submit"
                     submitPasscode()
                     awaitCondition("h1-removal-complete") { removal != null && !activity.nativeVault.isBusy }
                     removal!!.getOrThrow()
