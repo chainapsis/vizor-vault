@@ -117,17 +117,17 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       output(910000, 8, role: 'owned_internal'),
     ];
   }
-  if (scenario == 'gift-card-100') {
-    // A Vizor Wallet Gift Card group: 100 cards and four change outputs,
-    // all Ironwood, funded by one Ironwood note.
-    inputs = [input(50000000, 0)];
+  if (scenario == 'gift-card-50') {
+    // One transaction of a Vizor Wallet Gift Card group: 50 cards and four
+    // change outputs, all Ironwood, funded by one Ironwood note.
+    inputs = [input(10010000, 0)];
     outputs = [
-      for (var index = 0; index < 100; index++)
+      for (var index = 0; index < 50; index++)
         output(100000, index)
           ..['memo'] = [0xf6, ...List<int>.filled(511, 0)]
           ..['memo_kind'] = 'empty',
-      for (var index = 100; index < 104; index++)
-        output(9997500, index, role: 'owned_internal'),
+      for (var index = 50; index < 54; index++)
+        output(1250000, index, role: 'owned_internal'),
     ];
   }
   if (scenario == 'three-mixed-recipients' ||

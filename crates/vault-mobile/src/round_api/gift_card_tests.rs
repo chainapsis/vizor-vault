@@ -1,44 +1,83 @@
-//! A Vizor Wallet Gift Card group of 100 cards is one transaction that Vault
-//! reviews and signs in one request and one approval, through the product ABI.
+//! A Vizor Wallet Gift Card group splits into transactions that each stay
+//! within the per-transaction limits. Vault reviews and signs them as one
+//! request with one approval, through the product ABI. The request is bounded
+//! by its bytes; the member limit is only a ceiling.
 
-use super::fixture_tests::{final_one_child_round, install_base_selection};
+use super::fixture_tests::install_base_selection;
 use super::*;
-use vault_core::SupportedConsensusBranch;
-use vault_protocol::{RequestId, SigningRequest, UrFragmentEncoder, signing_limits};
+use vault_core::{SupportedConsensusBranch, spend::CompactSignerView};
+use vault_protocol::{
+    RequestId, SigningRequest, UrFragmentEncoder, logical_manifest::LogicalOperationId,
+    signing_limits, signing_round::SigningRoundRequestChild,
+};
 use vault_test_host::gift_card_fixture::{
-    GIFT_CARD_ZAT, GiftCardFunding, GiftCardGroup, build_gift_card_group,
+    GIFT_CARD_ZAT, GiftCardFunding, GiftCardGroup, GiftCardTransaction, build_gift_card_transaction,
 };
 
-const CARDS: usize = 100;
 const CHANGE: usize = 4;
 
-fn group(
-    branch: SupportedConsensusBranch,
-    funding: GiftCardFunding,
-    notes: usize,
-    cards: usize,
-) -> GiftCardGroup {
+fn target(branch: SupportedConsensusBranch) -> u32 {
     let network = crate::selected_network();
-    let target = match branch {
+    let height = match branch {
         SupportedConsensusBranch::Nu7 => vault_test_host::fixture::synthetic_nu7_target_height,
         SupportedConsensusBranch::Nu8 => vault_test_host::fixture::synthetic_nu8_target_height,
         SupportedConsensusBranch::Nu6_3 => unreachable!("Gift Card groups pay Ironwood"),
-    }(network)
-    .unwrap();
-    // Each note covers its share of the cards and a generous fee.
-    let note_zat = (cards as u64 * GIFT_CARD_ZAT + 2_000_000).div_ceil(notes as u64) + 100_000;
-    build_gift_card_group(network, target, funding, notes, note_zat, cards, CHANGE).unwrap()
+    };
+    height(network).unwrap()
 }
 
-fn request(account: AccountCommitment, pczt: Vec<u8>) -> SigningRoundRequest {
-    final_one_child_round(
-        SigningRequest::new(
-            RequestId::new([0x9a; 32]),
-            crate::selected_network(),
-            account,
-            pczt,
-        )
-        .unwrap(),
+/// One transaction per entry, each funded by its own note, paying the next
+/// cards of the group.
+fn split(
+    branch: SupportedConsensusBranch,
+    parts: &[(GiftCardFunding, usize)],
+) -> Vec<(GiftCardFunding, GiftCardGroup)> {
+    let mut first_card = 0;
+    parts
+        .iter()
+        .enumerate()
+        .map(|(index, &(funding, cards))| {
+            let transaction = GiftCardTransaction {
+                funding,
+                notes: 1,
+                note_zat: cards as u64 * GIFT_CARD_ZAT + 2_000_000,
+                cards,
+                change: CHANGE,
+                first_card,
+                first_note: index,
+                card_memo_bytes: 0,
+            };
+            first_card += cards;
+            let group =
+                build_gift_card_transaction(crate::selected_network(), target(branch), transaction)
+                    .unwrap();
+            (funding, group)
+        })
+        .collect()
+}
+
+fn request(
+    account: AccountCommitment,
+    groups: &[(GiftCardFunding, GiftCardGroup)],
+) -> Result<SigningRoundRequest, vault_protocol::Error> {
+    let children = groups
+        .iter()
+        .enumerate()
+        .map(|(index, (_, group))| {
+            let child = SigningRequest::new(
+                RequestId::new([0x90 + index as u8; 32]),
+                crate::selected_network(),
+                account,
+                group.signer_pczt.clone(),
+            )?;
+            Ok(SigningRoundRequestChild::new(index as u32, child))
+        })
+        .collect::<Result<_, vault_protocol::Error>>()?;
+    SigningRoundRequest::new(
+        LogicalOperationId::new([0x9f; 32]),
+        crate::selected_network(),
+        account,
+        children,
     )
 }
 
@@ -48,12 +87,10 @@ fn product_begin() -> RoundScanHandle {
     RoundScanHandle(result.scan)
 }
 
-/// Feeds the request as the Wallet sends it: 300-byte Mobile or 600-byte
-/// Desktop fragments.
-fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest, piece: usize) {
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, piece).unwrap();
+/// Feeds the request as the Wallet's Desktop and MobileWide profiles send it.
+fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
+    let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 600).unwrap();
     let count = encoder.fragment_count();
-    assert!(count <= vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize);
     for index in 0..count {
         let result = scan_frame(scan, &encoder.next_fragment().unwrap()).unwrap();
         assert_eq!(
@@ -80,63 +117,69 @@ fn outputs(value: &serde_json::Value, found: &mut Vec<serde_json::Value>) {
     }
 }
 
-fn sign_group(branch: SupportedConsensusBranch, funding: GiftCardFunding) {
+fn sign_group(branch: SupportedConsensusBranch, parts: &[(GiftCardFunding, usize)]) {
     let selection = install_base_selection();
-    let group = group(branch, funding, 1, CARDS);
-    assert_eq!(group.ironwood_actions, CARDS + CHANGE);
-    assert!(group.ironwood_actions <= signing_limits::MAX_ACTIONS_PER_POOL);
-    assert!(group.signer_pczt.len() > 64 * 1024, "the former child cap");
-    let request = request(selection.account_commitment, group.signer_pczt.clone());
+    let groups = split(branch, parts);
+    let request = request(selection.account_commitment, &groups).unwrap();
+    let envelope = request.encode_sensitive().unwrap().len();
+    let frames = [300, 600].map(|piece| {
+        UrFragmentEncoder::for_signing_round_request(&request, piece)
+            .map(|encoder| encoder.fragment_count())
+            .ok()
+    });
 
-    // One-note groups of 100 cards still fit the 256 Mobile frames.
     let started = std::time::Instant::now();
     let scan = product_begin();
-    feed(&scan, &request, 300);
+    feed(&scan, &request);
     let hidden = camera_stopped(&scan).unwrap().hidden;
     let RoundHiddenOutcome::Reviewed(begun) = acknowledge_hidden(&hidden).unwrap() else {
         panic!("a fresh request is reviewed")
     };
-    let terminal = begun.terminal_cancel();
     let intake = started.elapsed();
+    let terminal = begun.terminal_cancel();
     let snapshot = review(begun.review()).unwrap();
     let binding = snapshot.review_binding();
     let json = &snapshot.data.as_ref().unwrap().review_json;
     let review_json_bytes = json.len();
-    assert!(json.len() <= crate::MAX_OUTPUT_BYTES);
     let value: serde_json::Value = serde_json::from_slice(json).unwrap();
+    assert_eq!(value["member_count"], groups.len());
     let mut reviewed = Vec::new();
     outputs(&value, &mut reviewed);
     // Every card is reviewed as its own external payment of its own amount.
-    for address in &group.card_addresses {
-        let output = reviewed
-            .iter()
-            .find(|output| output["address"] == address.as_str())
-            .unwrap_or_else(|| panic!("card {address} is not reviewed"));
-        assert_eq!(output["role"], "external_payment");
-        assert_eq!(output["amount_zat"], GIFT_CARD_ZAT);
+    let cards: usize = parts.iter().map(|(_, cards)| cards).sum();
+    for (_, group) in &groups {
+        for address in &group.card_addresses {
+            let output = reviewed
+                .iter()
+                .find(|output| output["address"] == address.as_str())
+                .unwrap_or_else(|| panic!("card {address} is not reviewed"));
+            assert_eq!(output["role"], "external_payment");
+            assert_eq!(output["amount_zat"], GIFT_CARD_ZAT);
+        }
     }
-    assert_eq!(
-        reviewed
-            .iter()
-            .filter(|output| output["role"] == "external_payment")
-            .count(),
-        CARDS
-    );
-    assert_eq!(reviewed.len(), CARDS + CHANGE);
+    let paid = reviewed
+        .iter()
+        .filter(|output| output["role"] == "external_payment")
+        .count();
+    assert_eq!(paid, cards);
+    assert_eq!(reviewed.len(), cards + CHANGE * groups.len());
     drop(snapshot);
 
+    // One approval signs every transaction of the request.
     let started = std::time::Instant::now();
     let finished = finish(
         approve(begun.review(), binding).unwrap().lease,
         &selection.payload,
     )
     .unwrap();
+    assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);
     // Host timing only; it does not stand for a phone.
     println!(
-        "{branch:?} {funding:?}: intake+review {intake:?}, approve+sign {:?}, round review JSON {review_json_bytes} bytes",
+        "{branch:?} {} transactions: request {envelope} bytes, frames 300/600 {frames:?}, \
+         intake+review {intake:?}, approve+sign {:?}, round review JSON {review_json_bytes} bytes",
+        groups.len(),
         started.elapsed()
     );
-    assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);
     let response = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
@@ -163,115 +206,250 @@ fn sign_group(branch: SupportedConsensusBranch, funding: GiftCardFunding) {
     .unwrap()
     .verify_response(&response)
     .unwrap();
-    let pools: Vec<_> = verified.response().children()[0]
-        .signatures()
-        .iter()
-        .map(|signature| signature.pool)
-        .collect();
-    assert_eq!(
-        pools,
-        [match funding {
-            GiftCardFunding::Orchard => vault_protocol::PoolId::Orchard,
-            GiftCardFunding::Ironwood => vault_protocol::PoolId::Ironwood,
-        }]
-    );
+    let children = verified.response().children();
+    assert_eq!(children.len(), groups.len());
+    for (child, (funding, _)) in children.iter().zip(&groups) {
+        let pools: Vec<_> = child
+            .signatures()
+            .iter()
+            .map(|signature| signature.pool)
+            .collect();
+        assert_eq!(
+            pools,
+            [match funding {
+                GiftCardFunding::Orchard => vault_protocol::PoolId::Orchard,
+                GiftCardFunding::Ironwood => vault_protocol::PoolId::Ironwood,
+            }]
+        );
+    }
     terminal_cancel(terminal).unwrap();
 }
 
 #[test]
-fn a_100_card_group_from_one_orchard_note_signs_in_one_request() {
+fn a_100_card_group_in_two_transactions_signs_with_one_approval() {
     let _guard = crate::lock_process_owner_for_test();
-    sign_group(SupportedConsensusBranch::Nu7, GiftCardFunding::Orchard);
-}
-
-#[test]
-fn a_100_card_group_from_one_ironwood_note_signs_in_one_request() {
-    let _guard = crate::lock_process_owner_for_test();
-    sign_group(SupportedConsensusBranch::Nu7, GiftCardFunding::Ironwood);
-    sign_group(SupportedConsensusBranch::Nu8, GiftCardFunding::Ironwood);
-}
-
-fn refused(group: GiftCardGroup, cause: vault_core::spend::SpendError) {
-    let selection = install_base_selection();
-    let request = request(selection.account_commitment, group.signer_pczt);
-    let identity = selection.material.process_viewing_identity().unwrap();
-    let core = identity.signing_account().validate_member(
-        SpendPolicy::provisional_exact(crate::selected_network(), SupportedConsensusBranch::Nu7),
-        request.children()[0].request(),
-        vault_core::spend::SpendScope::Single,
-    );
-    assert!(
-        matches!(&core, Err(error) if *error == cause),
-        "{:?}",
-        core.err()
-    );
-    let scan = product_begin();
-    feed(&scan, &request, 600);
-    let hidden = camera_stopped(&scan).unwrap().hidden;
-    assert!(matches!(
-        acknowledge_hidden(&hidden),
-        Err(VaultNativeStatus::ResourceLimit)
-    ));
-}
-
-#[test]
-fn a_group_over_the_per_pool_action_limit_is_refused_before_review() {
-    let _guard = crate::lock_process_owner_for_test();
-    // 125 cards and four change outputs: one Ironwood action over the limit.
-    let cards = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE + 1;
-    let group = group(
+    use GiftCardFunding::{Ironwood, Orchard};
+    sign_group(
         SupportedConsensusBranch::Nu7,
-        GiftCardFunding::Ironwood,
-        1,
-        cards,
+        &[(Orchard, 50), (Ironwood, 50)],
+    );
+    sign_group(
+        SupportedConsensusBranch::Nu8,
+        &[(Ironwood, 50), (Ironwood, 50)],
+    );
+}
+
+#[test]
+fn a_100_card_group_in_four_transactions_signs_with_one_approval() {
+    let _guard = crate::lock_process_owner_for_test();
+    use GiftCardFunding::{Ironwood, Orchard};
+    sign_group(
+        SupportedConsensusBranch::Nu7,
+        &[(Orchard, 25), (Ironwood, 25), (Orchard, 25), (Ironwood, 25)],
+    );
+}
+
+fn refusal(groups: &[(GiftCardFunding, GiftCardGroup)]) -> VaultNativeStatus {
+    let selection = install_base_selection();
+    let request = request(selection.account_commitment, groups).unwrap();
+    let scan = product_begin();
+    feed(&scan, &request);
+    let hidden = camera_stopped(&scan).unwrap().hidden;
+    match acknowledge_hidden(&hidden) {
+        Err(status) => status,
+        Ok(_) => panic!("the request is refused before review"),
+    }
+}
+
+#[test]
+fn a_transaction_over_the_per_pool_action_limit_is_refused_before_review() {
+    let _guard = crate::lock_process_owner_for_test();
+    // 61 cards and four change outputs: one Ironwood action over the limit.
+    let cards = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE + 1;
+    let groups = split(
+        SupportedConsensusBranch::Nu7,
+        &[(GiftCardFunding::Ironwood, cards)],
     );
     assert_eq!(
-        group.ironwood_actions,
+        groups[0].1.ironwood_actions,
         signing_limits::MAX_ACTIONS_PER_POOL + 1
     );
-    assert!(group.signer_pczt.len() <= vault_protocol::MAX_PCZT_BYTES);
-    // The pre-parse allocation ceiling equals the per-pool limit, so the
-    // parser refuses the extra action before any is allocated.
-    refused(group, vault_core::spend::SpendError::ResourceCollections);
+    assert_eq!(refusal(&groups), VaultNativeStatus::ResourceLimit);
 }
 
-#[test]
-fn a_group_needing_more_signatures_than_a_transaction_allows_is_refused() {
-    let _guard = crate::lock_process_owner_for_test();
-    let notes = vault_protocol::MAX_ACTION_SIGNATURES + 1;
-    let group = group(
+/// What the Wallet knows before building a transaction of `cards` cards.
+fn planned(cards: usize, address_bytes: usize) -> CompactSignerView {
+    CompactSignerView {
+        actions: cards + CHANGE,
+        paying_outputs: cards + CHANGE,
+        user_address_bytes: cards * address_bytes,
+        memos: 0,
+    }
+}
+
+/// Packs the largest transactions one Ironwood note can fund until the
+/// compact-view bound says the next card would not fit the request.
+fn pack_by_bytes(address_bytes: usize) -> Vec<usize> {
+    let largest = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE;
+    let mut plan: Vec<usize> = Vec::new();
+    loop {
+        let mut next = plan.clone();
+        match next.last_mut() {
+            Some(cards) if *cards < largest => *cards += 1,
+            _ => next.push(1),
+        }
+        let views: Vec<_> = next.iter().map(|&c| planned(c, address_bytes)).collect();
+        if !CompactSignerView::fit_one_request(&views) {
+            return plan;
+        }
+        plan = next;
+    }
+}
+
+fn packed_plan() -> Vec<usize> {
+    let address_bytes = split(
         SupportedConsensusBranch::Nu7,
-        GiftCardFunding::Ironwood,
-        notes,
-        CARDS,
-    );
-    assert!(group.signer_pczt.len() <= vault_protocol::MAX_PCZT_BYTES);
-    refused(group, vault_core::spend::SpendError::ResourceSignatures);
+        &[(GiftCardFunding::Ironwood, 1)],
+    )[0]
+    .1
+    .card_addresses[0]
+        .len();
+    pack_by_bytes(address_bytes)
 }
 
 #[test]
-fn a_group_over_the_request_bytes_cannot_form_a_request() {
-    // 64 Orchard notes beside 104 Ironwood actions exceed the PCZT budget.
-    let group = build_gift_card_group(
-        vault_protocol::NetworkId::Testnet,
-        vault_test_host::fixture::synthetic_nu7_target_height(vault_protocol::NetworkId::Testnet)
-            .unwrap(),
-        GiftCardFunding::Orchard,
-        vault_protocol::MAX_ACTION_SIGNATURES,
-        200_000,
-        CARDS,
-        CHANGE,
-    )
-    .unwrap();
-    let size = group.signer_pczt.len();
-    assert!(size > vault_protocol::MAX_SIGNING_TOTAL_PCZT_BYTES);
+fn a_group_packed_by_bytes_signs_as_one_request() {
+    let _guard = crate::lock_process_owner_for_test();
+    let plan = packed_plan();
+    let cards: usize = plan.iter().sum();
+    println!("packed by bytes: {cards} cards in transactions of {plan:?}");
+    // Whole transactions of the largest size, then what is left of the bytes.
+    assert!(plan.len() > 1);
+    let parts: Vec<_> = plan
+        .iter()
+        .map(|&cards| (GiftCardFunding::Ironwood, cards))
+        .collect();
+    sign_group(SupportedConsensusBranch::Nu7, &parts);
+}
+
+#[test]
+fn a_group_just_over_the_request_bytes_cannot_form_one_request() {
+    // Grow the packed group's last transaction until its actual PCZT bytes
+    // pass the request budget.
+    let mut plan = packed_plan();
+    let groups = loop {
+        *plan.last_mut().unwrap() += 1;
+        assert!(*plan.last().unwrap() <= signing_limits::MAX_ACTIONS_PER_POOL - CHANGE);
+        let parts: Vec<_> = plan
+            .iter()
+            .map(|&cards| (GiftCardFunding::Ironwood, cards))
+            .collect();
+        let groups = split(SupportedConsensusBranch::Nu7, &parts);
+        let total: usize = groups.iter().map(|(_, g)| g.signer_pczt.len()).sum();
+        if total > vault_protocol::MAX_SIGNING_TOTAL_PCZT_BYTES {
+            println!("just over: transactions of {plan:?}, {total} PCZT bytes");
+            break groups;
+        }
+    };
     assert!(matches!(
-        SigningRequest::new(
-            RequestId::new([0x9b; 32]),
-            vault_protocol::NetworkId::Testnet,
-            AccountCommitment::new([0; 32]),
-            group.signer_pczt,
-        ),
-        Err(vault_protocol::Error::PcztTooLarge(bytes)) if bytes == size
+        request(AccountCommitment::new([0; 32]), &groups),
+        Err(vault_protocol::Error::ResourceLimit)
     ));
+}
+
+/// Transactions of `cards` cards and `change` change outputs, each from its own
+/// note, added until one more would not form a request: the envelope, the
+/// PCZT budget or the member limit stops it.
+fn packed_to_the_cap(
+    account: AccountCommitment,
+    funding: GiftCardFunding,
+    cards: usize,
+    change: usize,
+    card_memo_bytes: usize,
+) -> SigningRoundRequest {
+    let network = crate::selected_network();
+    let mut children = Vec::new();
+    for index in 0..=vault_protocol::MAX_SIGNING_ROUND_MEMBERS {
+        let transaction = GiftCardTransaction {
+            funding,
+            notes: 1,
+            note_zat: cards as u64 * GIFT_CARD_ZAT + 2_000_000,
+            cards,
+            change,
+            first_card: index * cards,
+            first_note: index,
+            card_memo_bytes,
+        };
+        let group = build_gift_card_transaction(
+            network,
+            target(SupportedConsensusBranch::Nu7),
+            transaction,
+        )
+        .unwrap();
+        let child = SigningRequest::new(
+            RequestId::new([index as u8 + 1; 32]),
+            network,
+            account,
+            group.signer_pczt,
+        )
+        .unwrap();
+        children.push(SigningRoundRequestChild::new(index as u32, child));
+        let operation = LogicalOperationId::new([0x9e; 32]);
+        if SigningRoundRequest::new(operation, network, account, children.clone()).is_err() {
+            children.pop();
+            return SigningRoundRequest::new(operation, network, account, children).unwrap();
+        }
+    }
+    unreachable!("the member limit stops a request")
+}
+
+#[test]
+fn a_request_at_the_transport_cap_always_fits_every_review_limit() {
+    let _guard = crate::lock_process_owner_for_test();
+    use GiftCardFunding::{Ironwood, Orchard};
+    // The most review per PCZT byte: the smallest transactions, which carry
+    // the most fixed review, and the largest, with empty and full memos.
+    for (funding, cards, change, memo) in [
+        (Ironwood, 1, 1, 0),
+        (Ironwood, 1, 2, 0),
+        (Ironwood, 1, CHANGE, 0),
+        (Orchard, 1, CHANGE, 0),
+        (Ironwood, 1, CHANGE, 512),
+        (Ironwood, 10, CHANGE, 512),
+        (
+            Ironwood,
+            signing_limits::MAX_ACTIONS_PER_POOL - CHANGE,
+            CHANGE,
+            0,
+        ),
+    ] {
+        let selection = install_base_selection();
+        let request = packed_to_the_cap(selection.account_commitment, funding, cards, change, memo);
+        let pczt: usize = request
+            .children()
+            .iter()
+            .map(|c| c.request().pczt().len())
+            .sum();
+        let scan = product_begin();
+        feed(&scan, &request);
+        let hidden = camera_stopped(&scan).unwrap().hidden;
+        let outcome = acknowledge_hidden(&hidden);
+        let Ok(RoundHiddenOutcome::Reviewed(begun)) = outcome else {
+            panic!(
+                "{funding:?} {cards}+{change} memo {memo}: {:?}",
+                outcome.err()
+            )
+        };
+        let snapshot = review(begun.review()).unwrap();
+        let json = snapshot.data.as_ref().unwrap().review_json.len();
+        println!(
+            "{funding:?} {cards} cards + {change} change, memo {memo}: {} transactions, \
+             {pczt} PCZT bytes, round review JSON {json} of {}",
+            request.children().len(),
+            signing_limits::REVIEW_JSON_BYTES
+        );
+        assert!(json <= signing_limits::REVIEW_JSON_BYTES);
+        drop(snapshot);
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
 }

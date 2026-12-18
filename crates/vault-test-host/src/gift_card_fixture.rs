@@ -50,6 +50,25 @@ pub struct GiftCardGroup {
     pub fee_zat: u64,
 }
 
+/// One transaction of a group that may be split into several. Transactions
+/// of one signing request take distinct cards and distinct notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GiftCardTransaction {
+    pub funding: GiftCardFunding,
+    /// Equal notes of `note_zat` in `funding`'s pool.
+    pub notes: usize,
+    pub note_zat: u64,
+    pub cards: usize,
+    /// Internal change outputs.
+    pub change: usize,
+    /// The index of this transaction's first card in the group.
+    pub first_card: usize,
+    /// The index of this transaction's first funding note.
+    pub first_note: usize,
+    /// Bytes of a text memo on every card; zero leaves the memo empty.
+    pub card_memo_bytes: usize,
+}
+
 /// Builds a group of `cards` cards and `change` internal change outputs,
 /// funded by `notes` equal notes of `note_zat` in `funding`'s pool, at the
 /// given target height.
@@ -62,6 +81,40 @@ pub fn build_gift_card_group(
     cards: usize,
     change: usize,
 ) -> Result<GiftCardGroup> {
+    let transaction = GiftCardTransaction {
+        funding,
+        notes,
+        note_zat,
+        cards,
+        change,
+        first_card: 0,
+        first_note: 0,
+        card_memo_bytes: 0,
+    };
+    build_gift_card_transaction(network, target_height, transaction)
+}
+
+/// Builds one transaction of a group.
+pub fn build_gift_card_transaction(
+    network: vault_protocol::NetworkId,
+    target_height: u32,
+    transaction: GiftCardTransaction,
+) -> Result<GiftCardGroup> {
+    let GiftCardTransaction {
+        funding,
+        notes,
+        note_zat,
+        cards,
+        change,
+        first_card,
+        first_note,
+        card_memo_bytes,
+    } = transaction;
+    let card_memo = if card_memo_bytes == 0 {
+        MemoBytes::empty()
+    } else {
+        MemoBytes::from_bytes(&vec![b'm'; card_memo_bytes]).context("card memo")?
+    };
     ensure!(notes > 0 && cards > 0 && change > 0, "empty group");
     let params = synthetic_schedule(network);
     let coin = params.network_type().coin_type();
@@ -74,7 +127,7 @@ pub fn build_gift_card_group(
             .map_err(|_| anyhow::anyhow!("derive synthetic recipient key"))?,
     );
     let receivers: Vec<_> = (0..cards)
-        .map(|i| recipient.address_at(1_000 + i as u32, Scope::External))
+        .map(|i| recipient.address_at((1_000 + first_card + i) as u32, Scope::External))
         .collect();
     let card_addresses: Vec<String> = receivers
         .iter()
@@ -90,7 +143,13 @@ pub fn build_gift_card_group(
             .encode(&params)
         })
         .collect();
-    let (anchor, witnessed) = funding_notes(&fvk, funding, notes, note_zat, target_height)?;
+    let (anchor, witnessed) = funding_notes(
+        &fvk,
+        funding,
+        first_note..first_note + notes,
+        note_zat,
+        target_height,
+    )?;
     let orchard_pool = funding == GiftCardFunding::Orchard;
 
     let build = |change_zat: &[u64]| {
@@ -123,7 +182,7 @@ pub fn build_gift_card_group(
                     Some(fvk.to_ovk(Scope::External)),
                     *receiver,
                     Zatoshis::const_from_u64(GIFT_CARD_ZAT),
-                    MemoBytes::empty(),
+                    card_memo.clone(),
                 )
                 .map_err(|error| anyhow::anyhow!("add card output: {error:?}"))?;
         }
@@ -211,7 +270,7 @@ pub fn build_gift_card_group(
 fn funding_notes(
     fvk: &FullViewingKey,
     funding: GiftCardFunding,
-    notes: usize,
+    notes: std::ops::Range<usize>,
     note_zat: u64,
     target_height: u32,
 ) -> Result<(
@@ -227,8 +286,8 @@ fn funding_notes(
     let incoming = fvk.to_ivk(Scope::External).prepare();
     let mut tree =
         ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
-    let mut found = Vec::with_capacity(notes);
-    for i in 0..notes {
+    let mut found = Vec::with_capacity(notes.len());
+    for i in notes.clone() {
         let mut builder = orchard::builder::Builder::new(
             orchard::builder::BundleType::DEFAULT,
             version,
@@ -270,7 +329,7 @@ fn funding_notes(
         found.push(note);
     }
     tree.checkpoint(target_height - 1)?;
-    let mut witnessed = Vec::with_capacity(notes);
+    let mut witnessed = Vec::with_capacity(notes.len());
     let mut anchor = None;
     for (position, note) in found.into_iter().enumerate() {
         let path = tree

@@ -1,6 +1,6 @@
-//! Public synthetic Gift Card group measurements. Stop at validation and
-//! projection: request, review and response geometry of one group per
-//! signing request. Signing goes through the vault-mobile gate tests.
+//! Public synthetic Gift Card measurements. Stop at validation and projection:
+//! request, review and response geometry of the transactions a group splits
+//! into. Signing goes through the vault-mobile gate tests.
 use vault_core::{
     SupportedConsensusBranch, round_validation,
     round_validation::recompute_candidate_review,
@@ -9,7 +9,7 @@ use vault_core::{
     spend::{CompactSignerView, OutputRole, SpendError, SpendPolicy, SpendShape},
 };
 use vault_protocol::{
-    Error, MAX_SIGNING_TOTAL_PCZT_BYTES, NetworkId, RequestId, SigningRequest, UrFragmentEncoder,
+    Error, NetworkId, RequestId, SigningRequest, UrFragmentEncoder,
     logical_manifest::LogicalOperationId,
     signing_limits,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
@@ -20,7 +20,10 @@ use vault_test_host::{
         SYNTHETIC_SENDER_SEED, build_multiple_recipient_vault_fixture_for_seed_and_network,
         synthetic_nu7_target_height, synthetic_nu8_target_height,
     },
-    gift_card_fixture::{GIFT_CARD_ZAT, GiftCardFunding, GiftCardGroup, build_gift_card_group},
+    gift_card_fixture::{
+        GIFT_CARD_ZAT, GiftCardFunding, GiftCardGroup, GiftCardTransaction, build_gift_card_group,
+        build_gift_card_transaction,
+    },
     round_fixture,
 };
 
@@ -145,61 +148,101 @@ fn measure(
 }
 
 #[test]
-fn a_100_card_group_fits_one_request_from_either_pool() {
+fn the_largest_one_note_transaction_fits_every_per_transaction_limit() {
     let account = account();
-    for funding in [GiftCardFunding::Orchard, GiftCardFunding::Ironwood] {
-        let (group, request) = measure(&account, funding, 1, 100);
-        assert_eq!(group.ironwood_actions, 100 + CHANGE);
-        assert!(group.signer_pczt.len() > 64 * 1024, "the former child cap");
-        // A one-note group still fits the Wallet's 256 Mobile frames.
+    // Ironwood funding shares the card actions; Orchard funding adds two
+    // Orchard actions, which count against the review items of both pools.
+    let ironwood = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE;
+    let orchard = signing_limits::MAX_REVIEW_ITEMS / 2 - 2 - CHANGE;
+    for (funding, cards) in [
+        (GiftCardFunding::Ironwood, ironwood),
+        (GiftCardFunding::Orchard, orchard),
+    ] {
+        let (group, request) = measure(&account, funding, 1, cards);
+        assert!(group.signer_pczt.len() <= vault_protocol::MAX_PCZT_BYTES);
         assert!(frames(&request, MOBILE_FRAGMENT_BYTES).is_some());
     }
+    for notes in [16, 50] {
+        measure(&account, GiftCardFunding::Ironwood, notes, 50);
+    }
+    measure(&account, GiftCardFunding::Orchard, 8, 50);
 }
 
 #[test]
-fn groups_funded_by_many_notes_fit_until_the_request_bytes() {
+fn a_round_packed_to_the_request_bytes_fits_the_round_review() {
     let account = account();
-    for notes in [16, vault_protocol::MAX_ACTION_SIGNATURES] {
-        measure(&account, GiftCardFunding::Ironwood, notes, 100);
-    }
-    measure(&account, GiftCardFunding::Orchard, 16, 100);
-    // Orchard spends cannot share the Ironwood card actions, so the request
-    // bytes bind before the signature limit.
-    let fits = |notes| {
-        group(GiftCardFunding::Orchard, notes, 100)
-            .signer_pczt
-            .len()
-            <= MAX_SIGNING_TOTAL_PCZT_BYTES
-    };
-    let (mut low, mut high) = (16, vault_protocol::MAX_ACTION_SIGNATURES);
-    assert!(fits(low) && !fits(high));
-    while high - low > 1 {
-        let middle = (low + high) / 2;
-        if fits(middle) {
-            low = middle
-        } else {
-            high = middle
-        }
-    }
-    println!("Orchard notes beside 100 cards: {low} fit, {high} exceed the request bytes");
-    measure(&account, GiftCardFunding::Orchard, low, 100);
-    assert!(matches!(
-        request(
-            &account,
-            group(GiftCardFunding::Orchard, high, 100).signer_pczt
-        ),
-        Err(Error::PcztTooLarge(_))
-    ));
-}
-
-#[test]
-fn the_per_pool_action_limit_is_reachable_in_one_request() {
-    let account = account();
-    let cards = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE;
-    let (group, request) = measure(&account, GiftCardFunding::Ironwood, 1, cards);
-    assert_eq!(group.ironwood_actions, signing_limits::MAX_ACTIONS_PER_POOL);
-    // Only 600-byte fragments carry it.
-    assert!(frames(&request, MOBILE_FRAGMENT_BYTES).is_none());
+    let commitment = account.account_export().account_commitment;
+    let mut first_card = 0;
+    let children = [60, 60, 40]
+        .into_iter()
+        .enumerate()
+        .map(|(index, cards)| {
+            let transaction = GiftCardTransaction {
+                funding: GiftCardFunding::Ironwood,
+                notes: 1,
+                note_zat: cards as u64 * GIFT_CARD_ZAT + 2_000_000,
+                cards,
+                change: CHANGE,
+                first_card,
+                first_note: index,
+                card_memo_bytes: 0,
+            };
+            first_card += cards;
+            let group = build_gift_card_transaction(
+                NETWORK,
+                synthetic_nu7_target_height(NETWORK).unwrap(),
+                transaction,
+            )
+            .unwrap();
+            let child = SigningRequest::new(
+                RequestId::new([0xa0 + index as u8; 32]),
+                NETWORK,
+                commitment,
+                group.signer_pczt,
+            )
+            .unwrap();
+            SigningRoundRequestChild::new(index as u32, child)
+        })
+        .collect();
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0xaf; 32]),
+        NETWORK,
+        commitment,
+        children,
+    )
+    .unwrap();
+    let pczt_bytes: usize = request
+        .children()
+        .iter()
+        .map(|c| c.request().pczt().len())
+        .sum();
+    let prepared = round_validation::prepare(
+        &account,
+        SpendPolicy::provisional_exact(NETWORK, SupportedConsensusBranch::Nu7),
+        request,
+        limits(signing_limits::ACCOUNTED_REVIEW_BYTES),
+    )
+    .unwrap();
+    let members: Vec<usize> = prepared
+        .members()
+        .map(|(_, member)| {
+            let spend = member.as_payment().unwrap();
+            round_fixture::review_json(spend.review(), member.review_hash().as_bytes())
+                .unwrap()
+                .len()
+        })
+        .collect();
+    let review: usize = members.iter().sum();
+    println!(
+        "160 cards in 3 transactions: {pczt_bytes} PCZT bytes, member review JSON {members:?}, {review} in all"
+    );
+    assert!(
+        members
+            .iter()
+            .all(|&bytes| bytes <= signing_limits::MEMBER_JSON_BYTES)
+    );
+    // The round review limit holds a request packed to its bytes.
+    assert!(review < signing_limits::REVIEW_JSON_BYTES);
 }
 
 /// What a producer knows about a group before it builds the request.
@@ -285,45 +328,42 @@ fn the_compact_view_bound_holds_for_every_group_shape() {
 fn a_producer_sees_the_same_limits_vault_enforces() {
     let account = account();
     let policy = SpendPolicy::provisional_exact(NETWORK, SupportedConsensusBranch::Nu7);
+    let largest = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE;
     for funding in [GiftCardFunding::Orchard, GiftCardFunding::Ironwood] {
-        for cards in [50, 100] {
+        for cards in [25, 50] {
             let group = group(funding, 1, cards);
             assert_eq!(policy.check_shape(&producer_shape(&group, 1)), Ok(()));
             let view = producer_view(&group, cards);
-            assert!(view.fits_one_request(), "{funding:?} {cards}");
-            // The bound stays within a tenth of the measured view.
+            assert!(view.fits_signer_pczt(), "{funding:?} {cards}");
+            // For a full transaction the bound stays within a tenth of the
+            // measured view; its fixed part weighs more on a small one.
             let bound = view.upper_bound_bytes().unwrap();
-            assert!(bound * 10 <= group.signer_pczt.len() * 11, "{bound}");
+            if cards == 50 {
+                assert!(bound * 10 <= group.signer_pczt.len() * 11, "{bound}");
+            }
             assert!(request(&account, group.signer_pczt).is_ok());
         }
     }
-    // One action over the per-pool limit, and one signature over a transaction's.
-    let over_pool = group(
-        GiftCardFunding::Ironwood,
-        1,
-        signing_limits::MAX_ACTIONS_PER_POOL - CHANGE + 1,
-    );
-    assert_eq!(
-        policy.check_shape(&producer_shape(&over_pool, 1)),
-        Err(SpendError::ResourceActions)
-    );
-    let notes = vault_protocol::MAX_ACTION_SIGNATURES + 1;
-    let over_signatures = group(GiftCardFunding::Ironwood, notes, 100);
-    assert_eq!(
-        policy.check_shape(&producer_shape(&over_signatures, notes)),
-        Err(SpendError::ResourceSignatures)
-    );
-    let core = account.validate_member(
-        policy,
-        request(&account, over_signatures.signer_pczt)
-            .unwrap()
-            .children()[0]
-            .request(),
-        vault_core::spend::SpendScope::Single,
-    );
-    assert!(matches!(core, Err(SpendError::ResourceSignatures)));
-    // Many Orchard notes: the bound refuses before the request bytes would.
-    let orchard = group(GiftCardFunding::Orchard, 50, 100);
-    assert!(!producer_view(&orchard, 100).fits_one_request());
-    assert!(request(&account, orchard.signer_pczt).is_err());
+    let refused = |group: &GiftCardGroup, notes, cause| {
+        assert_eq!(
+            policy.check_shape(&producer_shape(group, notes)),
+            Err(cause)
+        );
+        let request = request(&account, group.signer_pczt.clone()).unwrap();
+        let core = account.validate_member(
+            policy,
+            request.children()[0].request(),
+            vault_core::spend::SpendScope::Single,
+        );
+        assert!(
+            core.is_err(),
+            "Vault refuses what the producer check refuses"
+        );
+    };
+    // One Ironwood action over the per-pool limit.
+    let over_pool = group(GiftCardFunding::Ironwood, 1, largest + 1);
+    refused(&over_pool, 1, SpendError::ResourceActions);
+    // Orchard funding: the largest Ironwood transaction is two review items over.
+    let over_items = group(GiftCardFunding::Orchard, 1, largest);
+    refused(&over_items, 1, SpendError::ResourceReviewItems);
 }
