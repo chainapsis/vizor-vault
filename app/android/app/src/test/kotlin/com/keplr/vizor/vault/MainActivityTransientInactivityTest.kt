@@ -40,9 +40,9 @@ class MainActivityTransientInactivityTest {
         var awake = false
         val keepAwake = AndroidRequestKeepAwakeController(AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler))
         val events = mutableListOf<Map<String, Any?>>()
-        val rounds = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native),
-            { get("isForeground") as Boolean }, { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
-            { cameras.clearHandle(it)?.invoke() }, events::add, native::decode,
+        val rounds = roundCoordinator(scheduler, native, foreground = { get("isForeground") as Boolean },
+            registerCamera = { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
+            clearCamera = { cameras.clearHandle(it)?.invoke() }, event = events::add, jsonDecoder = native::decode,
             beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) },
             ownerRetained = activity::signingOwnerRetained)
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
@@ -57,9 +57,7 @@ class MainActivityTransientInactivityTest {
             power.setIsInteractive(true); keyguard.setIsDeviceLocked(false)
             assertTrue(AndroidAutoLock.deviceSafe(activity))
             activity.lifecycleWalletLock = { true }
-            val shared = AndroidSharedSpendCoordinator(scheduler, RoundProtectedFake(native), { true }, { true }, {}, {})
-            AndroidSharedSpendCoordinator::class.java.getDeclaredField("rounds").apply { isAccessible = true }.set(shared, rounds)
-            set("sharedSpends\$delegate", lazyOf(shared))
+            set("sharedSpends\$delegate", lazyOf(rounds))
             set("nativeVault\$delegate", lazyOf(vault))
             set("addressScans\$delegate", lazyOf(AndroidVaultAddressScan(vault, scheduler, { false }, { false },
                 { error("No new scan") }, { error("No address classification") }, { false }, {}, { 0 }, { _, _ -> }, {}, { 2 }, TestPrivateWork(), { _ -> null })))
@@ -80,7 +78,7 @@ class MainActivityTransientInactivityTest {
         }
         fun scanning(): String {
             if (owner.privateWork == null) work.bind(PrivateWorkCode.SIGNING_ROUND, owner) { rounds.interrupt() }
-            return rounds.start(id).getOrThrow().handle
+            return rounds.startRound(id).getOrThrow().handle
         }
         fun reviewed(): Map<String, Any?> {
             native.frameState = 3
@@ -88,7 +86,7 @@ class MainActivityTransientInactivityTest {
             assertTrue(rounds.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
             assertTrue(rounds.cameraStopped(alias))
             var result: Result<Map<String, Any?>>? = null
-            rounds.acknowledgeHidden(id, alias) { result = it }
+            rounds.acknowledgeRoundHidden(id, alias) { result = it }
             scheduler.drain()
             return result!!.getOrThrow()
         }
@@ -100,7 +98,8 @@ class MainActivityTransientInactivityTest {
             val review = f.reviewed()
             fun approve(): Result<Map<String, Any?>> {
                 var result: Result<Map<String, Any?>>? = null
-                f.rounds.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+                f.rounds.finishRound(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+                f.scheduler.drain()
                 return checkNotNull(result)
             }
             val display = if (published) approve().getOrThrow()["displayId"] as String else null
@@ -138,9 +137,9 @@ class MainActivityTransientInactivityTest {
                 assertTrue(approve().isFailure)
                 assertEquals(0, f.native.approvals)
             } else {
-                assertTrue(f.rounds.redisplay(f.id).isFailure)
+                assertTrue(f.rounds.redisplayRound(f.id).isFailure)
                 var refused = false
-                f.rounds.frame(f.id, display, 0, f.owner.acquireUse(), { true }) { refused = it.isFailure }
+                f.rounds.roundResponseFrame(f.id, display, 0, f.owner.acquireUse(), { true }) { refused = it.isFailure }
                 assertTrue(refused)
                 assertEquals(0, f.native.frameCalls)
             }
@@ -215,7 +214,8 @@ class MainActivityTransientInactivityTest {
         f.lifecycle("onResume")
         assertEquals(0, f.native.approvals)
         var response: Result<Map<String, Any?>>? = null
-        f.rounds.finish(f.id, review["reviewId"] as String, review["binding"] as String) { response = it }
+        f.rounds.finishRound(f.id, review["reviewId"] as String, review["binding"] as String) { response = it }
+        f.scheduler.drain()
         f.scheduler.drain()
         assertTrue(response!!.isSuccess)
         assertEquals(1, f.native.approvals)
@@ -224,7 +224,7 @@ class MainActivityTransientInactivityTest {
         assertTrue(f.rounds.hasOwner); assertEquals(0, f.native.terminals)
         f.lifecycle("onResume")
         assertTrue(f.rounds.hasOwner)
-        assertTrue(f.rounds.redisplay(f.id).isSuccess)
+        assertTrue(f.rounds.redisplayRound(f.id).isSuccess)
     }
 
     @Test fun aFinalFrameDuringTransientInactivityStillStopsItsCameraButNotAfterScreenOff() {

@@ -40,8 +40,7 @@ class SigningCredentialCancellationTest {
             Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
                 arrayOf(VaultProtectedStore::class.java)) { _, called, arguments ->
                 check(called.name == "prepareRoundSigning")
-                val beforeFinish = arguments[2] as Function0<*>
-                val published = arguments[3] as Function0<*>
+                val beforeFinish = arguments[1] as Function0<*>
                 object : VaultSelectedRead {
                     override val cipher: Cipher get() = error("No OS cipher before credential")
                     override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
@@ -58,7 +57,7 @@ class SigningCredentialCancellationTest {
                                     beforeFinish()
                                     finishes++
                                     duringFinish()
-                                    published()
+                                    round.signed = true
                                     return round.pair.copyOf()
                                 } finally { close() }
                             }
@@ -80,26 +79,17 @@ class SigningCredentialCancellationTest {
                 override fun present(binding: WalletCredentialBinding,
                     completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable = error("No biometric before credential")
             }, credentialOwner = { child })
-        val adapter = AndroidSigningRoundAdapter(scheduler, object : SigningRoundNative by round {
-            override fun rollback(lease: ByteArray): ByteArray {
-                // Rust rollback_authorization accepts only the still-Authorizing lease.
-                if (native.roundConceals.isNotEmpty() || native.roundTerminations.isNotEmpty()) return ByteBuffer.allocate(12).putInt(14).array()
-                return round.rollback(lease)
-            }
-        }, object : SharedSpendProtectedAccess by coordinator {
-            override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray,
-                terminal: ByteArray, completion: (Result<ByteArray>) -> Unit) {
-                coordinator.finishRound(id, lease, requestRetire, terminal, completion)
-            }
-        }, { foreground }, { true }, {}, {}, round::decode)
+        val adapter = roundCoordinator(scheduler, round, foreground = { foreground }, jsonDecoder = round::decode,
+            sign = coordinator::finishRound)
         lateinit var review: Map<String, Any?>
 
         init {
+            round.cancelApproval = { coordinator.endApproval(VaultFailureCode.CANCELLED) }
             coordinator.resume()
-            val alias = adapter.start(id).getOrThrow().handle
+            val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
             assertTrue(adapter.cameraStopped(alias))
-            adapter.acknowledgeHidden(id, alias) { review = it.getOrThrow() }
+            adapter.acknowledgeRoundHidden(id, alias) { review = it.getOrThrow() }
             scheduler.drain()
         }
 
@@ -107,7 +97,7 @@ class SigningCredentialCancellationTest {
             { foreground }, { foreground }, {}, { _, _ -> }, {})
 
         fun finish() {
-            adapter.finish(id, review["reviewId"] as String, review["binding"] as String) { result ->
+            adapter.finishRound(id, review["reviewId"] as String, review["binding"] as String) { result ->
                 outcomes += result
                 child.completed(if (result.isSuccess) "completed" else "cancelled")
             }
@@ -130,7 +120,7 @@ class SigningCredentialCancellationTest {
         fun retry() { child = newChild("2"); finish() }
 
         override fun close() {
-            adapter.terminate(id) {}
+            adapter.terminateRound(id) {}
             drain()
             storage.close()
             LockTestDictionaryBridge.selectedCredential?.fill(0)
@@ -144,7 +134,6 @@ class SigningCredentialCancellationTest {
         f.drain()
         assertEquals(VaultFailureCode.CANCELLED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
         assertTrue("Explicit Cancel must return to the frozen review", f.adapter.hasOwner)
-        assertTrue(f.native.roundConceals.isEmpty())
         assertEquals(1, f.round.rollbacks)
         assertEquals(0, f.round.terminals)
         assertEquals(0, f.comparisons)
@@ -194,7 +183,7 @@ class SigningCredentialCancellationTest {
         f.child.revoke(f.steps::add)
         f.child.retire("capture")
         f.drain()
-        assertEquals(1, f.native.roundTerminations.size)
+        assertEquals(1, f.round.terminals)
         assertTrue(f.outcomes.single().isFailure)
         assertFalse(f.adapter.hasOwner)
     }
@@ -204,12 +193,11 @@ class SigningCredentialCancellationTest {
         f.scheduler.advance(3_600_000)
         f.drain()
         assertTrue("Only Rust closes the window", f.outcomes.isEmpty())
-        f.coordinator.expireApproval()
+        f.coordinator.endApproval(VaultFailureCode.EXPIRED)
         f.drain()
         assertEquals(VaultFailureCode.EXPIRED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.round.rollbacks)
         assertTrue(f.adapter.hasSigningDisplay(f.id))
-        assertTrue(f.native.roundConceals.isEmpty())
         assertEquals(0, f.comparisons)
     }
 
@@ -222,7 +210,6 @@ class SigningCredentialCancellationTest {
         assertEquals(VaultFailureCode.EXPIRED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.round.rollbacks)
         assertTrue(f.adapter.hasSigningDisplay(f.id))
-        assertTrue(f.native.roundConceals.isEmpty())
         assertEquals(0, f.comparisons)
         f.scheduler.advance(1_000)
         f.retry()
@@ -237,7 +224,7 @@ class SigningCredentialCancellationTest {
                 if (reason == "background") f.foreground = false
                 f.child.retire(reason)
                 f.drain()
-                assertEquals(1, f.native.roundConceals.size)
+                assertEquals(1, f.round.terminals)
                 assertEquals(0, f.round.rollbacks)
                 assertFalse(f.adapter.hasOwner)
                 assertEquals(0, f.comparisons)

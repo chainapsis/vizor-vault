@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
-    prepareRoundSigning(lease, ByteArray(32) { 0x55 }, onPublished = {})
+    prepareRoundSigning(lease)
 
 
 // A public synthetic JCA ordering probe, not an Android Keystore substitute.

@@ -193,12 +193,9 @@ internal class AndroidVaultStore(
         return prepareRead(ReadPurpose.PHRASE_REVEAL, phraseHandle = handle)
     }
 
-    fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray,
-        beforeFinish: () -> Unit = {}, onPublished: () -> Unit): Read {
+    fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit = {}): Read {
         if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        if (terminal.size != 32 || terminal.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.SIGNING_ROUND_SIGN, lease, roundTerminal = terminal,
-            roundPublished = onPublished, beforeRoundFinish = beforeFinish)
+        return prepareRead(ReadPurpose.SIGNING_ROUND_SIGN, lease, beforeRoundFinish = beforeFinish)
     }
 
     fun prepareNetworkEntry(token: ByteArray): Read {
@@ -213,7 +210,6 @@ internal class AndroidVaultStore(
 
     private fun prepareRead(purpose: ReadPurpose, lease: ByteArray? = null,
         addressHandle: ByteArray? = null, address: ByteArray? = null, phraseHandle: ByteArray? = null,
-        roundTerminal: ByteArray? = null, roundPublished: (() -> Unit)? = null,
         beforeRoundFinish: (() -> Unit)? = null): Read = custodyGuarded {
         val use = storageOwner.acquireUse()
         try {
@@ -235,7 +231,7 @@ internal class AndroidVaultStore(
                             init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
                         }
                     }
-                    Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use, roundTerminal?.copyOf(), roundPublished, beforeRoundFinish)
+                    Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use, beforeRoundFinish)
                 } catch (failure: Exception) { envelope.close(); throw failure }
             }
         } catch (failure: Exception) { use.close(); throw failure }
@@ -251,8 +247,6 @@ internal class AndroidVaultStore(
         private val address: ByteArray?,
         private val phraseHandle: ByteArray?,
         private val use: AndroidVaultStorageGate.Use,
-        private val roundTerminal: ByteArray? = null,
-        private val roundPublished: (() -> Unit)? = null,
         private val beforeRoundFinish: (() -> Unit)? = null,
     ) : VaultProtectedRead {
         private val consumed = AtomicBoolean(false)
@@ -298,10 +292,7 @@ internal class AndroidVaultStore(
                     val result = when (purpose) {
                         ReadPurpose.SIGNING_ROUND_SIGN -> directPayload(payload) {
                             checkNotNull(beforeRoundFinish).invoke()
-                            val packet = native.roundFinish(lease!!, roundTerminal!!, it)
-                            // Publish before checking the post-call lifetime: cleanup must
-                            // close the exact terminal if native signing already succeeded.
-                            if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) roundPublished?.invoke()
+                            val packet = native.roundFinish(lease!!, it)
                             nativePayload(packet, maximumSize = 64, roundFinish = true)
                         }
                         ReadPurpose.NETWORK_ENTRY -> {
@@ -326,12 +317,12 @@ internal class AndroidVaultStore(
                     }
                     result
                 } finally { payload.fill(0) }
-            } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0); roundTerminal?.fill(0) }
+            } finally { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
         }
 
         @Synchronized override fun close() {
             try {
-                if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0); roundTerminal?.fill(0) }
+                if (consumed.compareAndSet(false, true)) { envelope.close(); lease?.fill(0); addressHandle?.fill(0); address?.fill(0); phraseHandle?.fill(0) }
             } catch (failure: Exception) { use.block(); throw failure }
             finally { use.close() }
         }

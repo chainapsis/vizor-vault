@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -18,7 +17,7 @@ internal sealed class VaultOperationLifecycle(
     protected val nativeAccess: VaultNativeAccess,
     protected val walletAuthorizationCancel: (ByteArray) -> Boolean,
     protected val credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationOwner?,
-) : SharedSpendProtectedAccess {
+) {
     protected enum class Phase {
         INPUT,
         PREPARING,
@@ -70,12 +69,7 @@ internal sealed class VaultOperationLifecycle(
             val token: ByteArray,
             val admissionTicket: Long,
         ) : Intent
-        class RoundSign(
-            val id: String, val lease: ByteArray, val requestRetire: ByteArray,
-            val terminal: ByteArray,
-        ) : Intent {
-            val published = AtomicBoolean(false)
-        }
+        class RoundSign(val lease: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
             val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
         /** No Rust session: the purpose-6 read grant is bound to [operation], the reveal id. */
@@ -98,7 +92,7 @@ internal sealed class VaultOperationLifecycle(
                 is Presentation -> { name.fill(0); session.fill(0) }
                 is NetworkEntry -> token.fill(0)
                 is NetworkAuthorization -> token.fill(0)
-                is RoundSign -> { lease.fill(0); requestRetire.fill(0); terminal.fill(0) }
+                is RoundSign -> lease.fill(0)
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
                 is PqReveal -> operation.fill(0)
@@ -201,13 +195,15 @@ internal sealed class VaultOperationLifecycle(
         }
     }
 
-    final override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
+    fun cancel(completion: ((Result<Unit>) -> Unit)? = null) {
         scheduler.requireMain()
         completion?.let(cleanupWaiters::add)
         if (keylessWork || pendingReviewScan != null) cancelKeyless()
         val current = operation
         when {
-            current != null -> retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+            // Only the user's own cancellation keeps a signing review.
+            current != null -> retire(current, VaultFailure(
+                if (current.intent is Intent.RoundSign) VaultFailureCode.INACTIVE else VaultFailureCode.CANCELLED))
             passphraseOwner != null -> closePassphraseInput(checkNotNull(passphraseOwner),
                 VaultFailure(VaultFailureCode.CANCELLED))
             phraseDisplay != null -> retirePhraseDisplay(checkNotNull(phraseDisplay))
@@ -449,7 +445,6 @@ internal sealed class VaultOperationLifecycle(
 
     protected fun retire(
         current: Operation, failure: VaultFailure?, cleanupCompletion: ((Result<Unit>) -> Unit)? = null,
-        preserveNative: Boolean = false,
     ) {
         if (operation !== current) return
         cleanupsPending++
@@ -467,8 +462,8 @@ internal sealed class VaultOperationLifecycle(
         operation = null
         current.phase = Phase.FINISHED
         current.timer?.close()
-        val approvalExpired = current.intent is Intent.RoundSign && failure?.code == VaultFailureCode.EXPIRED
-        if (approvalExpired) current.reservation.credential?.retire("expired", interruptCredential = false)
+        if (current.intent is Intent.RoundSign && failure?.code == VaultFailureCode.EXPIRED)
+            current.reservation.credential?.retire("expired", interruptCredential = false)
         runCatching { current.prompt?.close() }
         current.prompt = null
         runCatching { current.biometricPrompt?.close() }
@@ -489,7 +484,7 @@ internal sealed class VaultOperationLifecycle(
             VaultFailureCode.UNAVAILABLE -> 3
             else -> 1
         }
-        val released = if (preserveNative || current.intent is Intent.PassphraseOpen || current.intent is Intent.RoundSign) true
+        val released = if (current.intent is Intent.PassphraseOpen) true
         else releaseNative(current.intent, reason)
         if (!released) cleanupFault = true
         // The serial worker owns any already-running derivation and its answers.
@@ -509,9 +504,6 @@ internal sealed class VaultOperationLifecycle(
                         cleaned = false
                 } finally { authorization.fill(0) }
             }
-            // The signing adapter rolls back its exact lease after this worker drains.
-            if (!preserveNative && !approvalExpired && current.intent is Intent.RoundSign && !releaseNative(current.intent, reason))
-                cleaned = false
             val passphrase = current.intent as? Intent.PassphraseOpen
             if (passphrase != null && runCatching {
                     admission.transition { sessions.cancelPassphrase(passphrase.token) }
@@ -552,6 +544,8 @@ internal sealed class VaultOperationLifecycle(
             }.getOrDefault(false)
         }
         if (intent is Intent.NetworkEntry || intent is Intent.NetworkAuthorization) return@transition true
+        // Rust settles the round's lease once this credential work reports its end.
+        if (intent is Intent.RoundSign) return@transition true
         // No Rust session exists. Its read releases the read's token once the reveal is
         // done, which withdraws a reveal grant that was never used.
         if (intent is Intent.PqReveal) return@transition true
@@ -560,12 +554,6 @@ internal sealed class VaultOperationLifecycle(
         }
         if (intent is Intent.PassphraseOpen) {
             return@transition false
-        }
-        if (intent is Intent.RoundSign) {
-            return@transition runCatching {
-                if (intent.published.get()) nativeAccess.roundTerminate(intent.terminal) in releasedStatuses
-                else nativeAccess.roundConceal(intent.requestRetire) in releasedStatuses
-            }.getOrDefault(false)
         }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.

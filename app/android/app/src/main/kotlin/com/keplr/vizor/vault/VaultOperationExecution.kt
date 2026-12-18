@@ -84,7 +84,7 @@ internal sealed class VaultOperationExecution(
         (current.intent as? Intent.Wallet)?.let { intent ->
             if (runCatching(intent.concealExpired).isFailure) cleanupFault = true
         }
-        if (protectedAction && current.intent !is Intent.RoundSign) {
+        if (protectedAction) {
             requestContextClose(null)
             cancelKeyless()
             cancel()
@@ -153,12 +153,10 @@ internal sealed class VaultOperationExecution(
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
                     is Intent.NetworkAuthorization -> store.prepareNetworkSwitchAuthorization(intent.token)
-                    is Intent.RoundSign -> store.prepareRoundSigning(intent.lease, intent.terminal,
-                        beforeFinish = {
-                            lifetime.requireActive(ticket)
-                            reservation.credential?.beginRoundFinish()
-                        },
-                        onPublished = { intent.published.set(true) })
+                    is Intent.RoundSign -> store.prepareRoundSigning(intent.lease) {
+                        lifetime.requireActive(ticket)
+                        reservation.credential?.beginRoundFinish()
+                    }
                     is Intent.AccountExport -> store.prepareAccountDisclosureAuthorization(intent.token)
                     is Intent.PqReveal -> when (intent.kind) {
                         AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)
@@ -219,14 +217,13 @@ internal sealed class VaultOperationExecution(
                 WalletPasscodePresentationOwner(current.ticket.deadline.takeIf { it != AndroidVaultLifetime.NO_DEADLINE }, current.reservation.credential,
                     cancel = { done ->
                         if (operation === current) {
-                            val preserveFrozenReview = current.intent is Intent.RoundSign &&
-                                current.phase == Phase.AUTHENTICATING &&
-                                current.reservation.credential?.isExplicitRevoke == true &&
-                                current.reservation.owner.isCurrent && activeFailure(current.ticket) == null
-                            val expired = current.intent is Intent.RoundSign &&
-                                current.reservation.credential?.approvalExpired == true
-                            retire(current, VaultFailure(if (expired) VaultFailureCode.EXPIRED
-                                else VaultFailureCode.CANCELLED), done, preserveNative = preserveFrozenReview)
+                            val credential = current.reservation.credential.takeIf { current.intent is Intent.RoundSign }
+                            retire(current, VaultFailure(when {
+                                credential?.approvalExpired == true -> VaultFailureCode.EXPIRED
+                                // The system ended this prompt, so its review cannot stay.
+                                credential?.isExplicitRevoke == false -> VaultFailureCode.INACTIVE
+                                else -> VaultFailureCode.CANCELLED
+                            }), done)
                         }
                         else if (cleanupsPending != 0) cleanupWaiters += done
                         else done(cleanupResult())
@@ -315,11 +312,7 @@ internal sealed class VaultOperationExecution(
                 current.prompt = null
                 val failure = completed.exceptionOrNull()
                 if (failure != null) {
-                    val stable = stableFailure(failure)
-                    val signingIntent = current.intent is Intent.RoundSign
-                    val preserveFrozenReview = stable.code == VaultFailureCode.CANCELLED &&
-                        activeFailure(current.ticket) == null && signingIntent
-                    retire(current, stable, preserveNative = preserveFrozenReview)
+                    retire(current, stableFailure(failure))
                 } else {
                     if (current.intent is Intent.PhraseReveal) {
                         current.response?.fill(0)

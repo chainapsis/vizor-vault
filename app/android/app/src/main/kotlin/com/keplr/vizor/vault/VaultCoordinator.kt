@@ -73,27 +73,22 @@ internal class AndroidVaultCoordinator(
         start(Intent.NetworkAuthorization(token.copyOf()), { completion(it.map { Unit }) }, deadline = deadline)
     }
 
-    override fun finishRound(
-        id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
-        completion: (Result<ByteArray>) -> Unit,
-    ) {
+    fun finishRound(id: String, lease: ByteArray, completion: (Result<ByteArray>) -> Unit) {
         scheduler.requireMain()
         if (!id.matches(Regex("^[0-9a-f]{64}$")) ||
-            lease.size != 32 || lease.all { it == 0.toByte() } ||
-            requestRetire.size != 32 || requestRetire.all { it == 0.toByte() } ||
-            terminal.size != 32 || terminal.all { it == 0.toByte() }) {
+            lease.size != 32 || lease.all { it == 0.toByte() }) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
         }
-        start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf()), { result ->
+        start(Intent.RoundSign(lease.copyOf()), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
         }, deadline = AndroidVaultLifetime.NO_DEADLINE)
         sessions.lifecycleWake()
     }
 
-    /** Rust closed the approval window. Only its credential work ends here. */
-    fun expireApproval() {
+    /** Rust closed the approval window or the round. Only the credential work ends here. */
+    fun endApproval(code: VaultFailureCode) {
         scheduler.requireMain()
-        operation?.takeIf { it.intent is Intent.RoundSign }?.let(::expire)
+        operation?.takeIf { it.intent is Intent.RoundSign }?.let { retire(it, VaultFailure(code)) }
     }
 
     fun verifyAddress(handle: ByteArray, address: ByteArray, expectedNetwork: Int, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {

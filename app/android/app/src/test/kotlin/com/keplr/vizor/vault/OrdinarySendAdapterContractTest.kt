@@ -37,13 +37,13 @@ class OrdinarySendAdapterContractTest {
         val scheduler = RoundScheduler()
         val events = mutableListOf<Map<String, Any?>>()
         val protected = RoundProtectedFake(native)
-        val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+        val adapter = roundCoordinator(scheduler, native, protected, event = events::add)
         val operation = "ab".repeat(32)
-        val alias = adapter.start(operation).getOrThrow().handle
+        val alias = adapter.startRound(operation).getOrThrow().handle
         assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
         assertTrue(adapter.cameraStopped(alias))
         var result: Result<Map<String, Any?>>? = null
-        adapter.acknowledgeHidden(operation, alias) { result = it }
+        adapter.acknowledgeRoundHidden(operation, alias) { result = it }
         scheduler.drain()
         val completed = requireNotNull(result)
         assertEquals(id, accepted, completed.isSuccess)
@@ -52,7 +52,7 @@ class OrdinarySendAdapterContractTest {
             assertEquals(bindingHex, shown["binding"])
             // Missing output ownership is deliberately forwarded to Dart's strict member decoder.
             assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
-            adapter.cancelReview(operation, shown["reviewId"] as String) {}
+            adapter.cancelRoundReview(operation, shown["reviewId"] as String) {}
             scheduler.drain()
         } else {
             val expected = expectedFailure ?: VaultFailureCode.NATIVE
@@ -67,8 +67,8 @@ class OrdinarySendAdapterContractTest {
             assertNull(producerTest, native.returnedReviewPacket)
             assertEquals(producerTest, 0, native.commits + native.aborts)
         }
-        assertEquals(if (accepted) 0 else 1, native.cancellations + native.aborts)
-        assertEquals(if (accepted) 1 else 0, native.conceals)
+        assertEquals(1, native.cancellations + native.aborts)
+        assertEquals(if (accepted) 1 else 0, native.events.count { it == LifecycleEvent.ROUND_END })
         assertFalse(adapter.hasOwner)
         assertFalse(adapter.hasCleanupFault)
     }

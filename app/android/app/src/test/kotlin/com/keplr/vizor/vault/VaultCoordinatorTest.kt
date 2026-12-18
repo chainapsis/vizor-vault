@@ -552,8 +552,8 @@ class VaultCoordinatorTest {
                             override fun close() = Unit
                         }
                     }
-                    override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, beforeFinish: () -> Unit, onPublished: () -> Unit): VaultProtectedRead =
-                        roundAuthorization ?: base.prepareRoundSigning(lease, terminal, beforeFinish, onPublished)
+                    override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit): VaultProtectedRead =
+                        roundAuthorization ?: base.prepareRoundSigning(lease, beforeFinish)
                     override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization {
                         pqAccountOperations.add(operation.copyOf())
                         return pqAccountRead ?: base.preparePqAccountQr(operation)
@@ -1811,8 +1811,7 @@ class VaultCoordinatorTest {
             f.roundAuthorization = credentialRoundRead { commits++ }
             f.biometricPresenter.policy = policy
             val results = mutableListOf<Result<ByteArray>>()
-            f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-                ByteArray(32) { 9 }, completion = results::add)
+            f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
             f.scheduler.drain()
             assertTrue(f.passcodePresenter.pending)
             assertEquals(0, commits)
@@ -1881,8 +1880,7 @@ class VaultCoordinatorTest {
         f.roundAuthorization = credentialRoundRead { commits++ }
         f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
         val results = mutableListOf<Result<ByteArray>>()
-        fun start() = f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-            ByteArray(32) { 9 }, completion = results::add)
+        fun start() = f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
         start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.INVALIDATED); f.scheduler.drain()
         assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
@@ -1892,8 +1890,6 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
         assertFalse(f.passcodePresenter.pending)
         assertFalse(f.biometricPresenter.pending)
-        assertTrue(f.native.roundTerminations.isEmpty())
-        assertArrayEquals(ByteArray(32) { 8 }, f.native.roundConceals.single())
         // The real marker-retirement/absence mapping is tested in WalletSigningPolicyTest.
         f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
         start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
@@ -1910,8 +1906,7 @@ class VaultCoordinatorTest {
                 throw VaultFailure(VaultFailureCode.BINDING_MISMATCH, invalidatesViewing = invalidates)
             }
             val results = mutableListOf<Result<ByteArray>>()
-            f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-                ByteArray(32) { 9 }, completion = results::add)
+            f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
             f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
             assertEquals(VaultFailureCode.BINDING_MISMATCH,
                 (results.single().exceptionOrNull() as VaultFailure).code)
@@ -1925,36 +1920,30 @@ class VaultCoordinatorTest {
         val f = fixture()
         f.existingVault()
         val results = mutableListOf<Result<ByteArray>>()
-        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-            ByteArray(32) { 9 }, completion = results::add)
+        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
         f.scheduler.drain()
         f.success()
         assertEquals(64, results.single().getOrThrow().size)
         assertEquals(1, f.native.roundFinishes)
         assertFalse(f.coordinator.isBusy)
-        assertTrue(f.native.roundConceals.isEmpty())
-        assertTrue(f.native.roundTerminations.isEmpty())
         assertTrue(f.native.spendBuffersWereDirect)
         assertTrue(f.native.spendBuffers.all { it.isZeroedDirectBuffer() })
         assertTrue(f.native.roundPackets.all { packet -> packet.all { it == 0.toByte() } })
     }
 
 
-    @Test fun backgroundDuringRoundFinishClosesPublishedNativeTerminal() {
+    @Test fun backgroundDuringRoundFinishCannotPublishTheSignedResponse() {
         val f = fixture()
         f.existingVault()
         val results = mutableListOf<Result<ByteArray>>()
         f.native.afterRoundFinish = { f.scheduler.mainNow { f.coordinator.stop() } }
-        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-            ByteArray(32) { 9 }, completion = results::add)
+        f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
         f.scheduler.drain()
         f.success()
         assertTrue(results.single().isFailure)
-        assertEquals(VaultFailureCode.CANCELLED,
+        assertEquals(VaultFailureCode.INACTIVE,
             (results.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.native.roundFinishes)
-        assertArrayEquals(ByteArray(32) { 9 }, f.native.roundTerminations.single())
-        assertTrue(f.native.roundConceals.isEmpty())
         assertFalse(f.coordinator.isBusy)
         assertTrue(f.native.spendBuffers.all { it.isZeroedDirectBuffer() })
         assertTrue(f.native.roundPackets.all { packet -> packet.all { it == 0.toByte() } })
@@ -3088,8 +3077,8 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
     return object:VaultProtectedStore {
         override fun prepareCreation(profile:AndroidVaultProfile,passcode:ByteArray)=creation(record.prepareCreation(profile))
         override fun preparePhraseReveal(handle:ByteArray)=words(record.preparePhraseReveal(handle))
-        override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, beforeFinish: () -> Unit,
-            onPublished: () -> Unit) = selected(record.prepareRoundSigning(lease, terminal, beforeFinish, onPublished))
+        override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit) =
+            selected(record.prepareRoundSigning(lease, beforeFinish))
         override fun prepareNetworkEntry(token:ByteArray)=plain(record.prepareNetworkEntry(token))
         override fun preparePassphraseOpen(token:ByteArray)=plain(record.preparePassphraseOpen(token))
         override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")

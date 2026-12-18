@@ -28,7 +28,7 @@ class MainActivityUnifiedClosureTest {
     private class Fixture(withSdk: Boolean = false, wireEvents: Boolean = false) {
         val id = "ab".repeat(32); val source = "cd".repeat(32); val selected: String
         val scheduler = RoundScheduler()
-        var rounds: AndroidSigningRoundAdapter? = null
+        var rounds: AndroidSharedSpendCoordinator? = null
         var sdk: RoundNativeFake? = null
         val activity = testMainActivityController().get()
         val work = TestActivityPrivateWork(activity)
@@ -51,20 +51,19 @@ class MainActivityUnifiedClosureTest {
             if (withSdk) {
                 val native = RoundNativeFake()
                 sdk = native
-                val adapter = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native), { true },
-                    { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() },
-                    { value -> if (wireEvents) AndroidScanSession::class.java.getDeclaredMethod("deliverSharedSpendEvent", Map::class.java)
-                        .apply { isAccessible = true }.invoke(activity.scanSession, value) }, native::decode)
+                val adapter = roundCoordinator(scheduler, native,
+                    registerCamera = { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
+                    clearCamera = { cameras.clearHandle(it)?.invoke() },
+                    event = { value -> if (wireEvents) AndroidScanSession::class.java.getDeclaredMethod("deliverSharedSpendEvent", Map::class.java)
+                        .apply { isAccessible = true }.invoke(activity.scanSession, value) }, jsonDecoder = native::decode)
+                native.adopted(ready = true)
                 rounds = adapter
                 val packet = java.nio.ByteBuffer.allocate(48).putInt(0).put(native.scan).putInt(1).putInt(1)
                     .putInt(3).array()
                 selected = UnifiedRoundAdoption.consume(packet).use {
-                    adapter.adoptInitial(id, it, record, true).getOrThrow().handle
+                    adapter.adoptUnifiedRound(id, it, record, true).getOrThrow().handle
                 }
-                val shared = AndroidSharedSpendCoordinator(scheduler, RoundProtectedFake(native), { true },
-                    { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
-                AndroidSharedSpendCoordinator::class.java.getDeclaredField("rounds").apply { isAccessible = true }.set(shared, adapter)
-                field("sharedSpends\$delegate", lazyOf(shared))
+                field("sharedSpends\$delegate", lazyOf(adapter))
                 binding = record.selectedBinding!!
             } else {
                 selected = "ef".repeat(32)
@@ -112,7 +111,7 @@ class MainActivityUnifiedClosureTest {
             val first = call("acknowledgeSigningScanHidden", selectedArgs())
             scheduler.drain()
             val review = first.value as Map<*, *>
-            rounds!!.finish(id, review["reviewId"] as String, review["binding"] as String) { it.getOrThrow() }
+            rounds!!.finishRound(id, review["reviewId"] as String, review["binding"] as String) { it.getOrThrow() }
             scheduler.drain()
             val hidden = call("acknowledgeScanPresentation", presentationArgs())
             assertNull(hidden.error); assertTrue(record.presentationReleased)
@@ -139,9 +138,9 @@ class MainActivityUnifiedClosureTest {
         fun replacementCapture(closeCapture: Boolean = true): String {
             val native = checkNotNull(sdk)
             val adapter = checkNotNull(rounds)
-            native.beginState = 4; native.outcome = 3; native.nativeId = "99".repeat(32)
+            native.outcome = 3; native.nativeId = "99".repeat(32)
             native.scan.fill(10); native.review.fill(12); native.terminal = ByteArray(32) { 9 }
-            val alias = adapter.start(id).getOrThrow().handle
+            val alias = adapter.startRound(id).getOrThrow().handle
             val camera = checkNotNull(cameras.reserve(10, alias))
             val use = owner.acquireUse()
             val next = ScanCaptureRecord(ScanCaptureSource(1, id, alias, 1, camera), object : ScanCaptureResources {
@@ -168,7 +167,7 @@ class MainActivityUnifiedClosureTest {
         for (cameraFirst in listOf(false, true)) {
             val f = Fixture(withSdk = true); f.signedPredecessor()
             val alias = f.replacementCapture(closeCapture = false)
-            if (cameraFirst) { assertTrue(f.rounds!!.cancelCamera(alias)); f.scheduler.drain() }
+            if (cameraFirst) { assertTrue(f.rounds!!.cancelHandle(alias)); f.scheduler.drain() }
             val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
             val cancelled = f.call("cancelSigningScan", args)
             f.scheduler.drain()
@@ -204,12 +203,12 @@ class MainActivityUnifiedClosureTest {
         assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to true), cancel(args).value)
         // Restore the fake's producer metadata, not native ownership, for exact replay inspection.
         f.sdk!!.nativeId = "11".repeat(32)
-        assertTrue(f.rounds!!.redisplay(f.id).isSuccess)
-        val fresh = f.rounds!!.start(f.id).getOrThrow().handle
+        assertTrue(f.rounds!!.redisplayRound(f.id).isSuccess)
+        val fresh = f.rounds!!.startRound(f.id).getOrThrow().handle
         assertEquals(mapOf("version" to 1, "id" to f.id, "status" to "absent", "retained" to false), cancel(args).value)
         assertTrue(f.rounds!!.allowsCamera(fresh))
         assertEquals(1, f.sdk!!.commits); assertEquals(1, f.sdk!!.approvals)
-        f.rounds!!.cancelScan(f.id, fresh) {}; f.scheduler.drain()
+        f.rounds!!.cancelRoundScan(f.id, fresh) {}; f.scheduler.drain()
         f.call("terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
         f.scheduler.drain()
         assertFalse(f.rounds!!.hasOwner)
@@ -218,7 +217,7 @@ class MainActivityUnifiedClosureTest {
     @Test fun cameraFirstSettledAbortKeepsExactAssociationUntilFreshIntake() {
         val f = Fixture(withSdk = true); f.signedPredecessor()
         val alias = f.replacementCapture()
-        assertTrue(f.rounds!!.cancelCamera(alias))
+        assertTrue(f.rounds!!.cancelHandle(alias))
         f.scheduler.drain()
         assertFalse(f.currentRecord().presentationReleased); assertTrue(f.cameras.hasOwner)
         assertSettledAbortAssociation(f, alias)
@@ -231,7 +230,7 @@ class MainActivityUnifiedClosureTest {
         val refused = f.call("acknowledgeSigningScanHidden", mapOf("version" to 1, "id" to f.id, "handle" to alias))
         f.scheduler.drain()
         assertNotNull(refused.error)
-        assertTrue(f.rounds!!.owns(f.id))
+        assertTrue(f.rounds!!.ownsRound(f.id))
         // The real prepare-hidden handler has already crossed the DIRECT barrier.
         assertTrue(f.currentRecord().presentationReleased); assertFalse(f.cameras.hasOwner)
         assertSettledAbortAssociation(f, alias)
@@ -312,7 +311,6 @@ class MainActivityUnifiedClosureTest {
         val f = Fixture(withSdk = true); f.signedPredecessor()
         val alias = f.replacementCapture()
         f.sdk!!.commitPacketOverride = byteArrayOf(0)
-        f.sdk!!.statePacketOverride = byteArrayOf(0)
         val args = mapOf("version" to 1, "id" to f.id, "handle" to alias)
         val hidden = f.call("acknowledgeSigningScanHidden", args)
         f.scheduler.drain()

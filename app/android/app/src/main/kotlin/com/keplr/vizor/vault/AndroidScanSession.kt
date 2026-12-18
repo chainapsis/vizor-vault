@@ -49,7 +49,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     )
 
     fun createSharedSpends() = AndroidSharedSpendCoordinator(
-        SystemVaultScheduler(), activity.nativeVault, { host.isForeground },
+        SystemVaultScheduler(), { id, lease, completion -> activity.nativeVault.finishRound(id, lease, completion) },
+        { event, arg, reply -> activity.lifecycleDriver.request(event, arg, reply) }, { host.isForeground },
         { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
         { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.clearHandle(handle)?.invoke() } },
         { value -> deliverSharedSpendEvent(value) },
@@ -502,8 +503,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         }
                         try {
                             joinCaptureCancellation<SigningScanCancelOutcome>(id, handle, { record, done ->
-                                if (record != null) activity.sharedSpends.cancelCapturedRoundScan(id, handle, record, ownerCurrent, done)
-                                else activity.sharedSpends.cancelRoundScan(id, handle, ownerCurrent, done)
+                                activity.sharedSpends.cancelRoundScan(id, handle, record, ownerCurrent, done)
                             }) { outcome ->
                                 // Revalidate after BOTH cleanup halves settle, while the
                                 // exact storage use still fences this delivery. Failures

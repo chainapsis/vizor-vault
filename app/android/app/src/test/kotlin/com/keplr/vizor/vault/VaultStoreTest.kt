@@ -13,7 +13,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 private fun AndroidVaultStore.prepareRoundForTest(lease: ByteArray) =
-    prepareRoundSigning(lease, ByteArray(32) { 0x55 }, onPublished = {})
+    prepareRoundSigning(lease)
 
 internal fun syntheticRoundResponse(): ByteArray = ByteArray(64) { 9 }
 
@@ -352,10 +352,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var roundFinishes = 0
     var afterRoundFinish: (() -> Unit)? = null
     val roundPackets = mutableListOf<ByteArray>()
-    val roundConceals = mutableListOf<ByteArray>()
-    val roundTerminations = mutableListOf<ByteArray>()
-    val roundRollbacks = mutableListOf<ByteArray>()
-    override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray {
+    override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
         roundFinishes++
         signatures++
         spendBuffersWereDirect = spendBuffersWereDirect && payload.isDirect
@@ -368,18 +365,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         roundPackets.add(result)
         afterRoundFinish?.invoke()
         return result
-    }
-    override fun roundConceal(requestRetire: ByteArray): Int {
-        roundConceals.add(requestRetire.copyOf())
-        return 0
-    }
-    override fun roundTerminate(terminal: ByteArray): Int {
-        roundTerminations.add(terminal.copyOf())
-        return 0
-    }
-    override fun roundRollback(lease: ByteArray): ByteArray {
-        roundRollbacks.add(lease.copyOf())
-        return ByteBuffer.allocate(4).putInt(0).array()
     }
     var pqAccountQrCalls = 0
     var pqAccountQrRecordsMatched = true

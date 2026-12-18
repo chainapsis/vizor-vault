@@ -226,7 +226,9 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.REFRESH_COVER -> appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
             LifecycleEffect.KEEP_FRAME -> appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
             LifecycleEffect.LOCK_FAILED -> showWalletLockFailureGuidance()
-            LifecycleEffect.EXPIRE_APPROVAL -> activity.nativeVault.expireApproval()
+            LifecycleEffect.EXPIRE_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.EXPIRED)
+            LifecycleEffect.CANCEL_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.CANCELLED)
+            LifecycleEffect.CLEANUP_DELAYED -> activity.sharedSpends.reportDelayedCleanup()
         }
     }
 
