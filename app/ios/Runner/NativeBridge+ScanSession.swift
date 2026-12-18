@@ -71,47 +71,36 @@ extension NativeBridge {
       },
       state: { [unowned self] candidate, deadline, completion in
         let handle = IOSNativeHandle(candidate)
-        self.rustQueue.async {
-          defer { handle.close() }
-          var receipt = self.rustAdmission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
-          while receipt.status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
-            Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
-            receipt = self.rustAdmission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
-          }
-          let result = IOSNativeHandle(receipt)
-          withUnsafeMutableBytes(of: &receipt) { IOSSharedSpendBytes.erase($0) }
-          DispatchQueue.main.async { defer { result.close() }; completion(result.value) }
-        }
+        self.settleRound({ admission, _ -> IOSNativeHandle<VaultRoundCommitResult>? in
+          var receipt = admission.withPolicyBarrier { vault_round_prepared_state(handle.value) }
+          defer { withUnsafeMutableBytes(of: &receipt) { IOSSharedSpendBytes.erase($0) } }
+          let waiting = receipt.status == VaultStatusCode.pending && IOSMonotonicClock.now() < deadline
+          return waiting ? nil : IOSNativeHandle(receipt)
+        }) { handle.close(); defer { $0.close() }; completion($0.value) }
       },
-      abort: { [unowned self] candidate, deadline, completion in
+      abort: { [unowned self] candidate, completion in
         let handle = IOSNativeHandle(candidate)
-        self.rustQueue.async {
-          defer { handle.close() }
-          var result = self.rustAdmission.transition { vault_round_abort_prepared(handle.value) }
-          while result.status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
-            Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
-            result = self.rustAdmission.withPolicyBarrier { vault_round_abort_prepared(handle.value) }
-          }
-          let reply = result
-          DispatchQueue.main.async { completion(reply) }
-        }
+        self.settleRound({ admission, first -> VaultRoundAbortResult? in
+          let result = first ? admission.transition { vault_round_abort_prepared(handle.value) }
+            : admission.withPolicyBarrier { vault_round_abort_prepared(handle.value) }
+          return result.status == VaultStatusCode.pending ? nil : result
+        }) { handle.close(); completion($0) }
       },
-      retire: { [unowned self] candidate, previous, deadline, completion in
+      retire: { [unowned self] candidate, previous, completion in
         let handles = ([candidate] + (previous.map { [$0] } ?? [])).map { IOSNativeHandle($0) }
-        self.rustQueue.async {
-          defer { handles.forEach { $0.close() } }
-          var outcome: UInt32 = 0
-          for handle in handles {
-            var status = self.rustAdmission.transition { vault_round_terminal_cancel(handle.value) }
-            while status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
-              Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
-              status = self.rustAdmission.withPolicyBarrier { vault_round_terminal_cancel(handle.value) }
-            }
-            if !VaultNativeStatusTable.releasedStatuses.contains(status) { outcome = status; break }
+        var settled = 0, entered = -1
+        self.settleRound({ admission, _ -> UInt32? in
+          while settled < handles.count {
+            let handle = handles[settled], first = entered != settled
+            entered = settled
+            let status = first ? admission.transition { vault_round_terminal_cancel(handle.value) }
+              : admission.withPolicyBarrier { vault_round_terminal_cancel(handle.value) }
+            if status == VaultStatusCode.pending { return nil }
+            guard VaultNativeStatusTable.releasedStatuses.contains(status) else { return status }
+            settled += 1
           }
-          let status = outcome
-          DispatchQueue.main.async { completion(status) }
-        }
+          return 0
+        }) { handles.forEach { $0.close() }; completion($0) }
       }
     )
   }
@@ -185,17 +174,13 @@ extension NativeBridge {
         #endif
         return self.rustAdmission.transition { vault_round_cancel_intake(scan) }
       },
-      drainIntake: { [unowned self] scan, deadline, completion in
+      drainIntake: { [unowned self] scan, completion in
         let handle = IOSNativeHandle(scan)
-        self.rustQueue.async {
-          defer { handle.close() }
-          var status = self.rustAdmission.transition { vault_round_cancel_intake(handle.value) }
-          while status == VaultStatusCode.pending, IOSMonotonicClock.now() < deadline {
-            Thread.sleep(forTimeInterval: min(0.01, max(0, deadline - IOSMonotonicClock.now())))
-            status = self.rustAdmission.transition { vault_round_cancel_intake(handle.value) }
-          }
-          DispatchQueue.main.async { completion(status) }
-        }
+        self.settleRound({ admission, first -> UInt32? in
+          let status = first ? admission.transition { vault_round_cancel_intake(handle.value) }
+            : admission.withPolicyBarrier { vault_round_cancel_intake(handle.value) }
+          return status == VaultStatusCode.pending ? nil : status
+        }) { handle.close(); completion($0) }
       },
       concealRequest: { [unowned self] token in
         self.rustAdmission.transition { vault_round_conceal_request(token) }
@@ -395,8 +380,29 @@ extension NativeBridge {
     }
   }
 
+  /// The first step enters the admission as a transition, which invalidates
+  /// queued calls once. Repeats only serialize with other native work.
+  private func settleRound<Value>(
+    _ step: @escaping (_ admission: IOSRustAdmission, _ first: Bool) -> Value?,
+    completion: @escaping (Value) -> Void
+  ) {
+    let admission = rustAdmission
+    var first = true
+    IOSNativeSettlement.wait(on: rustQueue, step: {
+      defer { first = false }
+      return step(admission, first)
+    }, completion: completion)
+  }
+
   private func clearSigningRoundCamera(_ alias: String) {
     let selected = unifiedScans.ownsSelectedCapture(handle: alias)
+    guard !selected, cameraAdmissions.ownedHandle == alias else {
+      // The camera already stopped or has another owner. Review preparation may
+      // be running, and waiting for it here would block the main thread and
+      // the delayed-cleanup notice.
+      rustAdmission.revoke()
+      return
+    }
     let close = rustAdmission.transition {
       IOSUnifiedSelectedCameraAdmission.clear(
         alias, ownsSelectedCapture: selected, registry: cameraAdmissions)

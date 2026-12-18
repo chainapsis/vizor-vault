@@ -44,9 +44,9 @@ internal class SigningCleanupWatch(
 
     companion object {
         /**
-         * Cleanup waits behind native work that the protected-action cap
-         * bounds at 120 seconds, the same budget as the Rust lock drain and
-         * the iOS signing cleanup deadline. Shorter would flag valid work.
+         * Cleanup waits behind native work bounded by the protected-action
+         * cap that Rust owns for the lock drain and both platforms. Shorter
+         * would flag valid work.
          */
         const val SIGNING_CLEANUP_NOTICE_MILLIS = PROTECTED_ACTION_MILLIS
 

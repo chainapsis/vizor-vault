@@ -3147,7 +3147,7 @@ final class SharedSpendTests: XCTestCase {
         },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
         cancelIntake: { cancelledIntakes.append($0); return 0 },
-        drainIntake: { _, _, done in scanDrain = done },
+        drainIntake: { _, done in scanDrain = done },
         concealRequest: { _ in XCTFail("No approval/review retirement before commit"); return 0 },
         terminalCancel: { terminalCancels.append($0); return 0 },
         clearCamera: { _ in },
@@ -3207,7 +3207,7 @@ final class SharedSpendTests: XCTestCase {
               var wrong = committedReceipt; wrong.terminal_cancel = self.token(99); done(wrong)
             } else { done(committedReceipt) }
           },
-          abort: { candidate, _, done in
+          abort: { candidate, done in
             abortedCandidates.append(candidate)
             var result = VaultRoundAbortResult(); result.status = 0; result.retained = commits == 2 ? 0 : 1
             if failure == .failedAbort { result.status = 9; result.retained = 0 }
@@ -3216,7 +3216,7 @@ final class SharedSpendTests: XCTestCase {
               heldAbort = { done(result) }
             } else { done(result) }
           },
-          retire: { candidate, previous, _, done in
+          retire: { candidate, previous, done in
             terminalCancels.append(previous ?? candidate); done(0)
           }
         )
@@ -3797,7 +3797,7 @@ final class SharedSpendTests: XCTestCase {
           completion(.success(self.roundFrames()))
         },
         frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
-        drainIntake: { _, _, completion in
+        drainIntake: { _, completion in
           observedDrainStatuses.append(4)
           drainCompletion = {
             observedDrainStatuses.append($0)
@@ -3887,7 +3887,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
         cancelIntake: { _ in directCancels += 1; return 2 },
-        drainIntake: { _, _, completion in drainCompletion = completion },
+        drainIntake: { _, completion in drainCompletion = completion },
         concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
         event: { _ in }
       )
@@ -3932,7 +3932,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
         cancelIntake: { _ in XCTFail("A failed drain must not retry on the caller"); return 9 },
-        drainIntake: { _, _, completion in drainCompletion = completion },
+        drainIntake: { _, completion in drainCompletion = completion },
         concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
         event: { _ in }
       )
@@ -3969,7 +3969,7 @@ final class SharedSpendTests: XCTestCase {
         redisplay: { _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a response") },
         frame: { _, _, _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a frame") },
         cancelIntake: { _ in directCancels += 1; return 2 },
-        drainIntake: { _, _, completion in drainCompletion = completion },
+        drainIntake: { _, completion in drainCompletion = completion },
         concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
         event: { _ in }
       )
@@ -4040,7 +4040,7 @@ extension SharedSpendTests {
       },
       redisplay: { _, _, _, _, done in done(.success(self.test.roundFrames())) },
       frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
-      cancelIntake: { _ in 4 }, drainIntake: { _, _, done in self.drain = done },
+      cancelIntake: { _ in 4 }, drainIntake: { _, done in self.drain = done },
       concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
       makeAlias: { self.aliases += 1; return String(format: "%064llx", UInt64(self.aliases)) },
       event: { _ in }, preparedHandoff: prepared ? IOSSigningRoundCoordinator.PreparedHandoff(
@@ -4057,8 +4057,8 @@ extension SharedSpendTests {
           done(result)
         },
         state: { _, _, _ in XCTFail("No lost receipt") },
-        abort: { _, _, done in self.aborts += 1; self.abort = done },
-        retire: { _, _, _, done in done(0) }) : nil)
+        abort: { _, done in self.aborts += 1; self.abort = done },
+        retire: { _, _, done in done(0) }) : nil)
     func preparedResult() -> VaultRoundPreparedResult {
       let native = test.roundReviewed(prepares == 1 ? 12 : 22, outcome: prepares == 1 ? 1 : 3)
       var result = VaultRoundPreparedResult()
