@@ -426,7 +426,6 @@ extension NativeBridge {
     // Close the admission gate before waiting on the Rust queue. Native work
     // already queued for the old generation will be rejected before dispatch.
     lifecycleGate.didBecomeInactive()
-    session.interruptNativeReset()
     session.multiWalletForegroundResumePending = false
     let qrRevoked = session.qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)

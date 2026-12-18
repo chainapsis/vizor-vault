@@ -52,7 +52,7 @@ MINIMUM_SUITE_PASSES = {
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 279,
+    "VaultTests": 275,
     "WalletPresentationChannelTests": 6,
     "WalletSettingsChannelTests": 6,
     "WordDisplayTests": 8,
@@ -412,15 +412,11 @@ NATIVE_WORK_TESTS = [
     "NativeWorkTests/testPublicPackageVersionMetadata()",
     "NativeWorkTests/testSupportedUpgradeMetadataCopiesBoundedPublicBytesAndAlwaysFrees()",
     "NativeWorkTests/testUnconfirmedCameraStopPoisonsCustodyBeforeCompletion()",
-    "VaultTests/testGenericBridgeInterruptedQueuedWorkCannotReopenBeforeDrain()",
-    "VaultTests/testGenericBridgeMalformedMutatingReplyResetsOrPoisonsSharedGate()",
-    "VaultTests/testGenericBridgeRejectsQueuedResetUntilResetReplyFinalizes()",
     "VaultTests/testMetadataObservationHoldsExclusionThroughReplyAndDropsStaleResult()",
     "VaultTests/testPrivateAccountRootOutlivesProtectedReadUntilExactHiddenClosure()",
     "VaultTests/testPrivateAddressRootExcludesRemovalBeforeReadAndUntilHiddenAck()",
     "VaultTests/testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns()",
     "VaultTests/testRecoveryPreflightRetainsRootThroughRefusedPresentationReply()",
-    "VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()",
     "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()",
 ]
 

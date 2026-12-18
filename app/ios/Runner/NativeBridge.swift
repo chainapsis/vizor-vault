@@ -180,7 +180,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
   var storageGate: IOSVaultStorageGate { vault.storageGate }
-  private lazy var nativeReset = IOSNativeResetWork(gate: storageGate)
   private(set) lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryOwner?
@@ -281,7 +280,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     func publishSessionState() -> Bool { owner.publishSessionState() }
     func interruptWordDisplay(_ reason: String) { owner.interruptWordDisplay(reason) }
     func readAutoLockDelay() throws -> Int { try owner.readAutoLockDelay() }
-    func interruptNativeReset() { owner.interruptNativeReset() }
 
     var wordCoverReason: String? {
       get { owner.wordCoverReason }
@@ -796,9 +794,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var testCapacityReached: (() throws -> Bool)?
   private var testSelectedWalletReady: (() -> Bool)?
   private var testCapabilities: (() -> [String: Any])?
-  private var testBeforeGenericDispatch: (() -> Void)?
-  private var testGenericResult: ((Data?) -> Data?)?
-  private var testGenericReset: (() -> Bool)?
   private(set) var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testMultiWalletBackgroundLock: (() -> Void)? {
     get { lifecycle.testBeforeLock }
@@ -836,8 +831,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testCapacityReached: (() throws -> Bool)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
-       testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
-       testGenericReset: (() -> Bool)? = nil,
        testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testSigningRounds: IOSSigningRoundCoordinator? = nil, testAddressWork: IOSPrivateWork? = nil,
        testSessionSnapshot: IOSSessionSnapshot? = nil,
@@ -853,9 +846,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testCapacityReached = testCapacityReached
     self.testSelectedWalletReady = testSelectedWalletReady
     self.testCapabilities = testCapabilities
-    self.testBeforeGenericDispatch = testBeforeGenericDispatch
-    self.testGenericResult = testGenericResult
-    self.testGenericReset = testGenericReset
     self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
     if let testSigningRounds { signingRounds = testSigningRounds }
     if let testAddressWork { addressWork = testAddressWork }
@@ -1157,7 +1147,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var multiWalletMutationLock: NSLock { owner.multiWalletMutationLock }
     var multiWalletMutationEpoch: UInt64 { owner.multiWalletMutationEpoch }
     var sessionSnapshot: IOSSessionSnapshot { owner.sessionSnapshot }
-    var nativeReset: IOSNativeResetWork { owner.nativeReset }
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
@@ -1228,9 +1217,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     ) {
       owner.updateSelectedWalletPresentation(
         name: name, avatar: avatar, expectedSession: expectedSession, completion: completion)
-    }
-    func dispatchNativeReset(_ input: Data, ticket: IOSLifecycleGate.Ticket, result: @escaping FlutterResult) {
-      owner.dispatchNativeReset(input, ticket: ticket, result: result)
     }
   }
 
@@ -1329,83 +1315,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         use.close(); owner.close()
         if owner.privateWork?.faulted == true { completion(.failure(.storage)) }
         else { completion(current ? outcome : .failure(.cancelled)) }
-      }
-    }
-  }
-
-  private func resetNativeCommand() -> Bool {
-    #if DEBUG
-    if let testGenericReset { return testGenericReset() }
-    #endif
-    return IOSNativeOwner.reset()
-  }
-
-  private func interruptNativeReset() {
-    guard nativeReset.hasOwner else { return }
-    let verified = rustAdmission.transition { resetNativeCommand() }
-    nativeReset.interrupt(verified: verified)
-    if !verified { recoveryAdmission.latchFault() }
-  }
-
-  private func cleanupNativeReset(_ call: IOSNativeResetWork.Call) -> Bool {
-    if let verified = call.verifiedInterruption { return verified }
-    let verified = rustAdmission.transition { resetNativeCommand() }
-    nativeReset.interrupt(verified: verified)
-    if !verified { recoveryAdmission.latchFault() }
-    return verified
-  }
-
-  private func dispatchNativeReset(_ input: Data, ticket: IOSLifecycleGate.Ticket,
-                                   result: @escaping FlutterResult) {
-    let call: IOSNativeResetWork.Call
-    do { call = try nativeReset.reserve() }
-    catch {
-      result(Self.flutterError(code: storageGate.hasCleanupFault ? "native_failure" : "session_pending",
-        message: "A native operation is pending.")); return
-    }
-    let admissionTicket = rustAdmission.ticket()
-    rustQueue.async {
-      #if DEBUG
-      self.testBeforeGenericDispatch?()
-      #endif
-      var response: Data? = self.rustAdmission.dispatch(admissionTicket) {
-        guard call.use.isCurrent, self.lifecycleGate.isCurrent(ticket) else { return nil }
-        let output = input.withUnsafeBytes { bytes in
-          vault_mobile_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
-        }
-        defer { vault_mobile_free(output) }
-        guard output.len > 0, output.len <= Self.maximumPayloadBytes,
-              let pointer = output.data else { return nil }
-        return Data(bytes: pointer, count: output.len)
-      } ?? nil
-      #if DEBUG
-      if let transform = self.testGenericResult { response = transform(response) }
-      #endif
-      let delivered = response
-      DispatchQueue.main.async {
-        guard call.isCurrent, self.lifecycleGate.isCurrent(ticket),
-              self.rustAdmission.isCurrent(admissionTicket) else {
-          let verified = self.cleanupNativeReset(call)
-          self.nativeReset.finish(call, verified: verified) {
-            result(verified ? Self.inactiveFlutterError() : Self.flutterError(
-              code: "native_failure", message: "Native cleanup was not confirmed."))
-          }
-          return
-        }
-        guard let delivered,
-              let value = try? JSONSerialization.jsonObject(with: delivered) as? [String: Any],
-              Set(value.keys) == ["ok"],
-              let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(),
-              ok.boolValue else {
-          let verified = self.cleanupNativeReset(call)
-          self.nativeReset.finish(call, verified: verified) {
-            result(Self.flutterError(code: "native_failure", message: "Native output was not confirmed."))
-          }
-          return
-        }
-        self.nativeReset.finish(call, verified: true) {
-          result(FlutterStandardTypedData(bytes: delivered))
-        }
       }
     }
   }

@@ -17,11 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The JVM has no JNI library, so Rust's admission answer is scripted. */
-private class ResetEntryActivity : MainActivity() {
-    override fun admissionRefusal(purpose: Admit, observed: Int) = foregroundAdmission(purpose, observed)
-}
-
 /** Host shadows only: no actual radio, Settings app, engine or JNI is started. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31, 36])
@@ -61,26 +56,6 @@ class ConnectionSettingsTest {
         }
         assertEquals(listOf(Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS,
             Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS), ConnectionSettings.actions("wifi"))
-    }
-
-    @Test fun jsonAdmissionRejectsRetiredCommandsAndRetainsOnlyExactReset() {
-        val activity = testMainActivityController(ResetEntryActivity::class.java).get()
-        val call = MainActivity::class.java.getDeclaredMethod("nativeCall", ByteArray::class.java)
-            .apply { isAccessible = true }
-        for (op in listOf("open", "scanbegin", "displayaccount", "cancel", "scanframe", "review")) {
-            val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
-            assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
-        }
-        for (payload in listOf("{\"op\":\"reset\",\"extra\":true}", "{\"op\":1}", "{}")) {
-            val result = call.invoke(activity, payload.encodeToByteArray()) as ByteArray
-            assertEquals("{\"ok\":false,\"error\":\"invalid_input\"}", result.decodeToString())
-        }
-        // An unstarted host has no foreground admission. Reaching that refusal
-        // proves the command was admitted without starting a Flutter engine or JNI.
-        for (op in listOf("reset")) {
-            val result = call.invoke(activity, "{\"op\":\"$op\"}".encodeToByteArray()) as ByteArray
-            assertEquals("{\"ok\":false,\"error\":\"session_inactive\"}", result.decodeToString())
-        }
     }
 
     @Test fun everyDocumentedIntegerAndUnexpectedValueIsNormalized() {
@@ -174,7 +149,7 @@ class ConnectionSettingsTest {
                     assertNull(shadowOf(controller.get()).nextStartedActivity)
                 }
             }
-            assertFalse(ConnectionSettings.handle(controller.get(), MethodCall("nativeCall", null), Reply()))
+            assertFalse(ConnectionSettings.handle(controller.get(), MethodCall("vaultInspect", null), Reply()))
         } finally { controller.pause().stop().destroy() }
     }
 

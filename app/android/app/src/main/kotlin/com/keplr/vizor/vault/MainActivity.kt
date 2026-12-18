@@ -23,7 +23,6 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.platform.PlatformViewFactory
-import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -806,10 +805,6 @@ open class MainActivity : FlutterActivity() {
                         if (!VaultInspectContract.accepts(call.arguments)) result.error("invalid_argument", "Invalid vault inspection request.", null)
                         else inspectVaultWithViewing(result)
                     }
-                    "nativeCall" -> {
-                        val payload = call.arguments as? ByteArray
-                        result.success(nativeCall(payload))
-                    }
                     else -> result.notImplemented()
                 }
             }
@@ -1075,46 +1070,6 @@ open class MainActivity : FlutterActivity() {
         scanSession.completePermission(requestCode, permissions, grantResults)
     }
 
-    private fun nativeCall(payload: ByteArray?): ByteArray {
-        if (payload == null || payload.size > MAX_NATIVE_BYTES) return INVALID_INPUT
-        val command = payload.decodeJsonOrNull() ?: return INVALID_INPUT
-        val op = command.optString("op")
-        if (command.length() != 1 || command.opt("op") !is String || op != "reset") return INVALID_INPUT
-        val existing = nativeScope
-        // A read ignores the root, which here is this session's own.
-        when (admissionRefusal(if (existing?.kind == ScopeKind.GENERIC) Admit.READ else Admit.START)) {
-            null -> Unit
-            VaultFailureCode.INACTIVE -> return SESSION_INACTIVE
-            VaultFailureCode.BUSY -> return SESSION_PENDING
-            else -> return NATIVE_UNAVAILABLE
-        }
-        val scope = existing ?: try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED) }
-            catch (_: Exception) { return SESSION_PENDING }
-        return try {
-            scope.owner.acquireUse().use {
-                rustAdmission.dispatch(rustAdmission.ticket()) {
-                    if (!isForeground || nativeScope !== scope || !scope.owner.isCurrent) return@dispatch SESSION_INACTIVE
-                    scope.committed = true
-                    val response = NativeBridge.call(payload).takeIf { it.size <= MAX_NATIVE_BYTES } ?: INTERNAL_ERROR
-                    val ok = response.decodeJsonOrNull()?.optBoolean("ok", false) == true
-                    if (ok) {
-                        cameraAdmissions.invalidate()?.invoke()
-                        finishScope(scope, true)
-                    } else if (existing == null) {
-                        val reset = NativeBridge.resetOwner()
-                        finishScope(scope, reset)
-                    }
-                    response
-                } ?: SESSION_INACTIVE
-            }
-        } catch (_: Throwable) {
-            finishScope(scope, false)
-            NATIVE_UNAVAILABLE
-        } finally {
-            if (existing == null && !scope.committed) finishScope(scope, true)
-        }
-    }
-
     private val walletSettings = WalletSettingsChannel(
         readable = { admissionRefusal(Admit.READ) == null },
         enabled = { AndroidVaultBiometrics.configuredForSettings(this, it) },
@@ -1348,9 +1303,6 @@ open class MainActivity : FlutterActivity() {
     internal fun canDeliverCameraPreflight() = scanSession.canDeliverCameraPreflight()
     internal fun cameraAllowed(handle: String) = scanSession.cameraAllowed(handle)
 
-    private fun ByteArray.decodeJsonOrNull(): JSONObject? =
-        runCatching { JSONObject(toString(Charsets.UTF_8)) }.getOrNull()
-
     private fun resetNativeSession() {
         if (custodyFault || AndroidVaultStorageGate.process.removalPending) return
         val existing = nativeScope
@@ -1399,14 +1351,6 @@ open class MainActivity : FlutterActivity() {
         const val CAMERA_CHANNEL_NAME = "com.keplr.vizor.vault/camera"
         const val CAMERA_VIEW_TYPE = "com.keplr.vizor.vault/qr-camera"
         const val MAX_CAMERA_RESULT_BYTES = 128 * 1024
-        val INVALID_INPUT = "{\"ok\":false,\"error\":\"invalid_input\"}".encodeToByteArray()
-        val SESSION_INACTIVE =
-            "{\"ok\":false,\"error\":\"session_inactive\"}".encodeToByteArray()
-        val SESSION_PENDING =
-            "{\"ok\":false,\"error\":\"session_pending\"}".encodeToByteArray()
-        val INTERNAL_ERROR = "{\"ok\":false,\"error\":\"internal_error\"}".encodeToByteArray()
-        val NATIVE_UNAVAILABLE =
-            "{\"ok\":false,\"error\":\"native_unavailable\"}".encodeToByteArray()
         val CAMERA_NATIVE_ERROR =
             "{\"ok\":false,\"error\":\"camera_native\"}".encodeToByteArray()
     }

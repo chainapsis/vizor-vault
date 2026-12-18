@@ -75,7 +75,7 @@ class CredentialWorkMessengerTest {
         assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("vaultInspect",
             mapOf("version" to 2, "operation" to "1".repeat(64)))))))
         assertEquals(1, failures)
-        val ordinary = codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("nativeCall", ByteArray(5000))))) as ByteArray
+        val ordinary = codec.decodeEnvelope(ByteBuffer.wrap(messenger.receive(packet("probeCapabilities", ByteArray(5000))))) as ByteArray
         assertArrayEquals(response, ordinary)
         assertEquals(1, failures)
         assertTrue(response.all { it == 7.toByte() })
