@@ -12,14 +12,26 @@ pub struct Pair {
 
 impl PqWallet {
     pub fn linked_tex(&self, with_own_payment: bool) -> Result<Pair> {
-        let mut plan = self.move_out(2, 9)?;
+        self.linked_tex_from(0, 9, with_own_payment)
+    }
+
+    /// [`Self::linked_tex`] spending the coin of funding transaction `source`
+    /// through ephemeral key `ephemeral`, so several pairs fill one request.
+    pub fn linked_tex_from(
+        &self,
+        source: u32,
+        ephemeral: u32,
+        with_own_payment: bool,
+    ) -> Result<Pair> {
+        let mut plan = self.move_out(2, ephemeral)?;
+        plan.inputs[0].source = source;
         if with_own_payment {
             plan.outputs[0].value = Some(SEND_VALUE);
             plan.outputs.push(self.payment()?.outputs.remove(1));
         }
         let parent = self.build(&plan)?;
         let signed = Transaction::read(self.sign_itself(&parent)?.as_slice(), BranchId::Nu8)?;
-        let mut coin = self.coin(2, 9)?;
+        let mut coin = self.coin(2, ephemeral)?;
         coin.value = signed.transparent_bundle().context("bridge")?.vout[0]
             .value()
             .into_u64();

@@ -6463,11 +6463,11 @@ void main() {
   }
 
   testWidgets(
-    'a 100-card Gift Card group reviews as two transactions under one approval',
+    'a 100-recipient payment reviews as two transactions under one approval',
     (tester) async {
       configureCaptureViewport(tester, captureViewports.first, safeArea: true);
       final value = rig(
-        nativeReview: _nativeMigrationReview('gift-card-50'),
+        nativeReview: _nativeMigrationReview('recipients-50'),
         roundTransform: (round) =>
             repeatIndependentRoundMembers(round, count: 2),
       );

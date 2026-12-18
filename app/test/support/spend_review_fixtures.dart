@@ -117,9 +117,10 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       output(910000, 8, role: 'owned_internal'),
     ];
   }
-  if (scenario == 'gift-card-50') {
-    // One transaction of a Vizor Wallet Gift Card group: 50 cards and four
-    // change outputs, all Ironwood, funded by one Ironwood note.
+  if (scenario == 'recipients-50') {
+    // One transaction of a payment split into several: 50 recipients and
+    // four change outputs, all Ironwood, funded by one Ironwood note. A Vizor
+    // Wallet Gift Card group is one such payment.
     inputs = [input(10010000, 0)];
     outputs = [
       for (var index = 0; index < 50; index++)

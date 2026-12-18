@@ -234,15 +234,25 @@ pub mod signing_limits {
     pub const FACTS: usize = 5_120;
     pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
     // A review grows with the PCZT it describes, so its budgets follow the
-    // PCZT budgets. The factors are the most review bytes per compact signer
-    // PCZT byte measured through the mobile adapter over Gift Card
-    // transactions of 1 to 60 cards with 1 to 4 change outputs, from either
-    // pool, with empty and 512-byte memos, packed up to the envelope: JSON
-    // 3.718 (one card and one change output, the most fixed review per byte)
-    // and CBOR 1.342. Each factor is rounded up, then given an eighth more.
-    const REVIEW_JSON_PER_PCZT_BYTE: (usize, usize) = (15, 4);
-    const REVIEW_CBOR_PER_PCZT_BYTE: (usize, usize) = (11, 8);
-    const REVIEW_HEADROOM: (usize, usize) = (9, 8);
+    // PCZT budgets. Each factor is the expansion of a request the bytes bind:
+    // the most review bytes per compact PCZT byte of any request kind packed
+    // until one more member would not form a request. Over every kind of round
+    // request Vault accepts, measured through the mobile adapter, that is at
+    // most JSON 3.257 and CBOR 1.287 (one recipient and three change outputs);
+    // packings the member ceiling stops reach 3.718 and 1.342 (one recipient
+    // and one change output). Each factor is rounded up from those, then
+    // given an eighth more.
+    //
+    // A request that a count stops first is bounded by that count, not by the
+    // factors. Quantum-Safe coins (`MAX_PQ_INPUTS`), the member ceiling and
+    // the intermediates let small members reach about 9.3 JSON bytes per
+    // PCZT byte, but only on a small fraction of the PCZT budget. The
+    // vault-mobile request kind gate packs every kind until the first limit
+    // stops it and requires each review within these absolute budgets, so
+    // raising a count limit fails the gate if the larger round would not fit.
+    pub const REVIEW_JSON_PER_PCZT_BYTE: (usize, usize) = (15, 4);
+    pub const REVIEW_CBOR_PER_PCZT_BYTE: (usize, usize) = (11, 8);
+    pub const REVIEW_HEADROOM: (usize, usize) = (9, 8);
 
     const fn review_budget(pczt_bytes: usize, (num, den): (usize, usize)) -> usize {
         let (more, than) = REVIEW_HEADROOM;

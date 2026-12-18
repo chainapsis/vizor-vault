@@ -210,6 +210,57 @@ pub fn build_public_nu7(
     )
 }
 
+/// [`build_public_nu7`] spending public notes `notes` instead of the first
+/// ones, so several payments of one request spend distinct notes.
+pub fn build_public_nu7_notes(
+    network: NetworkId,
+    notes: std::ops::Range<usize>,
+    destination: Destination,
+) -> Result<Pczt> {
+    let params = crate::fixture::synthetic_schedule(network);
+    let dfvk = zcash_keys::keys::sapling::spending_key(
+        &SYNTHETIC_VAULT_SEED,
+        params.network_type().coin_type(),
+        zip32::AccountId::ZERO,
+    )
+    .to_diversifiable_full_viewing_key();
+    let provided: Vec<_> = notes.clone().map(|i| public_note(&dfvk, i)).collect();
+    build_notes_at_height(
+        network,
+        notes.len(),
+        destination,
+        Some(provided),
+        crate::fixture::synthetic_nu7_target_height(network)?,
+    )
+}
+
+/// Public note `i` of the account, alternating its external and internal
+/// scopes.
+fn public_note(
+    dfvk: &sapling::zip32::DiversifiableFullViewingKey,
+    i: usize,
+) -> (sapling::keys::FullViewingKey, Note) {
+    let internal = i % 2 == 1;
+    let fvk = if internal {
+        dfvk.to_internal_fvk()
+    } else {
+        dfvk.fvk().clone()
+    };
+    let address = if internal {
+        dfvk.change_address().1
+    } else {
+        dfvk.default_address().1
+    };
+    let mut seed = [0x52; 32];
+    seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
+    let note = Note::from_parts(
+        address,
+        NoteValue::from_raw(1_000_000),
+        Rseed::AfterZip212(seed),
+    );
+    (fvk, note)
+}
+
 fn build_notes(
     network: NetworkId,
     spends: usize,
@@ -281,31 +332,8 @@ fn build_with_paths(
         .unwrap(),
     );
     let mut tree = ShardTree::<_, 32, 16>::new(MemoryShardStore::<Node, u32>::empty(), 100);
-    let notes: Vec<_> = provided.unwrap_or_else(|| {
-        (0..spends)
-            .map(|i| {
-                let internal = i % 2 == 1;
-                let fvk = if internal {
-                    dfvk.to_internal_fvk()
-                } else {
-                    dfvk.fvk().clone()
-                };
-                let address = if internal {
-                    dfvk.change_address().1
-                } else {
-                    dfvk.default_address().1
-                };
-                let mut seed = [0x52; 32];
-                seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
-                let note = Note::from_parts(
-                    address,
-                    NoteValue::from_raw(1_000_000),
-                    Rseed::AfterZip212(seed),
-                );
-                (fvk, note)
-            })
-            .collect()
-    });
+    let notes: Vec<_> =
+        provided.unwrap_or_else(|| (0..spends).map(|i| public_note(&dfvk, i)).collect());
     let input_total: u64 = notes.iter().map(|(_, note)| note.value().inner()).sum();
     ensure!(notes.len() == spends, "unexpected public input count");
     let paths = if let Some(paths) = restored {

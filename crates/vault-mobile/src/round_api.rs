@@ -2147,9 +2147,9 @@ pub(super) struct RoundRetirementReceipt {
 }
 
 #[cfg(test)]
-mod fixture_tests;
+mod byte_budget_tests;
 #[cfg(test)]
-mod gift_card_tests;
+mod fixture_tests;
 #[cfg(test)]
 mod nu7_tests;
 #[cfg(test)]
@@ -2160,6 +2160,8 @@ mod pq_account_tests;
 mod pq_address_tests;
 #[cfg(test)]
 mod pq_tests;
+#[cfg(test)]
+mod request_kind_budget_tests;
 
 #[cfg(test)]
 pub(crate) mod intake_tests;
