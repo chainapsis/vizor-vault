@@ -42,7 +42,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     private val rows = JSONArray()
     private var step = "start"
     private lateinit var location: java.io.File
-    private var requestedCase = "all"
+    private var requestedCase = "native-flow"
     private var removalPhase: String? = null
     private var removalNamespace: String? = null
     private var retirementStage: String? = null
@@ -55,8 +55,8 @@ class MultiWalletInstrumentation : Instrumentation() {
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
-        requestedCase = arguments?.getString("case") ?: "all"
-        check(requestedCase in setOf("all", "native-flow", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "temporary-cleanup", "privacy-lock-epoch"))
+        requestedCase = arguments?.getString("case") ?: "native-flow"
+        check(requestedCase in setOf("native-flow", "coordinator-fresh-root", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "temporary-cleanup", "privacy-lock-epoch"))
         if (requestedCase == "actual-keystore-last-removal") {
             removalPhase = arguments?.getString("phase").also {
                 check(it in setOf("create", "remove", "reopen", "restore", "open-restored",
@@ -94,10 +94,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "keystore-policy" -> realKeyStorePolicy()
                 "actual-keystore-flow" -> actualKeystoreFlow()
                 "actual-keystore-last-removal" -> actualKeystoreLastRemoval()
+                "coordinator-fresh-root" -> coordinatorFreshRoot()
                 else -> nativeFlow()
-            }
-            if (requestedCase == "all") {
-                coordinatorFreshRoot()
             }
             val report =
                 JSONObject().put("schema", "vault.native.multi-wallet.phase3.v1").put("rows", rows)
@@ -773,7 +771,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
                 try {
                     check(root.size == 64)
-                    WalletNative.call(8, root).use { check(it.outcome == 0) }
+                    WalletNative.call(8, *WalletPackets.validateRoot(root, WalletNative.clock(targetContext))).use { check(it.outcome == 0) }
                 } finally { root.fill(0) }
 
                 step = "actual-keystore-lock-and-native-wallet-flow-unlock"
@@ -1446,7 +1444,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                             AndroidAutoLock.process(targetContext).request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
                         override fun beginPhrase(): ByteArray = error("Unexpected protected reveal")
                         override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray {
-                            check(kind == 3)
+                            check(kind == AndroidAccountExportKind.RECEIVE_ADDRESS.nativeValue)
                             return NativeBridge.vaultExportBegin(kind, intent)
                         }
                         override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
@@ -1456,12 +1454,13 @@ class MultiWalletInstrumentation : Instrumentation() {
                         override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
                         override fun reset(): Boolean = error("Unexpected reset")
                     }
+                    val coordinatorGate = AndroidVaultStorageGate()
                     val coordinator = AndroidVaultCoordinator(
                         store = { scopedOwner -> AndroidMultiWalletStore(targetContext, scopedOwner, keys,
                             wallet = observedWallet, ensureStorage = { true },
                             selectionAdmission = SessionSelection()) },
                         admission = AndroidRustAdmission(), scheduler = SystemVaultScheduler(), sessions = sessions,
-                        owner = gate::reserveOwner, onCustodyAdmission = {},
+                        owner = coordinatorGate::reserveOwner, onCustodyAdmission = {},
                     )
                     runOnMainSync { coordinator.resume() }
                     fun verifyPreparedAddress(network: String, ids: List<String>) {
