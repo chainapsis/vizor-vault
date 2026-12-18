@@ -311,7 +311,7 @@ fn ordinary_tex(branch: SupportedConsensusBranch, n: usize) -> Unit {
 /// intermediate, one Quantum-Safe input.
 fn quantum_safe_tex(wallet: &PqWallet, n: usize) -> Unit {
     let pair = wallet
-        .linked_tex_from(n as u32 + 1, 9 + n as u32, false)
+        .linked_tex_from(n as u32 + 1, 9 + n as u32, false, 1)
         .unwrap();
     Unit {
         pczts: vec![pair.parent.pczt, pair.child.pczt],

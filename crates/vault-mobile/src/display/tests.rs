@@ -366,7 +366,7 @@ fn one_signature_response() -> SigningRoundResponse {
         "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
     ))
     .unwrap();
-    SigningRoundResponse::new(
+    SigningRoundResponse::new_for_pending(
         &request,
         ReviewHash::new([0x42; 32]),
         vec![SigningRoundResponseItem::new(vec![ActionSignature {
@@ -374,6 +374,8 @@ fn one_signature_response() -> SigningRoundResponse {
             action_index: 0,
             signature: vec![0x3c; vault_protocol::signing_limits::PQ_SIGNATURE_BYTES].into(),
         }])],
+        Vec::new(),
+        true,
     )
     .unwrap()
 }

@@ -67,6 +67,7 @@ fn every_bonsai_field_and_order_bind_the_independent_review() {
             .unwrap()
             .binding()
     };
+    let approved = prepare_request(&c, p, r.clone(), l).unwrap();
     let original = binding(&member());
     for field in 0..9 {
         let mut m = member();
@@ -95,7 +96,17 @@ fn every_bonsai_field_and_order_bind_the_independent_review() {
         if field == 4 {
             m.review.quantum_safe_inputs[0].value_zat += 1;
         }
-        assert!(bonsai::sign_coin_member(m, w.seed()).is_err());
+        assert!(
+            bonsai::sign_coin_member(
+                m,
+                approved
+                    .review()
+                    .approved_payment_member(original, 0)
+                    .unwrap(),
+                w.seed()
+            )
+            .is_err()
+        );
     }
 }
 #[test]
@@ -126,10 +137,12 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let projected = checked.response_projection(600).unwrap();
     assert_eq!(projected.fragment_count(), 209);
     let signatures = signed.children()[0].signatures().to_vec();
-    let response = SigningRoundResponse::new(
+    let response = SigningRoundResponse::new_for_pending(
         &r,
         ReviewHash::new(*checked.review().binding().as_bytes()),
         vec![SigningRoundResponseItem::new(signatures)],
+        Vec::new(),
+        true,
     )
     .unwrap();
     let mut body = response.encode().unwrap();
@@ -168,56 +181,110 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
 #[test]
 fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
     let (w, c, p, l) = fixture();
-    let pair = w.linked_tex(true).unwrap();
-    let a = &pair.parent.pczt;
-    let b = &pair.child.pczt;
-    for bytes in [a, b] {
+    for count in [1, 16] {
+        let pair = w.linked_tex_with_inputs(true, count).unwrap();
+        let a = &pair.parent.pczt;
+        let b = &pair.child.pczt;
+        for bytes in [a, b] {
+            assert!(matches!(
+                prepare_request(&c, p, round(&c, &[bytes]), l),
+                Err(SigningRoundPrepareError::Graph)
+            ))
+        }
+        let r = round(&c, &[a, b]);
+        let checked = prepare_request(&c, p, r, l).unwrap();
+        assert_eq!(
+            checked.response_projection(600).unwrap().canonical_bytes(),
+            if count == 1 { 8034 } else { 125304 }
+        );
+        assert_eq!(
+            checked.review().verified_intermediates()[0].action_index(),
+            0
+        );
+        assert!(
+            checked
+                .review()
+                .approved_payment_member(SigningRoundReviewBinding([0; 32]), 0)
+                .is_err()
+        );
+        let b_member = c
+            .validate_member(
+                p,
+                round(&c, &[a, b]).children()[1].request(),
+                SpendScope::Single,
+            )
+            .unwrap();
+        let wrong_slot = checked
+            .review()
+            .approved_payment_member(checked.review().binding(), 0)
+            .unwrap();
         assert!(matches!(
-            prepare_request(&c, p, round(&c, &[bytes]), l),
-            Err(SigningRoundPrepareError::Graph)
-        ))
+            bonsai::sign_coin_member(b_member, wrong_slot, w.seed()),
+            Err(bonsai::PqError::ReviewChanged)
+        ));
+        let parent = checked
+            .member_reviews()
+            .next()
+            .unwrap()
+            .1
+            .payment()
+            .unwrap();
+        assert_eq!(parent.outputs[1].action_index, 1);
+        assert_eq!(parent.outputs[1].role, OutputRole::ClaimedOwnPayment);
+        assert_eq!(parent.outputs[1].receiver_kind, ReceiverKind::QuantumSafe);
+        assert_eq!(
+            checked.review().total_leaving_zat(),
+            COIN_VALUE * count as u64
+        );
+        if count == 16 {
+            assert_eq!(
+                checked.response_projection(600).unwrap().fragment_count(),
+                209
+            );
+        }
+        let r = round(&c, &[a, b]);
+        let children = r
+            .children()
+            .iter()
+            .map(|child| {
+                let member = c
+                    .validate_member(p, child.request(), SpendScope::Single)
+                    .unwrap();
+                SigningRoundResponseItem::new(
+                    bonsai::sign_coin_member(
+                        member,
+                        checked
+                            .review()
+                            .approved_payment_member(
+                                checked.review().binding(),
+                                child.ordinal() as usize,
+                            )
+                            .unwrap(),
+                        w.seed(),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let response = SigningRoundResponse::new_for_pending(
+            &r,
+            ReviewHash::new(*checked.review().binding().as_bytes()),
+            children,
+            Vec::new(),
+            true,
+        )
+        .unwrap();
+        let verified = checked
+            .verify_response(&response.encode().unwrap())
+            .unwrap();
+        let sig = verified.response().children()[1].signatures()[0]
+            .compact()
+            .unwrap();
+        pair.child.complete_coins(&[sig]).unwrap();
+        let mut altered = sig;
+        altered[3] ^= 1;
+        assert!(pair.child.complete_coins(&[altered]).is_err());
     }
-    let r = round(&c, &[a, b]);
-    let checked = prepare_request(&c, p, r, l).unwrap();
-    assert_eq!(
-        checked.response_projection(600).unwrap().canonical_bytes(),
-        8034
-    );
-    assert_eq!(
-        checked.review().verified_intermediates()[0].action_index(),
-        0
-    );
-    let parent = checked
-        .member_reviews()
-        .next()
-        .unwrap()
-        .1
-        .payment()
-        .unwrap();
-    assert_eq!(parent.outputs[1].action_index, 1);
-    assert_eq!(parent.outputs[1].role, OutputRole::ClaimedOwnPayment);
-    assert_eq!(parent.outputs[1].receiver_kind, ReceiverKind::QuantumSafe);
-    assert_eq!(checked.review().total_leaving_zat(), COIN_VALUE);
-    let r = round(&c, &[a, b]);
-    let children = r
-        .children()
-        .iter()
-        .map(|child| {
-            let member = c
-                .validate_member(p, child.request(), SpendScope::Single)
-                .unwrap();
-            SigningRoundResponseItem::new(bonsai::sign_coin_member(member, w.seed()).unwrap())
-        })
-        .collect();
-    let response = SigningRoundResponse::new(
-        &r,
-        ReviewHash::new(*checked.review().binding().as_bytes()),
-        children,
-    )
-    .unwrap();
-    checked
-        .verify_response(&response.encode().unwrap())
-        .unwrap();
 }
 #[test]
 fn move_in_signatures_verify_only_for_the_original_request() {
@@ -225,6 +292,15 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     let unsigned = w.build(&w.move_in(2).unwrap()).unwrap();
     let r = round(&c, &[&unsigned.pczt]);
     let checked = prepare_request(&c, p, r.clone(), l).unwrap();
+    let hash = checked.member_review_hashes().next().unwrap().1;
+    // Frozen schema-1 hash includes two ordinary nine-field Transparent rows.
+    assert_eq!(
+        hash.as_bytes(),
+        &[
+            3, 116, 187, 62, 29, 95, 96, 36, 25, 213, 89, 173, 244, 58, 126, 89, 127, 119, 173,
+            234, 230, 117, 253, 189, 248, 109, 235, 170, 108, 19, 75, 119
+        ]
+    );
     let (signed, _) = w.sign_coins_itself(&unsigned).unwrap();
     let signatures = signed
         .into_iter()
@@ -299,7 +375,22 @@ fn false_spent_value_signs_only_the_claimed_digest_and_fails_wallet_verification
     let m = c
         .validate_member(p, &request_for(&c, &unsigned.pczt), SpendScope::Single)
         .unwrap();
-    let signatures = bonsai::sign_coin_member(m, w.seed()).unwrap();
+    let approved = prepare_request(
+        &c,
+        p,
+        round(&c, &[&unsigned.pczt]),
+        SigningRoundLimits::for_signing_request().unwrap(),
+    )
+    .unwrap();
+    let signatures = bonsai::sign_coin_member(
+        m,
+        approved
+            .review()
+            .approved_payment_member(approved.review().binding(), 0)
+            .unwrap(),
+        w.seed(),
+    )
+    .unwrap();
     assert!(unsigned.complete(&[(0, &signatures[0].signature)]).is_err());
 
     // Hold the transaction fixed. Only replace the claimed coin with the
@@ -352,4 +443,94 @@ fn false_spent_value_signs_only_the_claimed_digest_and_fails_wallet_verification
     })
     .unwrap();
     assert!(checked);
+}
+
+#[test]
+fn ordinary_pending_review_rejects_a_forged_wide_response_before_verification() {
+    let (w, c, p, l) = fixture();
+    let r = round(&c, &[&w.build(&w.move_in(1).unwrap()).unwrap().pczt]);
+    let checked = prepare_request(&c, p, r.clone(), l).unwrap();
+    let hash = ReviewHash::new(*checked.review().binding().as_bytes());
+    let items = || {
+        vec![SigningRoundResponseItem::new(
+            (0..8)
+                .map(|i| ActionSignature {
+                    pool: PoolId::QuantumSafe,
+                    action_index: i,
+                    signature: vec![0; vault_protocol::signing_limits::PQ_SIGNATURE_BYTES].into(),
+                })
+                .collect(),
+        )]
+    };
+    assert!(SigningRoundResponse::new(&r, hash, items()).is_err());
+    let raw = SigningRoundResponse::new_for_pending(&r, hash, items(), vec![], true)
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert!(raw.len() > vault_protocol::signing_limits::ORDINARY_RESPONSE.bytes);
+    assert!(matches!(
+        SigningRoundResponse::decode(&raw),
+        Err(vault_protocol::Error::EnvelopeTooLarge(_))
+    ));
+    assert!(matches!(
+        checked.verify_response(&raw),
+        Err(crate::signing_round_verification::SigningRoundVerificationError::Protocol)
+    ));
+}
+
+#[test]
+fn original_coin_and_consistent_response_binding_are_both_required() {
+    let (w, c, p, l) = fixture();
+    let mut plan = w.payment().unwrap();
+    let original = w.build(&plan).unwrap();
+    let r = round(&c, &[&original.pczt]);
+    let checked = prepare_request(&c, p, r.clone(), l).unwrap();
+    let member = || {
+        c.validate_member(p, r.children()[0].request(), SpendScope::Single)
+            .unwrap()
+    };
+    let approve = || {
+        checked
+            .review()
+            .approved_payment_member(checked.review().binding(), 0)
+            .unwrap()
+    };
+    let signatures = bonsai::sign_coin_member(member(), approve(), w.seed()).unwrap();
+    let verify = |m: &ValidatedSpend| {
+        let response = vault_protocol::SigningResponse::new(
+            *m.request_id(),
+            m.account_commitment(),
+            *m.request_digest(),
+            *m.review_hash(),
+            signatures.clone(),
+        )
+        .unwrap();
+        crate::spend::verify_spend_response(m, &response)
+    };
+    verify(&member()).unwrap();
+    for field in 0..3 {
+        let mut m = member();
+        let row = &mut m.review.quantum_safe_inputs[0];
+        match field {
+            0 => row.digest[0] ^= 1,
+            1 => row.commitment[0] ^= 1,
+            _ => row.value_zat += 1,
+        }
+        m.review_hash = ReviewHash::new(hash_review(&m.review).unwrap());
+        assert!(verify(&m).is_err());
+    }
+    plan.inputs[0].claimed_value = Some(COIN_VALUE - 1);
+    let changed = w.build(&plan).unwrap();
+    let other = round(&c, &[&changed.pczt]);
+    let m = c
+        .validate_member(p, other.children()[0].request(), SpendScope::Single)
+        .unwrap();
+    let pending = prepare_request(&c, p, other, l).unwrap();
+    assert_ne!(checked.review().binding(), pending.review().binding());
+    assert_ne!(m.review_hash(), member().review_hash());
+    assert!(verify(&m).is_err());
+    assert!(matches!(
+        bonsai::sign_coin_member(m, approve(), w.seed()),
+        Err(bonsai::PqError::ReviewChanged)
+    ));
 }

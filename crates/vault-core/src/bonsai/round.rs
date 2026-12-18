@@ -183,8 +183,18 @@ pub(crate) fn verify(
     if messages.len() != rows.len() || rows.len() != signatures.len() {
         return Err(PqError::InputCount);
     }
-    for ((row, message), sig) in rows.iter().zip(messages).zip(signatures) {
-        if message.digest != row.digest
+    for (index, ((row, message), sig)) in rows.iter().zip(messages).zip(signatures).enumerate() {
+        let input = pczt
+            .pq_transparent()
+            .inputs()
+            .get(index)
+            .ok_or(PqError::InputCount)?;
+        if row.action_index as usize != index
+            || row.receiver_kind != ReceiverKind::QuantumSafe
+            || row.prevout_txid != *input.prevout_txid().as_ref()
+            || row.prevout_index != input.prevout_index()
+            || row.value_zat != input.coin().value().into_u64()
+            || message.digest != row.digest
             || commitment(&message.public_key)? != row.commitment
             || sig.action_index != row.action_index
         {
@@ -199,8 +209,12 @@ pub(crate) fn verify(
 /// must first authorize the complete round and prove all members' claims.
 pub fn sign_coin_member(
     member: crate::spend::ValidatedSpend,
+    approval: crate::signing_round_verification::ApprovedPaymentMember,
     seed: &[u8],
 ) -> Result<Vec<ActionSignature>, PqError> {
+    if member.review_hash() != &approval.0 {
+        return Err(PqError::ReviewChanged);
+    }
     let member = member
         .revalidate_exact()
         .map_err(|_| PqError::ReviewChanged)?;

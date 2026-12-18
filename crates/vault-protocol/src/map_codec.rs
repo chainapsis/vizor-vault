@@ -167,7 +167,20 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
 }
 
 pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error> {
-    if body.is_empty() || body.len() > kind.codec_limits().envelope_bytes {
+    decode_pending(kind, body, false)
+}
+
+pub(crate) fn decode_pending(
+    kind: UrMessageType,
+    body: &[u8],
+    pending_bonsai: bool,
+) -> Result<Message, Error> {
+    let limits = if pending_bonsai {
+        kind.codec_limits()
+    } else {
+        kind.admission()
+    };
+    if body.is_empty() || body.len() > limits.envelope_bytes {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     let schema = match kind {
@@ -299,6 +312,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 }
             }
             let value = SigningRoundResponse {
+                pending_bonsai,
                 operation_id: LogicalOperationId::new(fixed(&f, 2)?),
                 network: NetworkId::try_from(small(&f, 3)?)?,
                 account_commitment: account,

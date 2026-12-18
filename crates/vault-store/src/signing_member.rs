@@ -111,6 +111,9 @@ impl RevalidatedSigningMember {
     pub(crate) fn sign_coins(
         self,
         context: &crate::native_vault::FreshVaultSigningContext,
+        review: &vault_core::signing_round_verification::SigningRoundReview,
+        approved: vault_core::signing_round_verification::SigningRoundReviewBinding,
+        ordinal: usize,
     ) -> Result<MemberSigningState, vault_core::bonsai::PqError> {
         if !self.coin_funded() {
             return Ok(MemberSigningState::Pending(self));
@@ -119,8 +122,9 @@ impl RevalidatedSigningMember {
             .validated
             .into_payment()
             .map_err(|_| vault_core::bonsai::PqError::Unsupported)?;
+        let approval = review.approved_payment_member(approved, ordinal)?;
         context
-            .sign_coin_member(payment)
+            .sign_coin_member(payment, approval)
             .map(MemberSigningState::Signed)
     }
 

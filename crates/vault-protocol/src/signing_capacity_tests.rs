@@ -61,7 +61,7 @@ fn sensitive_response_limit_and_reordered_reassembly() {
         let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Untimed, kind.codec_limits())
             .with_family(kind);
         if kind == UrMessageType::RoundResponse {
-            rx.pending_response = Some(UNIFIED_TRANSPORT);
+            rx.pending_bonsai = true;
         }
         for seq in (1..=256).rev() {
             let frame = encoder.fragment_with_sequence(seq).unwrap();
@@ -639,10 +639,12 @@ fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
         )
     };
     let build = |children: Vec<SigningRoundResponseItem>| {
-        SigningRoundResponse::new(
+        SigningRoundResponse::new_for_pending(
             &ordinary(&vec![1; children.len()]).unwrap(),
             ReviewHash::new([0; 32]),
             children,
+            Vec::new(),
+            true,
         )
     };
     let pq = PoolId::QuantumSafe;
@@ -659,7 +661,14 @@ fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
     assert_eq!(r.limit(), signing_limits::PQ_RESPONSE);
     let encoded = r.encode_sensitive().unwrap();
     assert_eq!(encoded.len(), 125304);
-    assert_eq!(SigningRoundResponse::decode(&encoded).unwrap(), r);
+    assert!(matches!(
+        SigningRoundResponse::decode(&encoded),
+        Err(Error::EnvelopeTooLarge(125304))
+    ));
+    assert_eq!(
+        SigningRoundResponse::decode_for_pending(&encoded, true).unwrap(),
+        r
+    );
     assert_eq!(
         UrFragmentEncoder::for_signing_round_response(&r, 600)
             .unwrap()

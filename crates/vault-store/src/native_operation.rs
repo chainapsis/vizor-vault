@@ -280,6 +280,11 @@ impl NativeSigningRoundOperation {
             }
             expected.push((child.ordinal(), coordinates));
         }
+        let has_bonsai = expected.iter().any(|(_, coords)| {
+            coords
+                .iter()
+                .any(|(pool, _)| *pool == vault_protocol::PoolId::QuantumSafe)
+        });
         let mut transparent_children = BTreeSet::new();
         let mut sapling_scopes = BTreeSet::new();
         for member in &fresh {
@@ -308,14 +313,20 @@ impl NativeSigningRoundOperation {
         states
             .try_reserve_exact(fresh.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for member in fresh {
-            states.push(member.sign_coins(&context).map_err(|error| match error {
-                vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
-                vault_core::bonsai::PqError::ReviewChanged => {
-                    SigningRoundFinishError::BindingMismatch
-                }
-                _ => SigningRoundFinishError::Signing,
-            })?);
+        for (ordinal, member) in fresh.into_iter().enumerate() {
+            states.push(
+                member
+                    .sign_coins(&context, &review, prepared_review.binding(), ordinal)
+                    .map_err(|error| match error {
+                        vault_core::bonsai::PqError::NotOwned => {
+                            SigningRoundFinishError::PqKeyNotOwned
+                        }
+                        vault_core::bonsai::PqError::ReviewChanged => {
+                            SigningRoundFinishError::BindingMismatch
+                        }
+                        _ => SigningRoundFinishError::Signing,
+                    })?,
+            );
         }
         let signing_keys = context
             .prepare_signing_keys(transparent_children, sapling_scopes)
@@ -353,11 +364,12 @@ impl NativeSigningRoundOperation {
         let sapling_proof_keys = signing_keys
             .into_sapling_proof_keys(context.identity().signing_account().account_context())
             .map_err(|_| SigningRoundFinishError::Revalidation)?;
-        let typed_response = SigningRoundResponse::new_with_sapling_proof_keys(
+        let typed_response = SigningRoundResponse::new_for_pending(
             &request,
             ReviewHash::new(*review.binding().as_bytes()),
             items,
             sapling_proof_keys,
+            has_bonsai,
         )
         .map_err(|_| SigningRoundFinishError::Protocol)?;
         let canonical_response = typed_response
