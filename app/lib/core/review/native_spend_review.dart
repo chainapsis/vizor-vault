@@ -130,10 +130,6 @@ final class NativeSpendReview {
         throw const FormatException();
       }
 
-      if (expectedSchemaVersion == _roundMemberSchemaVersion &&
-          _list(native['quantum_safe_inputs']).isNotEmpty) {
-        throw const FormatException();
-      }
       final requestId = _hexBytes(native['request_id'], exactBytes: 32);
       final requestDigest = _hexBytes(native['request_digest'], exactBytes: 32);
       final reviewHash = _hexBytes(native['review_hash'], exactBytes: 32);

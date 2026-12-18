@@ -1126,29 +1126,3 @@ fn coin_round_readback_rejects_substitution() {
         );
     }
 }
-
-#[test]
-fn app_intake_refuses_coin_rounds_before_review() {
-    let _guard = crate::lock_process_owner_for_test();
-    let network = NetworkId::Testnet;
-    let _selection = select(network);
-    for case in ["move_in", "send", "linked_tex"] {
-        let request = build_coin_case(case, network);
-        let begun = crate::vault_custody_round_scan_begin();
-        assert_eq!(begun.status, VaultNativeStatus::Ok);
-        let scan = RoundScanHandle::from_token(begun.scan);
-        intake_tests::feed(&scan, &request);
-        let hidden = camera_stopped(&scan).unwrap().hidden;
-        assert!(
-            matches!(
-                acknowledge_hidden(&hidden),
-                Err(VaultNativeStatus::UnsupportedRequest)
-            ),
-            "{case}"
-        );
-        assert!(matches!(
-            scan_status(&scan),
-            Err(VaultNativeStatus::InvalidHandle)
-        ));
-    }
-}
