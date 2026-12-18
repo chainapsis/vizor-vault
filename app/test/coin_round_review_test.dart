@@ -84,6 +84,30 @@ void main() {
     });
   }
 
+  test('two coin sends disclose all four public payment rows', () {
+    final round = _decode(coinRoundCapture('batch_send'));
+    expect(
+      round.members.map((m) => m.review.review.paymentDestinations.length),
+      [2, 2],
+    );
+    expect(round.presentation.coinWarning, CoinWarning.batchPayment);
+    expect(round.presentation.publicRecipientCount, 4);
+    expect(
+      _decode(coinRoundCapture('mixed_recipients'))
+          .presentation
+          .publicRecipientCount,
+      2,
+    );
+    for (final invalid in [null, -1, 5, '4']) {
+      final raw = coinRoundCapture('batch_send');
+      raw['content']['presentation']['public_recipient_count'] = invalid;
+      expect(() => _decode(raw), throwsFormatException);
+    }
+    final raw = coinRoundCapture('batch_send');
+    raw['content']['presentation'].remove('public_recipient_count');
+    expect(() => _decode(raw), throwsFormatException);
+  });
+
   test('only the Rust TEX decision selects the route', () {
     final raw = coinRoundCapture('linked_tex');
     raw['content']['presentation']['action'] = 'send';

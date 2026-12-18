@@ -360,6 +360,7 @@ enum CoinFunding { quantumSafe, transparent, mixed }
 
 enum CoinWarning {
   payment,
+  batchPayment,
   shieldedRecipient,
   shieldedRecipientPublicReturn,
   mixedRecipients,
@@ -377,6 +378,7 @@ final class PaymentPresentation {
     this.recipientCount,
     this.coinFunding,
     this.coinWarning,
+    this.publicRecipientCount,
   );
 
   final PaymentAction action;
@@ -384,6 +386,7 @@ final class PaymentPresentation {
   final int recipientCount;
   final CoinFunding? coinFunding;
   final CoinWarning? coinWarning;
+  final int? publicRecipientCount;
 
   factory PaymentPresentation._decode(Object? raw, {required bool coinFunded}) {
     final value = _object(raw);
@@ -392,7 +395,10 @@ final class PaymentPresentation {
       'headline_zat',
       'recipient_count',
       if (coinFunded) ...{'coin_funding', 'coin_warning'},
+      if (coinFunded && value['coin_warning'] == 'batch_payment')
+        'public_recipient_count',
     });
+    final recipients = _uint(value['recipient_count'], 0xffffffff);
     return PaymentPresentation._(
       switch (value['action']) {
         'send' => PaymentAction.send,
@@ -404,7 +410,7 @@ final class PaymentPresentation {
         _ => throw const FormatException(),
       },
       _uint(value['headline_zat'], _maximumMoney),
-      _uint(value['recipient_count'], 0xffffffff),
+      recipients,
       switch (value['coin_funding']) {
         'quantum_safe' => CoinFunding.quantumSafe,
         'transparent' => CoinFunding.transparent,
@@ -414,6 +420,7 @@ final class PaymentPresentation {
       },
       switch (value['coin_warning']) {
         'payment' => CoinWarning.payment,
+        'batch_payment' => CoinWarning.batchPayment,
         'shielded_recipient' => CoinWarning.shieldedRecipient,
         'shielded_recipient_public_return' =>
           CoinWarning.shieldedRecipientPublicReturn,
@@ -426,6 +433,9 @@ final class PaymentPresentation {
         null when !coinFunded => null,
         _ => throw const FormatException(),
       },
+      value['coin_warning'] == 'batch_payment'
+          ? _uint(value['public_recipient_count'], recipients)
+          : null,
     );
   }
 }

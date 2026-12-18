@@ -52,6 +52,19 @@ abstract final class ScreenCopy {
       'This move is public. Once shielded, your funds stay private.';
   static const quantumSafeFundsMoveOutNote =
       'This move is public, and so is your transparent balance.';
+  static String coinBatchPaymentNote(int publicCount, int total) {
+    if (publicCount == 0) {
+      final shielded = total == 1 ? '1 recipient is' : '$total recipients are';
+      return '$transparentAmounts for this vault are public. $shielded shielded.';
+    }
+    final recipients = publicCount < total
+        ? '$publicCount of $total recipients'
+        : total == 1
+        ? '1 recipient'
+        : '$total recipients';
+    return '$transparentAmounts for this vault and $recipients are public.';
+  }
+
   static const quantumSafeFundsMixedRecipientsNote =
       'Your source addresses and amounts are public. Only some recipients are shielded.';
   static const quantumSafeFundsPaymentNote =

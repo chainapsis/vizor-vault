@@ -1056,8 +1056,21 @@ fn coin_round_adapter_contract_matches_live_owner() {
             review["content"]["presentation"]["coin_funding"], funding,
             "{name}"
         );
+        let counts = match name {
+            "batch_send" => Some((4, 4)),
+            "mixed" => Some((3, 3)),
+            "mixed_recipients" => Some((3, 2)),
+            _ => None,
+        };
+        let shown = &review["content"]["presentation"];
+        if let Some((total, public)) = counts {
+            assert_eq!(shown["recipient_count"], total, "{name}");
+            assert_eq!(shown["public_recipient_count"], public, "{name}");
+        } else {
+            assert!(shown.get("public_recipient_count").is_none(), "{name}");
+        }
         let warning = match name {
-            "mixed_recipients" => "mixed_recipients",
+            "batch_send" | "mixed" | "mixed_recipients" => "batch_payment",
             "external_ironwood" => "shielded_recipient",
             "batch_shielding" => "shielding",
             _ if action == "send" => "payment",
@@ -1174,6 +1187,22 @@ fn coin_round_refuses_foreign_input_on_finish() {
         Err(VaultNativeStatus::PqTransparentNotOwned)
     ));
     assert!(review(begun.review()).is_err());
+}
+
+#[test]
+fn coin_round_readback_rejects_a_reduced_public_count() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = select(network);
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let request = build_coin_case("batch_send", network);
+    crate::spend_api::mutate_next_round_projection(Box::new(|actual| {
+        actual["content"]["presentation"]["public_recipient_count"] = serde_json::json!(1);
+    }));
+    assert!(matches!(
+        prepare_request(request, policy, limits()),
+        Err(VaultNativeStatus::BindingMismatch)
+    ));
 }
 
 #[test]

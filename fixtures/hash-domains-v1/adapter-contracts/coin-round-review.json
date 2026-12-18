@@ -15,8 +15,9 @@
       "presentation": {
         "action": "send",
         "coin_funding": "quantum_safe",
-        "coin_warning": "payment",
+        "coin_warning": "batch_payment",
         "headline_zat": 2900000,
+        "public_recipient_count": 4,
         "recipient_count": 4
       }
     },
@@ -35,8 +36,9 @@
       "presentation": {
         "action": "send",
         "coin_funding": "mixed",
-        "coin_warning": "payment",
+        "coin_warning": "batch_payment",
         "headline_zat": 3935000,
+        "public_recipient_count": 3,
         "recipient_count": 3
       }
     },
@@ -45,8 +47,9 @@
       "presentation": {
         "action": "send",
         "coin_funding": "quantum_safe",
-        "coin_warning": "mixed_recipients",
+        "coin_warning": "batch_payment",
         "headline_zat": 2890000,
+        "public_recipient_count": 2,
         "recipient_count": 3
       }
     },

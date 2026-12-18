@@ -1303,6 +1303,8 @@ struct StrictPresentation {
     coin_funding: Option<presentation::CoinFunding>,
     #[serde(default, deserialize_with = "present_coin_field")]
     coin_warning: Option<presentation::CoinWarning>,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    public_recipient_count: Option<usize>,
     headline_zat: u64,
     recipient_count: usize,
 }
@@ -1377,6 +1379,8 @@ fn strict_round_review_json(
     if content.presentation.action != expected_presentation.action
         || content.presentation.coin_funding != expected_presentation.coin_funding
         || content.presentation.coin_warning != expected_presentation.coin_warning
+        || content.presentation.public_recipient_count
+            != expected_presentation.public_recipient_count
         || content.presentation.headline_zat != expected_presentation.headline_zat
         || content.presentation.recipient_count != expected_presentation.recipient_count
         || content.members.len() != expected_members.len()

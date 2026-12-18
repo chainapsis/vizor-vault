@@ -37,6 +37,7 @@ import 'package:vizor_vault/core/review/review_memo.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_result.dart';
@@ -2362,12 +2363,12 @@ void main() {
     (
       'mixed_recipients',
       ScreenCopy.sendFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsMixedRecipientsNote,
+      'Transparent addresses and amounts for this vault and 2 of 3 recipients are public.',
     ),
     (
       'batch_send',
       ScreenCopy.sendFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsPaymentNote,
+      'Transparent addresses and amounts for this vault and 4 recipients are public.',
     ),
     (
       'batch_shielding',
@@ -2377,7 +2378,7 @@ void main() {
     (
       'mixed',
       ScreenCopy.sendFromQuantumSafeFunds,
-      ScreenCopy.quantumSafeFundsPaymentNote,
+      'Transparent addresses and amounts for this vault and 3 recipients are public.',
     ),
     (
       'send',
@@ -2453,6 +2454,28 @@ void main() {
 
       final round = (controller.review! as SharedRoundReviewReady).review;
       expect(find.text(title), findsOneWidget);
+      if (name == 'batch_send' || name == 'mixed_recipients') {
+        expect(round.members, hasLength(2));
+        for (var i = 0; i < 2; i++) {
+          final row = tester.widget<NavRow>(
+            find.ancestor(
+              of: vaultControl(VaultSemanticIds.reviewOutputSummary(i)),
+              matching: find.byType(NavRow),
+            ),
+          );
+          if (name == 'batch_send') {
+            expect(row.subtitle, contains('2 recipients'));
+          }
+          // Both transactions spend Quantum-Safe inputs. The badge follows
+          // the destination pool, including a shielded second payment.
+          expect(
+            (row.trailingBelow as PoolBadge).label,
+            name == 'mixed_recipients' && i == 1
+                ? ScreenCopy.ironwood
+                : ScreenCopy.transparent,
+          );
+        }
+      }
       if (name == 'move_out') {
         expect(find.text(ScreenCopy.quantumSafeAddressKind), findsOneWidget);
       }

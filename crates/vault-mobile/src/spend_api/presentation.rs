@@ -25,6 +25,7 @@ pub(super) enum CoinFunding {
 #[serde(rename_all = "snake_case")]
 pub(super) enum CoinWarning {
     Payment,
+    BatchPayment,
     ShieldedRecipient,
     ShieldedRecipientPublicReturn,
     MixedRecipients,
@@ -42,6 +43,8 @@ pub(super) struct Presentation {
     pub(super) coin_funding: Option<CoinFunding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) coin_warning: Option<CoinWarning>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) public_recipient_count: Option<usize>,
     pub(super) headline_zat: u64,
     pub(super) recipient_count: usize,
 }
@@ -88,6 +91,7 @@ pub(super) fn presentation(
     edges: &[SigningRoundVerifiedIntermediate],
 ) -> Result<Presentation, VaultNativeStatus> {
     let mut recipients = 0;
+    let mut public_recipients = 0;
     let mut paid = 0;
     let mut outgoing = 0;
     let mut has_outgoing = false;
@@ -161,7 +165,10 @@ pub(super) fn presentation(
                     add(&mut public_return, o.amount_zat)?;
                 }
             } else {
+                // Count the same final payment rows as the headline, including
+                // claimed-own destinations until signing proves ownership.
                 recipients += 1;
+                public_recipients += usize::from(o.pool == ReviewPool::Transparent);
                 external |= o.role == OutputRole::ExternalPayment;
                 if matches!(
                     o.role,
@@ -204,6 +211,8 @@ pub(super) fn presentation(
         _ => None,
     };
     let coin_warning = coin_funding.as_ref().map(|_| match action {
+        // Coin inputs expose the vault even if all recipients are shielded.
+        Action::Send if members.len() > 1 => CoinWarning::BatchPayment,
         Action::Send if shielded_recipient && public_recipient => CoinWarning::MixedRecipients,
         Action::Send if shielded_recipient && public_output => {
             CoinWarning::ShieldedRecipientPublicReturn
@@ -219,6 +228,8 @@ pub(super) fn presentation(
     Ok(Presentation {
         action,
         coin_funding,
+        public_recipient_count: matches!(coin_warning, Some(CoinWarning::BatchPayment))
+            .then_some(public_recipients),
         coin_warning,
         headline_zat,
         recipient_count: recipients,
