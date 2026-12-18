@@ -446,7 +446,7 @@ internal class E2EUnifiedCaptures {
         val ticket = checkNotNull(activity.unifiedTicketForObservation(record.source.id, record.source.handle))
         val observation = E2ESelectedMailbox.read(ticket, record.source.id, record.source.handle)
         check(observation["flowPhase"] == UnifiedPhase.SCANNING &&
-            observation["guidance"] == "unsupported_qr" && observation["detectedNetwork"] == 0)
+            observation["flowKind"] == FlowKind.NONE && observation["status"] == "absent")
         records.last().put("unsupportedObserved", true)
     }
     fun requestPresentationConfirmed(): Boolean = records.lastOrNull()?.let {
