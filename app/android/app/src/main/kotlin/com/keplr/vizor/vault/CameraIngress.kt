@@ -26,13 +26,8 @@ internal fun MainActivity.canPublishCameraPreview(record: ScanCaptureRecord, phy
 }
 
 internal fun MainActivity.attachCamera(admission: CameraAdmission, close: () -> Unit,
-    stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null, freeze: (() -> Boolean)? = null): Boolean =
-    cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close, stop, freeze)
-
-internal fun MainActivity.freezeUnifiedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
-    isCameraActive(admission) && frozenPreview.freeze(admission, preview)
-internal fun MainActivity.observeSelectedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
-    isCameraActive(admission) && frozenPreview.observeSelected(admission, preview)
+    stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null): Boolean =
+    cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close, stop)
 
 internal fun MainActivity.ownsCamera(admission: CameraAdmission): Boolean = when (admission.purpose) {
     CameraPurpose.UNIFIED -> unifiedScans.ownsCamera(admission.handle)
@@ -122,7 +117,6 @@ internal fun MainActivity.cancelCamera(admission: CameraAdmission) {
 
 internal fun MainActivity.releaseCamera(admission: CameraAdmission) {
     if (cameraAdmissions.release(admission)) {
-        frozenPreview.cameraDisposed(admission)
         if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
         if (addressScans.ownsHandle(admission.handle)) addressScans.cancelHandle(admission.handle)
     }

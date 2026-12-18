@@ -39,7 +39,6 @@ internal class AndroidSharedSpendCoordinator(
     event: (Map<String, Any?>) -> Unit,
     beginKeepAwake: (String) -> Boolean = { true },
     endKeepAwake: (String) -> Unit = {},
-    private val approvalPresentationClear: (String) -> Boolean = { true },
     native: SigningRoundNative = DirectSigningRoundNative,
     ownerRetained: (String, Boolean) -> Boolean = { _, closing -> !closing },
     preparationAdmission: () -> Unit = {
@@ -53,7 +52,6 @@ internal class AndroidSharedSpendCoordinator(
     @Synchronized fun finishRound(id: String, reviewId: String, binding: String, admitted: () -> Unit = {},
         completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
-        if (!approvalPresentationClear(id)) return completion(failure(VaultFailureCode.BUSY))
         val current = operation?.takeIf { it.id == id && !it.ending && native.phase() == RoundPhase.REVIEW }
         val review = current?.review?.takeIf { it.id == reviewId && it.binding.hex() == binding }
         if (current == null || review == null) return completion(failure(VaultFailureCode.CANCELLED))
