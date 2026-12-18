@@ -125,6 +125,7 @@ SELECTED_PIN_TESTS = [
 ]
 
 SIGNING_TESTS = [
+    "VaultTests/testAdmissionConstantsAndDecisionsMatchTheSharedRustContract()",
     "SharedSpendTests/testResponseMetadataMatchesRust()",
     "SharedSpendTests/testLiveOrdinarySendAdapterMutations()",
     "SharedSpendTests/testActualIndependentBatchAdapterMutations()",
