@@ -1642,6 +1642,10 @@ void main() {
           ControllerMessageCode.unsupportedRequestVersion,
         ),
       ),
+      (
+        'retired_request',
+        const ControllerMessage(ControllerMessageCode.retiredRequest),
+      ),
     ]) {
       final value = rig();
       await value.controller.start();
@@ -1653,6 +1657,8 @@ void main() {
         controllerMessageText(expected),
         code == 'unsupported_version'
             ? contains('Update Vizor Vault')
+            : code == 'retired_request'
+            ? contains('Update Vizor Wallet')
             : isNot(contains('Update')),
       );
       expect(value.controller.review, isNull);

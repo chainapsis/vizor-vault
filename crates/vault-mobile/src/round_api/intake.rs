@@ -73,9 +73,8 @@ pub(super) fn map_receive(fragment: &str, error: vault_protocol::Error) -> Vault
     if matches!(
         error,
         vault_protocol::Error::InvalidUrType | vault_protocol::Error::UnsupportedRequest
-    ) && crate::native_ur_message_type(fragment.as_bytes()) == 8
-    {
-        VaultNativeStatus::UnsupportedVersion
+    ) {
+        crate::unsupported_request_status(fragment)
     } else {
         map_intake_transport(error)
     }

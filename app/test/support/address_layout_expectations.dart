@@ -3,25 +3,16 @@ import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 
-/// Checks painted group boundaries and reading order, not just address visibility.
-void expectAddressLayout(
-  WidgetTester tester,
-  Finder finder, {
-  required List<String> groups,
-  bool aligned = true,
-}) {
-  final value = tester.widget<VaultChunkedValue>(finder);
-  expect(value.alignedColumns, aligned);
-  expect((value.groupBuilder ?? VaultChunkedValue.groups)(value.value), groups);
-  final spoken = ScreenCopy.fullAddress(value.value);
+/// Checks the painted address and its reading order, not just its presence.
+void expectAddressLayout(WidgetTester tester, Finder finder) {
+  final address = tester.widget<AddressBlock>(finder).address;
+  final spoken = ScreenCopy.fullAddress(address);
+  expect(spoken, 'Full address, $address');
   final addresses = <SemanticsNode>[];
   void collect(SemanticsNode candidate) {
-    if (candidate.label.contains(spoken) ||
-        candidate.label.contains(value.value)) {
-      addresses.add(candidate);
-    }
+    if (candidate.label.contains(address)) addresses.add(candidate);
     candidate.visitChildren((child) {
       collect(child);
       return true;
@@ -35,76 +26,34 @@ void expectAddressLayout(
     reason:
         'A merged fact row must still expose its full address exactly once.',
   );
-  final node = addresses.single;
-  var children = 0;
-  node.visitChildren((_) {
-    children++;
+  final text = tester.widget<Text>(
+    find.descendant(of: finder, matching: find.byType(Text)),
+  );
+  expect(text.semanticsLabel, spoken);
+
+  final paragraph = tester.renderObject<RenderParagraph>(
+    find.descendant(of: finder, matching: find.byType(RichText)),
+  );
+  expect(
+    paragraph.text.toPlainText(includeSemanticsLabels: false),
+    address,
+    reason: 'One unbroken string: no spaces, groups or shortening.',
+  );
+  expect(paragraph.textDirection, TextDirection.ltr);
+  expect(paragraph.didExceedMaxLines, isFalse);
+  final colors = <Color?>{};
+  paragraph.text.visitChildren((span) {
+    if (span is TextSpan && span.text != null) colors.add(span.style?.color);
     return true;
   });
-  expect(
-    children,
-    0,
-    reason: 'The complete address has one reading order without duplicate group nodes.',
+  expect(colors, hasLength(1), reason: 'An address has one shade.');
+  final lines = paragraph.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: address.length),
   );
-  if (aligned) {
-    final wrapper = tester.widget<Semantics>(
-      find.descendant(of: finder, matching: find.byType(Semantics)).first,
-    );
-    expect(wrapper.excludeSemantics, isTrue);
-    expect(wrapper.properties.label, spoken);
-    final texts = find.descendant(of: finder, matching: find.byType(Text));
-    expect(tester.widgetList<Text>(texts).map((text) => text.data), groups);
-    final rows = <List<Rect>>[];
-    for (var index = 0; index < groups.length; index++) {
-      final text = texts.at(index);
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: text, matching: find.byType(RichText)),
-      );
-      expect(
-        paragraph.getBoxesForSelection(
-          TextSelection(baseOffset: 0, extentOffset: groups[index].length),
-        ),
-        hasLength(1),
-        reason: 'A fitting group must not split across lines.',
-      );
-      final rect = tester.getRect(text);
-      if (rows.isEmpty || (rows.last.first.top - rect.top).abs() > .01) {
-        rows.add([]);
-      }
-      rows.last.add(rect);
-    }
-    expect(rows.length, greaterThan(1));
-    for (final row in rows) {
-      for (var column = 0; column < row.length; column++) {
-        expect(row[column].left, closeTo(rows.first[column].left, .01));
-        expect(row[column].width, closeTo(rows.first[column].width, .01));
-        if (column > 0) {
-          expect(row[column].left, greaterThan(row[column - 1].right));
-        }
-      }
-    }
-  } else {
-    final text = tester.widget<Text>(
-      find.descendant(of: finder, matching: find.byType(Text)),
-    );
-    expect(text.semanticsLabel, spoken);
-    final paragraph = tester.renderObject<RenderParagraph>(
-      find.descendant(of: finder, matching: find.byType(RichText)),
-    );
-    expect(paragraph.text.toPlainText(), groups.join(' '));
-    var offset = 0;
-    for (final group in groups) {
-      expect(
-        paragraph.getBoxesForSelection(
-          TextSelection(
-            baseOffset: offset,
-            extentOffset: offset + group.length,
-          ),
-        ),
-        hasLength(1),
-        reason: 'Ordinary wrapping must keep each fitting group whole.',
-      );
-      offset += group.length + 1;
-    }
+  expect(lines.length, greaterThan(1));
+  for (final line in lines) {
+    // A line may end with its 0.2-point tracking past the edge.
+    expect(line.left, closeTo(lines.first.left, .01));
+    expect(line.right, lessThanOrEqualTo(paragraph.size.width + .2));
   }
 }

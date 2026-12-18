@@ -11,7 +11,6 @@ import 'package:vizor_vault/core/review/spend_review.dart';
 import 'support/spend_review_fixtures.dart';
 
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 
 import 'support/product_review_harness.dart';
@@ -517,15 +516,14 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is VaultChunkedValue && widget.value == zeroPayment.address,
+            widget is AddressBlock && widget.address == zeroPayment.address,
       ),
       findsOneWidget,
     );
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is VaultChunkedValue &&
-            widget.value == positivePayment.address,
+            widget is AddressBlock && widget.address == positivePayment.address,
       ),
       findsOneWidget,
     );

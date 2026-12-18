@@ -140,7 +140,8 @@ pub(super) fn analyze<R: SpendRequestView>(
         request.account_commitment(),
     );
     if policy.consensus_branch != crate::SupportedConsensusBranch::Nu8 {
-        return Err(SpendError::UnsupportedConsensusBranch);
+        // This Vault knows the branch; the version 7 payment does not belong on it.
+        return Err(SpendError::UnsupportedShape("version 7 payment before NU8"));
     }
     if bytes.len() > policy.max_signer_pczt_bytes {
         return Err(SpendError::ResourceBytes("version 3 PCZT".to_owned()));
@@ -1043,7 +1044,7 @@ mod tests {
             context
                 .validate_member(nu7, &request(&context, unsigned.pczt), SpendScope::Single)
                 .err(),
-            Some(SpendError::UnsupportedConsensusBranch)
+            Some(SpendError::UnsupportedShape("version 7 payment before NU8"))
         );
     }
 }

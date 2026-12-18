@@ -193,10 +193,11 @@ with the platform's font scaling. Preserve semantic system weights, including
 600; Android font resolution is determined by the actual OS catalog.
 
 Use tabular figures for the keypad, supporting counters and amounts that need
-to align. Give addresses, voting keys and other exact values a grouped,
+to align. Give addresses, voting keys and other exact values a
 fixed-width treatment. Full addresses use Menlo Bold at 17/24 with Courier and
-monospace system fallbacks, 0.2-point tracking and four-character groups starting
-at the first character, including the prefix. Shorten an address only in a
+monospace system fallbacks and 0.2-point tracking. Show a full address as one
+wrapping string in one shade, without groups or added spaces, and have screen
+readers read the same string. Shorten an address only in a
 summary with the full verified address available in the flow. Preserve verified amount precision.
 Allow display titles to wrap at word boundaries and leave room for the full
 glyph height. Keep words, controls and explanations readable at large text.
@@ -597,8 +598,8 @@ radius and a 3-point stroke.
   chevron tag has a 44-point target and an independent screen-reader action;
   it opens the existing floating sheet with From/To pool amounts, without
   computing new totals. Retire that sheet with its bound review.
-  Transparent batch-member pages retain their full native facts and exact
-  address-prefix grouping. Human-readable block heights use grouped decimal
+  Transparent batch-member pages retain their full native facts and whole
+  addresses. Human-readable block heights use grouped decimal
   formatting; displayed memo bytes retain their exact source values.
   On approval timeout show the retry message above a reset slider on the
   same review. Conceal review and response QR on inactivity and clear all
@@ -1555,7 +1556,7 @@ design and keep their recovery presentation.
   when an opaque zero-value output is present. Reserve **Change** for
   funds returned by a payment.
 - Payment review shows the serif amount and a recipient card with the pool sign,
-  address-type label and full grouped address. For multiple recipients
+  address-type label and full address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
   own amount, address, memo and applicable fee. Return to the same
   summary. Details group Pools, Inputs, Outputs and Expiry as plain rows.
@@ -1579,7 +1580,8 @@ design and keep their recovery presentation.
   and **Check the account in Vizor Wallet.** It offers only normal dismissal
   and never suggests another vault or credential. A wrong network offers Scan
   again, a disabled one-time setting offers Settings, an update requirement offers the offline
-  guide, and unreadable QR input offers **Scan again**. Keep **Close**
+  guide, a retired request format asks for a Vizor Wallet update without that guide,
+  and unreadable QR input offers **Scan again**. Keep **Close**
   and **Nothing was signed.** for unsigned refusals; omit **Details for support**.
   If an earlier signed response is retained, scope the assurance to the
   refused successor with **This request wasn't signed.** Keep the correction
@@ -1590,6 +1592,7 @@ design and keep their recovery presentation.
   | --- | --- | --- |
   | Resource limit | This request is too large to sign at once | In Vizor Wallet, send a smaller amount or split it into separate requests. |
   | Unsupported request | This request isn't supported | Return to Vizor Wallet to prepare a new request. |
+  | Retired request format | Update Vizor Wallet | This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again. |
   | Unavailable continuation | Signing can't continue here | This signing session has ended. Cancel the request in Vizor Wallet, then start again. |
   | Expiry below the required upgrade's activation height | This request expires too early | This request expires before the required Zcash network upgrade starts. Return to Vizor Wallet to prepare a new request. |
 

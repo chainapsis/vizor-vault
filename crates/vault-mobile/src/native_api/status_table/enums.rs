@@ -26,16 +26,13 @@ fn enums() -> [Enum; 9] {
             rows: vec![
                 ("UNKNOWN", UrMessageType::Unknown as u64),
                 ("ACCOUNT", UrMessageType::Account as u64),
-                ("SIGN_REQUEST", crate::UR_SIGN_REQUEST.into()),
-                ("SIGN_RESPONSE", crate::UR_SIGN_RESPONSE.into()),
                 ("ROUND_REQUEST", UrMessageType::RoundRequest as u64),
                 ("ROUND_RESPONSE", UrMessageType::RoundResponse as u64),
-                ("BATCH_REQUEST", crate::UR_BATCH_REQUEST.into()),
-                ("BATCH_RESPONSE", crate::UR_BATCH_RESPONSE.into()),
                 (
                     "UNSUPPORTED_PROTOCOL",
                     crate::UR_UNSUPPORTED_PROTOCOL.into(),
                 ),
+                ("RETIRED_PROTOCOL", crate::UR_RETIRED_PROTOCOL.into()),
             ],
         },
         Enum {

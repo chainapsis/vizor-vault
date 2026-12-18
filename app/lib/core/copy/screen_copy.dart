@@ -1,6 +1,12 @@
 import '../review/review_format.dart' show reviewAmountUnit;
-import '../../features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
+import '../distribution/android_distribution.dart';
+
+typedef VaultUpdateCopy = ({
+  String source,
+  String summary,
+  List<({String title, String detail})> steps,
+  String refusalDetail,
+});
 
 /// User-visible copy shared by Vault's Dart screens and components.
 ///
@@ -104,40 +110,76 @@ abstract final class ScreenCopy {
       'Approving $count transactions';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const offlineUpdate = 'Update Vizor Vault';
-  static const iosOfflineUpdateSource = 'iOS · App Store';
-  static const androidOfflineUpdateSource = 'Android · Google Play';
-  static const iosOfflineUpdateSummary =
-      'This phone goes online only for the update.';
-  static const androidOfflineUpdateSummary =
-      'This phone goes online only for the update.';
-  static const iosOfflineUpdateSteps = [
-    (
-      title: 'Check your backup',
-      detail: 'Make sure your 24-word secret passphrase backup is safe.',
-    ),
-    (
-      title: 'Update from the App Store',
-      detail: 'Connect for a moment and update Vizor Vault.',
-    ),
-    (
-      title: 'Go offline again',
-      detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
-    ),
-  ];
-  static const androidOfflineUpdateSteps = [
-    (
-      title: 'Check your backup',
-      detail: 'Make sure your 24-word secret passphrase backup is safe.',
-    ),
-    (
-      title: 'Update from Google Play',
-      detail: 'Connect for a moment and update Vizor Vault.',
-    ),
-    (
-      title: 'Go offline again',
-      detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
-    ),
-  ];
+
+  /// The refusal screen and the update guide read the same entry, so they name
+  /// the same source within one build.
+  static VaultUpdateCopy updateCopy({
+    required bool ios,
+    AndroidDistribution android = buildAndroidDistribution,
+  }) => ios
+      ? appStoreUpdate
+      : switch (android) {
+          AndroidDistribution.googlePlay => googlePlayUpdate,
+          AndroidDistribution.apk => apkUpdate,
+        };
+  static const VaultUpdateCopy appStoreUpdate = (
+    source: 'iOS · App Store',
+    summary: 'This phone goes online only for the update.',
+    steps: [
+      (
+        title: 'Check your backup',
+        detail: 'Make sure your 24-word secret passphrase backup is safe.',
+      ),
+      (
+        title: 'Update from the App Store',
+        detail: 'Connect for a moment and update Vizor Vault.',
+      ),
+      (
+        title: 'Go offline again',
+        detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
+      ),
+    ],
+    refusalDetail: 'This version cannot check this request format. Check the App Store for a newer version.',
+  );
+  static const VaultUpdateCopy googlePlayUpdate = (
+    source: 'Android · Google Play',
+    summary: 'This phone goes online only for the update.',
+    steps: [
+      (
+        title: 'Check your backup',
+        detail: 'Make sure your 24-word secret passphrase backup is safe.',
+      ),
+      (
+        title: 'Update from Google Play',
+        detail: 'Connect for a moment and update Vizor Vault.',
+      ),
+      (
+        title: 'Go offline again',
+        detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
+      ),
+    ],
+    refusalDetail: 'This version cannot check this request format. Check Google Play for a newer version.',
+  );
+  static const VaultUpdateCopy apkUpdate = (
+    source: 'Android · Offline APK',
+    summary: 'This phone stays offline the whole time.',
+    steps: [
+      (
+        title: 'Check your backup',
+        detail: 'Make sure your 24-word secret passphrase backup is safe.',
+      ),
+      (
+        title: 'Download on another device',
+        detail: 'Get the new Vizor Vault APK from the official release.',
+      ),
+      (title: 'Copy the APK', detail: 'Put it on a USB drive or microSD card.'),
+      (
+        title: 'Install it on this phone',
+        detail: 'Install the APK while this phone is offline.',
+      ),
+    ],
+    refusalDetail: 'This version cannot check this request format. Install the new APK from the official release.',
+  );
   static const delegationRecipientLabel = 'Delegation recipient';
   static const accountLabel = 'Account';
   // Approved shared signing presentation.
@@ -450,8 +492,7 @@ abstract final class ScreenCopy {
   static const transactionDetailsContents = 'Pools, inputs, outputs, expiry';
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
-  static String fullAddress(String address) =>
-      'Full address, ${reviewAddressGroups(address).join(' ')}';
+  static String fullAddress(String address) => 'Full address, $address';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
   static String transactionCount(int count) => '$count transactions';
@@ -474,7 +515,7 @@ abstract final class ScreenCopy {
   static const round = 'Round';
   static const delegationRecipient = 'Delegation recipient';
   static String delegationRecipientSemantics(String address) =>
-      'Delegation recipient, ${reviewAddressGroups(address).join(' ')}';
+      'Delegation recipient, $address';
   static const delegationDetails = 'Delegation details';
   static const amountBeforeRounding = 'Amount before rounding';
   static const snapshotHeight = 'Snapshot height';
@@ -592,10 +633,9 @@ abstract final class ScreenCopy {
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Check for a Vizor Vault update';
-  static const iosUpdateRequestRefusalDetail =
-      'This version cannot check this request format. Check the App Store for a newer version.';
-  static const androidUpdateRequestRefusalDetail =
-      'This version cannot check this request format. Check Google Play for a newer version.';
+  static const retiredRequestRefusal = 'Update Vizor Wallet';
+  static const retiredRequestRefusalDetail =
+      'This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again.';
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';

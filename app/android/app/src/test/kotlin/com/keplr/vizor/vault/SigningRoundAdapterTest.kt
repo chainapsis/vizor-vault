@@ -295,8 +295,8 @@ private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 class SigningRoundAdapterTest {
     @Test fun onlyReviewedRequestRefusalsKeepTheirNativeStatus() {
         // Independent of the generated set. New codes require a policy decision.
-        val expected = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34)
-        for (status in (0..35) + listOf(Int.MAX_VALUE, -1)) {
+        val expected = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34, 35)
+        for (status in (0..36) + listOf(Int.MAX_VALUE, -1)) {
             val event = nativeStatusFailure(status).signingRefusal("test")
             if (status in expected) {
                 assertEquals("status $status", mapOf("nativeStatus" to status.toLong()), event?.get("result"))
@@ -1187,6 +1187,7 @@ class SigningRoundAdapterTest {
             1 to VaultFailureCode.INVALID_INPUT, 3 to VaultFailureCode.BINDING_MISMATCH,
             8 to VaultFailureCode.SIGNING_FAILED, 11 to VaultFailureCode.NETWORK_MISMATCH,
             23 to VaultFailureCode.UNSUPPORTED_VERSION,
+            35 to VaultFailureCode.RETIRED_REQUEST,
             26 to VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE,
             27 to VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT,
             28 to VaultFailureCode.ORCHARD_INFLOW,
@@ -1243,6 +1244,7 @@ class SigningRoundAdapterTest {
             19 to "unsupported_address",
             20 to "consensus_branch_expiry",
             23 to "unsupported_version",
+            35 to "retired_request",
         )) {
             val f = Fixture(); f.response(); f.events.clear()
             val alias = f.coordinator.start(f.id).getOrThrow().handle

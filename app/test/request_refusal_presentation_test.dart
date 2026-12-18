@@ -9,6 +9,8 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show VaultInlineDetails;
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/distribution/android_distribution.dart';
+import 'package:vizor_vault/features/settings/screens/offline_update_screen.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 
@@ -192,6 +194,7 @@ void main() {
   };
   const otherRefusals = {
     ControllerMessageCode.signingNetworkUnverified,
+    ControllerMessageCode.retiredRequest,
     ControllerMessageCode.requestMalformed,
     ControllerMessageCode.requestResourceLimit,
     ControllerMessageCode.orchardInflow,
@@ -306,22 +309,63 @@ void main() {
     );
   }
 
-  for (final ios in [false, true]) {
-    test('update-needed copy follows the platform guide on ios=$ios', () {
+  for (final (ios, android, source, refusal) in [
+    (true, AndroidDistribution.googlePlay, 'App Store', 'Check the App Store'),
+    (true, AndroidDistribution.apk, 'App Store', 'Check the App Store'),
+    (false, AndroidDistribution.googlePlay, 'Google Play', 'Check Google Play'),
+    (false, AndroidDistribution.apk, 'APK', 'Install the new APK'),
+  ]) {
+    testWidgets(
+      'refusal and guide name one source on ios=$ios ${android.name}',
+      (tester) async {
+        final presentation = requestRefusalPresentation(
+          const ControllerMessage(
+            ControllerMessageCode.unsupportedRequestVersion,
+          ),
+          ios: ios,
+          android: android,
+        )!;
+        expect(presentation.title, 'Check for a Vizor Vault update');
+        expect(presentation.detail, contains(refusal));
+        expect(presentation.action, RefusalAction.update);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: ios ? TargetPlatform.iOS : TargetPlatform.android,
+            ),
+            home: OfflineUpdateScreen(onDone: () {}, android: android),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining(source), findsWidgets);
+        for (final other in ['App Store', 'Google Play', 'APK']) {
+          if (other == source) continue;
+          expect(presentation.detail, isNot(contains(other)));
+          expect(find.textContaining(other), findsNothing);
+        }
+        expect(
+          find.text('This phone stays offline the whole time.'),
+          source == 'APK' ? findsOneWidget : findsNothing,
+        );
+      },
+    );
+  }
+
+  test(
+    'a retired request asks for a Wallet update without the Vault guide',
+    () {
       final presentation = requestRefusalPresentation(
-        const ControllerMessage(
-          ControllerMessageCode.unsupportedRequestVersion,
-        ),
-        ios: ios,
+        const ControllerMessage(ControllerMessageCode.retiredRequest),
+        ios: false,
       )!;
-      expect(presentation.title, 'Check for a Vizor Vault update');
+      expect(presentation.title, 'Update Vizor Wallet');
       expect(
         presentation.detail,
-        ios
-            ? 'This version cannot check this request format. Check the App Store for a newer version.'
-            : 'This version cannot check this request format. Check Google Play for a newer version.',
+        'This QR is from an older version of Vizor Wallet. Update Vizor Wallet, then create the request again.',
       );
-      expect(presentation.action, RefusalAction.update);
-    });
-  }
+      expect(presentation.detail, isNot(contains('Vizor Vault')));
+      expect(presentation.action, isNull);
+    },
+  );
 }

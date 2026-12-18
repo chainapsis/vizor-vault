@@ -1960,7 +1960,13 @@ or substitute debug/JIT artifacts.
 
 ## Platform installation and updates
 
-Vault distribution uses the App Store on iOS and Google Play on Android.
+Vault distribution uses the App Store on iOS and Google Play on Android. Google
+Play is the default Android build. The direct APK lane is not selected: do not
+distribute a direct APK until its trust anchor, signing identity, downgrade
+behavior and recovery procedure are recorded here. All four are undecided. A
+direct APK build passes `--dart-define=VIZOR_DEGOOGLED=true`, which Dart and
+Gradle both read. The update refusal and the update guide name the same source
+within one build.
 First trust anchor, publisher
 identity, artifact verification, signing/provisioning identity, dependency
 verification, reproducibility and signing-key operations are separate controls.
@@ -1969,7 +1975,9 @@ a phone with an existing vault. Before updating, check the 24-word backup.
 Afterward turn Airplane Mode on and Wi-Fi, Bluetooth and Location Services off
 before signing. Do not enable ADB, add an in-app network updater or transfer
 packages over QR. QR-only applies to product data; store distribution is a
-separate input. No Android sideload distribution lane is selected.
+separate input. The direct APK guide keeps the signing phone offline: download
+the APK from the official release on another device, copy it to removable media
+and install it on the phone.
 
 For every selected lane, record eligibility, trust anchor, verifier/tool
 identity, required connectivity/media, signing/provisioning expiry, update and

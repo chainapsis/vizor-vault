@@ -95,36 +95,37 @@ void main() {
           await tester.pumpAndSettle();
 
           final ios = platform == TargetPlatform.iOS;
+          final copy = ScreenCopy.updateCopy(ios: ios);
           final screen = vaultControl(VaultSemanticIds.screenOfflineUpdate);
           final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
           expect(screen.hitTestable(), findsOneWidget);
           expect(done.hitTestable(), findsOneWidget);
           expect(find.text(ScreenCopy.offlineUpdate), findsOneWidget);
-          expect(
-            find.text(
-              ios
-                  ? ScreenCopy.iosOfflineUpdateSource
-                  : ScreenCopy.androidOfflineUpdateSource,
-            ),
-            findsOneWidget,
-          );
-          final expected = ios
-              ? ScreenCopy.iosOfflineUpdateSteps
-              : ScreenCopy.androidOfflineUpdateSteps;
-          final other = ios
-              ? ScreenCopy.androidOfflineUpdateSteps
-              : ScreenCopy.iosOfflineUpdateSteps;
+          expect(find.text(copy.source), findsOneWidget);
+          final expected = copy.steps;
+          final others = [
+            for (final other in [
+              ScreenCopy.appStoreUpdate,
+              ScreenCopy.googlePlayUpdate,
+              ScreenCopy.apkUpdate,
+            ])
+              if (other != copy) ...other.steps,
+          ];
           for (final step in expected) {
             expect(find.text(step.title), findsOneWidget);
             expect(find.text(step.detail), findsOneWidget);
           }
-          for (final step in other) {
+          for (final step in others) {
             if (!expected.any((item) => item.title == step.title)) {
               expect(find.text(step.title), findsNothing);
             }
           }
-          expect(find.textContaining('APK'), findsNothing);
-          expect(find.textContaining('microSD'), findsNothing);
+          final apk = copy == ScreenCopy.apkUpdate;
+          expect(find.textContaining('APK'), apk ? findsWidgets : findsNothing);
+          expect(
+            find.textContaining('microSD'),
+            apk ? findsOneWidget : findsNothing,
+          );
           expect(find.textContaining('SHA-256'), findsNothing);
           final semantics = tester.ensureSemantics();
           try {

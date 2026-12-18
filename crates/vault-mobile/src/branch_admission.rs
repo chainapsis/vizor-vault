@@ -14,11 +14,14 @@ pub(crate) fn branch_for_pczts<'a>(
             vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
         )?;
         if selected.is_some_and(|expected| expected != branch) {
-            return Err(vault_core::Error::UnsupportedConsensusBranch);
+            // Both branches are supported; a Vault update cannot fix the mix.
+            return Err(vault_core::Error::InvalidPczt(
+                "mixed consensus branches".to_owned(),
+            ));
         }
         selected = Some(branch);
     }
-    selected.ok_or(vault_core::Error::UnsupportedConsensusBranch)
+    selected.ok_or_else(|| vault_core::Error::InvalidPczt("empty request".to_owned()))
 }
 
 pub(crate) fn failure(error: vault_core::Error) -> VaultNativeStatus {
@@ -28,7 +31,8 @@ pub(crate) fn failure(error: vault_core::Error) -> VaultNativeStatus {
         }
         vault_core::Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         vault_core::Error::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
-        vault_core::Error::UnsupportedPcztEncoding => VaultNativeStatus::UnsupportedVersion,
+        vault_core::Error::UnsupportedPcztEncoding
+        | vault_core::Error::UnsupportedConsensusBranch => VaultNativeStatus::UnsupportedVersion,
         _ => VaultNativeStatus::InvalidInput,
     }
 }

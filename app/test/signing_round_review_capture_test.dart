@@ -16,8 +16,6 @@ import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
     show ReviewMessageRow;
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultChunkedValue;
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
@@ -330,13 +328,12 @@ void main() {
               VaultSemanticIds.reviewOutputAddress(0),
             );
             expect(address, findsOneWidget);
-            final full = tester.widget<VaultChunkedValue>(
+            final full = tester.widget<Text>(
               find.descendant(
                 of: address,
-                matching: find.byType(VaultChunkedValue),
+                matching: find.text(expected.address),
               ),
             );
-            expect(full.value, expected.address);
             expect(full.style?.fontSize, 17);
             expect(
               find.text('Transaction ${index + 1} of 2').hitTestable(),
