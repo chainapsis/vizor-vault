@@ -281,3 +281,23 @@ fn unknown_input_fails_closed() {
         assert_eq!(vault_admission(purpose, facts), VAULT_ADMISSION_STORAGE);
     }
 }
+
+#[test]
+fn only_a_current_id_shows_a_qr_and_only_a_response_brightens_it() {
+    use {VAULT_QR_ACCOUNT as ACCOUNT, VAULT_QR_BOOST as BOOST, VAULT_QR_RESPONSE as RESPONSE};
+    let bright = VAULT_QR_SHOW | VAULT_QR_BRIGHT;
+    for (facts, answer) in [
+        (0, 0),
+        (ACCOUNT, VAULT_QR_SHOW),
+        (RESPONSE, VAULT_QR_SHOW),
+        (ACCOUNT | RESPONSE, VAULT_QR_SHOW),
+        (BOOST, 0),
+        (ACCOUNT | BOOST, VAULT_QR_SHOW),
+        (RESPONSE | BOOST, bright),
+        (ACCOUNT | RESPONSE | BOOST, VAULT_QR_SHOW),
+    ] {
+        assert_eq!(vault_qr_display(facts), answer, "{facts}");
+        assert_eq!(vault_qr_display(facts | VAULT_QR_HELD), 0, "{facts} held");
+        assert_eq!(vault_qr_display(facts | 16), 0, "{facts} unknown");
+    }
+}

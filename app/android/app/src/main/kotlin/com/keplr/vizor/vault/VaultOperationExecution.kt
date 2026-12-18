@@ -84,7 +84,11 @@ internal sealed class VaultOperationExecution(
         (current.intent as? Intent.Wallet)?.let { intent ->
             if (runCatching(intent.concealExpired).isFailure) cleanupFault = true
         }
-        if (protectedAction && current.intent !is Intent.RoundSign) retireForInactivity()
+        if (protectedAction && current.intent !is Intent.RoundSign) {
+            requestContextClose(null)
+            cancelKeyless()
+            cancel()
+        }
     }
 
     private fun runAccountDisclosure(current: Operation) {

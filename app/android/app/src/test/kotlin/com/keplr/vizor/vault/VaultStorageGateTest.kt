@@ -20,12 +20,12 @@ class VaultStorageGateTest {
             val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
             val parent = effects.bind(PrivateWorkCode.CREDENTIAL, root, { it() }, {}, { root.close() })!!
             val operation = effects.begin(PrivateWorkCode.CREDENTIAL) {}!!
-            assertTrue(effects.ownsRoot(root)); assertTrue(effects.hasLiveWork)
+            assertTrue(effects.ownsRoot(root)); assertTrue(parent.live && operation.live)
             work.retirements[parent.ticket] = PrivateWorkRetirement.LOCK
             work.retirements[operation.ticket] = PrivateWorkRetirement.LOCK
             work.failEnd = failEnd
             effects.applyRetirements()
-            assertFalse(effects.hasLiveWork)
+            assertFalse(parent.live || operation.live)
             operation.end(confirmed = true)
             assertEquals(setOf(parent.ticket), work.pending)
             child.close()

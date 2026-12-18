@@ -37,9 +37,11 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// Device safe; a user Lock also needs the foreground and registered roots.
 const SAFE: u32 = 1 << 10;
 const USER_LOCK_FACTS: u32 = SAFE | 1 | 1 << 6;
-const ENTERED: u32 = 2;
-const RESUME: u32 = 8;
-const REFRESH_COVER: u32 = 16;
+const PUBLISH: u32 = 64;
+const HOLD: u32 = 128;
+const RELEASE: u32 = 256;
+const RESUME: u32 = 512;
+const REFRESH_COVER: u32 = 1024;
 
 #[derive(Deserialize)]
 struct Table {
@@ -290,18 +292,26 @@ impl Driver {
         let facts = if code == 4 { 0 } else { SAFE };
         let decision = vault_lifecycle_event(code, event.now_ms, facts, delay);
         assert_eq!(decision.status, VaultNativeStatus::Ok);
-        let locks = decision.effects != 0;
+        let locks = decision.effects & PUBLISH != 0;
         self.deadline_ms =
             (!locks && decision.wake_ms != 0).then(|| event.now_ms + decision.wake_ms);
         if locks {
             vault_lifecycle_event(7, event.now_ms, 0, 0);
             self.acknowledge_retired_work();
             let settled = vault_lifecycle_event(5, event.now_ms, facts, 0);
-            assert_eq!(settled.effects, RESUME | REFRESH_COVER);
-        } else if decision.flags & ENTERED != 0 && vault_session_snapshot(0).hidden != 0 {
-            let close = vault_lifecycle_event(9, event.now_ms, 0, 0);
-            assert_eq!(close.status, VaultNativeStatus::Ok);
-            assert_eq!(self.answer(close.ticket), VaultNativeStatus::Ok);
+            assert_eq!(settled.effects & !RELEASE, RESUME | REFRESH_COVER);
+        } else if decision.effects & HOLD != 0 {
+            // The background closes an extra-word vault during grace. Its wakes
+            // end with the grace deadline as the one timer left.
+            for _ in 0..4 {
+                vault_lifecycle_event(7, event.now_ms, 0, 0);
+                self.acknowledge_retired_work();
+                let wake = vault_lifecycle_event(5, event.now_ms, SAFE, 0);
+                if wake.effects & RELEASE != 0 {
+                    self.deadline_ms = Some(event.now_ms + wake.wake_ms);
+                    break;
+                }
+            }
         }
         self.protect();
         VaultNativeStatus::Ok

@@ -130,14 +130,13 @@ final class IOSVaultLifetime {
     return ticket
   }
 
-  func willResignActive(preserveAdmittedOperation: Bool = false) {
+  func suspend() {
     lock.lock()
     active = false
-    if !preserveAdmittedOperation { invalidateLocked() }
     lock.unlock()
   }
 
-  func didEnterBackground() {
+  func stop() {
     lock.lock()
     active = false
     invalidateLocked()

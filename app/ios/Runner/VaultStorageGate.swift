@@ -264,7 +264,6 @@ final class IOSPrivateWorkEffects {
   private let makeWork: (UInt32) -> IOSPrivateWork
   private var owners: [ObjectIdentifier: IOSPrivateWorkRegistration] = [:]
   var hasWork: Bool { !owners.isEmpty }
-  var hasLiveWork: Bool { owners.values.contains { $0.live } }
   func ownsRoot(_ root: IOSVaultStorageGate.Owner) -> Bool {
     guard let work = root.privateWork else { return false }
     return owners[ObjectIdentifier(work)] === work

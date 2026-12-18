@@ -114,7 +114,6 @@ internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoT
         if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
     }
     // Resuming never revives a key-access ticket from an inactive Activity.
-    fun pause() = background()
     fun reserve(deadline: Long = Long.MAX_VALUE): Ticket = synchronized(lock) {
         if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)

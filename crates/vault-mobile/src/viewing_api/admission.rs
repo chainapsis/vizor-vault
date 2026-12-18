@@ -48,7 +48,11 @@ pub const VAULT_FACT_UNCOVERED: u32 = 512;
 pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
 /// The answer is for a read that was interrupted after it began.
 pub const VAULT_FACT_STALE: u32 = 2048;
-pub(super) const KNOWN_FACTS: u32 = 4095;
+/// The OS camera permission prompt is what took the foreground.
+pub const VAULT_FACT_PERMISSION_PROMPT: u32 = 4096;
+/// The camera belongs to registered work, which still owes its exact stop.
+pub const VAULT_FACT_CAMERA_RETAINED: u32 = 8192;
+pub(super) const KNOWN_FACTS: u32 = 16383;
 
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;
@@ -95,6 +99,12 @@ fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
     }
 }
 
+/// Whether nothing owns the native session, so it may be reset. The foreground
+/// is the caller's question, because leaving it resets too.
+pub(super) fn session_is_idle(owner: &ViewingOwner, facts: u32) -> bool {
+    decide(owner, VAULT_ADMIT_START, facts | VAULT_FACT_FOREGROUND) == VAULT_ADMISSION_OK
+}
+
 /// Decides whether native may begin `purpose` now. Unknown input and an
 /// unhealthy custody owner read as a storage fault.
 #[unsafe(no_mangle)]
@@ -123,6 +133,33 @@ pub extern "C" fn vault_work_retained(ticket: u64, facts: u32) -> u32 {
     owner().lock().map_or(0, |owner| {
         u32::from(!owner.session_control.cleanup_faulted() && owner.private_work.live(ticket))
     })
+}
+
+/// The id names the account display that is current now.
+pub const VAULT_QR_ACCOUNT: u32 = 1;
+/// The id names the published signing response.
+pub const VAULT_QR_RESPONSE: u32 = 2;
+/// Flutter asked for full brightness.
+pub const VAULT_QR_BOOST: u32 = 4;
+/// Another id already holds the one QR display.
+pub const VAULT_QR_HELD: u32 = 8;
+pub const VAULT_QR_SHOW: u32 = 1;
+pub const VAULT_QR_BRIGHT: u32 = 2;
+
+/// Whether an id may hold the QR display, and whether it may raise brightness.
+/// Only a signing response is scanned across the room, so an account QR never
+/// brightens the screen. Unknown facts show nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_qr_display(facts: u32) -> u32 {
+    let has = |fact| facts & fact != 0;
+    let known = VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE | VAULT_QR_BOOST | VAULT_QR_HELD;
+    if has(!known) || has(VAULT_QR_HELD) || !has(VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE) {
+        0
+    } else if has(VAULT_QR_BOOST) && !has(VAULT_QR_ACCOUNT) {
+        VAULT_QR_SHOW | VAULT_QR_BRIGHT
+    } else {
+        VAULT_QR_SHOW
+    }
 }
 
 #[cfg(test)]

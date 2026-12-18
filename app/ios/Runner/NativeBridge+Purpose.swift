@@ -680,8 +680,9 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR presentation request.")); return
       }
       do {
-        guard let qrPresentation = routing.qrPresentation, try qrPresentation.begin(id: request.0, boostBrightness: request.1 && request.0 == self.routing.responseDisplayId && request.0 != self.routing.accountDisplayId,
-          authorized: { $0 == self.routing.accountDisplayId || $0 == self.routing.responseDisplayId }) else {
+        guard let qrPresentation = routing.qrPresentation, try qrPresentation.begin(id: request.0, facts: Self.facts([
+          (VAULT_QR_ACCOUNT, request.0 == routing.accountDisplayId), (VAULT_QR_RESPONSE, request.0 == routing.responseDisplayId),
+          (VAULT_QR_BOOST, request.1)])) else {
           result(Self.flutterError(code: "vault_unavailable", message: "QR presentation has no current native owner.")); return
         }
         result(["version": 1, "id": request.0, "status": "active"])
@@ -858,39 +859,6 @@ extension NativeBridge {
           }
         }
       }
-    case "nativeCall":
-      guard let payload = call.arguments as? FlutterStandardTypedData,
-            payload.data.count <= Self.maximumPayloadBytes,
-            let command = try? JSONSerialization.jsonObject(with: payload.data) as? [String: Any],
-            Set(command.keys) == ["op"], command["op"] as? String == "reset" else {
-        result(FlutterStandardTypedData(bytes: Data(#"{"ok":false,"error":"invalid_json"}"#.utf8)))
-        return
-      }
-      guard let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.inactiveFlutterError()); return
-      }
-      guard !storageGate.hasCleanupFault else {
-        result(Self.flutterError(code: "native_failure", message: "Native work is unavailable now.")); return
-      }
-      guard !routing.nativeReset.hasOwner, !hasPrivatePresentation, !cameraAdmissions.hasOwner,
-            !cameraPermission.isPending, !storageGate.removalPending else {
-        result(Self.flutterError(code: "session_pending", message: "A native custody operation is pending.")); return
-      }
-      if admissionFailure(VAULT_ADMIT_READ) != nil {
-        routing.recoveryPresenter?.close()
-        vault.cancel { cleanup in
-          guard self.lifecycleGate.isCurrent(ticket) else { result(Self.inactiveFlutterError()); return }
-          guard case .success = cleanup, !self.routing.recoveryAdmission.hasFault,
-                !self.routing.phraseAdmission.hasFault, !self.routing.passphraseAdmission.hasFault else {
-            result(Self.flutterError(code: "native_failure", message: "Native custody cleanup could not be confirmed."))
-            return
-          }
-          result(FlutterStandardTypedData(bytes: Data(#"{"ok":true}"#.utf8)))
-        }
-        return
-      }
-      routing.dispatchNativeReset(payload.data, ticket: ticket, result: result)
-
     case "probeCapabilities":
       guard call.arguments == nil || call.arguments is NSNull else {
         result(Self.flutterError(

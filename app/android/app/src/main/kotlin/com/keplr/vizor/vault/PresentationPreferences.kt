@@ -462,17 +462,18 @@ internal class AndroidWindowQrPresentationEffects(
     }
 }
 
-internal class QrPresentationController(private val effects: QrPresentationEffects) {
+/** Holds the lease and the brightness to restore. Rust decides who may show. */
+internal class QrPresentationController(private val effects: QrPresentationEffects,
+    private val decide: (facts: Int) -> Int = { NativeBridge.qrDisplay(it) }) {
     private data class Lease(val id: String, val snapshot: QrPresentationEffects.Snapshot)
     private var lease: Lease? = null
 
     @Synchronized
-    fun begin(id: String, boostBrightness: Boolean, accountDisplayId: String? = null,
-              authorized: (String) -> Boolean): Boolean {
-        val existing = lease
-        if (existing != null) return existing.id == id && authorized(id)
-        if (!authorized(id)) return false
-        lease = Lease(id, effects.begin(id, boostBrightness && id != accountDisplayId))
+    fun begin(id: String, facts: Int): Boolean {
+        val held = lease
+        val shown = decide(if (held != null && held.id != id) facts or QrDisplay.HELD else facts)
+        if (shown and QrDisplay.SHOW == 0) return false
+        if (held == null) lease = Lease(id, effects.begin(id, shown and QrDisplay.BRIGHT != 0))
         return true
     }
 
