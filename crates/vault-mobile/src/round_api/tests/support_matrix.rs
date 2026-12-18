@@ -944,7 +944,11 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
         let RoundSession::Responded(result) = round.as_ref() else {
             panic!("response")
         };
-        SigningRoundResponse::decode(result.value.response.response.canonical_response()).unwrap()
+        SigningRoundResponse::decode_for_pending(
+            result.value.response.response.canonical_response(),
+            true,
+        )
+        .unwrap()
     };
     let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
     let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
@@ -1133,6 +1137,43 @@ fn coin_round_readback_rejects_substitution() {
         vec![wallet.build(&wallet.payment().unwrap()).unwrap().pczt],
     );
     let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    for field in [
+        "receiver_kind",
+        "action_index",
+        "prevout_txid",
+        "prevout_index",
+        "value_zat",
+        "commitment",
+        "key_index",
+        "digest",
+        "extra",
+        "missing_rows",
+    ] {
+        crate::spend_api::mutate_next_round_projection(Box::new(move |actual| {
+            let member = &mut actual["content"]["members"][0]["review"];
+            if field == "missing_rows" {
+                member
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("quantum_safe_inputs")
+                    .unwrap();
+            } else {
+                let row = member["quantum_safe_inputs"][0].as_object_mut().unwrap();
+                if field == "extra" {
+                    row.insert(field.into(), serde_json::json!(1));
+                } else {
+                    row.remove(field).unwrap();
+                }
+            }
+        }));
+        assert!(
+            matches!(
+                prepare_request(request.clone(), policy, limits()),
+                Err(VaultNativeStatus::BindingMismatch)
+            ),
+            "{field}"
+        );
+    }
     for (field, replacement) in [
         ("/content/presentation/action", serde_json::json!("move_in")),
         ("/content/presentation/headline_zat", serde_json::json!(1)),

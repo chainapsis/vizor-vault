@@ -1799,7 +1799,8 @@ final class SharedSpendTests: XCTestCase {
     let accepted = try XCTUnwrap(parseRequestReview(review, binding: binding))
     XCTAssertEqual(accepted.memberCount, 2)
     XCTAssertEqual(NSDictionary(dictionary: accepted.review), NSDictionary(dictionary: review))
-    XCTAssertNil(parseRequestReview(review, binding: Array(repeating: 0, count: 32)))
+    XCTAssertEqual(accepted.binding, binding)
+    XCTAssertNil(parseRequestReview(review, binding: Array(binding.dropLast())))
   }
 
   func testAQuantumStorageKeyTheSeedDoesNotOwnEndsTheRoundWithItsCause() {

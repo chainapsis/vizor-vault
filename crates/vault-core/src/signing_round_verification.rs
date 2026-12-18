@@ -178,6 +178,9 @@ impl SigningRoundVerifiedIntermediate {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SigningRoundReview {
+    // Populated only after graph checks and Hreview construction. These hashes
+    // are already part of Hreview and are never serialized a second time.
+    payment_hashes: Vec<ReviewHash>,
     pub(crate) binding: SigningRoundReviewBinding,
     pools: Vec<SigningRoundPoolReview>,
     verified_intermediates: Vec<SigningRoundVerifiedIntermediate>,
@@ -229,7 +232,25 @@ pub struct SigningRoundVotingReview {
     pub ballot_count: u64,
 }
 
+/// One member hash from a graph-checked round, matched to the observed approval.
+pub struct ApprovedPaymentMember(pub(crate) ReviewHash);
+
 impl SigningRoundReview {
+    pub fn approved_payment_member(
+        &self,
+        approved: SigningRoundReviewBinding,
+        ordinal: usize,
+    ) -> Result<ApprovedPaymentMember, crate::bonsai::PqError> {
+        if self.binding != approved {
+            return Err(crate::bonsai::PqError::ReviewChanged);
+        }
+        self.payment_hashes
+            .get(ordinal)
+            .copied()
+            .map(ApprovedPaymentMember)
+            .ok_or(crate::bonsai::PqError::ReviewChanged)
+    }
+
     pub fn purpose(&self) -> SigningPurpose {
         if self.voting.is_some() {
             SigningPurpose::VotingDelegation
@@ -332,6 +353,11 @@ pub struct PreparedCustodyFreeRound {
 }
 
 impl PreparedCustodyFreeRound {
+    /// Choose response admission from the verified pending members before scanning.
+    pub fn requires_bonsai(&self) -> bool {
+        self.state.requires_bonsai()
+    }
+
     pub fn review(&self) -> &SigningRoundReview {
         &self.state.review
     }
@@ -461,6 +487,15 @@ impl PreparedRoundState {
             .map(|(member, child)| (child.ordinal(), member.review()))
     }
 
+    fn requires_bonsai(&self) -> bool {
+        self.members.iter().any(|member| {
+            member
+                .required_signatures()
+                .iter()
+                .any(|location| PoolId::from(location.pool) == PoolId::QuantumSafe)
+        })
+    }
+
     pub(crate) fn response_projection(
         &self,
         fragment_data_bytes: usize,
@@ -499,11 +534,12 @@ impl PreparedRoundState {
             .map(|scope| vault_protocol::ScopedSaplingProofKey::from_bytes(scope, &[0; 64]))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| SigningRoundProjectionError::Protocol)?;
-        let response = SigningRoundResponse::new_with_sapling_proof_keys(
+        let response = SigningRoundResponse::new_for_pending(
             &self.request,
             ReviewHash::new(*self.review.binding.as_bytes()),
             items,
             keys,
+            self.requires_bonsai(),
         )
         .map_err(|_| SigningRoundProjectionError::Protocol)?;
         let canonical_bytes = response
@@ -523,8 +559,9 @@ impl PreparedRoundState {
         self,
         canonical_response: &[u8],
     ) -> Result<VerifiedCustodyFreeRound, SigningRoundVerificationError> {
-        let response = SigningRoundResponse::decode(canonical_response)
-            .map_err(|_| SigningRoundVerificationError::Protocol)?;
+        let response =
+            SigningRoundResponse::decode_for_pending(canonical_response, self.requires_bonsai())
+                .map_err(|_| SigningRoundVerificationError::Protocol)?;
         response
             .verify_binding(
                 &self.request,
@@ -695,6 +732,7 @@ pub(crate) fn compute_candidate_review(
             let first = refs[0].1.review();
             SigningRoundReview {
                 binding: SigningRoundReviewBinding([0; 32]),
+                payment_hashes: Vec::new(),
                 pools: Vec::new(),
                 verified_intermediates: Vec::new(),
                 member_change_index_reviews: Vec::new(),
@@ -716,6 +754,18 @@ pub(crate) fn compute_candidate_review(
         }
     };
     review.binding = independent_review_binding(request, members, &review, binding_budget)?;
+    if review.voting.is_none() {
+        review
+            .payment_hashes
+            .try_reserve_exact(members.len())
+            .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+        for (_, member) in members {
+            let SigningMemberRef::Payment(payment) = member else {
+                return Err(SigningRoundPrepareError::MixedPurpose);
+            };
+            review.payment_hashes.push(*payment.review_hash());
+        }
+    }
     Ok(review)
 }
 
@@ -1004,6 +1054,7 @@ fn aggregate_review(
     }
     Ok(SigningRoundReview {
         binding: SigningRoundReviewBinding([0; 32]),
+        payment_hashes: Vec::new(),
         pools,
         verified_intermediates,
         member_change_index_reviews,

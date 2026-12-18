@@ -141,13 +141,8 @@ impl Default for SigningRoundResponseReassembler {
 impl SigningRoundResponseReassembler {
     /// Select from the locally verified pending request before receiving any frame.
     pub fn for_pending_untimed(has_bonsai: bool) -> Self {
-        let limits = if has_bonsai {
-            crate::UNIFIED_TRANSPORT
-        } else {
-            crate::ROUND_RESPONSE_TRANSPORT
-        };
         let mut value = Self::new_untimed();
-        value.inner.pending_response = Some(limits);
+        value.inner.pending_bonsai = has_bonsai;
         value
     }
     /// Creates a reassembler with the canonical 120-second timeout.
@@ -188,8 +183,11 @@ impl SigningRoundResponseReassembler {
         fragment: &str,
         now: Duration,
     ) -> Result<SigningRoundResponseReceiveStatus, Error> {
+        let has_bonsai = self.inner.pending_bonsai;
         self.inner
-            .receive(fragment, now, SigningRoundResponse::decode)
+            .receive(fragment, now, |bytes| {
+                SigningRoundResponse::decode_for_pending(bytes, has_bonsai)
+            })
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
                     unique_fragments,
@@ -363,6 +361,8 @@ impl Drop for SigningRoundResponseItem {
 
 #[derive(PartialEq, Eq)]
 pub struct SigningRoundResponse {
+    // Local admission state only. Never read this bit from the wire.
+    pub(crate) pending_bonsai: bool,
     pub(crate) operation_id: LogicalOperationId,
     pub(crate) network: NetworkId,
     pub(crate) account_commitment: AccountCommitment,
@@ -379,12 +379,7 @@ impl std::fmt::Debug for SigningRoundResponse {
 }
 impl SigningRoundResponse {
     pub fn limit(&self) -> crate::ResponseLimit {
-        if self
-            .children
-            .iter()
-            .flat_map(|c| c.signatures())
-            .any(|s| s.pool == PoolId::QuantumSafe)
-        {
+        if self.pending_bonsai {
             signing_limits::PQ_RESPONSE
         } else {
             signing_limits::ORDINARY_RESPONSE
@@ -403,7 +398,24 @@ impl SigningRoundResponse {
         children: Vec<SigningRoundResponseItem>,
         sapling_proof_keys: Vec<ScopedSaplingProofKey>,
     ) -> Result<Self, Error> {
+        Self::new_for_pending(
+            request,
+            aggregate_review_hash,
+            children,
+            sapling_proof_keys,
+            false,
+        )
+    }
+    /// Select the budget from verified input requirements before building a response.
+    pub fn new_for_pending(
+        request: &SigningRoundRequest,
+        aggregate_review_hash: ReviewHash,
+        children: Vec<SigningRoundResponseItem>,
+        sapling_proof_keys: Vec<ScopedSaplingProofKey>,
+        has_bonsai: bool,
+    ) -> Result<Self, Error> {
         let value = Self {
+            pending_bonsai: has_bonsai,
             operation_id: request.operation_id,
             network: request.network,
             account_commitment: request.account_commitment,
@@ -418,9 +430,14 @@ impl SigningRoundResponse {
         Ok(value)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        match crate::Message::decode_for_ur_type(
-            crate::UrMessageType::RoundResponse.as_str(),
+        Self::decode_for_pending(bytes, false)
+    }
+    /// Set has_bonsai only for a locally verified request requiring Bonsai signatures.
+    pub fn decode_for_pending(bytes: &[u8], has_bonsai: bool) -> Result<Self, Error> {
+        match crate::map_codec::decode_pending(
+            crate::UrMessageType::RoundResponse,
             bytes,
+            has_bonsai,
         )? {
             crate::Message::SigningRoundResponse(value) => Ok(*value),
             _ => Err(Error::CborShape),
@@ -618,6 +635,9 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
         .count();
     if pq_count > signing_limits::MAX_PQ_INPUTS {
         return Err(Error::ActionSignatureCount(pq_count));
+    }
+    if (pq_count != 0) != value.pending_bonsai {
+        return Err(invalid("unexpected Bonsai signature requirement"));
     }
     let mut has_sapling = false;
     for child in &value.children {

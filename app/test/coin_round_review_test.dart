@@ -62,6 +62,12 @@ void main() {
     });
   }
 
+  test('only the Rust TEX decision selects the route', () {
+    final raw = coinRoundCapture('linked_tex');
+    raw['content']['presentation']['action'] = 'send';
+    expect(TexPaymentRoute.forRound(_decode(raw)), isNull);
+  });
+
   test('coin input fields and signature coordinates have closed types', () {
     for (final mutate in <void Function(Map, Map)>[
       (i, m) => i.remove('key_index'),

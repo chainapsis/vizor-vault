@@ -30,48 +30,28 @@ class TexPaymentRoute extends StatelessWidget {
   final int temporaryZat, recipientZat, transferFeeZat, paymentFeeZat;
   final int networkFeeZat, totalLeavingZat;
 
-  /// Keep moves, unrelated batches and more complex graphs in member details.
+  /// Rust classifies the approved route. Read its member and edge coordinates.
   static TexPaymentRoute? forRound(NativeSigningRoundReview round) {
     if (!round.isPayment ||
-        round.members.length != 2 ||
-        round.intermediates.length != 1) {
+        round.presentation.action != PaymentAction.texPayment) {
       return null;
+    }
+    if (round.members.length != 2 || round.intermediates.length != 1) {
+      throw const FormatException();
     }
     final transfer = round.members.first.review.review;
     final payment = round.members.last.review.review;
-    final link = round.intermediates.single;
-    if (link.parentOrdinal != 0 ||
-        link.pool != SpendPool.transparent ||
-        transfer.scope is DependentSpendScope ||
-        payment.scope is DependentSpendScope ||
-        transfer.expiryHeight != payment.expiryHeight ||
-        payment.outputs.length != 1 ||
-        payment.transparentInputs.length != 1 ||
-        payment.inputs.isNotEmpty ||
-        payment.opaqueZeroOutputs.isNotEmpty) {
-      return null;
-    }
     final temporary = transfer.outputs
         .where((o) => round.isIntermediateOutput(0, o))
-        .firstOrNull;
-    final recipient = payment.outputs.single;
-    if (temporary == null ||
-        temporary.addressKind != SpendAddressKind.transparent ||
-        temporary.amountZat != link.valueZat ||
-        transfer.outputs.any(
-          (o) => o != temporary && o.role == SpendOutputRole.externalPayment,
-        ) ||
-        recipient.addressKind != SpendAddressKind.tex ||
-        recipient.role != SpendOutputRole.externalPayment ||
-        payment.transparentInputs.single.valueZat != link.valueZat) {
-      return null;
-    }
+        .singleOrNull;
+    final recipient = payment.outputs.singleOrNull;
+    if (temporary == null || recipient == null) throw const FormatException();
     return TexPaymentRoute._(
       network: round.network,
       temporaryAddress: temporary.address,
-      temporaryZat: temporary.amountZat,
+      temporaryZat: round.intermediates.single.valueZat,
       recipientAddress: recipient.address,
-      recipientZat: recipient.amountZat,
+      recipientZat: round.presentation.headlineZat,
       transferFeeZat: transfer.feeZat,
       paymentFeeZat: payment.feeZat,
       networkFeeZat: round.feeZat,

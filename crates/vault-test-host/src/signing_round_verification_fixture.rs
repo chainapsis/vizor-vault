@@ -567,7 +567,12 @@ fn verify_completed(
     completed: &CompletedSigningRound,
     expectations: &ResponseExpectations<'_>,
 ) -> Result<()> {
-    let decoded = SigningRoundResponse::decode(completed.canonical_response())?;
+    let has_bonsai = expectations
+        .member_reviews
+        .iter()
+        .any(|(_, review)| !review.quantum_safe_inputs.is_empty());
+    let decoded =
+        SigningRoundResponse::decode_for_pending(completed.canonical_response(), has_bonsai)?;
     ensure!(
         &decoded == completed.response(),
         "response canonical roundtrip"
@@ -583,6 +588,35 @@ fn verify_response(
     expectations: &ResponseExpectations<'_>,
 ) -> Result<()> {
     decoded.verify_binding(request, expectations.aggregate)?;
+    // Version 7 uses the original PCZT, including its spent coins. The legacy
+    // shielded capture verifier only handles ZIP 374 encodings 1 and 2.
+    if expectations
+        .member_reviews
+        .iter()
+        .any(|(_, r)| r.transaction_version == 7)
+    {
+        let context = SigningAccountContext::from_account_export(expectations.pairing)?;
+        let pending = custody_rounds::prepare_request(
+            &context,
+            SpendPolicy::provisional_exact(
+                request.network(),
+                vault_core::SupportedConsensusBranch::Nu8,
+            ),
+            request.clone(),
+            limits(),
+        )
+        .map_err(debug_error)?;
+        ensure!(
+            pending
+                .member_review_hashes()
+                .eq(expectations.review_hashes.iter().copied()),
+            "member review binding"
+        );
+        pending
+            .verify_response(&decoded.encode_sensitive()?)
+            .map_err(debug_error)?;
+        return Ok(());
+    }
     for (((member, child), (expected_ordinal, _review_hash)), (review_ordinal, live_review)) in
         members
             .iter()
@@ -1142,3 +1176,51 @@ fn debug_error(error: impl std::fmt::Debug) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn captured_coin_round_checks_original_signatures_and_input_rows() {
+    let (request, response, _) = crate::pq_wallet::pq16_fixture().unwrap();
+    let wallet = crate::pq_wallet::PqWallet::public("").unwrap();
+    let pairing =
+        crate::round_fixture::account_from_seed(request.network(), wallet.seed()).unwrap();
+    let context = SigningAccountContext::from_account_export(&pairing).unwrap();
+    let checked = custody_rounds::prepare_request(
+        &context,
+        SpendPolicy::provisional_exact(
+            request.network(),
+            vault_core::SupportedConsensusBranch::Nu8,
+        ),
+        request.clone(),
+        limits(),
+    )
+    .unwrap();
+    let reviews = checked
+        .member_reviews()
+        .map(|(i, m)| (i, m.payment().unwrap().clone()))
+        .collect::<Vec<_>>();
+    let hashes = checked.member_review_hashes().collect::<Vec<_>>();
+    let bytes = crate::spend_review::encode(&reviews[0].1, hashes[0].1.as_bytes()).unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["quantum_safe_inputs"].as_array().unwrap().len(), 16);
+    assert_eq!(
+        data["quantum_safe_inputs"][0]["digest"],
+        hex::encode(reviews[0].1.quantum_safe_inputs[0].digest)
+    );
+    let expectations = ResponseExpectations {
+        review_hashes: &hashes,
+        member_reviews: &reviews,
+        pairing: &pairing,
+        aggregate: ReviewHash::new(*checked.review().binding().as_bytes()),
+    };
+    let child = request.children()[0].request();
+    let captures = [MemberCapture {
+        original: child.pczt().to_vec(),
+        signer: child.pczt().to_vec(),
+        request: child.clone(),
+    }];
+    verify_response(&captures, &request, &response, &expectations).unwrap();
+    let mut changed = response.encode().unwrap();
+    *changed.last_mut().unwrap() ^= 1;
+    let invalid = SigningRoundResponse::decode_for_pending(&changed, true).unwrap();
+    assert!(verify_response(&captures, &request, &invalid, &expectations).is_err());
+}
