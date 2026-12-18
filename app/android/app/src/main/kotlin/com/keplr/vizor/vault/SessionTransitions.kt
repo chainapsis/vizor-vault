@@ -78,9 +78,11 @@ internal class SessionSelection(
      * A user Lock already claimed on this fence keeps its own retry policy. */
     fun lifecycleLockRequested() {
         val request = explicitRetry.get() ?: return
-        if (state().flags and (SessionCommand.LOCK_IN_FLIGHT or SessionCommand.LOCK_FAILURE) == 0)
-            explicitRetry.compareAndSet(request, null)
+        if (needsLockExecutor()) explicitRetry.compareAndSet(request, null)
     }
+    /** A fence no Lock has claimed yet, so any earlier Lock has settled in Rust. */
+    fun needsLockExecutor() = state().flags and (SessionCommand.LOCK_PENDING or
+        SessionCommand.LOCK_IN_FLIGHT or SessionCommand.LOCK_FAILURE) == SessionCommand.LOCK_PENDING
     fun beginExplicit(joining: Lease? = null): Lease? {
         val lease = joining ?: begin() ?: return null
         explicitRetry.set(Any())
