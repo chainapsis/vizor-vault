@@ -490,9 +490,10 @@ both members. Release both sets of signatures together or neither.
 
 The flat `vv-sign-request`, `vv-sign-response`, `vv-batch-request` and
 `vv-batch-response` types are retired and the SDK has no codec for them. The
-Vault recognizes their UR headers without decoding the body, refuses them with
-`UnsupportedRequest` (`22`) before review or protected retrieval, and never
-emits them. Batch signing is a multi-member `vv-round-request`. Vizor builds
+Vault recognizes their UR headers in either ASCII case without decoding the
+body, refuses them with `RetiredRequest` (`35`) before review or protected
+retrieval, and never emits them. Only a Vizor Wallet older than the Vault still
+shows these types, so the refusal tells the person to update Vizor Wallet. Batch signing is a multi-member `vv-round-request`. Vizor builds
 each member in its own process (request ID, network, account ID, PCZT and
 request hash) and exports only the round.
 
@@ -631,7 +632,8 @@ canonicality, resource bounds, defined keys and child shapes. Unknown
 `vv-*` types, round PCZT encodings other than 1, 2 and 3, and consensus branches
 this Vault does not support are refused before review
 with local `UnsupportedVersion` (`23`) and the existing
-`unsupportedRequestVersion` update guidance. Other unsupported
+`unsupportedRequestVersion` update guidance for Vizor Vault. Members on different
+supported branches are `InvalidInput` (`1`). Other unsupported
 UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
 There is no fallback to an older namespace or decoder.
 
@@ -651,6 +653,7 @@ Status 32 is retired and rejected as unknown; other statuses keep their values.
 `PqTransparentNotOwned` (`33`) is the refusal at signing when the seed
 does not own a claimed post-quantum key. `MultipleExternalRecipients` (`34`)
 refuses a Quantum-Safe payment with a second external recipient.
+`RetiredRequest` (`35`) refuses a [retired flat type](#refused-message-types).
 
 Account and request admission supports account index 0 only. Shielded and
 transparent ownership is re-derived from the selected account. Transparent

@@ -236,10 +236,8 @@ extension IOSUnifiedScanCoordinator {
     let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
       bytes.allSatisfy { $0 < 128 }
     let messageType = boundedAscii ? scan.classifyRequestType(bytes) : VAULT_UR_UNKNOWN.rawValue
-    let header = boundedAscii ? fragment.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first?.lowercased() : nil
-    if boundedAscii && (header == "ur:vv-sign-request" || header == "ur:vv-batch-request" ||
-      messageType == VAULT_UR_SIGN_REQUEST.rawValue || messageType == VAULT_UR_BATCH_REQUEST.rawValue) {
-      scan.retireNeutral(current, failure: .unsupportedRequest, terminalCode: "unsupported_qr")
+    if messageType == VAULT_UR_RETIRED_PROTOCOL.rawValue {
+      scan.retireNeutral(current, failure: .retiredRequest)
       return .inactive
     }
     if messageType == VAULT_UR_UNSUPPORTED_PROTOCOL.rawValue {

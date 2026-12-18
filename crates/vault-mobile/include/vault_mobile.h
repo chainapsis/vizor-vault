@@ -24,10 +24,8 @@ VaultMobileBuffer vault_supported_network_upgrade_name(void);
 /* Type-only SDK classification; never a signing/admission grant. */
 typedef enum VaultUrMessageType {
   VAULT_UR_UNKNOWN = 0, VAULT_UR_ACCOUNT = 1,
-  VAULT_UR_SIGN_REQUEST = 2, VAULT_UR_SIGN_RESPONSE = 3,
   VAULT_UR_ROUND_REQUEST = 4, VAULT_UR_ROUND_RESPONSE = 5,
-  VAULT_UR_BATCH_REQUEST = 6, VAULT_UR_BATCH_RESPONSE = 7,
-  VAULT_UR_UNSUPPORTED_PROTOCOL = 8
+  VAULT_UR_UNSUPPORTED_PROTOCOL = 8, VAULT_UR_RETIRED_PROTOCOL = 9
 } VaultUrMessageType;
 /* Native result statuses. Rust's VaultNativeStatus owns the numbers; they are
  * never serialized as response QR data. */
@@ -64,6 +62,7 @@ enum {
   VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
   VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33,
   VAULT_STATUS_MULTIPLE_EXTERNAL_RECIPIENTS = 34,
+  VAULT_STATUS_RETIRED_REQUEST = 35,
 };
 /* END generated VaultNativeStatus */
 

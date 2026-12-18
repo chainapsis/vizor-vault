@@ -975,6 +975,9 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_version' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequestVersion,
     ),
+    'retired_request' => const ControllerMessage(
+      ControllerMessageCode.retiredRequest,
+    ),
     'busy' => const ControllerMessage(
       ControllerMessageCode.scannerResourceBusy,
     ),

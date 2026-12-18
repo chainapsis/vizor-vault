@@ -1287,6 +1287,7 @@ void main() {
   for (final (code, title) in [
     ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
     ('unsupported_version', ScreenCopy.updateRequestRefusal),
+    ('retired_request', ScreenCopy.retiredRequestRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
   ]) {
     testWidgets('refusal $code after an approval attempt keeps its heading', (

@@ -193,20 +193,29 @@ fn supported_network_upgrade_metadata_is_public_owned_and_read_only() {
 }
 
 #[test]
-fn retired_headers_preserve_native_refusal_without_decoding_the_body() {
-    for (name, expected) in [
-        ("sign-request", 2),
-        ("sign-response", 3),
-        ("batch-request", 6),
-        ("batch-response", 7),
+fn retired_headers_ask_for_a_wallet_update_without_decoding_the_body() {
+    for name in [
+        "sign-request",
+        "sign-response",
+        "batch-request",
+        "batch-response",
     ] {
-        let frame = format!("ur:vv-{name}/not-a-body");
-        assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
-        assert_eq!(
-            unsupported_request_status(&frame),
-            VaultNativeStatus::UnsupportedRequest
-        );
+        let header = format!("ur:vv-{name}");
+        let mixed = (0..header.len()).map(|index| {
+            let mut variant = header.clone().into_bytes();
+            variant[index].make_ascii_uppercase();
+            String::from_utf8(variant).unwrap()
+        });
+        for variant in mixed.chain([header.clone(), header.to_ascii_uppercase()]) {
+            let frame = format!("{variant}/not-a-body");
+            assert_eq!(native_ur_message_type(frame.as_bytes()), 9, "{frame}");
+            assert_eq!(
+                unsupported_request_status(&frame),
+                VaultNativeStatus::RetiredRequest
+            );
+        }
     }
+    assert_eq!(VaultNativeStatus::RetiredRequest as u32, 35);
     for frame in [
         "ur:vv-future/body",
         "ur:vv-pq-request/body",
@@ -220,8 +229,9 @@ fn retired_headers_preserve_native_refusal_without_decoding_the_body() {
     }
     for frame in [
         "ur:vv-sign-request",
-        "ur:vv-SIGN-request/body",
         "ur:vv-sign-request!/body",
+        "/ur:vv-sign-request/body",
+        " ur:vv-batch-request/body",
         "ur:other-sign-request/body",
     ] {
         assert_eq!(native_ur_message_type(frame.as_bytes()), 0);
@@ -244,7 +254,7 @@ fn oversized_known_frame_retains_its_typed_classification() {
     // SAFETY: The owned input remains readable throughout this call.
     assert_eq!(
         unsafe { super::vault_ur_message_type(frame.as_ptr(), frame.len()) },
-        2
+        9
     );
 }
 

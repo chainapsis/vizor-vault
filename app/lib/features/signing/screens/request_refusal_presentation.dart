@@ -104,6 +104,11 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.prepareNewRequest,
   ),
+  ControllerMessageCode.retiredRequest => _refusal(
+    ScreenCopy.retiredRequestRefusal,
+    ResultTone.danger,
+    detail: ScreenCopy.retiredRequestRefusalDetail,
+  ),
   ControllerMessageCode.roundContinuationUnavailable => _refusal(
     ScreenCopy.roundContinuationRefusal,
     ResultTone.danger,

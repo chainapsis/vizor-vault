@@ -124,11 +124,11 @@ internal class AndroidUnifiedScanCoordinator(
             val ascii = bytes.size >= 4 && bytes.all { it.toInt() in 0..127 }
             val text = if (ascii) bytes.toString(Charsets.US_ASCII) else null
             val ur = text?.startsWith("ur:") == true
-            val messageType = if (ur) VaultUrMessageType.fromNative(native.messageType(bytes)) else null
-            val header = text?.substringBefore('/')?.lowercase(Locale.ROOT)
-            if (header == "ur:vv-sign-request" || header == "ur:vv-batch-request" ||
-                messageType == VaultUrMessageType.SIGN_REQUEST || messageType == VaultUrMessageType.BATCH_REQUEST) {
-                retire(current, VaultFailureCode.UNSUPPORTED_REQUEST, terminalCode = "unsupported_qr")
+            val messageType = if (text?.startsWith("ur:", ignoreCase = true) == true) {
+                VaultUrMessageType.fromNative(native.messageType(bytes))
+            } else null
+            if (messageType == VaultUrMessageType.RETIRED_PROTOCOL) {
+                retire(current, VaultFailureCode.RETIRED_REQUEST)
                 return true
             }
             if (messageType == VaultUrMessageType.UNSUPPORTED_PROTOCOL) {

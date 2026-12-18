@@ -361,6 +361,11 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
         assert_eq!(result.status, VaultNativeStatus::UnsupportedRequest);
         assert_eq!(result.scan.bytes, [0; 32]);
     }
+    for retired in ["ur:vv-sign-request/public", "UR:VV-BATCH-REQUEST/PUBLIC"] {
+        let result = adopt_first(neutral.lease.clone(), retired);
+        assert_eq!(result.status, VaultNativeStatus::RetiredRequest);
+        assert_eq!(result.scan.bytes, [0; 32]);
+    }
     // SAFETY: Pointer validation rejects these shapes before reading bytes.
     let null =
         unsafe { vault_unified_scan_adopt_round(neutral.lease.clone(), std::ptr::null(), 1) };

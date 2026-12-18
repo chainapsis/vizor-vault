@@ -194,7 +194,8 @@ pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
 
 /// Classifies a bounded ASCII typed-UR header without reading its body.
 /// All payments use round headers. Unknown protocol-namespace types return 8
-/// for local update guidance (UnsupportedVersion, status 23).
+/// for Vault update guidance (UnsupportedVersion, status 23). Retired signing
+/// types return 9 for Wallet update guidance (RetiredRequest, status 35).
 /// Other unknown or malformed headers return zero.
 ///
 /// # Safety
@@ -217,31 +218,42 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
 }
 
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
-    // Only the four flat signing headers retain their native refusal code.
-    // No body from these headers is parsed or admitted.
-    let header = &bytes[..bytes.len().min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES)];
-    for (prefix, kind) in [
-        (b"ur:vv-sign-request/".as_slice(), 2),
-        (b"ur:vv-sign-response/".as_slice(), 3),
-        (b"ur:vv-batch-request/".as_slice(), 6),
-        (b"ur:vv-batch-response/".as_slice(), 7),
-    ] {
-        if header.starts_with(prefix) {
-            return kind;
-        }
+    if is_retired_signing_header(bytes) {
+        return RETIRED_PROTOCOL_KIND;
     }
-    let kind = vault_protocol::ur_message_type_bytes(bytes);
-    match kind {
-        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => 8,
+    match vault_protocol::ur_message_type_bytes(bytes) {
+        UrMessageType::Unknown if vault_protocol::is_protocol_ur_type_bytes(bytes) => {
+            UNSUPPORTED_PROTOCOL_KIND
+        }
         kind => kind as u32,
     }
 }
 
+const UNSUPPORTED_PROTOCOL_KIND: u32 = 8;
+const RETIRED_PROTOCOL_KIND: u32 = 9;
+
+/// Only a Vizor Wallet older than this Vault still shows these flat types. A QR
+/// may carry its header in either ASCII case. No body is parsed or admitted.
+fn is_retired_signing_header(bytes: &[u8]) -> bool {
+    [
+        b"ur:vv-sign-request/".as_slice(),
+        b"ur:vv-sign-response/",
+        b"ur:vv-batch-request/",
+        b"ur:vv-batch-response/",
+    ]
+    .into_iter()
+    .any(|retired| {
+        bytes
+            .get(..retired.len())
+            .is_some_and(|header| header.eq_ignore_ascii_case(retired))
+    })
+}
+
 pub(crate) fn unsupported_request_status(fragment: &str) -> VaultNativeStatus {
-    if native_ur_message_type(fragment.as_bytes()) == 8 {
-        VaultNativeStatus::UnsupportedVersion
-    } else {
-        VaultNativeStatus::UnsupportedRequest
+    match native_ur_message_type(fragment.as_bytes()) {
+        UNSUPPORTED_PROTOCOL_KIND => VaultNativeStatus::UnsupportedVersion,
+        RETIRED_PROTOCOL_KIND => VaultNativeStatus::RetiredRequest,
+        _ => VaultNativeStatus::UnsupportedRequest,
     }
 }
 
