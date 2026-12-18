@@ -469,8 +469,9 @@ typedef struct VaultNativeFinishResult {
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
  * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
- * 22 selected credential identity,33 commit staged owner,34 observe orphan state
- * for root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7.
+ * 22 selected credential identity,33 commit staged owner,34 observe custody files
+ * with root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7,
+ * 36 read the validated 103-byte wrapped root record into extra.
  * Commands 2,4,10,12 and 33 carry no document or counter field: Rust reads the
  * wallet files under the installed vault area. Reserve persists and reads back the counter
  * under GATE before returning a token. Commit writes the counter, rechecks its lock
@@ -483,7 +484,14 @@ typedef struct VaultNativeFinishResult {
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
- * Kind: 1 unlock,3 old credential,4 new credential,5 selected-wallet delete,
+ * Command 34 root fact field 7: 0 absent,1 opaque Keychain root present,
+ * 2 wrapped Keystore alias present (requires root.bin). Extra is two bytes:
+ * state then flags. States: 0 absent,1 prepare-only,2 root-only,3 document-only,
+ * 4 both,5 custody-missing,6 interrupted-setup,7 corrupt,8 unavailable,
+ * 9 uncertain. Flags bits: 1 root.bin present,2 document present,4 counter present,
+ * 8 journal pending,16 journal finished,32 uncertainty latch. Command 36 takes
+ * no fields and returns only a validated wrapped root record; absent or invalid
+ * answers storage. Kind: 1 unlock,3 old credential,4 new credential,5 selected-wallet delete,
  * 6 check new credential.
  * Kind [6,1] uses the same charged check before recovery starts. The exact
  * native setup owner holds the checked slot key until command 14, cancel or

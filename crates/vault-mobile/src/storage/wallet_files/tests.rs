@@ -70,8 +70,14 @@ fn prepare_finish_and_create_document_keep_the_exact_journal() {
         Some(b"VVMINIT1\x00".iter().copied().chain(store_id).collect())
     );
     crate::storage::with_wallet(|files| {
-        assert_eq!(files.classify(false)?, OrphanState::PrepareOnly);
-        assert_eq!(files.classify(true)?, OrphanState::RootOnly);
+        assert_eq!(
+            files.observe(RootFact::Absent).state,
+            OrphanState::PrepareOnly
+        );
+        assert_eq!(
+            files.observe(RootFact::Keychain).state,
+            OrphanState::RootOnly
+        );
         files.finish_root(&store_id)
     })
     .unwrap();
@@ -80,8 +86,11 @@ fn prepare_finish_and_create_document_keep_the_exact_journal() {
     assert_eq!(f.read("root.prepare"), None);
     assert_eq!(f.read("wallets.bin"), Some(document));
     crate::storage::with_wallet(|files| {
-        assert_eq!(files.classify(false)?, OrphanState::DocumentOnly);
-        assert_eq!(files.classify(true)?, OrphanState::Both);
+        assert_eq!(
+            files.observe(RootFact::Absent).state,
+            OrphanState::DocumentOnly
+        );
+        assert_eq!(files.observe(RootFact::Keychain).state, OrphanState::Both);
         Ok(())
     })
     .unwrap();
@@ -119,8 +128,8 @@ fn invalid_journal_shape_and_document_store_id_are_refused() {
     f.store("root.prepare", &bad);
     crate::storage::with_wallet(|files| {
         assert_eq!(
-            files.classify(false).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
+            files.observe(RootFact::Absent).state,
+            OrphanState::Corrupt
         );
         Ok(())
     })
@@ -186,22 +195,148 @@ fn orphan_classification_matrix_covers_root_document_and_journal_states() {
                 if let Some(bytes) = journal {
                     f.store("root.prepare", &bytes);
                 }
-                let observed = crate::storage::with_wallet(|files| files.classify(root_present));
+                let observed = crate::storage::with_wallet(|files| {
+                    Ok(files.observe(if root_present {
+                        RootFact::Keychain
+                    } else {
+                        RootFact::Absent
+                    }))
+                })
+                .unwrap();
                 if journal_state == "corrupt" {
-                    assert_eq!(observed.unwrap_err().kind(), io::ErrorKind::InvalidData);
+                    assert_eq!(observed.state, OrphanState::Corrupt);
                     continue;
                 }
                 let expected = match (root_present, document_present, journal_state) {
+                    (true, true, "pending") => OrphanState::Corrupt,
                     (true, true, _) => OrphanState::Both,
                     (true, false, _) => OrphanState::RootOnly,
+                    (false, true, "pending") => OrphanState::Corrupt,
                     (false, true, _) => OrphanState::DocumentOnly,
                     (false, false, "none") => OrphanState::Absent,
-                    (false, false, _) => OrphanState::PrepareOnly,
+                    (false, false, "pending") => OrphanState::PrepareOnly,
+                    (false, false, "finished") => OrphanState::Corrupt,
+                    _ => unreachable!(),
                 };
-                assert_eq!(observed.unwrap(), expected);
+                assert_eq!(observed.state, expected);
             }
         }
     }
+}
+
+fn valid_root_record() -> Vec<u8> {
+    let mut bytes = vec![0u8; ROOT_RECORD_BYTES];
+    bytes[..8].copy_from_slice(b"VVROOT01");
+    bytes[8] = 0;
+    bytes[9] = 1;
+    bytes[10] = 2;
+    for (index, byte) in bytes[11..].iter_mut().enumerate() {
+        *byte = (index as u8).wrapping_add(1);
+    }
+    bytes
+}
+
+#[test]
+fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
+    let _guard = crate::global_c_abi_test_guard();
+    // Wrapped key + document without root.bin is custody missing.
+    let f = Fixture::new();
+    f.store("wallets.bin", &Fixture::document(&id(4)));
+    crate::storage::with_wallet(|files| {
+        let observed = files.observe(RootFact::WrappedKey);
+        assert_eq!(observed.state, OrphanState::CustodyMissing);
+        assert_eq!(observed.flags, OBSERVE_DOCUMENT);
+        Ok(())
+    })
+    .unwrap();
+    // Key made but no root.bin is an interrupted setup that may be cleaned up.
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
+    crate::storage::with_wallet(|files| {
+        let observed = files.observe(RootFact::WrappedKey);
+        assert_eq!(observed.state, OrphanState::InterruptedSetup);
+        assert_eq!(observed.flags, OBSERVE_JOURNAL_PENDING);
+        Ok(())
+    })
+    .unwrap();
+    // A finished journal without root.bin is corrupt; a stray counter blocks cleanup.
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
+    crate::storage::with_wallet(|files| files.finish_root(&id(4))).unwrap();
+    crate::storage::with_wallet(|files| {
+        let observed = files.observe(RootFact::WrappedKey);
+        assert_eq!(observed.state, OrphanState::Corrupt);
+        assert_eq!(observed.flags, OBSERVE_JOURNAL_FINISHED);
+        Ok(())
+    })
+    .unwrap();
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
+    f.store("attempts.bin", &vec![3u8; COUNTER_BYTES]);
+    crate::storage::with_wallet(|files| {
+        let observed = files.observe(RootFact::WrappedKey);
+        assert_eq!(observed.state, OrphanState::Unavailable);
+        assert_eq!(
+            observed.flags,
+            OBSERVE_COUNTER | OBSERVE_JOURNAL_PENDING
+        );
+        Ok(())
+    })
+    .unwrap();
+    // Wrapped root record + document is complete; pending journal with document
+    // is inconsistent; the uncertainty latch has its own state.
+    let f = Fixture::new();
+    let record = valid_root_record();
+    f.store("root.bin", &record);
+    f.store("wallets.bin", &Fixture::document(&id(4)));
+    crate::storage::with_wallet(|files| {
+        let observed = files.observe(RootFact::WrappedKey);
+        assert_eq!(observed.state, OrphanState::Both);
+        assert_eq!(observed.flags, OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT);
+        assert_eq!(files.read_root_record().unwrap(), Some(record.clone()));
+        files.latch_uncertainty();
+        let uncertain = files.observe(RootFact::WrappedKey);
+        assert_eq!(uncertain.state, OrphanState::Uncertain);
+        assert_eq!(
+            uncertain.flags,
+            OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT | OBSERVE_UNCERTAIN
+        );
+        Ok(())
+    })
+    .unwrap();
+    // Malformed root record/journal are corrupt, while a vanished directory is
+    // unavailable rather than corrupt.
+    let f = Fixture::new();
+    f.store("root.bin", &vec![1u8; ROOT_RECORD_BYTES]);
+    crate::storage::with_wallet(|files| {
+        assert_eq!(
+            files.observe(RootFact::WrappedKey).state,
+            OrphanState::Corrupt
+        );
+        Ok(())
+    })
+    .unwrap();
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
+    f.store("root.prepare", &vec![0u8; JOURNAL_BYTES]);
+    crate::storage::with_wallet(|files| {
+        assert_eq!(
+            files.observe(RootFact::Absent).state,
+            OrphanState::Corrupt
+        );
+        Ok(())
+    })
+    .unwrap();
+    let f = Fixture::new();
+    fs::rename(&f.directory, f.root.join("gone")).unwrap();
+    crate::storage::with_wallet(|files| {
+        assert_eq!(
+            files.observe(RootFact::Absent).state,
+            OrphanState::Unavailable
+        );
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
@@ -255,7 +390,7 @@ fn journal_write_fault_before_rename_leaves_no_journal() {
     });
     crate::storage::with_wallet(|files| {
         assert!(files.prepare_root(&id(1)).is_err());
-        assert_eq!(files.classify(false)?, OrphanState::Absent);
+        assert_eq!(files.observe(RootFact::Absent).state, OrphanState::Absent);
         Ok(())
     })
     .unwrap();

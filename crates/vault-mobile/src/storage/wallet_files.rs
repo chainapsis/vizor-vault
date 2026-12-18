@@ -24,6 +24,11 @@ pub(crate) enum OrphanState {
     DocumentOnly,
     Both,
     PrepareOnly,
+    CustodyMissing,
+    InterruptedSetup,
+    Corrupt,
+    Unavailable,
+    Uncertain,
 }
 
 impl OrphanState {
@@ -34,8 +39,44 @@ impl OrphanState {
             Self::RootOnly => 2,
             Self::DocumentOnly => 3,
             Self::Both => 4,
+            Self::CustodyMissing => 5,
+            Self::InterruptedSetup => 6,
+            Self::Corrupt => 7,
+            Self::Unavailable => 8,
+            Self::Uncertain => 9,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RootFact {
+    Absent,
+    Keychain,
+    WrappedKey,
+}
+
+impl RootFact {
+    pub(crate) const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Absent),
+            1 => Some(Self::Keychain),
+            2 => Some(Self::WrappedKey),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) const OBSERVE_ROOT_RECORD: u8 = 1;
+pub(crate) const OBSERVE_DOCUMENT: u8 = 2;
+pub(crate) const OBSERVE_COUNTER: u8 = 4;
+pub(crate) const OBSERVE_JOURNAL_PENDING: u8 = 8;
+pub(crate) const OBSERVE_JOURNAL_FINISHED: u8 = 16;
+pub(crate) const OBSERVE_UNCERTAIN: u8 = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OrphanObservation {
+    pub(crate) state: OrphanState,
+    pub(crate) flags: u8,
 }
 
 fn invalid() -> io::Error {
@@ -154,6 +195,37 @@ impl WalletFiles {
         self.read(ROOT_RECORD, ROOT_RECORD_BYTES)
     }
 
+    fn validate_root_record(bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() != ROOT_RECORD_BYTES
+            || &bytes[..8] != b"VVROOT01"
+            || bytes[8] != 0
+            || bytes[9] != 1
+            || !matches!(bytes[10], 1 | 2)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    /// Reads and validates the wrapped root record without following links.
+    pub(crate) fn read_root_record(&self) -> io::Result<Option<Vec<u8>>> {
+        let Some(bytes) = self.root_record()? else {
+            return Ok(None);
+        };
+        Self::validate_root_record(&bytes)?;
+        Ok(Some(bytes))
+    }
+
+    fn file_failure(error: io::Error) -> OrphanState {
+        if error.kind() == io::ErrorKind::InvalidData
+            || error.raw_os_error() == Some(libc::ELOOP)
+        {
+            OrphanState::Corrupt
+        } else {
+            OrphanState::Unavailable
+        }
+    }
+
     fn validated_journal(&self) -> io::Result<Option<Vec<u8>>> {
         let Some(bytes) = self.read(JOURNAL, JOURNAL_BYTES)? else {
             return Ok(None);
@@ -262,17 +334,123 @@ impl WalletFiles {
         Ok(())
     }
 
-    /// Reports which custody artifacts survive for the native root fact.
-    pub(crate) fn classify(&mut self, root_present: bool) -> io::Result<OrphanState> {
-        let document = self.document()?.is_some();
-        let journal = self.validated_journal()?.is_some();
-        Ok(match (root_present, document, journal) {
-            (true, true, _) => OrphanState::Both,
-            (true, false, _) => OrphanState::RootOnly,
-            (false, true, _) => OrphanState::DocumentOnly,
-            (false, false, true) => OrphanState::PrepareOnly,
-            (false, false, false) => OrphanState::Absent,
-        })
+    /// Observes every custody artifact for the native root fact without
+    /// mutating storage. Malformed files stay distinct from unavailable reads,
+    /// and the counter is reported as present without turning a usable store
+    /// corrupt. An interrupted wrapped setup with no counter can be cleaned up.
+    pub(crate) fn observe(&mut self, root_fact: RootFact) -> OrphanObservation {
+        let root_record = match self.read_root_record() {
+            Ok(value) => value,
+            Err(error) => {
+                return OrphanObservation {
+                    state: Self::file_failure(error),
+                    flags: 0,
+                };
+            }
+        };
+        let document = match self.document() {
+            Ok(value) => value,
+            Err(error) => {
+                return OrphanObservation {
+                    state: Self::file_failure(error),
+                    flags: 0,
+                };
+            }
+        };
+        let journal = match self.validated_journal() {
+            Ok(value) => value,
+            Err(error) => {
+                return OrphanObservation {
+                    state: Self::file_failure(error),
+                    flags: 0,
+                };
+            }
+        };
+        // Observation never makes an unusable attempt checkpoint corrupt. Its
+        // presence still blocks cleanup of an otherwise empty setup.
+        let counter_present = !matches!(self.counter(), Ok(None));
+        let mut flags = 0;
+        if root_record.is_some() {
+            flags |= OBSERVE_ROOT_RECORD;
+        }
+        if document.is_some() {
+            flags |= OBSERVE_DOCUMENT;
+        }
+        if counter_present {
+            flags |= OBSERVE_COUNTER;
+        }
+        if let Some(journal) = &journal {
+            if journal[8] == 0 {
+                flags |= OBSERVE_JOURNAL_PENDING;
+            } else {
+                flags |= OBSERVE_JOURNAL_FINISHED;
+            }
+        }
+        if self.uncertain {
+            flags |= OBSERVE_UNCERTAIN;
+        }
+        let journal_pending = journal.as_ref().is_some_and(|journal| journal[8] == 0);
+        let journal_finished = journal.as_ref().is_some_and(|journal| journal[8] == 1);
+        let has_document = document.is_some();
+        let has_record = root_record.is_some();
+        let mut state = match root_fact {
+            RootFact::Absent => {
+                if has_document {
+                    OrphanState::DocumentOnly
+                } else if has_record {
+                    OrphanState::RootOnly
+                } else if journal_finished {
+                    OrphanState::Corrupt
+                } else if counter_present {
+                    OrphanState::Unavailable
+                } else if journal_pending {
+                    OrphanState::PrepareOnly
+                } else {
+                    OrphanState::Absent
+                }
+            }
+            RootFact::Keychain => {
+                if has_document {
+                    if journal_pending {
+                        OrphanState::Corrupt
+                    } else {
+                        OrphanState::Both
+                    }
+                } else {
+                    OrphanState::RootOnly
+                }
+            }
+            RootFact::WrappedKey => {
+                if has_record {
+                    if has_document {
+                        if journal_pending {
+                            OrphanState::Corrupt
+                        } else {
+                            OrphanState::Both
+                        }
+                    } else if journal_pending || journal_finished {
+                        OrphanState::RootOnly
+                    } else {
+                        OrphanState::RootOnly
+                    }
+                } else if has_document {
+                    OrphanState::CustodyMissing
+                } else if journal_finished {
+                    OrphanState::Corrupt
+                } else if counter_present {
+                    OrphanState::Unavailable
+                } else {
+                    OrphanState::InterruptedSetup
+                }
+            }
+        };
+        if has_document && journal_pending {
+            state = OrphanState::Corrupt;
+        }
+        if self.uncertain && !matches!(state, OrphanState::Corrupt | OrphanState::Unavailable) {
+            state = OrphanState::Uncertain;
+        }
+        OrphanObservation { state, flags }
     }
 
     /// Clears the uncertainty latch only when an authenticated read proves the

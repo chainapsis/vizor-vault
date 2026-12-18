@@ -994,14 +994,21 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let root_present = match f[7][0] {
-                0 => false,
-                1 => true,
-                _ => return Err(MultiWalletError::InvalidInput),
+            let Some(root_fact) =
+                crate::storage::wallet_files::RootFact::from_code(f[7][0])
+            else {
+                return Err(MultiWalletError::InvalidInput);
             };
-            let state = crate::storage::with_wallet(|files| files.classify(root_present))
+            let observed = crate::storage::with_wallet(|files| Ok(files.observe(root_fact)))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[state.code()]))
+            Ok(response(
+                OK,
+                0,
+                &EMPTY_TOKEN,
+                &[],
+                &[],
+                &[observed.state.code(), observed.flags],
+            ))
         }
         35 => {
             if f[0].len() != 103
@@ -1017,6 +1024,15 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             crate::storage::with_wallet(|files| files.write_root_record(f[0], &store_id))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
+        }
+        36 => {
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let record = crate::storage::with_wallet(|files| files.read_root_record())
+                .map_err(|_| MultiWalletError::InvalidDocument)?
+                .ok_or(MultiWalletError::InvalidDocument)?;
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &record))
         }
         2 => authorization::reserve(f),
         3 => authorization::probe(f),

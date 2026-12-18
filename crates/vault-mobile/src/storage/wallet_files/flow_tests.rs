@@ -557,8 +557,16 @@ fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
             Some(staged.counter.clone()),
             "{stage:?}"
         );
-        let classified = with_wallet(|files| files.classify(false)).unwrap();
-        assert_eq!(classified, OrphanState::DocumentOnly, "{stage:?}");
+        let classified = with_wallet(|files| Ok(files.observe(RootFact::Absent).state)).unwrap();
+        assert_eq!(
+            classified,
+            if replaced {
+                OrphanState::Uncertain
+            } else {
+                OrphanState::DocumentOnly
+            },
+            "{stage:?}"
+        );
         let doc = f.read("wallets.bin");
         if replaced {
             assert_eq!(doc, Some(staged.doc.clone()), "{stage:?}");
@@ -768,4 +776,119 @@ fn reserve_keeps_the_counter_after_one_transient_read_failure() {
     assert!(positive_token(&reserved.token));
     assert_eq!(FAIL_ONCE.load(Ordering::SeqCst), 0);
     assert_eq!(f.read("attempts.bin"), Some(reserved.counter));
+}
+
+fn wrapped_root_record() -> Vec<u8> {
+    let mut bytes = vec![0u8; ROOT_RECORD_BYTES];
+    bytes[..8].copy_from_slice(b"VVROOT01");
+    bytes[8] = 0;
+    bytes[9] = 1;
+    bytes[10] = 2;
+    for (index, byte) in bytes[11..].iter_mut().enumerate() {
+        *byte = (index as u8).wrapping_add(1);
+    }
+    bytes
+}
+
+#[test]
+fn observe_and_root_record_commands_report_android_wrapped_states() {
+    let _guard = crate::global_c_abi_test_guard();
+    let observe = |fact: u8| call(34, [&[], &[], &[], &[], &[], &[], &[], &[fact]]);
+    // Empty, pending journal, wrapped setup interrupted, then root-only.
+    {
+        let f = Fixture::new();
+        let empty = observe(0);
+        assert_eq!(empty.code, crate::wallet_api::OK);
+        assert_eq!(empty.extra.as_slice(), &[OrphanState::Absent.code(), 0]);
+        let root = call(0, [&[]; 8]).extra.to_vec();
+        let pending = observe(0);
+        assert_eq!(
+            pending.extra.as_slice(),
+            &[
+                OrphanState::PrepareOnly.code(),
+                OBSERVE_JOURNAL_PENDING
+            ]
+        );
+        let interrupted = observe(2);
+        assert_eq!(
+            interrupted.extra.as_slice(),
+            &[
+                OrphanState::InterruptedSetup.code(),
+                OBSERVE_JOURNAL_PENDING
+            ]
+        );
+        let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+            .unwrap()
+            .store_id();
+        let record = wrapped_root_record();
+        assert_eq!(
+            call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]).code,
+            crate::wallet_api::OK
+        );
+        let root_only = observe(2);
+        assert_eq!(
+            root_only.extra.as_slice(),
+            &[
+                OrphanState::RootOnly.code(),
+                OBSERVE_ROOT_RECORD | OBSERVE_JOURNAL_FINISHED
+            ]
+        );
+        let read = call(36, [&[]; 8]);
+        assert_eq!(read.code, crate::wallet_api::OK);
+        assert_eq!(read.extra.as_slice(), record.as_slice());
+        assert_eq!(
+            call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).code,
+            crate::wallet_api::OK
+        );
+        let both = observe(2);
+        assert_eq!(
+            both.extra.as_slice(),
+            &[
+                OrphanState::Both.code(),
+                OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT
+            ]
+        );
+        with_wallet(|files| {
+            files.latch_uncertainty();
+            Ok(())
+        })
+        .unwrap();
+        let uncertain = observe(2);
+        assert_eq!(
+            uncertain.extra.as_slice(),
+            &[
+                OrphanState::Uncertain.code(),
+                OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT | OBSERVE_UNCERTAIN
+            ]
+        );
+    }
+    // Document without the wrapped root is custody missing; other root facts
+    // preserve the legacy document-only and both answers.
+    {
+        let f = Fixture::new();
+        bootstrap(&f);
+        let missing = observe(2);
+        assert_eq!(
+            missing.extra.as_slice(),
+            &[OrphanState::CustodyMissing.code(), OBSERVE_DOCUMENT]
+        );
+        assert_eq!(observe(1).extra[0], OrphanState::Both.code());
+        assert_eq!(observe(0).extra[0], OrphanState::DocumentOnly.code());
+        let none = call(36, [&[]; 8]);
+        assert_eq!(none.code, crate::wallet_api::STORAGE);
+        assert_eq!(call(36, [&[1], &[], &[], &[], &[], &[], &[], &[]]).code, crate::wallet_api::INVALID);
+        assert_eq!(call(34, [&[], &[], &[], &[], &[], &[], &[], &[3]]).code, crate::wallet_api::INVALID);
+    }
+    // Malformed journal is corrupt; a vanished directory is unavailable.
+    {
+        let f = Fixture::new();
+        bootstrap(&f);
+        fs::write(f.path("root.prepare"), vec![0u8; JOURNAL_BYTES]).unwrap();
+        assert_eq!(observe(0).extra[0], OrphanState::Corrupt.code());
+    }
+    {
+        let f = Fixture::new();
+        fs::rename(&f.directory, f.root.join("gone")).unwrap();
+        assert_eq!(observe(0).extra[0], OrphanState::Unavailable.code());
+    }
 }
