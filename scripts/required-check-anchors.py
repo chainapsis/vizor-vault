@@ -4,6 +4,7 @@ This reads declarations without running them, and fails closed: an anchor is
 resolved only when a declaration is proven to produce it. A source shape that is
 not understood here leaves the anchor unresolved.
 """
+import functools
 import itertools
 import re
 
@@ -48,6 +49,7 @@ def string_end(source, start, dart):
     return index + len(quote)
 
 
+@functools.lru_cache(maxsize=None)
 def mask(source, dart):
     """Blank comments and literal contents, keeping offsets; return the literals."""
     code, strings, index = list(source), {}, 0
@@ -87,6 +89,7 @@ def mask(source, dart):
     return "".join(code), strings
 
 
+@functools.lru_cache(maxsize=None)
 def pairs(code):
     """Matching bracket positions, and the brackets that enclose each position."""
     closes, stack, enclosing = {}, [], []
@@ -103,16 +106,48 @@ def squeeze(text):
     return re.sub(r"\s+", "", text)
 
 
+def readable(source, code, strings):
+    """The masked code with its literals restored, so only comments are gone."""
+    text = list(code)
+    for start, (end, _) in strings.items():
+        text[start:end] = source[start:end]
+    return "".join(text)
+
+
+def unconditional(code, text, body, statement):
+    """The `for` headers around each place the block at `body` always runs `statement`.
+
+    Layout and trailing commas are ignored. A statement under anything but a
+    `for` loop, or after a `return`, `break` or `continue`, does not count.
+    """
+    closes, enclosing = pairs(code)
+    tokens = re.findall(r"\w+|\S", statement)
+    pattern = "".join((r",?\s*" if token in ")]}" else r"\s*") + re.escape(token)
+                      for token in tokens).removeprefix(r"\s*")
+    for match in re.compile(pattern).finditer(text, body + 1, closes.get(body, body)):
+        start = match.start()
+        if code[:start].rstrip()[-1:] not in ("{", "}", ";"):
+            continue
+        if re.search(r"\b(return|break|continue)\b", code[body:start]):
+            continue
+        headers = []
+        for brace in enclosing[start]:
+            if brace <= body or code[brace] != "{":
+                continue
+            loop = re.search(r"(?:^|(?<=[{};]))\s*for\b[^{};]*$", code[:brace])
+            if not loop:
+                break
+            headers.append(text[loop.start():brace])
+        else:
+            yield headers
+
+
 class DartSource:
     def __init__(self, root, path):
         self.root, self.path = root, path
         source = (root / "app" / path).read_text()
         self.code, self.strings = mask(source, dart=True)
-        # Comments removed, literals intact.
-        self.text = list(self.code)
-        for start, (end, _) in self.strings.items():
-            self.text[start:end] = source[start:end]
-        self.text = "".join(self.text)
+        self.text = readable(source, self.code, self.strings)
         self.closes, self.enclosing = pairs(self.code)
         self.opens = {end: start for start, end in self.closes.items()}
 
@@ -146,7 +181,7 @@ class DartSource:
         return "".join(value) if value and self.code.startswith(",", index) else None
 
     def declarations(self):
-        """(name template, enclosing for headers) of every test that main declares."""
+        """(name template, enclosing for headers, call) of every test main declares."""
         for call in re.finditer(r"(?<![\w.$])(?:test|testWidgets)(\()", self.code):
             head = self.code[:call.start()].rstrip()
             if head and head[-1] not in "{};":
@@ -169,7 +204,7 @@ class DartSource:
                     names.insert(-1, self.literals(block[1]))
             else:
                 if inside_main and None not in names:
-                    yield " ".join(names), loops
+                    yield " ".join(names), loops, call.start(1)
 
     def main_statements(self):
         """main's own statements, without its test calls and for blocks."""
@@ -255,12 +290,27 @@ class DartSource:
             return None
         return None
 
+    def compares(self, anchor, expected):
+        """Whether the test declared as `anchor` always runs the `expected` statement."""
+        for paren in self.matching(anchor):
+            _, enclosing = pairs(self.code)
+            body = next((index for index in range(paren, self.closes.get(paren, paren))
+                         if self.code[index] == "{" and enclosing[index][-1] == paren), None)
+            if body is not None and [] in unconditional(self.code, self.text, body, expected):
+                return True
+        return False
+
     def declares(self, anchor):
         """Whether a declared test is proven to have a name starting with `anchor`."""
-        for template, loops in self.declarations():
+        return next(self.matching(anchor), None) is not None
+
+    def matching(self, anchor):
+        """The calls that declare a test proven to have a name starting with `anchor`."""
+        for template, loops, call in self.declarations():
             head = INTERPOLATION.split(template)[0]
             if head.startswith(anchor):
-                return True
+                yield call
+                continue
             expressions = list(dict.fromkeys(INTERPOLATION.findall(template)))
             domains = [self.values(expression, loops) for expression in expressions]
             if not expressions or None in domains:
@@ -268,15 +318,15 @@ class DartSource:
             for chosen in itertools.product(*domains):
                 value = dict(zip(expressions, chosen))
                 if INTERPOLATION.sub(lambda match: value[match[0]], template).startswith(anchor):
-                    return True
-        return False
+                    yield call
+                    break
 
 
 ITEM = re.compile(r"(#!?\[)|\bmod\s+(\w+)\s*([;{])|\bfn\s+(\w+)|([{};])")
 
 
 def rust_tests(path, modules=(), mod_rs=True):
-    """Module paths of the tests libtest collects from this file and its modules."""
+    """(module path, file, body brace) of each test libtest collects from here."""
     code, strings = mask(path.read_text(), dart=False)
     closes, _ = pairs(code)
     own = path.parent if mod_rs else path.parent / path.stem
@@ -316,7 +366,7 @@ def rust_tests(path, modules=(), mod_rs=True):
         elif function:
             tested = any(name == "test" or name.startswith("tokio::test") for name in names)
             if live and tested and not any("ignore" in name for name in names):
-                yield "::".join(("", *modules, *blocks, function))
+                yield "::".join(("", *modules, *blocks, function)), path, code.find("{", index)
         elif punctuation == "{":
             blocks.append(None)
         elif punctuation == "}" and blocks:
@@ -348,8 +398,111 @@ def unresolved_anchors(root, rows):
             if path not in sources or not sources[path].declares(name):
                 unresolved.append(anchor)
         if row.get("format") == "rust" and row.get("anchorSuffixes"):
-            tests = [test for path in crate_roots(root, row["argv"]) if path.is_file()
-                     for test in rust_tests(path)]
+            tests = [name for path in crate_roots(root, row["argv"]) if path.is_file()
+                     for name, _, _ in rust_tests(path)]
             unresolved += [anchor for anchor in row["anchorSuffixes"]
                            if not any(test.endswith(anchor) for test in tests)]
     return unresolved
+
+
+# Every file under fixtures/review-display needs a Flutter comparison and a Rust
+# producer check that are registered by name. The expectation comes from the
+# directory, so removing a test together with its anchor is still reported.
+FIXTURES = "fixtures/review-display"
+FLUTTER_ROW, RUST_ROW = "host.flutter", "host.test-vault-mobile"
+# By fixture prefix: the test title and the comparison it must run.
+COMPARISONS = {
+    "pq/": ("a linked TEX route presents the Rust review values",
+            "expect(_linkedTex(review), file['display']);"),
+    "": ("decoded review presents the Rust review values",
+         "expect(_presented(review), file['display']);"),
+}
+PRODUCERS = "crates/vault-mobile/src/round_api/tests/review_display.rs"
+REFERENCED_PRODUCERS = "crates/vault-mobile/src/round_api/tests/independent_native_reviews.rs"
+# Each step from a producer test's call down to the byte comparison.
+CHAIN = {
+    "referenced": [
+        (REFERENCED_PRODUCERS, "check", "super::review_display::check_referenced(path, capture);"),
+        (PRODUCERS, "check_referenced", "write(path, file);")],
+    "embedded": [(PRODUCERS, "check_embedded", "write(path, file);")],
+    "linked": [],
+}
+COMPARE = (PRODUCERS, "write", "crate::adapter_contracts::check_file(&root().join(path), &bytes);")
+
+
+def rust_source(path):
+    source = path.read_text()
+    code, strings = mask(source, dart=False)
+    return code, readable(source, code, strings)
+
+
+def chain_holds(root, kind):
+    """Whether the helpers between a producer test and the comparison still call on."""
+    for path, function, statement in [*CHAIN[kind], COMPARE]:
+        if not (root / path).is_file():
+            return False
+        code, text = rust_source(root / path)
+        found = re.search(rf"\bfn\s+{function}\b[^{{;]*(\{{)", code)
+        if not found or [] not in unconditional(code, text, found.start(1), statement):
+            return False
+    return True
+
+
+def string_list(text, name):
+    found = re.search(rf"\bconst {name}: \[&str; \d+\] = \[([^\]]*)\];", text)
+    return re.findall(r'"([^"]*)"', found[1]) if found else []
+
+
+def produces(root, fixture, path, body):
+    """Whether the test body at `body` of `path` checks this fixture's display file."""
+    code, text = rust_source(path)
+    _, producers = rust_source(root / PRODUCERS)
+
+    def runs(statement, loop_item=""):
+        return any(not loop_item or any(re.search(loop_item, header) for header in headers)
+                   for headers in unconditional(code, text, body, statement))
+
+    linked = string_list(producers, "PQ_LINKED_TEX")
+    if fixture in linked:
+        return (path == root / PRODUCERS and chain_holds(root, "linked")
+                and runs('write(path, json!({"review": shown, "display": display}));',
+                         rf"\(\s*PQ_LINKED_TEX\[{linked.index(fixture)}\]\s*,"))
+    embedded = string_list(producers, "EMBEDDED")
+    if fixture in embedded:
+        return (path == root / PRODUCERS and chain_holds(root, "embedded")
+                and runs(f"check_embedded(EMBEDDED[{embedded.index(fixture)}], &capture);"))
+    if not chain_holds(root, "referenced"):
+        return False
+    call = "check" if path == root / REFERENCED_PRODUCERS else "independent_native_reviews::check"
+    if runs(f'{call}("{fixture}", &capture);'):
+        return True
+    case = re.fullmatch(r"payments/(.+)\.json", fixture)
+    return bool(case) and runs(f'{call}(&format!("payments/{{case}}.json"), &capture);',
+                               rf'\(\s*"{re.escape(case[1])}"\s*,')
+
+
+def uncovered_display_fixtures(root, rows):
+    """`flutter <fixture>` or `rust <fixture>` for each registered check that is missing."""
+    registered = {row["id"]: row for row in rows}
+    directory = root / FIXTURES
+    fixtures = sorted(path.relative_to(directory).as_posix()
+                      for path in directory.rglob("*") if path.is_file())
+    if not fixtures:
+        return ["no display fixtures"]
+    anchors = set(registered.get(FLUTTER_ROW, {}).get("anchorPrefixes", []))
+    dart = DartSource(root, CORPUS_TEST) if (root / "app" / CORPUS_TEST).is_file() else None
+    specification = registered.get(RUST_ROW, {})
+    suffixes = specification.get("anchorSuffixes", [])
+    tests = [(path, body) for crate_root in (crate_roots(root, specification["argv"]) if suffixes else [])
+             if crate_root.is_file() for name, path, body in rust_tests(crate_root)
+             if any(name.endswith(suffix) for suffix in suffixes)]
+    uncovered = []
+    for fixture in fixtures:
+        title, comparison = COMPARISONS["pq/" if fixture.startswith("pq/") else ""]
+        name = f"{title}: {fixture}"
+        # The full name must be registered: a shorter prefix outlives one case.
+        if f"{CORPUS_TEST}: {name}" not in anchors or not dart or not dart.compares(name, comparison):
+            uncovered.append("flutter " + fixture)
+        if not any(produces(root, fixture, path, body) for path, body in tests):
+            uncovered.append("rust " + fixture)
+    return uncovered
