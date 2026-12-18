@@ -167,6 +167,11 @@ appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
 storyboard. Android uses `vault_launch_ground` for the launch drawable, the
 Android 12+ system splash background and the window behind Flutter. The
 Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
+Both launch surfaces show the privacy cover's own mark: the 88-point tile with
+20-point corners, centered in the window. The launch screen, the native cover and
+Flutter's waiting page must look the same, because they fade over each other. The
+cover leaves only after Flutter can paint that mark. A PIN page concealed by the
+cover comes back without replaying its entrance.
 Android keeps its system starting window until the initial inventory observation
 and the existing privacy-cover release, with a three-second upper bound. Flutter's
 opaque SurfaceView continues rendering beneath this first-draw hold. Fault guidance,

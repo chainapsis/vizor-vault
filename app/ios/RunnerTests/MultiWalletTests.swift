@@ -2945,6 +2945,28 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  /// The launch screen hands over to the privacy cover. A different size or
+  /// place would make the mark jump or dim while one fades over the other.
+  func testLaunchStoryboardShowsTheCoverMark() {
+    onMain {
+      let launch = UIStoryboard(name: "LaunchScreen", bundle: .main)
+        .instantiateInitialViewController()!
+      launch.loadViewIfNeeded()
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+      launch.view.frame = window.bounds
+      launch.view.layoutIfNeeded()
+      IOSScanPreviewHost.installPrivacyCover(in: window)
+      let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag)
+      cover?.layoutIfNeeded()
+      guard let launchMark = launch.view.subviews.compactMap({ $0 as? UIImageView }).first,
+            let coverMark = cover?.subviews.compactMap({ $0 as? UIImageView }).first else {
+        XCTFail("The launch screen and the cover must both show the mark"); return
+      }
+      XCTAssertEqual(launchMark.image?.size, CGSize(width: 88, height: 88))
+      XCTAssertEqual(launchMark.frame, coverMark.frame)
+    }
+  }
+
   func testExplicitRevokeDuringNativeAttemptWaitsForActualWorkerDrain() throws {
     let started = expectation(description: "PIN worker started")
     let drained = expectation(description: "PIN worker drained")
