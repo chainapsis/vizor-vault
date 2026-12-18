@@ -131,10 +131,7 @@ fn invalid_journal_shape_and_document_store_id_are_refused() {
     bad[..8].copy_from_slice(b"BADMAGIC");
     f.store("root.prepare", &bad);
     crate::storage::with_wallet(|files| {
-        assert_eq!(
-            files.observe(RootFact::Absent).state,
-            OrphanState::Corrupt
-        );
+        assert_eq!(files.observe(RootFact::Absent).state, OrphanState::Corrupt);
         Ok(())
     })
     .unwrap();
@@ -289,10 +286,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     crate::storage::with_wallet(|files| {
         let observed = files.observe(RootFact::WrappedKey);
         assert_eq!(observed.state, OrphanState::Unavailable);
-        assert_eq!(
-            observed.flags,
-            OBSERVE_COUNTER | OBSERVE_JOURNAL_PENDING
-        );
+        assert_eq!(observed.flags, OBSERVE_COUNTER | OBSERVE_JOURNAL_PENDING);
         Ok(())
     })
     .unwrap();
@@ -306,7 +300,13 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
         let observed = files.observe(RootFact::WrappedKey);
         assert_eq!(observed.state, OrphanState::Both);
         assert_eq!(observed.flags, OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT);
-        assert_eq!(files.read_root_record().unwrap().map(|value| value.to_vec()), Some(record.clone()));
+        assert_eq!(
+            files
+                .read_root_record()
+                .unwrap()
+                .map(|value| value.to_vec()),
+            Some(record.clone())
+        );
         files.latch_uncertainty();
         let uncertain = files.observe(RootFact::WrappedKey);
         assert_eq!(uncertain.state, OrphanState::Uncertain);
@@ -333,10 +333,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
     f.store("root.prepare", &vec![0u8; JOURNAL_BYTES]);
     crate::storage::with_wallet(|files| {
-        assert_eq!(
-            files.observe(RootFact::Absent).state,
-            OrphanState::Corrupt
-        );
+        assert_eq!(files.observe(RootFact::Absent).state, OrphanState::Corrupt);
         Ok(())
     })
     .unwrap();
@@ -409,34 +406,6 @@ fn journal_write_fault_before_rename_leaves_no_journal() {
     })
     .unwrap();
     assert_eq!(f.read("root.prepare"), None);
-}
-
-#[test]
-fn two_nonstructural_read_failures_keep_a_healthy_counter() {
-    let _guard = crate::global_c_abi_test_guard();
-    let f = Fixture::new();
-    let counter = vec![5u8; COUNTER_BYTES];
-    f.store("attempts.bin", &counter);
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(
-        f.directory.join("attempts.bin"),
-        fs::Permissions::from_mode(0o000),
-    )
-    .unwrap();
-    let failed = crate::storage::with_wallet(|files| files.counter_or_lost());
-    assert!(failed.is_err());
-    fs::set_permissions(
-        f.directory.join("attempts.bin"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
-    assert_eq!(f.read("attempts.bin"), Some(counter.clone()));
-    assert_eq!(
-        crate::storage::with_wallet(|files| files.counter_or_lost())
-            .unwrap()
-            .map(|value| value.to_vec()),
-        Some(counter)
-    );
 }
 
 #[test]
@@ -520,7 +489,11 @@ fn journal_and_document_write_faults_read_back_and_latch_after_rename() {
         Err(io::Error::other("document after rename"))
     });
     crate::storage::with_wallet(|files| {
-        assert!(files.create_document(&Fixture::document(&id(5)), &id(5)).is_err());
+        assert!(
+            files
+                .create_document(&Fixture::document(&id(5)), &id(5))
+                .is_err()
+        );
         assert!(files.is_uncertain());
         Ok(())
     })
@@ -533,7 +506,11 @@ fn journal_and_document_write_faults_read_back_and_latch_after_rename() {
         fs::write(&path, vec![0u8; DOCUMENT_BYTES])
     });
     crate::storage::with_wallet(|files| {
-        assert!(files.create_document(&Fixture::document(&id(5)), &id(5)).is_err());
+        assert!(
+            files
+                .create_document(&Fixture::document(&id(5)), &id(5))
+                .is_err()
+        );
         assert!(files.is_uncertain());
         Ok(())
     })

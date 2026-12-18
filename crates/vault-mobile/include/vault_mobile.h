@@ -494,7 +494,9 @@ typedef struct VaultNativeFinishResult {
  * Flutter/JSON/logs. Return packet: outcome u32 BE, wait u64 BE, token[32], then
  * counter/document/extra as u32-BE-length fields.
  * Commands: 0 root (mandatory root fact field 7 byte; refuses existing root),
- * 1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
+ * 1 empty (retry rereads a rooted no-document setup after a post-rename latch,
+ * validates journal/store id and any wrapped root, then continues without
+ * deleting a root),2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
  * 8 validate root/document,9 reserved (production rejects it),10 cancel exact authority,
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
@@ -560,7 +562,10 @@ typedef struct VaultNativeFinishResult {
  * vault files, readback and fences. Commit and reserve hold GATE across their
  * storage-leaf work (GATE -> storage leaf order; only protection callbacks inside,
  * no re-entry or thread hop). Command 0 requires root fact field 7 byte; command
- * 7 answers storage without a document, so observe with command 34 first. */
+ * 7 answers storage without a document, so observe with command 34 first.
+ * Command 35 validates the 103-byte envelope before writing; when the latch is
+ * set, an exact-envelope retry rereads root.bin and the journal and finishes or
+ * reports storage while keeping the root and latch on any mismatch. */
 VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
 
 /* Exact originating request handle, never an authentication lease. */

@@ -2,6 +2,11 @@
 //! Swift reads and the Kotlin objects, so neither platform spells a number.
 use super::enums;
 use crate::round_api::flow::*;
+use crate::storage::wallet_files::{
+    OBSERVE_COUNTER, OBSERVE_DOCUMENT, OBSERVE_JOURNAL_FINISHED, OBSERVE_JOURNAL_PENDING,
+    OBSERVE_ROOT_RECORD, OBSERVE_UNCERTAIN, OrphanState,
+    ROOT_RECORD_BYTES as WALLET_ROOT_RECORD_BYTES, RootFact,
+};
 use crate::storage::{
     VAULT_POLICY_OP_BOOTSTRAP, VAULT_POLICY_OP_READ, VAULT_POLICY_OP_READ_CACHED,
     VAULT_POLICY_OP_SET, VAULT_POLICY_SETTING_AUTO_LOCK,
@@ -11,11 +16,6 @@ use crate::storage::{
 use crate::viewing_api::{
     address_flow::*, admission::*, lifecycle::*, presentation::*, privacy, private_work::*,
     session::*,
-};
-use crate::storage::wallet_files::{
-    OBSERVE_COUNTER, OBSERVE_DOCUMENT, OBSERVE_JOURNAL_FINISHED, OBSERVE_JOURNAL_PENDING,
-    OBSERVE_ROOT_RECORD, OBSERVE_UNCERTAIN, OrphanState, ROOT_RECORD_BYTES as WALLET_ROOT_RECORD_BYTES,
-    RootFact,
 };
 use crate::wallet_api::{
     COMMITTED_CHANGED, UNCERTAIN, UNCHANGED, UNKNOWN_HANDLE, VAULT_WALLET_COMMAND_COMMIT,
@@ -202,7 +202,10 @@ fn groups() -> Vec<Group> {
                 ("COMMIT", VAULT_WALLET_COMMAND_COMMIT as u64),
                 ("OBSERVE", VAULT_WALLET_COMMAND_OBSERVE as u64),
                 ("ROOT_RECORD", VAULT_WALLET_COMMAND_ROOT_RECORD as u64),
-                ("READ_ROOT_RECORD", VAULT_WALLET_COMMAND_READ_ROOT_RECORD as u64),
+                (
+                    "READ_ROOT_RECORD",
+                    VAULT_WALLET_COMMAND_READ_ROOT_RECORD as u64,
+                ),
             ],
         },
         Group {
@@ -215,7 +218,10 @@ fn groups() -> Vec<Group> {
                 ("DOCUMENT_ONLY", OrphanState::DocumentOnly.code() as u64),
                 ("BOTH", OrphanState::Both.code() as u64),
                 ("CUSTODY_MISSING", OrphanState::CustodyMissing.code() as u64),
-                ("INTERRUPTED_SETUP", OrphanState::InterruptedSetup.code() as u64),
+                (
+                    "INTERRUPTED_SETUP",
+                    OrphanState::InterruptedSetup.code() as u64,
+                ),
                 ("CORRUPT", OrphanState::Corrupt.code() as u64),
                 ("UNAVAILABLE", OrphanState::Unavailable.code() as u64),
                 ("UNCERTAIN", OrphanState::Uncertain.code() as u64),

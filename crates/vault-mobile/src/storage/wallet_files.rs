@@ -127,10 +127,7 @@ impl WalletFiles {
     }
 
     fn read(&self, name: &CStr, len: usize) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
-        Ok(self
-            .directory
-            .read_exact(name, len)?
-            .map(Zeroizing::new))
+        Ok(self.directory.read_exact(name, len)?.map(Zeroizing::new))
     }
 
     pub(crate) fn document(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
@@ -235,9 +232,7 @@ impl WalletFiles {
     }
 
     fn file_failure(error: io::Error) -> OrphanState {
-        if error.kind() == io::ErrorKind::InvalidData
-            || error.raw_os_error() == Some(libc::ELOOP)
-        {
+        if error.kind() == io::ErrorKind::InvalidData || error.raw_os_error() == Some(libc::ELOOP) {
             OrphanState::Corrupt
         } else {
             OrphanState::Unavailable
@@ -601,7 +596,10 @@ impl WalletFiles {
         if journal[8] != 0 || &journal[9..] != store_id {
             return Err(storage_error());
         }
-        match self.directory.write_atomic_disposition(ROOT_RECORD, envelope) {
+        match self
+            .directory
+            .write_atomic_disposition(ROOT_RECORD, envelope)
+        {
             Ok(()) => {}
             Err((error, replaced)) => {
                 if replaced {
@@ -615,6 +613,27 @@ impl WalletFiles {
             return Err(storage_error());
         }
         self.finish_root(store_id)
+    }
+
+    /// Recovery for a rooted store with no document after a post-rename setup
+    /// fault. Rereads the journal, counter and any wrapped root record; accepts
+    /// only a valid journal for this exact store id, no counter and a valid
+    /// wrapped root record if present, then clears uncertainty without deleting
+    /// any root. Any mismatch keeps the latch and reports storage.
+    pub(crate) fn recover_pending_setup(&mut self, store_id: &[u8; 16]) -> io::Result<()> {
+        Self::require_store_id(store_id)?;
+        if self.document()?.is_some() || self.counter()?.is_some() {
+            return Err(storage_error());
+        }
+        if let Some(record) = self.root_record()? {
+            Self::validate_root_record(&record[..])?;
+        }
+        let journal = self.validated_journal()?.ok_or_else(storage_error)?;
+        if &journal[9..] != store_id {
+            return Err(storage_error());
+        }
+        self.uncertain = false;
+        Ok(())
     }
 
     /// Recovery for an uncertain store with a wrapped root and no document:

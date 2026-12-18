@@ -643,7 +643,6 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
     }
 }
 
-
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
 fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
@@ -855,10 +854,12 @@ fn expire_pending_for(
                     // The active selection was already locked by retire_claim
                     // and the real result remembered; expiry must not fail the
                     // unrelated next command with STORAGE.
+                    clear_claim(epoch);
                     remember_retired(&handle_bytes, result);
                     false
                 }
                 Err(error) => {
+                    clear_claim(epoch);
                     remember_retired(&handle_bytes, result);
                     return Err(error);
                 }
@@ -980,19 +981,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
         }
         0 => {
-            if f[7].len() != 1
-                || f[..7].iter().any(|field| !field.is_empty())
-            {
+            if f[7].len() != 1 || f[..7].iter().any(|field| !field.is_empty()) {
                 return Err(MultiWalletError::InvalidInput);
             }
             let root_fact = crate::storage::wallet_files::RootFact::from_code(f[7][0])
                 .ok_or(MultiWalletError::InvalidInput)?;
             let _exclusive = storage_writer_exclusion()?;
             crate::storage::with_wallet(|files| {
-                if !matches!(
-                    root_fact,
-                    crate::storage::wallet_files::RootFact::Absent
-                ) {
+                if !matches!(root_fact, crate::storage::wallet_files::RootFact::Absent) {
                     return Err(crate::storage::wallet_files::storage_error());
                 }
                 if files.reconcile_empty().is_err() {
@@ -1027,6 +1023,12 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let doc = VaultDocument::empty(&root)?.seal(&root)?;
             let store_id = root.store_id();
             crate::storage::with_wallet(|files| {
+                // A post-rename setup fault latches uncertainty with no document.
+                // Reread and validate the rooted store, then continue without a
+                // restart and without deleting any root.
+                if files.is_uncertain() {
+                    files.recover_pending_setup(&store_id)?;
+                }
                 files.finish_root_if_present(&store_id)?;
                 files.create_document(&doc, &store_id)
             })
@@ -1041,9 +1043,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let Some(root_fact) =
-                crate::storage::wallet_files::RootFact::from_code(f[7][0])
-            else {
+            let Some(root_fact) = crate::storage::wallet_files::RootFact::from_code(f[7][0]) else {
                 return Err(MultiWalletError::InvalidInput);
             };
             let observed = crate::storage::with_wallet(|files| Ok(files.observe(root_fact)))
@@ -1306,13 +1306,8 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     None => {
                         // The auxiliary checkpoint is not custody. Rebuild only the
                         // conservative maximum wait; never grant a fresh probe.
-                        AttemptBudget::restore(
-                            &root,
-                            None,
-                            document.occupied() != 0,
-                            clock(f[5])?,
-                        )?
-                        .seal(&root)?
+                        AttemptBudget::restore(&root, None, document.occupied() != 0, clock(f[5])?)?
+                            .seal(&root)?
                     }
                 };
                 let handle = token()?;
@@ -1383,8 +1378,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                             Ok(now) => now,
                             Err(error) => return Ok(Err(error)),
                         };
-                        if AttemptBudget::restore(&root, Some(&counter[..]), occupied, now)
-                            .is_err()
+                        if AttemptBudget::restore(&root, Some(&counter[..]), occupied, now).is_err()
                             && files.discard_counter().is_err()
                         {
                             return Ok(Err(MultiWalletError::InvalidDocument));

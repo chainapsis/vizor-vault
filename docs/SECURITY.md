@@ -164,8 +164,11 @@ Rust's wallet-file owner commits every mutation through a temporary file,
 publishes changed selection or key state; native code no longer writes or scans
 wallet files. Commit holds GATE across the counter compare and both storage
 writes with only storage-leaf protection callbacks inside, following GATE ->
-storage leaf order and never reverse, re-entering Rust or hopping threads. At
-storage-area install Rust removes only abandoned exact-name temporaries
+storage leaf order and never reverse, re-entering Rust or hopping threads. A
+setup retry rereads a rooted store with no document, validates the journal,
+store id and any wrapped root, and continues or reports the stored definite
+state without deleting the root. At storage-area install Rust removes only
+abandoned exact-name temporaries
 (`.wallets.bin.<hex>.tmp`, `.attempts.bin.<hex>.tmp`, `.root.prepare.<hex>.tmp`,
 `.root.bin.<hex>.tmp`) without following links; old `.wallet-<UUID>.tmp` names
 are not used. Never treat a committed name as temporary or claim forensic

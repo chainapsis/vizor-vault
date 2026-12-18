@@ -58,6 +58,21 @@ impl Areas {
 
 static AREAS: Mutex<Areas> = Mutex::new(Areas::new());
 
+#[cfg(test)]
+thread_local! {
+    static WALLET_HOLD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_wallet_hold_count() {
+    WALLET_HOLD_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn wallet_hold_count() -> usize {
+    WALLET_HOLD_COUNT.with(|count| count.get())
+}
+
 fn storage_error() -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, "storage area is not installed")
 }
@@ -73,6 +88,8 @@ pub(crate) fn with_policy<R>(body: impl FnOnce(&Directory) -> io::Result<R>) -> 
 pub(crate) fn with_wallet<R>(
     body: impl FnOnce(&mut WalletFiles) -> io::Result<R>,
 ) -> io::Result<R> {
+    #[cfg(test)]
+    WALLET_HOLD_COUNT.with(|count| count.set(count.get().saturating_add(1)));
     let mut areas = AREAS
         .lock()
         .map_err(|_| io::Error::other("storage lock poisoned"))?;

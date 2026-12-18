@@ -550,4 +550,10 @@ pub(crate) fn revoke_action_epoch_for_test() {
 }
 
 #[cfg(test)]
+pub(crate) fn request_lock_for_test() {
+    let mut owner = healthy_lock().unwrap();
+    owner.session_control.request_lock();
+}
+
+#[cfg(test)]
 mod tests;

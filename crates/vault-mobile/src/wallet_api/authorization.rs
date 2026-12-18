@@ -41,7 +41,8 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         None
     };
     // The reservation, counter write and readback are one GATE-held step.
-    // Storage leaf locks are taken only below GATE and never held across it.
+    // Storage leaf locks are taken only below GATE and never held across it;
+    // only file-protection callbacks run inside, with no re-entry or thread hop.
     let mut gate = gate()?;
     if gate.busy
         || gate.entry.is_some()
@@ -223,8 +224,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         let stored_counter = stored_counter.ok_or(MultiWalletError::InvalidAttempt)?;
         let root = RootRecord::from_protected_record(f[0])?;
-        let (mut document, committed) =
-            VaultDocument::open_committed(&root, &stored_document[..])?;
+        let (mut document, committed) = VaultDocument::open_committed(&root, &stored_document[..])?;
         let mut attempt = reserved
             .budget
             .acknowledge_reserved(reserved.reservation, &stored_counter[..])?;

@@ -324,6 +324,11 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let counter = prepared.counter.clone();
     let document = prepared.document.clone();
     let changes_document = document != prepared.original_document;
+    // Decision: commit may hold GATE across its counter compare and both durable
+    // writes. This hold follows GATE -> storage leaf order with only the
+    // file-protection callbacks inside: no re-entry, no thread hop, no other
+    // slow work. The counter and document boundary must stay one hold so no
+    // reservation, validate, root journal, counter discard or Lock can slip in.
     let held = gate()?;
     if held.epoch != epoch || !held.busy {
         drop(held);
@@ -331,10 +336,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         clear_claim(epoch);
         let _ = selection::lock();
         remember_retired(&handle_bytes, SettlementResult::Uncertain);
-        return Ok(settlement_response(
-            STALE,
-            SettlementResult::Uncertain,
-        ));
+        return Ok(settlement_response(STALE, SettlementResult::Uncertain));
     }
     enum CounterStep {
         Written,
@@ -373,10 +375,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             clear_claim(epoch);
             let _ = selection::lock();
             remember_retired(&handle_bytes, SettlementResult::Uncertain);
-            return Ok(settlement_response(
-                STALE,
-                SettlementResult::Uncertain,
-            ));
+            return Ok(settlement_response(STALE, SettlementResult::Uncertain));
         }
         CounterStep::ReadFailed => {
             drop(held);
@@ -421,10 +420,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         clear_claim(epoch);
         let _ = selection::lock();
         remember_retired(&handle_bytes, SettlementResult::Unchanged);
-        return Ok(settlement_response(
-            STALE,
-            SettlementResult::Unchanged,
-        ));
+        return Ok(settlement_response(STALE, SettlementResult::Unchanged));
     }
     if changes_document {
         let outcome = crate::storage::with_wallet(|files| {
@@ -449,10 +445,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 clear_claim(epoch);
                 let _ = selection::lock();
                 remember_retired(&handle_bytes, SettlementResult::Uncertain);
-                return Ok(settlement_response(
-                    STORAGE,
-                    SettlementResult::Uncertain,
-                ));
+                return Ok(settlement_response(STORAGE, SettlementResult::Uncertain));
             }
         }
     }

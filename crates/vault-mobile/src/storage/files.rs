@@ -351,8 +351,38 @@ impl Directory {
         expected_len: usize,
     ) -> io::Result<Option<Vec<u8>>> {
         self.require_directory()?;
-        let Some(file) = self.open_at(name)? else {
-            return Ok(None);
+        let file = match self.open_at(name) {
+            Ok(Some(file)) => file,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                if error.raw_os_error() == Some(libc::EACCES) {
+                    // A mode that removes owner read still proves the fixed
+                    // file is structurally unusable; transient descriptor/device
+                    // permission failures stay non-structural.
+                    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+                    // SAFETY: directory owns a live fd and name is bounded;
+                    // AT_SYMLINK_NOFOLLOW stats the entry without opening it.
+                    if unsafe {
+                        libc::fstatat(
+                            self.fd.as_raw_fd(),
+                            name.as_ptr(),
+                            &mut stat,
+                            libc::AT_SYMLINK_NOFOLLOW,
+                        )
+                    } == 0
+                    {
+                        let mode = stat.st_mode as u32;
+                        let regular = (mode & libc::S_IFMT as u32) == libc::S_IFREG as u32;
+                        let own = stat.st_uid == unsafe { libc::getuid() };
+                        let private = stat.st_nlink == 1 && mode & 0o077 == 0;
+                        let readable = mode & 0o400 != 0;
+                        if !regular || !own || !private || !readable {
+                            return Err(invalid());
+                        }
+                    }
+                }
+                return Err(error);
+            }
         };
         let meta = file.metadata()?;
         if !private_file(&meta) || meta.len() != expected_len as u64 {
@@ -497,9 +527,7 @@ impl Directory {
                     && bytes.first() == Some(&b'.')
                     && &bytes[1..1 + base.len()] == *base
                     && bytes[1 + base.len()] == b'.'
-                    && bytes[prefix..prefix + 16]
-                        .iter()
-                        .all(u8::is_ascii_hexdigit)
+                    && bytes[prefix..prefix + 16].iter().all(u8::is_ascii_hexdigit)
                     && bytes[prefix + 16..] == *b".tmp"
             });
             if !abandoned {
