@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -126,13 +125,12 @@ void main() {
           ('change', ScreenCopy.changeIndexUnusualWarning),
         ]) {
           expect(find.text(copy), findsNothing);
-          final fact =
-              find
-                  .descendant(
-                    of: find.byType(PaymentDetailsScreen),
-                    matching: find.text(kind == 'fee' ? 'Fee' : 'Change'),
-                  )
-                  .first;
+          final fact = find
+              .descendant(
+                of: find.byType(PaymentDetailsScreen),
+                matching: find.text(kind == 'fee' ? 'Fee' : 'Change'),
+              )
+              .first;
           await tester.ensureVisible(fact);
           await tester.pumpAndSettle();
           expect(fact.hitTestable(), findsOneWidget);
@@ -176,26 +174,22 @@ void main() {
           home: Scaffold(
             body: ValueListenableBuilder<bool>(
               valueListenable: shown,
-              builder:
-                  (context, value, _) =>
-                      value
-                          ? Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Section(
-                              children: [
-                                DetailRow(
-                                  label: 'Moves',
-                                  mergeSemantics: false,
-                                  spacing: 8,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  valueContent: ReviewPoolFlow(
-                                    reviews: [review],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                          : const Text('Review retired'),
+              builder: (context, value, _) => value
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Section(
+                        children: [
+                          DetailRow(
+                            label: 'Moves',
+                            mergeSemantics: false,
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            valueContent: ReviewPoolFlow(reviews: [review]),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const Text('Review retired'),
             ),
           ),
         ),
@@ -218,16 +212,15 @@ void main() {
       await tester.tap(tag);
       await tester.pumpAndSettle();
       expect(find.byType(VaultSheetContents), findsOneWidget);
-      final values =
-          tester
-              .widgetList<DetailRow>(
-                find.descendant(
-                  of: find.byType(VaultSheetContents),
-                  matching: find.byType(DetailRow),
-                ),
-              )
-              .map((row) => row.value)
-              .toList();
+      final values = tester
+          .widgetList<DetailRow>(
+            find.descendant(
+              of: find.byType(VaultSheetContents),
+              matching: find.byType(DetailRow),
+            ),
+          )
+          .map((row) => row.value)
+          .toList();
       expect(values, unorderedEquals(['0.001 TAZ', '0.009 TAZ', '0.0099 TAZ']));
       expect(find.text('Total'), findsNothing);
       shown.value = false;
@@ -300,13 +293,10 @@ void main() {
   testWidgets('opaque outputs stay explicit without a support disclosure', (
     tester,
   ) async {
-    final raw =
-        jsonDecode(
-              File(
-                '../fixtures/app/vault2084_opaque_native_review.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, dynamic>;
+    final raw = jsonDecode(
+      File('../fixtures/app/vault2084_opaque_native_review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
     List<int> bytes(String key) {
       final hex = raw[key] as String;
       return [
@@ -315,18 +305,17 @@ void main() {
       ];
     }
 
-    final review =
-        NativeSpendReview.decodeJson(
-          jsonEncode(raw),
-          identity: NativeSpendReviewIdentity(
-            requestId: bytes('request_id'),
-            requestDigest: bytes('request_digest'),
-            accountCommitment: bytes('account_commitment'),
-            reviewHash: bytes('review_hash'),
-            effectHash: bytes('effect_hash'),
-            shieldedSighash: bytes('shielded_sighash'),
-          ),
-        ).review;
+    final review = NativeSpendReview.decodeJson(
+      jsonEncode(raw),
+      identity: NativeSpendReviewIdentity(
+        requestId: bytes('request_id'),
+        requestDigest: bytes('request_digest'),
+        accountCommitment: bytes('account_commitment'),
+        reviewHash: bytes('review_hash'),
+        effectHash: bytes('effect_hash'),
+        shieldedSighash: bytes('shielded_sighash'),
+      ),
+    ).review;
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
@@ -441,8 +430,8 @@ void main() {
             brightness: viewport.brightness,
           ), safeArea: true);
           final fields = spendReviewFields('multiple-inputs');
-          final inputs =
-              (fields['inputs'] as List).cast<Map<String, dynamic>>();
+          final inputs = (fields['inputs'] as List)
+              .cast<Map<String, dynamic>>();
           for (var index = 0; index < sources.length; index++) {
             inputs[index]['address_source'] = sources[index];
           }
