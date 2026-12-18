@@ -203,7 +203,7 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
     ));
     assert!(matches!(
         admission.resolve(&unknown),
-        Err(VaultNativeStatus::InvalidInput)
+        Err(VaultNativeStatus::UnsupportedVersion)
     ));
     let other = match crate::selected_network() {
         vault_protocol::NetworkId::Mainnet => vault_protocol::NetworkId::Testnet,

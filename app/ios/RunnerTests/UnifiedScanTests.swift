@@ -259,8 +259,8 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeCancelledHidden(close) { _ in }
   }
 
-  func testRetiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose() throws {
-    for kind in ["vv-sign-request", "vv-batch-request"] {
+  func testRetiredRequestHeadersAskForAWalletUpdateForEveryAsciiCaseAndPurpose() throws {
+    for kind in ["vv-sign-request", "vv-sign-response", "vv-batch-request", "vv-batch-response"] {
       let header = "ur:" + kind
       let variants = Set([header, header.uppercased()] + header.indices.compactMap { index in
         guard header[index].isLetter else { return nil }
@@ -277,7 +277,7 @@ final class UnifiedScanTests: XCTestCase {
           XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: variant + "/PuBlIc"), .inactive)
           XCTAssertEqual(rig.events.last?["phase"] as? String, "error", variant)
           XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-                         "unsupported_qr", variant)
+                         "retired_request", variant)
           XCTAssertEqual(rig.neutralCancels, 1)
           XCTAssertEqual(rig.prepareRoundCalls, 0)
           XCTAssertEqual(rig.roundAdoptCalls, 0)
@@ -302,26 +302,8 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
-  func testTypedSingleAndBatchAreRefusedBeforeSpendAdoption() throws {
-    for family in [VaultUrMessageType.signRequest.rawValue, VaultUrMessageType.batchRequest.rawValue] {
-      let rig = Rig(begin: begin())
-      rig.requestMessageType = family
-      let started = try rig.coordinator.start(id: id, purpose: .any).get()
-      let alias = started["handle"] as! String
-      _ = rig.installCapture(started)
-      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
-      XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-                     "unsupported_qr")
-      XCTAssertEqual(rig.neutralCancels, 1)
-      XCTAssertEqual(rig.prepareRoundCalls, 0)
-      XCTAssertEqual(rig.roundAdoptCalls, 0)
-      retireNewAdmission(rig, response: started)
-    }
-  }
-
   func testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview() throws {
-    for family in [VaultUrMessageType.account.rawValue, VaultUrMessageType.signResponse.rawValue,
-                   VaultUrMessageType.roundResponse.rawValue, VaultUrMessageType.batchResponse.rawValue,
+    for family in [VaultUrMessageType.account.rawValue, VaultUrMessageType.roundResponse.rawValue,
                    VaultUrMessageType.unknown.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
@@ -809,8 +791,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testAddressPurposeRejectsEveryRequestFamilyBeforeAdoptionAndAllowsFreshScanAfterAck() throws {
-    for family in [VaultUrMessageType.signRequest.rawValue, VaultUrMessageType.roundRequest.rawValue,
-                   VaultUrMessageType.batchRequest.rawValue] {
+    for family in [VaultUrMessageType.retiredProtocol.rawValue, VaultUrMessageType.roundRequest.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
       let response = try rig.coordinator.start(id: id, purpose: .address).get()
@@ -828,7 +809,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
         family == VaultUrMessageType.roundRequest.rawValue
-          ? "scan_purpose_request_not_allowed" : "unsupported_qr")
+          ? "scan_purpose_request_not_allowed" : "retired_request")
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
       XCTAssertEqual(rig.neutralCancels, 1)
       XCTAssertEqual(rig.events.count, 1)

@@ -1437,34 +1437,31 @@ void main() {
     },
   );
 
-  test(
-    'retired requests close with unsupported guidance for both purposes',
-    () async {
-      for (final purpose in UnifiedScanPurpose.values) {
-        final value = rig();
-        await value.controller.start(purpose: purpose);
-        value.service.eventsController.add(
-          _event(value.service.session, 'error', errorCode: 'unsupported_qr'),
-        );
-        await _flush();
-        expect(value.controller.phase, UnifiedScanPhase.idle);
-        expect(value.controller.terminalFailure?.supportCode, 'unsupported_qr');
-        expect(
-          value.controller.terminalFailure?.message,
-          UnifiedScanController.unsupportedMessage,
-        );
-        expect(
-          controllerMessageText(value.controller.terminalFailure!.message),
-          "This QR isn't a request or address from Vizor Wallet.",
-        );
-        expect(value.prepared, isEmpty);
-        expect(value.service.selectionAcks, isEmpty);
-        expect(value.service.cancels, hasLength(1));
-      }
-    },
-  );
+  test('retired requests ask for a Wallet update for both purposes', () async {
+    for (final purpose in UnifiedScanPurpose.values) {
+      final value = rig();
+      await value.controller.start(purpose: purpose);
+      value.service.eventsController.add(
+        _event(value.service.session, 'error', errorCode: 'retired_request'),
+      );
+      await _flush();
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.terminalFailure?.supportCode, 'retired_request');
+      expect(
+        value.controller.terminalFailure?.message,
+        const ControllerMessage(ControllerMessageCode.retiredRequest),
+      );
+      expect(
+        controllerMessageText(value.controller.terminalFailure!.message),
+        ScreenCopy.retiredRequestRefusalDetail,
+      );
+      expect(value.prepared, isEmpty);
+      expect(value.service.selectionAcks, isEmpty);
+      expect(value.service.cancels, hasLength(1));
+    }
+  });
 
-  test('only an unsupported request version advises an update', () async {
+  test('only an unsupported request version advises a Vault update', () async {
     for (final refusal in [
       (
         code: 'unsupported_request',

@@ -26,7 +26,7 @@ void main() {
     17,
     18,
     32,
-    35,
+    36,
     0x100000000,
   ]) {
     test('native status rejects ${value.runtimeType}: $value', () {

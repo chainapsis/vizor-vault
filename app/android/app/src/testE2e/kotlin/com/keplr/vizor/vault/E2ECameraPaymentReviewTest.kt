@@ -59,7 +59,7 @@ class E2ECameraPaymentReviewTest {
             .single { it.getString("role") == "external_payment" }.getString("address")
         private val change = (0 until outputs.length()).map(outputs::getJSONObject)
             .single { it.getString("role") == "owned_internal" }.getString("address")
-        private fun address(value: String) = "Full address, ${value.chunked(4).joinToString(" ") }"
+        private fun address(value: String) = "Full address, $value"
         private val rows = buildList {
             add("Signing with\n${if (mutation == "identity") "Another public vault" else "Camera fixture vault"}\nVault ID A B C D")
             add("Network\nZcash testnet")
@@ -231,7 +231,7 @@ class E2ECameraPaymentReviewTest {
     }
 
     @Test fun aBagOfSeparateFactsCannotStandInForOneMergedOutputRow() {
-        val facts = listOf("Change", "0.0079 TAZ", "Full address, publ ic").map { node(it) }
+        val facts = listOf("Change", "0.0079 TAZ", "Full address, public").map { node(it) }
         assertFalse(E2ECameraPaymentSemantics.hasRow(page(outputs = facts), E2ECameraPaymentSection.OUTPUTS,
             "Change", "0.0079 TAZ", "public"))
     }

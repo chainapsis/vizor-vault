@@ -2246,6 +2246,20 @@ fn pending_hidden_selection_cannot_cross_round_admission() {
 }
 
 #[test]
+fn an_unknown_consensus_branch_asks_for_a_vault_update_at_both_layers() {
+    assert_eq!(
+        map_prepare(
+            vault_core::signing_round_verification::SigningRoundPrepareError::UnsupportedConsensusBranch
+        ),
+        VaultNativeStatus::UnsupportedVersion
+    );
+    assert_eq!(
+        crate::branch_admission::failure(vault_core::Error::UnsupportedConsensusBranch),
+        VaultNativeStatus::UnsupportedVersion
+    );
+}
+
+#[test]
 fn narrowed_sapling_refusals_preserve_their_native_causes() {
     assert_eq!(
         map_prepare(

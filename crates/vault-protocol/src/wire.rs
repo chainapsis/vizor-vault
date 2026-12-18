@@ -14,7 +14,7 @@ pub enum UrMessageType {
     Account = 1,
     RoundRequest = 4,
     RoundResponse = 5,
-    // 2, 3, 6, 7 and 8 are native classification codes for refused headers.
+    // 8 and 9 are native classification codes for refused headers.
 }
 
 static PCZT_PREFIX: LazyLock<String> = LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:"));

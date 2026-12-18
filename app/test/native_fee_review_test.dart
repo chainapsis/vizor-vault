@@ -10,7 +10,6 @@ import 'package:vizor_vault/core/review/spend_review.dart' show SpendNetwork;
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -21,7 +20,7 @@ import 'support/vault_semantic_finders.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show DetailRow;
+    show AddressBlock, DetailRow;
 
 const _root = '../fixtures/app/native_fee_reviews';
 const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
@@ -355,8 +354,7 @@ void main() {
           expect(
             find.byWidgetPredicate(
               (widget) =>
-                  widget is VaultChunkedValue &&
-                  widget.value == payment.address,
+                  widget is AddressBlock && widget.address == payment.address,
             ),
             findsOneWidget,
           );

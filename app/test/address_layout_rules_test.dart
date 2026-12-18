@@ -3,13 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 
 import 'support/address_layout_expectations.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -85,94 +82,48 @@ void main() {
 
   const publicAddress =
       'u1abcdefghijkmnpqrstuvwxyz23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const fours = [
-    'u1ab',
-    'cdef',
-    'ghij',
-    'kmnp',
-    'qrst',
-    'uvwx',
-    'yz23',
-    '4567',
-    '89AB',
-    'CDEF',
-    'GHJK',
-    'LMNP',
-    'QRST',
-    'UVWX',
-    'YZ',
-  ];
-  const prefixed = [
-    'u1',
-    'abcd',
-    'efgh',
-    'ijkm',
-    'npqr',
-    'stuv',
-    'wxyz',
-    '2345',
-    '6789',
-    'ABCD',
-    'EFGH',
-    'JKLM',
-    'NPQR',
-    'STUV',
-    'WXYZ',
-  ];
   for (final width in [272.0, 342.0]) {
     for (final scale in [1.0, 2.0]) {
       for (final direction in TextDirection.values) {
-        for (final kind in ['shared', 'ordinary']) {
-          testWidgets(
-            'address groups preserve columns boundaries and one reading order $kind/$width/$scale/$direction',
-            (tester) async {
-              final semantics = tester.ensureSemantics();
-              try {
-                final widget = switch (kind) {
-                  'shared' => const AddressBlock(publicAddress),
-                  _ => VaultChunkedValue(
-                    publicAddress,
-                    semanticsLabel: ScreenCopy.fullAddress(publicAddress),
-                  ),
-                };
-                await tester.pumpWidget(
-                  MaterialApp(
-                    theme: buildAppTheme(Brightness.light),
-                    home: Directionality(
-                      textDirection: direction,
-                      child: MediaQuery(
-                        data: MediaQueryData(
-                          textScaler: TextScaler.linear(scale),
-                        ),
-                        child: Scaffold(
-                          body: Align(
-                            alignment: Alignment.topLeft,
-                            child: SizedBox(
-                              width: width,
-                              child: SingleChildScrollView(child: widget),
+        testWidgets(
+          'a whole address wraps as one string with one reading order $width/$scale/$direction',
+          (tester) async {
+            final semantics = tester.ensureSemantics();
+            try {
+              await tester.pumpWidget(
+                MaterialApp(
+                  theme: buildAppTheme(Brightness.light),
+                  home: Directionality(
+                    textDirection: direction,
+                    child: MediaQuery(
+                      data: MediaQueryData(
+                        textScaler: TextScaler.linear(scale),
+                      ),
+                      child: Scaffold(
+                        body: Align(
+                          alignment: Alignment.topLeft,
+                          child: SizedBox(
+                            width: width,
+                            child: const SingleChildScrollView(
+                              child: AddressBlock(publicAddress),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                );
-                await tester.pumpAndSettle();
-                expectAddressLayout(
-                  tester,
-                  find.byType(VaultChunkedValue),
-                  groups: kind == 'shared' ? fours : prefixed,
-                  aligned: kind != 'ordinary',
-                );
-                expect(tester.takeException(), isNull);
-              } finally {
-                semantics.dispose();
-              }
-            },
-          );
-        }
+                ),
+              );
+              await tester.pumpAndSettle();
+              expectAddressLayout(tester, find.byType(AddressBlock));
+              expect(tester.takeException(), isNull);
+            } finally {
+              semantics.dispose();
+            }
+          },
+        );
         testWidgets(
-          'actual payment recipient keeps aligned address groups $width/$scale/$direction',
+          'actual payment recipient shows the whole address as one string $width/$scale/$direction',
           (tester) async {
             final semantics = tester.ensureSemantics();
             try {
@@ -201,16 +152,11 @@ void main() {
               expect(payee, findsOneWidget);
               final address = find.descendant(
                 of: payee,
-                matching: find.byType(VaultChunkedValue),
+                matching: find.byType(AddressBlock),
               );
-              final value = tester.widget<VaultChunkedValue>(address).value;
               await tester.ensureVisible(address);
               await tester.pumpAndSettle();
-              expectAddressLayout(
-                tester,
-                address,
-                groups: reviewAddressGroups(value),
-              );
+              expectAddressLayout(tester, address);
               expect(tester.takeException(), isNull);
             } finally {
               semantics.dispose();

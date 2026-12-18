@@ -9,7 +9,6 @@ import '../theme/theme.dart';
 import 'vault_status_title.dart';
 import 'vault_sheet.dart';
 import '../motion/vault_motion.dart';
-import '../../../features/signing/review/review_presentation.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import 'vault_icon.dart';
 import 'vault_toast.dart';
