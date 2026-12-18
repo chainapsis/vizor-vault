@@ -584,8 +584,8 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         main = block.split("DispatchQueue.main.async {", 1)[1]
         guard = "#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)"
         self.assertIn(guard, main)
-        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(token: token, result: value ?? nil)"),
-                        main.index("completion(value ?? nil)"))
+        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(ticket: ticket, result: value)"),
+                        main.index("completion(value)"))
         event = bridge.split('event: { [unowned self] value in', 1)[1].split('})', 1)[0]
         self.assertIn(guard, event)
         self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('sendScanEvent(.unifiedScanEvent, arguments: value)'))
