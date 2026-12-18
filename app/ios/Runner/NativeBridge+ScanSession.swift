@@ -186,6 +186,9 @@ extension NativeBridge {
           }
         }
       },
+      acknowledgeSelectedHidden: { [unowned self] selection, id in
+        if selection == .address { self.addressScans.acknowledgeHidden(id: id) { _ in } }
+      },
       selectedStateChanged: { [unowned self] value in
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         if IOSFirstScanProbe.enabled, let revision = value["revision"] as? Int64 {

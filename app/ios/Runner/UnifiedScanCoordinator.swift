@@ -24,10 +24,7 @@ final class IOSUnifiedScanCoordinator {
     IOSCameraAdmission, @escaping (IOSUnifiedCaptureStop?) -> Void
   ) -> Bool
 
-  struct PendingFailure {
-    let failure: IOSVaultFailure
-    let needsFlowFailureReport: Bool
-  }
+  struct PendingFailure { let failure: IOSVaultFailure }
 
   final class Operation {
     let id: String
@@ -110,6 +107,7 @@ final class IOSUnifiedScanCoordinator {
   let adoptAddress: AdoptAddress
   let adoptRound: AdoptRound
   let cancelSelected: CancelSelected
+  let acknowledgeSelectedHidden: (IOSUnifiedScanCommand.Selection, String) -> Void
   let event: ([String: Any]) -> Void
   let selectedStateChanged: ([String: Any]) -> Void
   let keepAwake: (String, Bool) -> Void
@@ -124,7 +122,6 @@ final class IOSUnifiedScanCoordinator {
   var selectedCleanupFlight: SelectedCleanupFlight?
   var nextGeneration: Int64 = 0
   private(set) var hasCleanupFault = false
-  var lastClosed: (id: String, handle: String, generation: Int64)?
 
   init(
     workEffects: IOSPrivateWorkEffects,
@@ -145,6 +142,7 @@ final class IOSUnifiedScanCoordinator {
     adoptAddress: @escaping AdoptAddress,
     adoptRound: @escaping AdoptRound,
     cancelSelected: @escaping CancelSelected,
+    acknowledgeSelectedHidden: @escaping (IOSUnifiedScanCommand.Selection, String) -> Void = { _, _ in },
     selectedStateChanged: @escaping ([String: Any]) -> Void,
     event: @escaping ([String: Any]) -> Void,
     keepAwake: @escaping (String, Bool) -> Void = { _, _ in },
@@ -158,7 +156,8 @@ final class IOSUnifiedScanCoordinator {
     self.closeCamera = closeCamera; self.transferCamera = transferCamera
     self.adoptAddress = adoptAddress; self.captureRegistry = captureRegistry
     self.releaseCaptureRoot = releaseCaptureRoot; self.adoptRound = adoptRound
-    self.cancelSelected = cancelSelected; self.event = event
+    self.cancelSelected = cancelSelected; self.acknowledgeSelectedHidden = acknowledgeSelectedHidden
+    self.event = event
     self.selectedStateChanged = selectedStateChanged; self.keepAwake = keepAwake
     self.makeAlias = makeAlias; self.workEffects = workEffects; self.retireRoot = retireRoot
   }
@@ -330,6 +329,7 @@ final class IOSUnifiedScanCoordinator {
   private func finalizeClosed(_ current: Operation) {
     guard operation === current, let cleanup = current.cleanup else { return }
     current.cleanup = nil
+    if let selection = current.selection { acknowledgeSelectedHidden(selection, current.id) }
     if let record = current.captureRecord, let source = current.sourceConsumer,
        !record.hiddenAndRootReleased {
       guard record.acknowledgeHidden(consumer: source), releaseCaptureRoot(record),
@@ -348,7 +348,6 @@ final class IOSUnifiedScanCoordinator {
     let waiters = current.cleanupWaiters; current.cleanupWaiters.removeAll()
     current.storageOwner.close()
     if operation === current { operation = nil }
-    lastClosed = (current.id, current.alias, current.generation)
     waiters.forEach { $0(cleanup) }
   }
 
@@ -375,17 +374,14 @@ final class IOSUnifiedScanCoordinator {
     return phase != VAULT_UNIFIED_PHASE_NONE && phase < VAULT_UNIFIED_PHASE_CLOSING
   }
 
-  private func notePending(_ current: Operation, _ failure: IOSVaultFailure,
-                           report: Bool) {
-    if current.adoptRunning {
-      current.pendingFailure = PendingFailure(failure: failure, needsFlowFailureReport: report)
-    }
+  private func notePending(_ current: Operation, _ failure: IOSVaultFailure) {
+    if current.adoptRunning { current.pendingFailure = PendingFailure(failure: failure) }
   }
 
   func cancelHandle(_ alias: String) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.alias == alias, openFlow(current) else { return }
-    notePending(current, .cancelled, report: false)
+    notePending(current, .cancelled)
     _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCEL, current)
   }
 
@@ -393,7 +389,7 @@ final class IOSUnifiedScanCoordinator {
     precondition(Thread.isMainThread)
     guard let current = matches(command) else { return closeReply(command, status: "absent") }
     if openFlow(current) {
-      notePending(current, .cancelled, report: false)
+      notePending(current, .cancelled)
       current.userCancelled = true
     }
     _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCEL, current, deliberate: true)
@@ -420,7 +416,10 @@ final class IOSUnifiedScanCoordinator {
       completion(cleanup.map { self.closeReply(command, status: "closed") })
     }
     current.hidden = true
-    _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, current)
+    if sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, current).status != 0 {
+      current.cleanupWaiters.removeLast(); current.hidden = false
+      completion(.failure(.cancelled)); return
+    }
     maybeFinalizeClosed(current)
   }
 
@@ -443,7 +442,7 @@ final class IOSUnifiedScanCoordinator {
   func interrupt() {
     precondition(Thread.isMainThread)
     guard let current = operation, openFlow(current) else { return }
-    notePending(current, .cancelled, report: false)
+    notePending(current, .cancelled)
     _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_CANCEL, current)
   }
 
@@ -537,10 +536,6 @@ final class IOSUnifiedScanCoordinator {
   func closeReply(_ command: IOSUnifiedScanCommand, status: String) -> [String: Any] {
     ["version": 1, "id": command.id, "handle": command.handle!,
      "generation": command.generation!, "status": status]
-  }
-
-  static func released(_ status: UInt32) -> Bool {
-    VaultNativeStatusTable.releasedStatuses.contains(status)
   }
 
   static func errorCode(_ failure: IOSVaultFailure) -> String {

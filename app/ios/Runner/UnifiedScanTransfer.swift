@@ -249,7 +249,7 @@ extension IOSUnifiedScanCoordinator {
     current.adoptCompletion = completion
     if selection == .address {
       guard current.stop != nil, record.captureClosedAppDrained else {
-        completeAdopt(current, .storage); return
+        finishAdopt(current, .storage, flowFailure: true); return
       }
       adoptAddressNative(current.ticket) { [weak self] status in
         self?.onMain { self?.finishAddressAdopt(current, status) }
@@ -279,11 +279,10 @@ extension IOSUnifiedScanCoordinator {
 
   private func finishAdopt(_ current: Operation, _ failure: IOSVaultFailure,
                            flowFailure: Bool = false) {
-    guard operation === current else { return }
     current.adoptRunning = false
     let completion = current.adoptCompletion
     current.adoptCompletion = nil
-    if flowFailure {
+    if operation === current, flowFailure {
       if failure == .storage { markCleanupFault(current) }
       if snapshot(current.ticket).phase < VAULT_UNIFIED_PHASE_CLOSING {
         _ = applyFlowFailure(current, failure)
@@ -293,8 +292,10 @@ extension IOSUnifiedScanCoordinator {
   }
 
   private func finishAddressAdopt(_ current: Operation, _ status: UInt32?) {
-    guard operation === current, current.adoptRunning else { return }
-    guard let status else { finishAdopt(current, .storage, flowFailure: true); return }
+    guard operation === current, current.adoptRunning else {
+      finishAdopt(current, .cancelled); return
+    }
+    guard let status else { finishAdopt(current, .cancelled, flowFailure: true); return }
     if status != 0 {
       let failure = VaultNativeStatusTable.unifiedFailure(status)
       reportWorkFailure(current, status, reportStatus: true)
@@ -325,9 +326,9 @@ extension IOSUnifiedScanCoordinator {
   private func finishRoundAdopt(_ current: Operation, _ result: VaultRoundScanResult?) {
     guard operation === current, current.adoptRunning else {
       if let result { discardRoundScan(result) }
-      return
+      finishAdopt(current, .cancelled); return
     }
-    guard let result else { finishAdopt(current, .storage, flowFailure: true); return }
+    guard let result else { finishAdopt(current, .cancelled, flowFailure: true); return }
     if !Self.nonzero(result.scan) {
       let valid = VaultNativeStatusTable.unifiedPacketStatuses.contains(result.status) &&
         result.status != 0 && result.unique_fragments == 0 &&
@@ -482,7 +483,6 @@ extension IOSUnifiedScanCoordinator {
       selectedRequest = request
     }
     current.stop = nil; current.sourceAdmission = nil; operation = nil
-    lastClosed = (current.id, current.alias, current.generation)
     return .success(["version": 1, "id": current.id, "handle": current.alias,
                      "generation": current.generation, "status": "adopted"])
   }
