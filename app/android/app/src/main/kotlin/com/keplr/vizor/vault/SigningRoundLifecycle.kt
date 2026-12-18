@@ -58,6 +58,8 @@ internal sealed class SigningRoundLifecycle(
         var aborted: Scan? = null
         /** The whole round was asked to end, so its end is announced. */
         var ending = false
+        /** A storage error was already reported for this operation's close. */
+        var storageErrorReported = false
         var frameRunning = false
         val onClosed = mutableListOf<() -> Unit>()
         fun erase() { scan?.erase(); review?.erase(); response?.erase(); scan = null; review = null; response = null }
@@ -351,25 +353,37 @@ internal sealed class SigningRoundLifecycle(
             } else {
                 endKeepAwake(current.id)
                 scan?.let { clearCamera(it.alias) }
-                request(event, 0) { reply -> synchronized(this) { settle(current, reply) }; done(reply) }
+                request(event, 0) { reply -> synchronized(this) { settle(current, reply, event) }; done(reply) }
             }
         }
     }
 
-    private fun settle(current: Operation, reply: Int) {
+    private fun settle(current: Operation, reply: Int, event: Int) {
         if (reply == LifecycleReply.STORAGE) fault = true
         if (operation !== current) return
         val scan = current.scan
         val completion = scan?.completion
         scan?.completion = null
-        if (!fault && current.response != null && native.phase() == RoundPhase.RESPONSE) {
+        // RUST owns keep/drop: ROUND_RETAINED keeps the predecessor response;
+        // ROUND_ABSENT on a scan-cancel means no close ran and the response is still live.
+        val keepsResponse = reply == LifecycleReply.ROUND_RETAINED ||
+            reply == LifecycleReply.ROUND_ABSENT && event == LifecycleEvent.ROUND_CANCEL && current.response != null
+        if (keepsResponse && !fault) {
             if (scan != null) { scan.erase(); current.aborted = scan; current.scan = null }
         } else {
             current.erase()
             operation = null
             val id = current.id
-            if (current.ending) scheduler.main { event(envelope(id, if (fault) "error" else "revoked",
-                if (fault) mapOf("code" to "storage") else emptyMap())) }
+            if (current.ending) {
+                if (fault) {
+                    if (!current.storageErrorReported) {
+                        current.storageErrorReported = true
+                        scheduler.main { event(envelope(id, "error", mapOf("code" to "storage"))) }
+                    }
+                } else {
+                    scheduler.main { event(envelope(id, "revoked", emptyMap())) }
+                }
+            }
         }
         completion?.invoke(if (fault) failure(VaultFailureCode.STORAGE)
             else Result.failure(scan?.failure ?: VaultFailure(VaultFailureCode.CANCELLED)))
@@ -403,7 +417,7 @@ internal sealed class SigningRoundLifecycle(
         if (current == null || scan == null && !captured) return completion(Result.success(
             SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, keeps(current, id, alias, ownerCurrent))))
         scan?.ownerCurrent = ownerCurrent
-        close(current, if (scan != null) LifecycleEvent.ROUND_CANCEL else LifecycleEvent.ROUND_END) { reply -> synchronized(this) {
+        close(current, LifecycleEvent.ROUND_CANCEL) { reply -> synchronized(this) {
             if (reply != LifecycleReply.STORAGE && operation === current && !ownerCurrent()) {
                 // The earlier response outlived its storage owner.
                 close(current, LifecycleEvent.ROUND_END) { completion(failure(VaultFailureCode.STORAGE)) }
@@ -439,10 +453,14 @@ internal sealed class SigningRoundLifecycle(
 
     protected fun envelope(id: String, phase: String, result: Map<String, Any?>): Map<String, Any?> =
         mapOf("version" to 1, "kind" to "sharedSpend", "id" to id, "phase" to phase, "result" to result)
-    private fun publishScanError(scan: Scan, error: Throwable) = publishScanEvent(checkNotNull(operation), scan, "error",
-        ((error as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)).signingErrorResult())
+    private fun publishScanError(scan: Scan, error: Throwable) {
+        val result = ((error as? VaultFailure) ?: VaultFailure(VaultFailureCode.NATIVE)).signingErrorResult()
+        val delivered = publishScanEvent(checkNotNull(operation), scan, "error", result)
+        if (delivered && result["code"] == "storage") operation?.storageErrorReported = true
+    }
 
-    private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>) {
+    /** Returns whether this event was queued for main delivery. */
+    private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>): Boolean {
         val capture = scan.capture
         val recipient = WeakReference(this)
         val original = WeakReference(scan)
@@ -455,6 +473,7 @@ internal sealed class SigningRoundLifecycle(
             } catch (_: Throwable) { debt?.failCapture() }
             finally { debt?.close() }
         }
+        return true
     }
     @Synchronized private fun deliverScanEvent(original: WeakReference<Scan>, value: Map<String, Any?>) {
         val scan = original.get() ?: return

@@ -274,7 +274,7 @@ fn an_adopted_check_survives_inactivity_and_closes_in_the_background() {
     let inactive = at(2, LIFECYCLE_INACTIVE, VAULT_FACT_DEVICE_SAFE, 0);
     assert_eq!(inactive.effects & CLOSE_EFFECTS, 0);
     assert_eq!(phase(ticket), FLOW_PRESENTING);
-    let background = at(3, LIFECYCLE_BACKGROUND, VAULT_FACT_DEVICE_SAFE, 30);
+    let background = at(3, LIFECYCLE_BACKGROUND, VAULT_FACT_DEVICE_SAFE, 0);
     assert_eq!(background.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
     finish(ticket);
 }
