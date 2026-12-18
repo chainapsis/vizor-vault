@@ -7671,6 +7671,7 @@ final class VaultTests: XCTestCase {
       }
     }
     let readsBefore = keychain.readPolicies.count
+    let selectedPayloadReadsBefore = store.testSelectedPayloadReads
     let off = try XCTUnwrap(export(coordinator))
     let on = try XCTUnwrap(export(coordinator))
     XCTAssertEqual(on, off, "The shielded account QR display is byte-identical")
@@ -7685,7 +7686,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(protectedReads, 0, "No seed read grant is requested")
     XCTAssertEqual(keychain.readPolicies.count, readsBefore + 2,
       "Each shielded account export reads Root64 once for the PIN check; neither derives the seed")
-    XCTAssertEqual(store.testSelectedPayloadReads, 0,
+    XCTAssertEqual(store.testSelectedPayloadReads, selectedPayloadReadsBefore,
       "Shielded account export must not enter withSelectedPayload or invoke native command 5")
     XCTAssertEqual(sessions.pqAccountQrCalls, 0)
     XCTAssertEqual(sessions.pairingExportBegins.map(\.0),
@@ -7813,7 +7814,6 @@ final class VaultTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var reauthorizations = 0
     onMain {
-      coordinator.installSelectedVerification { _, completion in completion(.success(())) }
       coordinator.installSelectedReauthorization { _, _ in
         reauthorizations += 1
         XCTFail("Account pairing must not request a protected seed read")
@@ -7821,14 +7821,17 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
     }
     let readsBefore = keychain.readPolicies.count
-    keychain.protectedCopyFailure = errSecAuthFailed
+    let selectedPayloadReadsBefore = store.testSelectedPayloadReads
+    // Let the production PIN-check Root64 read finish, then deny any later
+    // protected copy. The viewing export must not touch Keychain again.
+    keychain.onCopy = { keychain.protectedCopyFailure = errSecAuthFailed }
     XCTAssertNotNil(export(coordinator))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
     XCTAssertEqual(sessions.pairingExports, 1)
     XCTAssertEqual(sessions.pairingRenders, 1)
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore,
-      "The viewing export reads no Root64, seed or other protected Keychain record itself")
-    XCTAssertEqual(store.testSelectedPayloadReads, 0,
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1,
+      "Only the selected-wallet PIN-check Root64 read precedes the viewing export, which reads no Keychain record itself")
+    XCTAssertEqual(store.testSelectedPayloadReads, selectedPayloadReadsBefore,
       "The viewing export must not enter withSelectedPayload or invoke native command 5")
     XCTAssertEqual(reauthorizations, 0)
     XCTAssertEqual(sessions.resets, 0)
