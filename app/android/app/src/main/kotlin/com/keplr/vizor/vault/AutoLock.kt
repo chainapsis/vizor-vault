@@ -24,6 +24,7 @@ internal class AndroidAutoLockOwner(
     private val scheduler: VaultScheduler,
     private val prepareFence: () -> (() -> Unit),
     private val withoutHost: () -> Unit = {},
+    private val lockPending: () -> Boolean = { false },
     private val machine: (event: Int, nowMs: Long, deviceSafe: Boolean, delay: Int, epoch: Long) -> AutoLockDecision,
 ) {
     private val activities = linkedMapOf<Any, () -> Unit>()
@@ -35,10 +36,8 @@ internal class AndroidAutoLockOwner(
     @Synchronized fun attach(activity: Any, lock: () -> Unit) { activities[activity] = lock }
 
     @Synchronized fun start(activity: Any) {
+        if (started.add(activity)) cancelTimer()
         checkBeforeAdmission(AutoLockEvent.ACTIVE)
-        if (!started.add(activity)) return
-        cancelTimer()
-        if (delivery == null) lockRequested = false
     }
 
     @Synchronized fun pause() { report(AutoLockEvent.INACTIVE) }
@@ -69,9 +68,13 @@ internal class AndroidAutoLockOwner(
 
     @Synchronized fun checkBeforeAdmission(event: Int = AutoLockEvent.ADMISSION): Boolean {
         if (report(event).lock) return false
-        if (started.isNotEmpty() && delivery == null) lockRequested = false
-        return started.isNotEmpty() && delivery == null
+        if (started.isEmpty() || delivery != null || lockRequested && lockPending()) return false
+        lockRequested = false
+        return true
     }
+
+    @Synchronized fun blocked() = lockRequested || delivery != null
+    @Synchronized fun awaitingFence() = delivery != null
 
     @Synchronized fun lockImmediately() { report(AutoLockEvent.LOCK_NOW) }
 
@@ -120,7 +123,7 @@ internal object AndroidAutoLock {
             override fun worker(body: () -> Unit) { worker.execute(body) }
         }
         AndroidAutoLockOwner({ read(store) }, { deviceSafe(app) }, scheduler,
-            selection::prepareFence, selection::drainWithoutHost, this::rust).also { owner = it }
+            selection::prepareFence, selection::drainWithoutHost, selection::isDraining, this::rust).also { owner = it }
     }
 
     fun checkBeforeAdmission(): Boolean = owner?.checkBeforeAdmission() ?: true

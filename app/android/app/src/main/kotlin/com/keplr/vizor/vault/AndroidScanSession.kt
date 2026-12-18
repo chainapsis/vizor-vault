@@ -59,6 +59,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         endKeepAwake = { host.requestKeepAwake.end(it) },
         approvalPresentationClear = activity.frozenPreview::absent,
         native = activity.signingRoundNative(),
+        ownerLive = activity::signingOwnerLive,
     )
 
     fun createUnifiedScans() = AndroidUnifiedScanCoordinator(

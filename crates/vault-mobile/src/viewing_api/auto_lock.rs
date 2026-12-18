@@ -126,7 +126,12 @@ impl AutoLock {
         let lock = match event {
             AutoLockEvent::Active => {
                 let lock = !device_safe || self.expired(now_ms);
-                self.presence = Presence::Foreground;
+                // A completed drain may reactivate registration only for a safe return.
+                self.presence = if device_safe {
+                    Presence::Foreground
+                } else {
+                    Presence::Inactive
+                };
                 self.epoch = self.epoch.wrapping_add(1);
                 lock
             }
@@ -179,6 +184,10 @@ impl AutoLock {
             entered,
             timer,
         }
+    }
+
+    pub(super) fn is_foreground(&self) -> bool {
+        self.presence == Presence::Foreground
     }
 
     fn is_background(&self) -> bool {
@@ -234,7 +243,9 @@ pub extern "C" fn vault_auto_lock_event(
             Ok(mut owner) => {
                 let decision = owner.auto_lock.apply(event, now_ms, device_safe);
                 match event {
-                    AutoLockEvent::Active if device_safe && !decision.background => {
+                    AutoLockEvent::Active
+                        if !decision.lock && !owner.session_control.lock_pending() =>
+                    {
                         owner.private_work.active()
                     }
                     AutoLockEvent::Inactive => owner.private_work.inactive(),
@@ -248,6 +259,9 @@ pub extern "C" fn vault_auto_lock_event(
                     _ => {}
                 }
                 if decision.lock {
+                    // Publish the session fence in the same viewing critical section
+                    // as expiry. Native delivery and the drain may run much later.
+                    owner.session_control.fence();
                     owner
                         .private_work
                         .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);

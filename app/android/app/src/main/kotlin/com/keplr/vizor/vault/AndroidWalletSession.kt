@@ -265,7 +265,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             activity.runOnUiThread {
                 if (!settleSessionLockTask(lease)) return@runOnUiThread
                 if (result.status == 0) {
-                    if (activity.sessionSelection.current(lease)) appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+                    if (activity.sessionSelection.current(lease)) {
+                        activity.resumeAfterLifecycleLock()
+                        appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+                    }
                 } else if (result.status != VaultStatusCode.VIEWING_STALE) {
                     showWalletLockFailureGuidance()
                 }

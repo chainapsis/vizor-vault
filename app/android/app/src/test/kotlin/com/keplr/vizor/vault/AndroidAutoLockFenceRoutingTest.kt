@@ -96,7 +96,7 @@ class AndroidAutoLockFenceRoutingTest {
         }
     }
 
-    @Test fun aRefusedActivityLockDoesNotAcquireTheRunningLifecycleRequestsRetryPolicy() {
+    private fun routedActivity(): MainActivity {
         WorkNativeBridge.__staticInitializer__()
         WorkDartExecutor.messenger = WorkMessenger()
         val activity = testMainActivityController().get()
@@ -116,6 +116,41 @@ class AndroidAutoLockFenceRoutingTest {
         shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
         shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         activity.configureFlutterEngine(uninitialized(FlutterEngine::class.java))
+        return activity
+    }
+
+    @Test fun expiredAdmissionRefusesDisplayActionsEvenWithAStaleForegroundFlag() {
+        val activity = routedActivity()
+        val queue = RoundScheduler()
+        val lock = AndroidAutoLockOwner({ 30 }, { true }, queue, activity.sessionSelection::prepareFence) {
+            event, _, _, _, _ -> AutoLockDecision(event == AutoLockEvent.ADMISSION)
+        }
+        lock.attach(activity) { fail("The fence should still be queued") }
+        lock.start(activity)
+        ReflectionHelpers.setField(activity, "autoLockOwner", lock)
+        try {
+            val codec = StandardMethodCodec.INSTANCE
+            val handler = WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native")
+            for (method in listOf("redisplaySharedSpendResponse", "sharedSpendResponseFrame",
+                "finishSharedSpend", "startSigningScan", "beginQrPresentation")) {
+                val args = mapOf("version" to 1, "id" to "ab".repeat(32), "operation" to "cd".repeat(32))
+                var refusal: String? = null
+                handler.onMessage(codec.encodeMethodCall(MethodCall(method, args)).apply { flip() }) { encoded ->
+                    val packet = checkNotNull(encoded).duplicate().apply { flip() }
+                    try { codec.decodeEnvelope(packet) }
+                    catch (error: io.flutter.plugin.common.FlutterException) { refusal = error.code }
+                }
+                assertEquals(method, "vault_inactive", refusal)
+            }
+            assertEquals(1, queue.workers.size)
+        } finally {
+            MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
+                .apply { isAccessible = true }.invoke(activity)
+        }
+    }
+
+    @Test fun aRefusedActivityLockDoesNotAcquireTheRunningLifecycleRequestsRetryPolicy() {
+        val activity = routedActivity()
         val lifecycle = checkNotNull(activity.sessionSelection.begin())
         assertFalse(activity.sessionSelection.requiresExplicitLockRetry())
         val unregistered = AndroidVaultStorageGate.process.reserveOwner()

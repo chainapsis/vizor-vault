@@ -108,6 +108,36 @@ class AutoLockTest {
         assertEquals(2, f.fences); assertEquals(2, f.locks)
     }
 
+    @Test fun returningAtExpiryStaysBlockedThroughDeliveryUntilRustClearsTheFence() {
+        val clock = Clock()
+        val selection = TestSessionDriver().selection()
+        var expire = false
+        val owner = AndroidAutoLockOwner({ 30 }, { true }, clock, selection::prepareFence,
+            lockPending = selection::isDraining) { code, _, _, _, _ ->
+            AutoLockDecision(expire && code == AutoLockEvent.ACTIVE)
+        }
+        val activity = Any()
+        owner.attach(activity) {}
+        owner.start(activity)
+        owner.stop(activity)
+        expire = true
+        owner.start(activity)
+        expire = false
+        assertFalse(owner.checkBeforeAdmission(AutoLockEvent.ACTIVE))
+        assertTrue(owner.blocked())
+        clock.drainWorkers()
+        assertFalse(owner.checkBeforeAdmission())
+        clock.drain()
+        assertFalse(owner.awaitingFence())
+        assertFalse(owner.checkBeforeAdmission())
+        assertTrue(owner.blocked())
+        val lease = checkNotNull(selection.begin())
+        assertFalse(owner.checkBeforeAdmission())
+        assertTrue(selection.complete(lease, true))
+        assertTrue(owner.checkBeforeAdmission(AutoLockEvent.ACTIVE))
+        assertFalse(owner.blocked())
+    }
+
     @Test fun aTimerAnswerSchedulesOneRecheckThatEchoesItsEpochAndReturnCancelsIt() {
         val f = Fixture()
         f.machine.answer = { if (it.code == AutoLockEvent.BACKGROUND) AutoLockDecision(false, 7, 30_000) else AutoLockDecision(false) }

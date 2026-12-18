@@ -137,6 +137,9 @@ open class MainActivity : FlutterActivity() {
     internal fun sharedSpendScope(id: String): NativeScope? =
         nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && it.owner.isCurrent }
 
+    internal fun signingOwnerLive(id: String): Boolean =
+        sharedSpendScope(id)?.owner?.privateWork?.live == true
+
     private fun reserveScope(kind: ScopeKind, id: String, preserveSetupInterruption: Boolean = false): NativeScope =
         walletSession.reserveScope(kind, id, preserveSetupInterruption)
 
@@ -530,6 +533,7 @@ open class MainActivity : FlutterActivity() {
             owner.attach(this) {
                 // A foreground retry may already have drained this exact fence.
                 if (sessionSelection.isDraining()) lockWalletForLifecycle()
+                else accountHandler.post { resumeAfterLifecycleLock() }
                 walletFlow?.close()
             }
             runCatching { AndroidAutoLock.read(presentationStore) }.onFailure { owner.lockImmediately() }
@@ -592,7 +596,9 @@ open class MainActivity : FlutterActivity() {
         finally { transientWordCover = prior }
     }
     private val appPrivacyCover by lazy {
-        AppPrivacyCover(this, { isForeground && nativeWindowFocused && screenIsInteractive() }, {
+        AppPrivacyCover(this, {
+            isForeground && autoLockOwner?.blocked() != true && nativeWindowFocused && screenIsInteractive()
+        }, {
             setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
@@ -727,7 +733,12 @@ open class MainActivity : FlutterActivity() {
                             appPrivacyCover.observeInventory(PrivacyInventory.UNAVAILABLE)
                     }, observeCompletion = { observeContext(securityLogObserver.wrap(call, it)) })
                     else observeContext(securityLogObserver.wrap(call, originalResult))
-                AndroidAutoLock.checkBeforeAdmission()
+                val autoLockAdmitted = autoLockOwner?.checkBeforeAdmission() ?: AndroidAutoLock.checkBeforeAdmission()
+                // Cancellation, concealment and cleanup must remain reachable behind the cover.
+                if ((!autoLockAdmitted || !isForeground) && call.method in retainedDisplayActions) {
+                    result.error("vault_inactive", "The signing display is unavailable now.", null)
+                    return@setMethodCallHandler
+                }
                 if (autoLockSettings.handle(call, result)) return@setMethodCallHandler
                 if (securityLogObserver.handle(call, result)) return@setMethodCallHandler
                 if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
@@ -876,12 +887,29 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumeIfAdmitted()
+    }
+
+    internal fun resumeAfterLifecycleLock() {
+        if (!isForeground && !isDestroyed && !isFinishing &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            resumeIfAdmitted()
+        }
+    }
+
+    private fun resumeIfAdmitted() {
+        val admitted = autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE) != false
+        if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
+        isForeground = admitted
+        protectTransientOsCover()
+        if (!admitted) {
+            // The queued delivery owns the first claim. A later return can retry
+            // a drain that has already reached its executor.
+            if (autoLockOwner?.awaitingFence() == false) retryWalletLockOnForeground()
+            return
+        }
         flushClearedFailures()
         homePresentationEffects?.resume()
-        autoLockOwner?.checkBeforeAdmission(AutoLockEvent.ACTIVE)
-        if (!screenIsInteractive()) { cancelCredentialForScreenOff(); return }
-        isForeground = true
-        protectTransientOsCover()
         credentialOperations?.resume()
         recoveryOwner?.resume()
         retryWalletLockOnForeground()
@@ -1380,6 +1408,10 @@ open class MainActivity : FlutterActivity() {
         .joinToString("") { "%02x".format(it) }
 
     private companion object {
+        val retainedDisplayActions = setOf(
+            "startSigningScan", "redisplaySharedSpendResponse", "sharedSpendResponseFrame",
+            "finishSharedSpend", "beginQrPresentation",
+        )
         const val CLEARED_FAILURE_RETRIES = 20
         val oneTimeVerificationProcessState = ExperimentalSettings.State()
         const val CHANNEL_NAME = "com.keplr.vizor.vault/native"
