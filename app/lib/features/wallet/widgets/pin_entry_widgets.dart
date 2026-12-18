@@ -49,12 +49,16 @@ class VaultPinKeypad extends StatefulWidget {
     required this.onDelete,
     required this.enabled,
     this.canDelete = false,
+    this.settle = false,
     this.focusNode,
     this.autofocus = false,
   });
   final ValueChanged<int> onDigit;
   final VoidCallback onDelete;
   final bool enabled, canDelete;
+
+  /// Plays the shuffle motion. A first appearance shows its order at once.
+  final bool settle;
   final FocusNode? focusNode;
   final bool autofocus;
 
@@ -115,7 +119,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
       _unavailable = true;
       return;
     }
-    if (!_reduced) _settle.forward(from: 0);
+    if (widget.settle && !_reduced) _settle.forward(from: 0);
   }
 
   void _finish() {

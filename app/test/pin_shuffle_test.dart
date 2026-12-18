@@ -179,6 +179,7 @@ void main() {
         int prompt, {
         bool enabled = true,
         bool reduced = false,
+        bool settle = true,
         bool canDelete = true,
       }) async {
         await tester.pumpWidget(
@@ -195,6 +196,7 @@ void main() {
                     onDigit: (v) => last = v,
                     onDelete: () => deleted = true,
                     enabled: enabled,
+                    settle: settle,
                     canDelete: canDelete,
                   ),
                 ),
@@ -243,6 +245,9 @@ void main() {
       expect(last, 6);
       await tester.sendKeyEvent(LogicalKeyboardKey.numpad3);
       expect(last, 3);
+      await mount(4, settle: false);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(alpha(), 1, reason: 'a first appearance does not move');
       await mount(2, reduced: true);
       expect(positions(), isNot(equals(before)));
       expect(alpha(), 1);

@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'password_keyboard.dart';
+import 'password_keyboard_presence.dart';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -47,10 +49,14 @@ class CredentialRouteForm extends StatefulWidget {
     this.titleKey,
     this.registerShape,
     this.methodOrigin,
+    this.settlePinKeypad = false,
   });
 
   final CredentialRouteController controller;
   final CredentialFormState frame;
+
+  /// A wrong PIN replaced a visible keypad, so its new order settles into view.
+  final bool settlePinKeypad;
   final CredentialMethodShape? methodOrigin;
   final GlobalKey? markKey, titleKey;
   final VoidCallback Function(CredentialMethodShape Function())? registerShape;
@@ -128,7 +134,6 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   double? _lastViewportWidth;
   TextScaler? _lastTextScaler;
   final _passwordRules = GlobalKey();
-  final _passwordInputGroup = Object();
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
@@ -140,6 +145,30 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   CredentialFormState get frame => widget.frame;
   bool? _builtIn;
+  late PasswordKeyboardPresence _keyboard;
+  bool _leavingVaultKeyboard = false;
+  bool _reduced = false;
+  bool get _wantsVaultKeyboard =>
+      _builtIn == true && !_leavingVaultKeyboard && _enabled;
+
+  void _syncKeyboard() {
+    if (!mounted) return;
+    if (_wantsVaultKeyboard) {
+      _keyboard.show(
+        frame.identity,
+        PasswordKeyboardClient(
+          signing: frame.signing != null,
+          onKey: _type,
+          onDelete: () => _type(null),
+          onSystemKeyboard: _useSystemKeyboard,
+        ),
+        move: !_reduced,
+      );
+    } else {
+      _keyboard.hide(frame.identity, move: !_reduced);
+    }
+  }
+
   bool get _awaitingPreference =>
       frame.method == CredentialMethod.password &&
       widget.controller.passwordKeyboard != null &&
@@ -148,7 +177,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       !_retired && !_awaitingPreference && widget.controller.inputEnabled;
 
   void _type(int? code) {
-    if (!mounted || !_enabled || _builtIn != true) return;
+    if (!mounted || !_wantsVaultKeyboard) return;
     final second =
         frame.combinedPassword &&
         (_confirmationFocus.hasFocus ||
@@ -163,13 +192,23 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   /// Leaves the Vault keyboard for this prompt only. Nothing typed on it may
   /// reach the system editor, and the saved preference stays as it is.
   void _useSystemKeyboard() {
-    if (!mounted || !_enabled || _builtIn != true) return;
+    if (!mounted || !_wantsVaultKeyboard) return;
     _password.clear();
     _confirmation.clear();
-    // Reuse the form's post-frame autofocus once the system field is mounted.
     _primaryFocus.unfocus();
     _confirmationFocus.unfocus();
+    // One keyboard leaves before the other arrives, so the form follows each.
+    _keyboard.position.addListener(_vaultKeyboardMoved);
+    setState(() => _leavingVaultKeyboard = true);
+  }
+
+  void _vaultKeyboardMoved() {
+    if (_keyboard.position.value != 0) return;
+    _keyboard.position.removeListener(_vaultKeyboardMoved);
+    if (!mounted) return;
+    // Reuse the form's post-frame autofocus once the system field is mounted.
     setState(() {
+      _leavingVaultKeyboard = false;
       _builtIn = false;
       _focusedPasswordField = null;
       _focused = false;
@@ -196,6 +235,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     _primaryFocus.addListener(_passwordFocusChanged);
     _confirmationFocus.addListener(_passwordFocusChanged);
     _scheduleDelayTick();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keyboard = PasswordKeyboardScope.of(context);
+    _reduced = VaultMotion.reduced(context);
   }
 
   void _scheduleDelayTick() {
@@ -772,7 +818,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   Widget _passwordRegion(Widget child, {bool dismissOutside = false}) =>
       TapRegion(
-        groupId: _passwordInputGroup,
+        groupId: PasswordKeyboardPresence.tapGroup,
         onTapOutside: dismissOutside
             ? (event) {
                 final fieldContext = _primaryField.currentContext;
@@ -848,6 +894,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           onDigit: _digit,
           onDelete: _delete,
           enabled: _enabled,
+          settle: widget.settlePinKeypad,
           canDelete: _enabled && _count > 0,
           focusNode: _primaryFocus,
         ),
@@ -1369,23 +1416,18 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         // A later preference change must not replace a live editor.
         if (!preference.busy) _builtIn ??= preference.useVaultKeyboard;
         if (_builtIn != true) return _systemForm(context);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
         return PasswordKeyboardLayout(
           signing: frame.signing != null,
+          position: _reduced
+              ? AlwaysStoppedAnimation(_wantsVaultKeyboard ? 1 : 0)
+              : _keyboard.position,
           form: KeyboardInsetScope(
             progress: 0,
             shownInset: 0,
             targetInset: 0,
             child: Builder(builder: _buildPage),
           ),
-          keyboard: _enabled
-              ? _passwordRegion(
-                  VaultPasswordKeyboard(
-                    onKey: _type,
-                    onDelete: () => _type(null),
-                    onSystemKeyboard: _useSystemKeyboard,
-                  ),
-                )
-              : const SizedBox.shrink(),
         );
       },
     );
@@ -1880,6 +1922,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   void dispose() {
+    _keyboard.position.removeListener(_vaultKeyboardMoved);
+    _keyboard.hide(frame.identity, move: !_reduced);
     _unregisterShape?.call();
     _primaryFocus.removeListener(_passwordFocusChanged);
     _confirmationFocus.removeListener(_passwordFocusChanged);

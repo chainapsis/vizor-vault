@@ -7,6 +7,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
+import 'password_keyboard_presence.dart';
 
 /// Owns only the visible page and one-shot Shift. The form owns both editors.
 class VaultPasswordKeyboard extends StatefulWidget {
@@ -383,21 +384,22 @@ class _VaultPasswordKeyboardState extends State<VaultPasswordKeyboard> {
   }
 }
 
-/// Use the actual window regions once, keeping the editor subtree mounted
-/// across compact, folded and two-pane layouts. Never synthesize IME insets.
-class PasswordKeyboardLayout extends StatelessWidget {
-  const PasswordKeyboardLayout({
-    super.key,
-    required this.signing,
-    required this.form,
-    required this.keyboard,
+/// Window regions for the form and the panel, shared so both move together.
+class _KeyboardRegions {
+  const _KeyboardRegions._({
+    required this.area,
+    required this.companion,
+    required this.height,
+    required this.travel,
+    required this.hidden,
+    required this.scale,
   });
-  final bool signing;
-  final Widget form;
-  final Widget keyboard;
+  final Rect area;
+  final Rect? companion;
+  final double height, travel, scale;
+  final bool hidden;
 
-  @override
-  Widget build(BuildContext context) {
+  static _KeyboardRegions of(BuildContext context, {required bool signing}) {
     final media = MediaQuery.of(context);
     final scale = media.textScaler.scale(20) / 20;
     final regions = VaultWindowLayout.of(
@@ -407,7 +409,6 @@ class PasswordKeyboardLayout extends StatelessWidget {
     );
     final hidden = regions.primary.isEmpty;
     final area = hidden ? const Rect.fromLTWH(0, 0, 320, 568) : regions.primary;
-    final companion = regions.companion;
     // Keep room for the signing instruction and amount above the field.
     final minimumFormHeight = signing ? 280 + 76 * scale : 230 + 64 * scale;
     final height = math.min(
@@ -417,65 +418,198 @@ class PasswordKeyboardLayout extends StatelessWidget {
         math.max(144.0, area.height - minimumFormHeight),
       ),
     );
-    final editor = companion != null
-        ? area
-        : Rect.fromLTRB(area.left, area.top, area.right, area.bottom - height);
-    final panel =
-        companion ??
-        Rect.fromLTRB(area.left, editor.bottom, area.right, area.bottom);
-    Widget pane(Rect rect, Widget child, {double? height}) =>
-        Positioned.fromRect(
-          rect: rect,
-          child: ClipRect(
-            child: MediaQuery(
-              data: media.copyWith(
-                size: Size(rect.width, height ?? rect.height),
-                padding: EdgeInsets.zero,
-                viewInsets: EdgeInsets.zero,
-                viewPadding: EdgeInsets.zero,
-                displayFeatures: const [],
-              ),
-              child: child,
-            ),
-          ),
+    return _KeyboardRegions._(
+      area: area,
+      companion: regions.companion,
+      height: height,
+      // Like the system keyboard, leave through the bottom edge of the window.
+      travel:
+          regions.companion?.height ??
+          height + math.max(0, media.size.height - area.bottom),
+      hidden: hidden,
+      scale: scale,
+    );
+  }
+
+  double _top(double position) =>
+      area.bottom - height + travel * (1 - position);
+
+  Rect editor(double position) => companion != null
+      ? area
+      : Rect.fromLTRB(
+          area.left,
+          area.top,
+          area.right,
+          math.min(area.bottom, _top(position)),
         );
-    // Short landscape windows must still lay out the entire action dock
-    // and at least one editable field. Scroll the pane without replacing it.
-    final formHeight = math.max(editor.height, 208.0 + 54 * scale);
+
+  Rect panel(double position) =>
+      companion?.translate(0, travel * (1 - position)) ??
+      Rect.fromLTWH(area.left, _top(position), area.width, height);
+}
+
+MediaQueryData _paneMedia(MediaQueryData media, Size size) => media.copyWith(
+  size: size,
+  padding: EdgeInsets.zero,
+  viewInsets: EdgeInsets.zero,
+  viewPadding: EdgeInsets.zero,
+  displayFeatures: const [],
+);
+
+/// Use the actual window regions once, keeping the editor subtree mounted
+/// across compact, folded and two-pane layouts. Never synthesize IME insets.
+/// The form ends where the panel begins on every frame of its travel.
+class PasswordKeyboardLayout extends StatelessWidget {
+  const PasswordKeyboardLayout({
+    super.key,
+    required this.signing,
+    required this.position,
+    required this.form,
+  });
+  final bool signing;
+  final Animation<double> position;
+  final Widget form;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final regions = _KeyboardRegions.of(context, signing: signing);
     return ExcludeFocus(
-      excluding: hidden,
+      excluding: regions.hidden,
       child: Offstage(
-        offstage: hidden,
+        offstage: regions.hidden,
         child: ColoredBox(
           color: context.colors.canvas,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              pane(
-                editor,
-                SingleChildScrollView(
-                  primary: false,
-                  child: SizedBox(height: formHeight, child: form),
-                ),
-                height: formHeight,
-              ),
-              pane(
-                panel,
-                Center(
-                  child: SizedBox(
-                    width: panel.width,
-                    height: math.min(
-                      panel.height,
-                      VaultPasswordKeyboard.height(panel.width, scale),
+          child: AnimatedBuilder(
+            animation: position,
+            child: form,
+            builder: (context, form) {
+              final editor = regions.editor(position.value);
+              // Short landscape windows must still lay out the entire action
+              // dock and at least one editable field. Scroll the pane without
+              // replacing it.
+              final formHeight = math.max(
+                editor.height,
+                208.0 + 54 * regions.scale,
+              );
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fromRect(
+                    rect: editor,
+                    child: ClipRect(
+                      child: MediaQuery(
+                        data: _paneMedia(media, Size(editor.width, formHeight)),
+                        child: SingleChildScrollView(
+                          primary: false,
+                          child: SizedBox(height: formHeight, child: form),
+                        ),
+                      ),
                     ),
-                    child: keyboard,
                   ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
+}
+
+/// The one Vault keyboard panel, above every form that borrows it.
+/// A closing panel is paint only and takes no input.
+class PasswordKeyboardPanel extends StatelessWidget {
+  const PasswordKeyboardPanel({super.key, required this.presence});
+  final PasswordKeyboardPresence presence;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: presence,
+    builder: (context, _) => AnimatedBuilder(
+      animation: presence.position,
+      child: TapRegion(
+        groupId: PasswordKeyboardPresence.tapGroup,
+        child: VaultPasswordKeyboard(
+          key: ValueKey(presence.owner),
+          onKey: presence.key,
+          onDelete: presence.delete,
+          onSystemKeyboard: presence.useSystemKeyboard,
+        ),
+      ),
+      builder: (context, keyboard) {
+        if (!presence.open && presence.position.value == 0) {
+          return const SizedBox.shrink();
+        }
+        final media = MediaQuery.of(context);
+        final regions = _KeyboardRegions.of(context, signing: presence.signing);
+        if (regions.hidden) return const SizedBox.shrink();
+        final panel = regions.panel(presence.position.value);
+        final companion = regions.companion;
+        final clip =
+            companion ??
+            Rect.fromLTRB(
+              regions.area.left,
+              regions.area.top,
+              regions.area.right,
+              media.size.height,
+            );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fromRect(
+              rect: clip,
+              child: ClipRect(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: panel.top - clip.top,
+                      // Cover the safe area below the keys as well.
+                      height: companion != null
+                          ? panel.height
+                          : panel.height + media.size.height,
+                      child: IgnorePointer(
+                        ignoring: !presence.open,
+                        child: ExcludeSemantics(
+                          excluding: !presence.open,
+                          child: ExcludeFocus(
+                            excluding: !presence.open,
+                            child: ColoredBox(
+                              color: context.colors.canvas,
+                              child: Align(
+                                alignment: companion != null
+                                    ? Alignment.center
+                                    : Alignment.topCenter,
+                                child: SizedBox(
+                                  width: panel.width,
+                                  height: math.min(
+                                    panel.height,
+                                    VaultPasswordKeyboard.height(
+                                      panel.width,
+                                      regions.scale,
+                                    ),
+                                  ),
+                                  child: MediaQuery(
+                                    data: _paneMedia(media, panel.size),
+                                    child: keyboard!,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
