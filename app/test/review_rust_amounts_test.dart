@@ -1,3 +1,5 @@
+import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,16 +9,9 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultAmountText;
 import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_collection_review.dart';
-import 'package:vizor_vault/features/signing/review/review_details_components.dart'
-    show ReviewSheetSummaryRow;
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_details.dart'
-    show SpendRetainedSummary;
 import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 
 import 'support/independent_adapter_fixtures.dart';
@@ -71,16 +66,19 @@ Future<void> _pump(WidgetTester tester, Widget child) async {
   await tester.pumpAndSettle();
 }
 
-Finder _amountIn(Finder row, int value) => find.descendant(
-  of: row,
-  matching: find.byWidgetPredicate(
-    (widget) => widget is VaultAmountText && widget.amount == value,
-  ),
-);
+Future<void> _pumpDetails(
+  WidgetTester tester,
+  NativeSigningRoundReview round,
+) async {
+  _tallPage(tester);
+  await tester.pumpWidget(
+    MaterialApp(theme: buildAppTheme(Brightness.light), home: _details(round)),
+  );
+  await tester.pumpAndSettle();
+}
 
-Finder _sheetRow(String label) => find.byWidgetPredicate(
-  (widget) => widget is ReviewSheetSummaryRow && widget.label == label,
-);
+Widget _details(NativeSigningRoundReview round) =>
+    RoundDetailsScreen(round: round, walletName: 'Vault 1', onBack: () {});
 
 DetailRow _detailRow(WidgetTester tester, String label) => tester.widget(
   find.byWidgetPredicate(
@@ -175,23 +173,12 @@ void main() {
     final source = _displayCapture('linked-transparent-parent.json');
     final outgoing = _presentation(source, 'external_outgoing_zat');
     expect(outgoing, greaterThan(0));
-    await _pump(tester, SigningRoundReviewBody(review: _decode(source)));
+    final round = _decode(source);
+    await _pumpDetails(tester, round);
     expect(
-      _amountIn(_sheetRow(ScreenCopy.toRecipients), outgoing),
-      findsOneWidget,
+      _detailRow(tester, ScreenCopy.toRecipients).value,
+      round.network.amount(outgoing),
     );
-  });
-
-  testWidgets('a Sapling move presents Rust retained value', (tester) async {
-    final source = independentNativeReview('sapling-self.json').review;
-    final retained = _member(source, 0, 'retained_zat');
-    expect(retained, greaterThan(0));
-    await _pump(tester, SigningRoundReviewBody(review: _decode(source)));
-    final summary = tester.widget<SpendRetainedSummary>(
-      find.byType(SpendRetainedSummary),
-    );
-    expect(summary.retainedZat, retained);
-    expect(_amountIn(_sheetRow(ScreenCopy.backToYou), retained), findsWidgets);
   });
 
   for (final (name, source) in [
@@ -311,18 +298,11 @@ void main() {
       null,
     ),
     (
-      'retained value',
-      'retained_zat',
-      member,
-      independentNativeReview('sapling-self.json').review,
-      (NativeSigningRoundReview round) => SigningRoundReviewBody(review: round),
-    ),
-    (
       'external outgoing value',
       'external_outgoing_zat',
       shown,
       _displayCapture('linked-transparent-parent.json'),
-      (NativeSigningRoundReview round) => SigningRoundReviewBody(review: round),
+      _details,
     ),
     (
       'round unlisted change',
@@ -360,12 +340,15 @@ void main() {
           await tester.pumpAndSettle();
         }
       } else {
-        await _pump(tester, build(round));
+        if (build == _details) {
+          await _pumpDetails(tester, round);
+        } else {
+          await _pump(tester, build(round));
+        }
       }
       expect(
         find.byWidgetPredicate(
           (widget) =>
-              (widget is VaultAmountText && widget.amount == sentinel) ||
               (widget is DetailRow &&
                   widget.value == round.network.amount(sentinel)) ||
               (widget is Text && widget.data == round.network.amount(sentinel)),

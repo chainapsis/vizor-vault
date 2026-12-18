@@ -11,7 +11,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 
 import 'support/synthetic_round_amounts.dart';

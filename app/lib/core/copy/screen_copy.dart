@@ -34,7 +34,6 @@ abstract final class ScreenCopy {
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const quantumSafeAddress = 'Quantum-Safe address';
-  static const quantumSafeFunds = 'Quantum-Safe funds';
   static const moveToQuantumSafeFunds = 'Move to Quantum-Safe funds';
   static const withdrawFromQuantumSafeFunds =
       'Withdraw from Quantum-Safe funds';
@@ -156,7 +155,7 @@ abstract final class ScreenCopy {
       "Scan only with your Vizor Wallet. Anyone who scans this can see this vault's Sapling activity.";
   static const responseInstruction =
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
-  static const intentTotal = 'Total', intentNone = 'None';
+  static const intentNone = 'None';
   static const fromPrefix = 'From ';
   static const transparentAmounts = 'Transparent addresses and amounts';
   static const crossPoolAmounts = 'Amounts moving between pools';
@@ -412,7 +411,6 @@ abstract final class ScreenCopy {
       : '$count transactions have no expiry';
   static String expiryLabel(int height) =>
       height == 0 ? expiry : expiresAtBlock;
-  static String expiryValue(int height) => height == 0 ? noExpiry : '$height';
   static const ironwood = 'Ironwood';
   static const transparent = 'Transparent';
   static const sapling = 'Sapling';
@@ -420,53 +418,22 @@ abstract final class ScreenCopy {
   static const signingWith = 'Signing with';
   static const zcashMainnet = 'Zcash mainnet';
   static const zcashTestnet = 'Zcash testnet';
-  static const spendingFrom = 'Spending from';
   static const shield = 'Shield';
   static const send = 'Send';
   static const shieldingTransaction = 'Shielding transaction';
   static const shieldedOutput = 'Shielded output';
   static const move = 'Move';
-  static const becomesPrivate = 'Becomes private';
   static const staysInWallet = 'Stays in your wallet';
   static const movedWithinWallet = 'Moved within your wallet';
-  static const publicRecipient = 'Public recipient';
-  static const includesPublicRecipient = 'Includes a public recipient';
-  static const includesPublicFunds = 'Includes public funds';
-  static const checkedPayment = 'Checked payment';
-  static const privatePayment = 'Private payment';
   static const shieldedRecipient = 'Shielded recipient';
-  static const shieldedRecipients = 'Shielded recipients';
-  static const shieldingPublicSourceDetail =
-      'These funds become shielded in your wallet. Their public source addresses and amounts remain on the blockchain.';
-  static const publicRecipientDetail =
-      'This amount and address will be visible on the blockchain.';
-  static const publicRecipientsDetail =
-      'Public recipient amounts and addresses will be visible on the blockchain.';
   static const transparentAmountsDetail =
       'Transparent addresses and their amounts are public on the blockchain.';
-  static const checkedDestinationDetail =
-      'The complete destination and checked amounts are shown below.';
   static const shieldedRecipientPublicSourceDetail =
       'The recipient is shielded. The source address and amount are public.';
   static const shieldedRecipientPublicOwnOutputDetail =
       'The recipient is shielded. The source and your own output addresses and amounts are public.';
-  static const shieldedRecipientsPublicSourceDetail =
-      'The recipients are shielded. The source address and amount are public.';
-  static const shieldedRecipientUnknownPrivacyDetail =
-      'The recipient is shielded; the source privacy is not established here.';
-  static String sourceSemantics(
-    String account,
-    String amountLabel,
-    String amount,
-    String? pool, [
-    String? addressSource,
-  ]) =>
-      'From $account, ${amountLabel.toLowerCase()} $amount${pool == null ? '' : ', input pool $pool'}${addressSource == null ? '' : ', $addressSource'}';
   static const recipient = 'Recipient';
   static String recipients(int count) => '$count recipients';
-  static const changePool = 'Change pool';
-  static const recipientPool = 'Recipient pool';
-  static const destinationPool = 'Destination pool';
   static const texAddress = 'TEX address';
   static const texPaymentNote =
       'Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.';
@@ -475,19 +442,13 @@ abstract final class ScreenCopy {
   static const combinedFee = 'Combined fee';
   static const texFundingFee = 'Transfer fee';
   static const texPaymentFee = 'Payment fee';
-  static String poolSemantics(String label, String pool) => '$label, $pool';
   static const shieldedPayment = 'Shielded payment';
   static const toRecipient = 'To recipient';
-  static String recipientOrdinal(int index) => 'Recipient $index';
-  static String recipientOf(int index, int count) =>
-      'Recipient $index of $count';
   static const networkFee = 'Network fee';
   static const feeAboveStandardWarning = 'Higher than the usual network fee';
   static const changeIndexUnusualWarning =
       'Change returns to an address a wallet restore may not find.';
   static const backToYou = 'Back to you';
-  static String backToYouOf(int index, int count) =>
-      'Back to you $index of $count';
   static const transactionDetails = 'Transaction details';
   static const transactionDetailsContents = 'Pools, inputs, outputs, expiry';
   static String amountSemantics(String label, String amount) =>
@@ -496,34 +457,18 @@ abstract final class ScreenCopy {
       'Full address, ${reviewAddressGroups(address).join(' ')}';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
-  static String messageSemantics(String message) => '$memo, $message';
-  static String rawMemoBytesSemantics(String rawHex) =>
-      'Raw memo bytes, $rawHex';
-  static String rawZeroMemoBytes(int count) =>
-      'Raw memo bytes, $count zero bytes';
-  static String rawMemoPrefixWithZeroBytes(String prefix, int count) =>
-      'Raw memo bytes, $prefix, plus $count zero bytes';
-  static String addedZeroBytes(int count) => '+ $count zero bytes';
-  static String showAllMemoBytes(int count) => 'Show all $count memo bytes';
   static String transactionCount(int count) => '$count transactions';
   static const linkedSequence =
       'This request is part of a linked transaction sequence.';
   static const toRecipients = 'To recipients';
   static String addressBelongsTo(String account) =>
       'This address belongs to $account';
-  static String rawMemoOutput(int index) => 'Raw memo bytes · Output $index';
   static const scheduledAtBlock = 'Scheduled at block';
   static const targetBlock = 'Target block';
-  static String parentEffectHash(int index) =>
-      'Parent transaction $index effect hash';
   static const offlineChainLimit =
       'This offline signer cannot check the current chain height or whether inputs remain unspent.';
   static const requestDigest = 'Request digest';
   static const effectHash = 'Effect hash';
-  static const shieldedSignatureHash = 'Shielded signature hash';
-  static const linkedTransactionDetails = 'Linked transaction details';
-  static const linkedOutputsDetail =
-      'These verified outputs are used by another transaction in this operation.';
   static String fromTransaction(int index) => 'From transaction $index';
   static String outputOrdinal(int index) => 'Output $index';
   static const delegate = 'Delegate';
@@ -545,19 +490,11 @@ abstract final class ScreenCopy {
   static const oneTimeAddress = 'One-time address';
   static const transparentAddress = 'Transparent address';
   static const funding = 'Funding';
-  static const feeAndExpiry = 'Fee & expiry';
   static const inputs = 'Inputs';
   static const outputs = 'Outputs';
-  static const technicalDetails = 'Technical details';
-  static const hashesAndMemoBytes = 'Hashes and memo bytes';
   static const net = 'Net';
   static String inputOrdinal(int index) => 'Input $index';
-  static const mixedAddresses = 'Mixed addresses';
-  static const poolNetDetail =
-      'Pool net is inputs minus outputs. The sum of pool nets equals the verified network fee.';
   static const keep = 'Keep';
-  static String inputCount(int count) =>
-      '$count ${count == 1 ? 'input' : 'inputs'}';
 
   // Shared signing request flow.
   static const checkingRequest = 'Checking request';

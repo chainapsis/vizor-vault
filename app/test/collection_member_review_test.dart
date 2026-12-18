@@ -15,7 +15,7 @@ import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/review/review_format.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 

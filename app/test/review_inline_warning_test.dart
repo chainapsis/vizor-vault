@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 
 import 'support/design_capture.dart';
 

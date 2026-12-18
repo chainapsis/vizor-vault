@@ -15,8 +15,6 @@ import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -30,7 +28,6 @@ import 'support/request_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/shared_spend_fixture_service.dart';
-import 'support/spend_review_fixtures.dart';
 
 const _phoneViewports = <CaptureViewport>[
   (
@@ -119,38 +116,6 @@ Widget _frame(
     home: child,
   ),
 );
-
-Widget _reviewFrame(
-  CaptureViewport viewport,
-  GlobalKey boundary, {
-  required String title,
-  required Widget body,
-}) => _frame(
-  viewport,
-  boundary,
-  Scaffold(
-    appBar: AppBar(title: Text(title)),
-    body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: body),
-  ),
-);
-
-Widget _longAmountDetailsFrame(CaptureViewport viewport, GlobalKey boundary) =>
-    _reviewFrame(
-      viewport,
-      boundary,
-      title: 'Review migration',
-      body: VaultDetailsRow(
-        label: 'Transaction details',
-        semanticsIdentifier: VaultSemanticIds.reviewTransactionDetails,
-        child: SpendReviewBody(
-          review: spendReviewFixture('migration-full-precision'),
-          retainedZat: syntheticRetainedZat(
-            spendReviewFixture('migration-full-precision'),
-          ),
-          accountName: AccountDisplayName.defaultAccount0,
-        ),
-      ),
-    );
 
 Future<Widget> _remainingRequestsFrame(
   WidgetTester tester,
@@ -411,24 +376,4 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-
-  testWidgets('long verified amount is visible in transaction details', (
-    tester,
-  ) async {
-    configureCaptureViewport(tester, _phoneViewports.first, safeArea: true);
-    await tester.pumpWidget(
-      _longAmountDetailsFrame(_phoneViewports.first, GlobalKey()),
-    );
-    await tester.pumpAndSettle();
-    final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-    await tester.ensureVisible(details);
-    await tester.tap(details);
-    await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
-    expect(
-      find.textContaining('142.22500001', findRichText: true),
-      findsWidgets,
-    );
-    expect(tester.takeException(), isNull);
-  });
 }

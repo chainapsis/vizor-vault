@@ -109,37 +109,25 @@ void main() {
           final track = tester.getRect(control);
           final semantics = tester.ensureSemantics();
           final label = find.byKey(const ValueKey('slide-to-approve-label'));
-          double labelOpacity() => tester
-              .widget<Opacity>(
-                find.ancestor(of: label, matching: find.byType(Opacity)).first,
-              )
-              .opacity;
           void expectSemanticLabel() => expect(
             tester.getSemantics(find.byType(SlideToApprove)).label,
             'Slide to sign',
           );
-          expect(labelOpacity(), 1);
           expectSemanticLabel();
           final prefix =
               'pill-${tone.name}-${dense ? 'dense' : 'normal'}-${brightness.name}';
           await _capture(tester, boundary, '$prefix-idle', {
             'state': 'idle; full visual and semantic label',
-            'labelOpacity': labelOpacity(),
           });
           final gesture = await tester.startGesture(tester.getCenter(knob));
           await gesture.moveBy(Offset(tester.getSize(knob).width / 2, 0));
           await tester.pump();
-          expect(labelOpacity(), greaterThan(0));
-          expect(labelOpacity(), lessThan(1));
           expectSemanticLabel();
           await _capture(tester, boundary, '$prefix-early', {
-            'state':
-                'early drag; visual label fading, semantic label unchanged',
-            'labelOpacity': labelOpacity(),
+            'state': 'early drag; semantic label unchanged',
           });
           await gesture.moveTo(Offset(track.center.dx, track.center.dy));
           await tester.pump();
-          expect(labelOpacity(), closeTo(1 - .5 / .6, .001));
           expectSemanticLabel();
           final movingKnob = tester.getRect(knob);
           final progress = find.byKey(
@@ -151,19 +139,15 @@ void main() {
             'trackHeight': track.height,
             'knobRight': movingKnob.right,
             'fillRight': fillRect.right,
-            'labelOpacity': labelOpacity(),
           });
           expect(
             fillRect.right,
             closeTo(math.min(track.right, movingKnob.right), 0.01),
           );
-          final paint = tester.widget<DecoratedBox>(
-            find.descendant(of: progress, matching: find.byType(DecoratedBox)),
-          );
-          final decoration = paint.decoration as BoxDecoration;
+          final paint = tester.widget<DecoratedBox>(progress);
           expect(
-            decoration.borderRadius,
-            BorderRadius.circular(VaultRadii.approval),
+            (paint.decoration as ShapeDecoration).shape,
+            const StadiumBorder(),
           );
           final trackClip = tester
               .widgetList<ClipRRect>(
@@ -173,12 +157,12 @@ void main() {
           expect(trackClip.clipper, isNull);
           expect(
             trackClip.borderRadius,
-            BorderRadius.circular(VaultRadii.approval),
+            BorderRadius.circular(track.height / 2),
           );
           final clip = trackClip.borderRadius
               .resolve(Directionality.of(tester.element(control)))
               .toRRect(Offset.zero & track.size);
-          expect(clip.trRadiusX, VaultRadii.approval);
+          expect(clip.trRadiusX, track.height / 2);
           final paragraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: label, matching: find.byType(RichText)),
           );
@@ -206,11 +190,9 @@ void main() {
           expect(completed, 0);
           await gesture.cancel();
           await tester.pumpAndSettle();
-          expect(labelOpacity(), 1);
           expectSemanticLabel();
           await _capture(tester, boundary, '$prefix-cancelled', {
             'state': 'cancelled; label restored without approval',
-            'labelOpacity': labelOpacity(),
           });
           expect(completed, 0);
           expect(tester.takeException(), isNull);

@@ -156,11 +156,7 @@ abstract final class VaultSemanticIds {
   static const reviewTransactionDetails = 'vault.review.transaction_details';
   static const reviewDelegationDetails = 'vault.review.delegation_details';
   static const reviewTechnicalBindings = 'vault.review.technical_bindings';
-  static const reviewMemoExpand = 'vault.review.memo.expand';
   static const reviewSupportDetails = 'vault.review.support_details';
-  static const reviewLinkedTransactionDetails =
-      'vault.review.linked_transaction_details';
-  static const reviewFundingDetails = 'vault.review.funding_details';
 
   static const requestCancel = 'vault.request.cancel';
   static const responseDone = 'vault.response.done';
@@ -197,9 +193,6 @@ abstract final class VaultSemanticIds {
       _reviewOutput(index, 'address');
   static String reviewOutputSummary(int index) =>
       _reviewOutput(index, 'summary');
-  static String reviewOutputPool(int index) => _reviewOutput(index, 'pool');
-  static String reviewOutputMemoExpand(int index) =>
-      _reviewOutput(index, 'memo_expand');
 
   static String settingsProfileImageOption(String id) => switch (id) {
     '01' ||

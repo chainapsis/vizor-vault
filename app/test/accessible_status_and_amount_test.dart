@@ -3,7 +3,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -65,32 +64,6 @@ void main() {
         32,
       );
       expect(t.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'long amount and TAZ occupy one complete visible line at 200 percent',
-    (t) async {
-      final semantics = t.ensureSemantics();
-      await t.pumpWidget(
-        host(const VaultAmountText(14222500001, style: VaultType.value)),
-      );
-      final p = paragraph(t, find.byType(VaultAmountText));
-      final value = p.text.toPlainText(includeSemanticsLabels: false);
-      expect(value, '142.22500001\u00a0TAZ');
-      final boxes = p.getBoxesForSelection(
-        TextSelection(baseOffset: 0, extentOffset: value.length),
-      );
-      expect(boxes, hasLength(1));
-      final actual = MatrixUtils.transformRect(
-        p.getTransformTo(null),
-        boxes.single.toRect(),
-      );
-      final amountBounds = t.getRect(find.byType(VaultAmountText));
-      expect(actual.width, lessThanOrEqualTo(amountBounds.width + .1));
-      expect(find.bySemanticsLabel('142.22500001 TAZ'), findsOneWidget);
-      expect(t.takeException(), isNull);
-      semantics.dispose();
     },
   );
 

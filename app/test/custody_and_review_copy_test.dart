@@ -93,9 +93,7 @@ void main() {
 
   test('expiry and verified output labels use approved presentation', () {
     expect(ScreenCopy.expiryLabel(0), 'Expiry');
-    expect(ScreenCopy.expiryValue(0), 'No expiry');
     expect(ScreenCopy.expiryLabel(42), 'Expires at block');
-    expect(ScreenCopy.expiryValue(42), '42');
     expect(ScreenCopy.movedWithinWallet, 'Moved within your wallet');
     expect(ScreenCopy.texAddress, 'TEX address');
   });
