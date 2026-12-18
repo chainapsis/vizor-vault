@@ -846,6 +846,72 @@ fn cancelled_flow_failure_is_not_an_error_event() {
 }
 
 #[test]
+fn unknown_protocol_and_uppercase_retired_headers_close_with_their_refusal() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    for address_only in [false, true] {
+        let (ticket, _) = start(address_only);
+        let retired = fragment(ticket, "UR:VV-SIGN-REQUEST/public");
+        assert_eq!(
+            retired.effects & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+            LIFECYCLE_EFFECT_UNIFIED_RETIRE
+        );
+        assert_eq!(
+            snapshot(ticket).refusal,
+            VaultNativeStatus::RetiredRequest as u32
+        );
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+    let (ticket, _) = start(false);
+    let unknown = fragment(ticket, "ur:vv-future/a");
+    assert_eq!(
+        unknown.effects & LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+        LIFECYCLE_EFFECT_UNIFIED_RETIRE
+    );
+    assert_eq!(
+        snapshot(ticket).refusal,
+        VaultNativeStatus::UnsupportedVersion as u32
+    );
+    let notice = crate::vault_flow_notice(ticket);
+    // SAFETY: The buffer is released once below.
+    let text = unsafe { std::slice::from_raw_parts(notice.data, notice.len) };
+    assert!(std::str::from_utf8(text).unwrap().contains("unsupported_version"));
+    // SAFETY: The pointer came from this library and is released once here.
+    unsafe { crate::vault_mobile_free(notice) };
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn consumed_ready_state_rejects_later_mailbox_failure() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    let _first = request_candidate(ticket);
+    assert_eq!(
+        crate::round_abi::adopt_unified_round_ticket(ticket).status,
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let expected = snapshot(ticket).expected_fragments;
+    assert_eq!(
+        report(ticket, FLOW_REPORT_READY, expected, expected).effects,
+        LIFECYCLE_EFFECT_UNIFIED_CHANGED
+    );
+    let ready = snapshot(ticket);
+    assert_eq!(crate::vault_flow_consume(ticket, ready.revision), FLOW_CONSUME_CONSUMED);
+    let failed = report(ticket, FLOW_REPORT_FAILURE, FLOW_CODE_CANCELLED, 0);
+    assert_eq!(failed.status, VaultNativeStatus::Internal);
+    assert_eq!(
+        snapshot(ticket).flags & FLOW_FLAG_MAILBOX_FAULT,
+        FLOW_FLAG_MAILBOX_FAULT
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
