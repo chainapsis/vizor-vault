@@ -1625,16 +1625,23 @@ class AppController extends ChangeNotifier {
 
   bool get showingReceiveAddress => _accountReveal.showingReceiveAddress;
   bool get receiveQuantumSafe => _accountReveal.receiveQuantumSafe;
-  bool get quantumSafeReceiveAvailable =>
-      _accountReveal.quantumSafeReceiveAvailable;
   bool get accountQuantumStorageAvailable =>
       _accountReveal.accountQuantumStorageAvailable;
   bool get waitingForReceiveAddress => _accountReveal.waitingForReceiveAddress;
+
+  /// A finished private page is only waiting for native cleanup. The stage
+  /// still blocks new work; the shell already shows where the page returns to.
+  bool get returningToShell =>
+      _accountReveal.leaving ||
+      (stage == AppStage.addressCheck &&
+          !addresses.covered &&
+          addresses.phase == AddressPhase.closing &&
+          addresses.message == null);
   bool get canOpenAccountReveal => _accountReveal.canOpen;
 
   void openAccountReveal() => _accountReveal.open(receiveAddress: false);
   void openReceiveAddress() => _accountReveal.open(receiveAddress: true);
-  Future<void> selectReceiveAddress({required bool quantumSafe}) =>
+  void selectReceiveAddress({required bool quantumSafe}) =>
       _accountReveal.selectReceiveAddress(quantumSafe: quantumSafe);
   Future<void> rotateReceiveAddress() => _accountReveal.rotateReceiveAddress();
   Future<void> checkFromReceiveAddress() =>

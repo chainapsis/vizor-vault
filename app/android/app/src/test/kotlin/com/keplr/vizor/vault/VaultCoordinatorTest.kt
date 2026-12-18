@@ -1753,7 +1753,7 @@ class VaultCoordinatorTest {
 
     /** A purpose-6 read whose commit stands in for the protected record and the JNI call. */
     private class PqAccountRead(
-        private val derive: () -> ByteArray = { syntheticPqAddressDisplay() },
+        private val derive: () -> ByteArray = { syntheticReceiveAddressDisplay() },
         private val onCommit: () -> Unit = {},
     ) : VaultSelectedAuthorization {
         var commits = 0
@@ -1780,24 +1780,24 @@ class VaultCoordinatorTest {
         (checkNotNull(this).exceptionOrNull() as VaultFailure).code
 
     private fun preparedAddress(f: Fixture) {
-        f.sessions.finishExport = { ByteArray(4) + syntheticPqAddressDisplay() }
+        f.sessions.finishExport = { ByteArray(4) + syntheticReceiveAddressDisplay() }
     }
 
-    @Test fun quantumSafeAddressUsesViewingExportWithoutAnotherCredentialOrRead() {
+    @Test fun receiveAddressesUseOneViewingExportWithoutAnotherCredentialOrRead() {
         for (policy in WalletSigningPolicy.entries) {
             val f = fixture(); f.existingVault(); preparedAddress(f)
             f.biometricPresenter.policy = policy
             val reads = f.keys.loads
             for (id in listOf("4e".repeat(32), "4f".repeat(32))) {
                 var result: Result<ByteArray?>? = null
-                f.coordinator.revealPqReceiveAddress(id) { result = it }
+                f.coordinator.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it }
                 f.scheduler.drain()
                 assertTrue(f.passcodePresenter.presentations.isEmpty())
                 assertFalse(f.biometricPresenter.pending)
                 assertEquals(reads, f.keys.loads)
                 assertEquals(0, f.accountCredentialComparisons)
-                assertArrayEquals(syntheticPqAddressDisplay(), result!!.getOrThrow())
-                assertEquals(3, f.sessions.exportBegins.last().first)
+                assertArrayEquals(syntheticReceiveAddressDisplay(), result!!.getOrThrow())
+                assertEquals(AndroidAccountExportKind.RECEIVE_ADDRESS.nativeValue, f.sessions.exportBegins.last().first)
                 assertArrayEquals(decodeAccountExportIntent(id), f.sessions.exportBegins.last().second)
                 f.coordinator.discardResponse { assertTrue(it.isSuccess) }
                 f.scheduler.drain()
@@ -1808,11 +1808,11 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun quantumSafeAddressPublishesTheAccountRevealReplyAndErasesNativeCopies() {
+    @Test fun receiveAddressesPublishTheAccountRevealReplyAndEraseNativeCopies() {
         val f = fixture(); f.existingVault(); preparedAddress(f)
         val id = "4f".repeat(32)
         var result: Result<ByteArray?>? = null
-        f.coordinator.revealPqReceiveAddress(id) { result = it }
+        f.coordinator.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it }
         f.scheduler.drain()
         val exported = result!!.getOrThrow()!!
         val channel = RecordingAccountChannelResult()
@@ -1820,17 +1820,17 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertEquals(1, channel.successCalls)
         assertEquals(id, channel.publishedId)
-        assertArrayEquals(syntheticPqAddressDisplay(), channel.serializedDisplay)
+        assertArrayEquals(syntheticReceiveAddressDisplay(), channel.serializedDisplay)
         assertTrue(exported.all { it == 0.toByte() })
         assertTrue(channel.borrowedDisplay!!.all { it == 0.toByte() })
         assertFalse(f.coordinator.isBusy)
     }
 
-    @Test fun cancelledOrClosedQuantumSafeAddressNeverKeepsTheDisplay() {
+    @Test fun cancelledOrClosedReceiveAddressesNeverKeepTheDisplay() {
         for (step in listOf("cancel", "afterDisplay", "background")) {
             val f = fixture(); f.existingVault(); preparedAddress(f)
             var result: Result<ByteArray?>? = null
-            f.coordinator.revealPqReceiveAddress("50".repeat(32)) { result = it }
+            f.coordinator.exportAccount("50".repeat(32), AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it }
             var cleanup: Result<Unit>? = null
             when (step) {
                 "cancel" -> f.coordinator.cancel { cleanup = it }
@@ -1851,7 +1851,7 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun quantumSafeAddressRefusalsKeepTheirCodeWithoutReadingCustody() {
+    @Test fun receiveAddressRefusalsKeepTheirCodeWithoutReadingCustody() {
         for ((status, code) in listOf(15 to VaultFailureCode.UNAVAILABLE,
             3 to VaultFailureCode.BINDING_MISMATCH, 32 to VaultFailureCode.NATIVE)) {
             val f = fixture(); f.existingVault()
@@ -1859,7 +1859,7 @@ class VaultCoordinatorTest {
             f.native.viewingReady = true
             f.sessions.finishExport = { ByteBuffer.allocate(4).putInt(status).array() }
             var result: Result<ByteArray?>? = null
-            f.coordinator.revealPqReceiveAddress("51".repeat(32)) { result = it }
+            f.coordinator.exportAccount("51".repeat(32), AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it }
             f.scheduler.drain()
             assertEquals(code, result.failureCode())
             assertEquals(reads, f.keys.loads)
@@ -1868,23 +1868,23 @@ class VaultCoordinatorTest {
         }
     }
 
-    @Test fun quantumSafeAddressRefusesADisplayAcrossARustTransition() {
+    @Test fun receiveAddressesRefuseADisplayAcrossARustTransition() {
         val f = fixture(); f.existingVault()
-        val packet = ByteArray(4) + syntheticPqAddressDisplay()
+        val packet = ByteArray(4) + syntheticReceiveAddressDisplay()
         f.sessions.finishExport = { f.admission.transition {}; packet }
         var result: Result<ByteArray?>? = null
-        f.coordinator.revealPqReceiveAddress("52".repeat(32)) { result = it }
+        f.coordinator.exportAccount("52".repeat(32), AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it }
         f.scheduler.drain()
         assertEquals(VaultFailureCode.CANCELLED, result.failureCode())
         assertTrue(packet.all { it == 0.toByte() })
         assertFalse(f.coordinator.isBusy)
     }
 
-    @Test fun quantumSafeAddressRejectsAnUnboundIdBeforeAnyExport() {
+    @Test fun receiveAddressesRejectAnUnboundIdBeforeAnyExport() {
         for (id in listOf("09".repeat(31), "ab".repeat(32).uppercase(), "00".repeat(32))) {
             val f = fixture(); f.existingVault()
             var result: Result<ByteArray?>? = null
-            f.coordinator.revealPqReceiveAddress(id) { result = it }
+            f.coordinator.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it }
             f.scheduler.drain()
             assertTrue(result!!.isFailure)
             assertTrue(f.sessions.exportBegins.isEmpty())

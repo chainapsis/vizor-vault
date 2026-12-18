@@ -87,12 +87,12 @@ class CredentialWorkCompletionTest {
         }
     }
 
-    @Test fun quantumSafeAddressReachesTheAccountRevealStartOnlyAsACredentialOperation() {
+    @Test fun receiveAddressesReachTheAccountRevealStartOnlyAsACredentialOperation() {
         // Routed to the account reveal parser: a malformed id is refused before admission.
-        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAddress",
+        assertEquals(listOf("invalid_argument"), send("revealReceiveAddress",
             mapOf("operation" to operation, "version" to 1, "id" to "zz")))
         // Without its credential operation it is never admitted.
-        assertEquals(listOf("invalid_argument"), send("revealQuantumSafeAddress",
+        assertEquals(listOf("invalid_argument"), send("revealReceiveAddress",
             mapOf("version" to 1, "id" to "a".repeat(64))))
         assertTrue(WorkLogObserver.observed.isEmpty())
     }

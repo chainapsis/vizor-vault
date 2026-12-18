@@ -492,8 +492,11 @@ fn begin_validates_ready_kind_intent_exclusivity_and_exact_cancel() {
         assert_eq!(*value.intent, intent);
     })
     .unwrap();
-    let unsupported = unsafe { vault_custody_export_begin(6, intent.as_ptr(), intent.len()) };
-    assert_eq!(unsupported.status, VaultNativeStatus::InvalidInput);
+    for unsupported in [3, 6] {
+        let refused =
+            unsafe { vault_custody_export_begin(unsupported, intent.as_ptr(), intent.len()) };
+        assert_eq!(refused.status, VaultNativeStatus::InvalidInput);
+    }
     let mut stale = begun.lease.clone();
     stale.bytes[0] ^= 1;
     assert_eq!(

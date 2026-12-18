@@ -643,8 +643,8 @@ radius and a 3-point stroke.
 - **My address QR.** Check an address is the round action at the end of the
   top bar; the dock holds Done. Size the plate from the room left after the
   actual address/owner content and the Rotate row, capped at 312pt; the
-  Quantum-Safe view keeps the Rotate row's space so both views share one
-  plate size. Retain the 200pt compact limit on narrow or larger-text layouts
+  Quantum-Safe page keeps the Rotate row's space. Each page sizes its plate
+  around its own address, and that size stays fixed while the pages move. Retain the 200pt compact limit on narrow or larger-text layouts
   and the four-module quiet zone.
 
 ### Motion
@@ -707,17 +707,29 @@ the public failure only after the matching destination data and existing native
 proof are adopted; add no per-route paint acknowledgment. Public replicas never retain editors, secret buffers, keyboard
 or authentication callbacks. Do not insert an Opening your wallet page. First My address
 entry waits on Home until its native receive result exists; QR visibility still
-waits for its own presentation lease. Rotation and close conceal private pixels
-immediately while retaining geometry, then show the actual result.
+waits for its own presentation lease. Rotation conceals private pixels
+immediately while retaining geometry, then shows the actual result.
+Done and Back on Account QR, My address and an address result erase private
+pixels at once and return to the page the flow started from in one transition.
+Native cleanup finishes behind that page and still blocks new work until it ends;
+no page in between is drawn.
 On both networks, My address shows a Shielded | Quantum-Safe switch above the plate.
 Follow the [Quantum-Safe receive address policy](docs/SECURITY.md#quantum-safe-receive-address).
-When retry is available, place **Show Quantum-Safe address** above **Done**.
-The owner row reads "{wallet} · transparent" beside the
-Quantum-Safe pool sign, and the view has no rotation. The two choices stack
-when either label cannot fit on one line; in a row one thumb slides under them over 160 ms. Switching views moves the
-plate and details a page sideways over 300 ms on the (0.32, 0.72, 0, 1)
-curve: the view being left steps back 6% and half fades, drawn without its
-address, as the chosen one comes forward. Reduce Motion switches at once.
+One read supplies both addresses and both pages stay mounted, so a switch shows
+the known address and QR from its first frame, with no blank or loading frame.
+The shielded address stays the same until Rotate.
+The Quantum-Safe owner row reads "{wallet} · transparent" beside the
+Quantum-Safe pool sign, and that page has no rotation: the Rotate row fades out with
+the shielded page and keeps its space. The two choices stack
+when either label cannot fit on one line; in a row one thumb slides under them over 160 ms.
+The plate and details are two pages side by side, Shielded first. A tap on the
+switch or a horizontal swipe on the pages moves between them. The pages follow
+the finger, and the switch changes when the finger crosses the half or on a
+fling. After release they settle over 300 ms on the (0.32, 0.72, 0, 1) curve.
+The page being left steps back 6% and half fades as the chosen one comes forward.
+Each switch gives one selection haptic; a swipe that returns gives none.
+Under Reduce Motion the pages do not follow the finger, and a tap or a
+completed swipe switches at once.
 On both networks, Connect Vizor Wallet offers **Shielded + Quantum-Safe keys** and
 **Shielded only** for both base and hidden vaults. The first choice warns that
 Quantum-Safe payments are public on chain.

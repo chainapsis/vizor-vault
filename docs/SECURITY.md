@@ -1099,11 +1099,16 @@ activation and generation checks; failed or cancelled derivation publishes neith
 No keygen runs under viewing/session mutexes. A cached network return or hidden
 close rebinds its own retained pair to the new active generation.
 
-Selecting Quantum-Safe on My address displays the address directly through
-viewing export kind 3. It captures the selected base or hidden pair with a
-counted disclosure claim,
-renders outside owner locks and rechecks publication authority. It requires no
-credential, protected read, seed derivation or keygen. The existing private
+Opening My address makes one read, viewing export kind 2, which returns a fresh
+shielded address and this Quantum-Safe address together. The read captures the
+selected base or hidden pair with a counted disclosure claim, renders outside
+owner locks and rechecks publication authority. It requires no credential,
+protected read, seed derivation or keygen. If either address is unavailable, the
+read returns neither. Dart receives both addresses, including the one the user
+has not selected, but paints that one only when the user selects it or swipes
+toward it. Switching between them makes no native call and keeps the same
+shielded address; Rotate makes a new read. One display id and one lease cover
+both addresses, so closing erases both. The existing private
 presentation owner, hidden-frame ACK and cleanup apply to the display. Lock,
 selection/deletion retirement, faults and whole-owner cleanup drop address pairs
 with their identities and reject late publication. Inactive/background admission

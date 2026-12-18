@@ -386,8 +386,6 @@ internal sealed class VaultOperationLifecycle(
                                 consumeNativeAccountDisplayPacket(sessions.renderAccount(raw))
                             AndroidAccountExportKind.RECEIVE_ADDRESS ->
                                 AccountReveal.validateOwnedDisplay(raw.copyOf(), "receiveAddress")
-                            AndroidAccountExportKind.PQ_RECEIVE_ADDRESS ->
-                                AccountReveal.validateOwnedDisplay(raw.copyOf(), "pqReceiveAddress")
                         }
                     }
                 } finally { raw.fill(0) }

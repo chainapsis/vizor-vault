@@ -46,7 +46,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 }
                 else result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
             }
-            "revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount" -> {
+            "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount" -> {
                 val id = AccountReveal.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid account reveal.", null)
                 else revealAccount(id, result) { completion ->
@@ -56,7 +56,6 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         "revealReceiveAddress" ->
                             activity.nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion)
                         // Same owner, id and concealment; a fresh protected read.
-                        "revealQuantumSafeAddress" -> activity.nativeVault.revealPqReceiveAddress(id, completion)
                         else -> activity.nativeVault.revealPqAccountQr(id, completion)
                     }
                 }

@@ -529,7 +529,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Object get _pageIdentity {
     if (controller.extraWords.presented) return 'extra-word';
     if (controller.recoveryClosing) return (AppStage.welcome, false);
-    if (controller.waitingForReceiveAddress) return AppStage.shell;
+    if (controller.waitingForReceiveAddress || controller.returningToShell) {
+      return AppStage.shell;
+    }
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
       if (frame.phase == SetupFlowPhase.lockChoice) {
@@ -559,6 +561,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   bool get _ordinaryPage =>
       controller.waitingForReceiveAddress ||
+      controller.returningToShell ||
       (controller.stage == AppStage.accountReveal &&
           controller.showingReceiveAddress) ||
       const {
@@ -884,6 +887,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               !controller.showingAdditionIntroduction &&
               !(controller.section == AppSection.settings &&
                   (controller.stage == AppStage.shell ||
+                      controller.returningToShell ||
                       controller.stage == AppStage.offlineUpdate)),
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
@@ -942,6 +946,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.offlineUpdate => OfflineUpdateScreen(
               onDone: controller.closeOfflineUpdate,
             ),
+            _ when controller.returningToShell => _mainShell(),
             AppStage.accountReveal when controller.waitingForReceiveAddress =>
               _mainShell(),
             AppStage.accountReveal =>

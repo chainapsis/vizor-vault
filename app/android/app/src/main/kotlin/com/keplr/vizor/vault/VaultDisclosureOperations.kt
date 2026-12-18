@@ -98,15 +98,6 @@ internal sealed class VaultDisclosureOperations(
     }
 
     /**
-     * The Quantum-Safe receive address: the account reveal's owner and id, with a
-     * viewing-only export of the address prepared during viewing installation.
-     */
-    fun revealPqReceiveAddress(
-        id: String,
-        completion: (Result<ByteArray?>) -> Unit,
-    ) = exportAccount(id, AndroidAccountExportKind.PQ_RECEIVE_ADDRESS, completion)
-
-    /**
      * The account QR with Quantum-Safe keys: the account reveal's owner, id and
      * credential policy, but a fresh purpose-6 protected read instead of the verification-only
      * account export. Nothing is stored.

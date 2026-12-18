@@ -37,7 +37,7 @@ fn expected_address(network: NetworkId, hidden: bool) -> Zeroizing<String> {
 
 fn begin(intent: &[u8]) -> VaultNativeLeaseResult {
     // SAFETY: The borrowed intent remains readable and unchanged throughout this call.
-    unsafe { crate::vault_custody_export_begin(3, intent.as_ptr(), intent.len()) }
+    unsafe { crate::vault_custody_export_begin(2, intent.as_ptr(), intent.len()) }
 }
 
 fn finish(lease: VaultNativeToken) -> Result<Value, VaultNativeStatus> {
@@ -48,7 +48,13 @@ fn finish(lease: VaultNativeToken) -> Result<Value, VaultNativeStatus> {
     }
     assert!(!result.response.data.is_null() && result.response.len != 0);
     let bytes = Zeroizing::new(take(result.response));
-    Ok(serde_json::from_slice(&bytes).unwrap())
+    let mut shown: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(shown["ok"] == true && shown["kind"] == "receiveAddress");
+    assert!(shown["address"] != shown["quantumSafe"]["address"]);
+    // The shielded half is a fresh random address, so compare only this one.
+    let mut quantum_safe = shown["quantumSafe"].take();
+    quantum_safe["network"] = shown["network"].take();
+    Ok(quantum_safe)
 }
 
 fn address() -> Result<Value, VaultNativeStatus> {
@@ -87,7 +93,6 @@ fn repeated_address(network: NetworkId, hidden: bool) -> Value {
         NetworkId::Mainnet => "mainnet",
         NetworkId::Testnet => "testnet",
     };
-    assert!(shown["ok"] == true && shown["kind"] == "pqReceiveAddress");
     assert!(shown["network"] == label);
     let text = shown["address"].as_str().unwrap();
     assert!(text == expected.as_str());
@@ -152,19 +157,6 @@ fn direct_export_requires_viewing_and_an_exact_one_use_lease() {
         Some(VaultNativeStatus::InvalidLease)
     );
     assert!(finish(current.lease).unwrap() == address().unwrap());
-    assert_retired();
-}
-
-#[test]
-fn mainnet_ordinary_receive_remains_available_alongside_key_zero() {
-    let _guard = crate::lock_process_owner_for_test();
-    let _selection = install_base_selection();
-    let pq = address().unwrap();
-    let ordinary = crate::export_api::export_for_test(2);
-    assert_eq!(ordinary.status, VaultNativeStatus::Ok);
-    let shown: Value = serde_json::from_slice(&take(ordinary.response)).unwrap();
-    assert!(shown["network"] == "mainnet" && shown["kind"] == "receiveAddress");
-    assert!(shown["address"] != pq["address"]);
     assert_retired();
 }
 

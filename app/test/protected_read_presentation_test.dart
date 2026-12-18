@@ -17,6 +17,7 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 
 import 'account_service_test.dart' show fixture;
+import 'support/receive_address_fixture.dart';
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -48,6 +49,7 @@ void main() {
             ? AccountDisplay.fromReceiveAddress({
                 'ok': true,
                 'kind': 'receiveAddress',
+                'quantumSafe': quantumSafeHalfFixture(),
                 'network': kSignerNetwork,
                 'address':
                     '${kSignerNetwork == "mainnet" ? "u1" : "utest1"}${"a" * 76}',
