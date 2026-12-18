@@ -48,6 +48,7 @@ final class IOSSigningRoundCoordinator {
     let replacementCandidate: Bool
     var progress: IOSSelectedScanProgress?
     var completion: Completion?
+    var failure: IOSVaultFailure?
     /// Preparation continues here after transient inactivity.
     var resume: (() -> Void)?
     init(id: String, alias: String, token: VaultNativeToken, replacementCandidate: Bool) {
@@ -196,6 +197,7 @@ final class IOSSigningRoundCoordinator {
     guard operation === current else { return }
     let scan = current.scan
     let completion = scan?.completion
+    let failure = scan?.failure
     scan?.completion = nil
     if reply == VAULT_LIFECYCLE_REPLY_STORAGE {
       hasCleanupFault = true; current.storageOwner.block()
@@ -211,17 +213,15 @@ final class IOSSigningRoundCoordinator {
       operation = nil
       current.storageOwner.close()
     }
-    completion?(.failure(.cancelled))
+    completion?(.failure(hasCleanupFault ? .storage : (failure ?? .cancelled)))
   }
 
   /// Reports a failure once and ends what it belongs to.
   func fail(_ current: Operation, _ failure: IOSVaultFailure, whole: Bool = false) {
     if failure != .cancelled {
       native.event(envelope(current, phase: "error", result: errorResult(failure)))
-      let completion = current.scan?.completion
-      current.scan?.completion = nil
+      current.scan?.failure = failure
       if failure == .storage { hasCleanupFault = true; current.storageOwner.block() }
-      completion?(.failure(failure))
     }
     close(current, whole || failure == .storage ? VAULT_LIFECYCLE_ROUND_END : VAULT_LIFECYCLE_ROUND_CANCEL)
   }

@@ -45,6 +45,7 @@ pub use carrier::RoundReviewBinding;
 use carrier::{
     RoundOperation, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest, RoundResponse,
 };
+pub(crate) use clock::validate_now_ms;
 pub(crate) use intake::adopt_unified_ticket_supported_locked;
 pub(super) use intake::replay_unified_first_fragment;
 pub(crate) use intake::scan_begin_supported;
