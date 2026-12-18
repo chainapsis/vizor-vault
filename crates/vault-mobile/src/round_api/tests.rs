@@ -5155,7 +5155,8 @@ fn signing_display_grace_excludes_hidden_review_and_response() {
         );
         let background = crate::viewing_api::lifecycle::tests::auto_lock_event(3, 100, 1, 30);
         assert_eq!(background.lock, 0);
-        assert_eq!(background.timer_ms, 30_000);
+        // The retired display owes its cleanup, so the process is held for it.
+        assert_eq!(background.timer_ms, 50);
         assert_eq!(
             crate::vault_work_retirement(ticket),
             crate::VAULT_WORK_RETIRE_BACKGROUND,

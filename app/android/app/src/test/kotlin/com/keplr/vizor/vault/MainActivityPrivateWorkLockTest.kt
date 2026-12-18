@@ -57,7 +57,8 @@ class MainActivityPrivateWorkLockTest {
         val scope = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java,
             Admit::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             .invoke(activity, kind.enumConstants.single { it.toString() == "WALLET" }, "ab".repeat(32), Admit.START, false)
-        assertEquals(AdmissionFact.FOREGROUND or AdmissionFact.ROOT or AdmissionFact.ROOT_REGISTERED, facts())
+        assertEquals(AdmissionFact.FOREGROUND or AdmissionFact.ROOT or AdmissionFact.ROOT_REGISTERED or
+            AdmissionFact.CAMERA_RETAINED, facts())
         MainActivity::class.java.getDeclaredMethod("finishScope", scope.javaClass,
             Boolean::class.javaPrimitiveType, kotlin.jvm.functions.Function0::class.java)
             .apply { isAccessible = true }.invoke(activity, scope, true, {})

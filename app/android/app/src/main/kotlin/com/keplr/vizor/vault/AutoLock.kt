@@ -16,8 +16,9 @@ internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val fla
     val ticket: Long = 0, val wakeMs: Long = 0, val status: Int = 0) {
     companion object {
         /** A lost result admits nothing, covers, and asks again. */
-        val lost = LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.PUBLISH,
-            LifecycleReply.STORAGE, LifecycleFlag.ENTERED, wakeMs = 1_000, status = VaultStatusCode.INTERNAL)
+        val lost = LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.STOP or
+            LifecycleEffect.RELEASE_CAMERA or LifecycleEffect.PUBLISH, LifecycleReply.STORAGE, wakeMs = 1_000,
+            status = VaultStatusCode.INTERNAL)
         /** Packet: status, effects, reply, flags, ticket, wake milliseconds. */
         fun decode(packet: ByteArray?) = packet?.takeIf { it.size == 32 }?.let(ByteBuffer::wrap)
             ?.let { val status = it.int; LifecycleResult(it.int, it.int, it.int, it.long, it.long, status) } ?: lost
@@ -50,7 +51,9 @@ internal class AndroidLifecycleDriver(
         started.add(host); active()
     }
     fun active() = admitted(send(LifecycleEvent.ACTIVE))
-    fun pause() { send(LifecycleEvent.INACTIVE) }
+    /** Only the paused screen and a replaced one are addressed alone. */
+    fun pause(host: Host) { send(LifecycleEvent.INACTIVE, host = host) }
+    fun replaceScreen(host: Host) { send(LifecycleEvent.DETACHED, host = host) }
     fun stop(host: Host) {
         if (started.remove(host) && started.isEmpty())
             send(LifecycleEvent.BACKGROUND, runCatching(readDelay).getOrDefault(-1).toLong())
@@ -58,10 +61,12 @@ internal class AndroidLifecycleDriver(
     /** Losing the last host is conservative: it always asks for a Lock. */
     fun detach(host: Host) {
         stop(host)
+        send(LifecycleEvent.DETACHED, 1, host)
         hosts.remove(host)
         if (hosts.isEmpty()) lockImmediately()
     }
-    fun lockImmediately() { send(LifecycleEvent.LOCK_NOW) }
+    /** [screenLost]: this process can no longer show private work. */
+    fun lockImmediately(screenLost: Boolean = false) { send(LifecycleEvent.LOCK_NOW, if (screenLost) 1 else 0) }
     fun checkBeforeAdmission() = admitted(send(LifecycleEvent.ADMISSION))
 
     /** [reply] runs now, or when Rust answers the ticket it granted. */
@@ -70,7 +75,7 @@ internal class AndroidLifecycleDriver(
         if (result.reply != 0) reply(result.reply) else replies.getOrPut(result.ticket) { mutableListOf() }.add(reply)
     }
 
-    override fun event(event: Int, ticket: Long, facts: Int) = send(event, ticket, facts)
+    override fun event(event: Int, ticket: Long, facts: Int) = send(event, ticket, own = facts)
     override fun fragment(ticket: Long, text: ByteArray) =
         LifecycleResult.decode(NativeBridge.flowFragment(ticket, text)).also { apply(it, 0) }
     override fun snapshot(ticket: Long) = NativeBridge.flowSnapshot(ticket)
@@ -78,19 +83,20 @@ internal class AndroidLifecycleDriver(
 
     private fun admitted(result: LifecycleResult) = result.flags and LifecycleFlag.ADMITTED != 0
 
-    private fun send(event: Int, arg: Long = 0, own: Int = 0): LifecycleResult {
-        val facts = if (event in setOf(LifecycleEvent.WAKE, LifecycleEvent.USER_LOCK)) hosts.lastOrNull()?.lifecycleFacts() ?: 0 else own
+    private fun send(event: Int, arg: Long = 0, host: Host? = null, own: Int? = null): LifecycleResult {
+        // Any thread may ask for an admission, so it reads only the device.
+        val facts = own ?: if (event == LifecycleEvent.ADMISSION) 0 else (host ?: hosts.lastOrNull())?.lifecycleFacts() ?: 0
         val safe = if (runCatching(deviceSafe).getOrDefault(false)) AdmissionFact.DEVICE_SAFE else 0
         val result = report(event, facts or safe, arg)
         val ticket = if (event == LifecycleEvent.WAKE) arg else 0
-        if (runCatching(scheduler::requireMain).isSuccess) apply(result, ticket) else scheduler.main { apply(result, ticket) }
+        if (runCatching(scheduler::requireMain).isSuccess) apply(result, ticket, host) else scheduler.main { apply(result, ticket) }
         return result
     }
 
     private fun report(event: Int, facts: Int, arg: Long) =
         runCatching { rust(event, scheduler.now(), facts, arg) }.getOrDefault(LifecycleResult.lost)
 
-    private fun apply(result: LifecycleResult, ticket: Long) {
+    private fun apply(result: LifecycleResult, ticket: Long, host: Host? = null) {
         // First, because an effect may report again and its timer is the newer one.
         if (result.wakeMs > 0) {
             timer?.close()
@@ -99,7 +105,7 @@ internal class AndroidLifecycleDriver(
             }
         }
         for (bit in 0 until Int.SIZE_BITS) if (result.effects and (1 shl bit) != 0)
-            hosts.toList().forEach { it.lifecycleEffect(1 shl bit) }
+            (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleEffect(1 shl bit) }
         if (result.flags and LifecycleFlag.DRAIN != 0) scheduler.worker {
             val step = report(LifecycleEvent.DRAIN, 0, 0)
             scheduler.main { apply(step, 0) }

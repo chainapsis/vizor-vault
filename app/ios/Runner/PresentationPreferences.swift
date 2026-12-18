@@ -39,16 +39,18 @@ final class IOSLifecycleDriver {
   deinit { cancelTimer?() }
 
   func admitsProtectedWork() -> Bool { send(VAULT_LIFECYCLE_ADMISSION).flags & VAULT_LIFECYCLE_FLAG_ADMITTED != 0 }
-  func lockImmediately() { send(VAULT_LIFECYCLE_LOCK_NOW) }
-  /// A nil delay is an unreadable preference. True begins a new background.
-  func didEnterBackground(delaySeconds: Int?) -> Bool {
-    send(VAULT_LIFECYCLE_BACKGROUND, delaySeconds.flatMap { UInt64(exactly: $0) } ?? .max).flags & VAULT_LIFECYCLE_FLAG_ENTERED != 0
+  /// `screenLost`: this process can no longer show private work.
+  func lockImmediately(screenLost: Bool = false) { send(VAULT_LIFECYCLE_LOCK_NOW, screenLost ? 1 : 0) }
+  /// A nil delay is an unreadable preference.
+  func didEnterBackground(delaySeconds: Int?) {
+    send(VAULT_LIFECYCLE_BACKGROUND, delaySeconds.flatMap { UInt64(exactly: $0) } ?? .max)
   }
 
   @discardableResult
-  func send(_ event: UInt32, _ arg: UInt64 = 0, facts own: UInt32 = 0,
+  func send(_ event: UInt32, _ arg: UInt64 = 0, facts own: UInt32? = nil,
             within barrier: (() -> VaultLifecycleResult) -> VaultLifecycleResult = { $0() }) -> VaultLifecycleResult {
-    let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | ([VAULT_LIFECYCLE_WAKE, VAULT_LIFECYCLE_USER_LOCK].contains(event) ? facts() : own)
+    // Any thread may ask for an admission, so it reads only the device.
+    let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | (own ?? (event == VAULT_LIFECYCLE_ADMISSION ? 0 : facts()))
     let result = barrier { report(event, now(), seen, arg) }
     let ticket = event == VAULT_LIFECYCLE_WAKE ? arg : 0
     if Thread.isMainThread { apply(result, ticket) } else { DispatchQueue.main.async { self.apply(result, ticket) } }
@@ -515,17 +517,18 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
   }
 }
 
+/// Holds the lease and the brightness to restore. Rust decides who may show.
 final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
   private struct Lease { let id: String; let snapshot: Effects.Snapshot }
   private let effects: Effects
   private var lease: Lease?
   init(effects: Effects) { self.effects = effects }
 
-  func begin(id: String, boostBrightness: Bool, authorized: (String) -> Bool) throws -> Bool {
+  func begin(id: String, facts: UInt32) throws -> Bool {
     precondition(Thread.isMainThread)
-    if let lease { return lease.id == id && authorized(id) }
-    guard authorized(id) else { return false }
-    lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: boostBrightness))
+    let shown = vault_qr_display(facts | (lease.map { $0.id != id } == true ? VAULT_QR_HELD : 0))
+    guard shown & VAULT_QR_SHOW != 0 else { return false }
+    if lease == nil { lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: shown & VAULT_QR_BRIGHT != 0)) }
     return true
   }
   func end(id: String) -> Bool {

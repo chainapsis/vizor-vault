@@ -2,11 +2,11 @@
 //!
 //! Native reports an event with the facts it sees and runs the effects this
 //! returns, from the lowest bit up. It keeps one timer and the replies it owes;
-//! order, waiting, retry and every answer are decided here. `WAKE` and
-//! `USER_LOCK` read every fact; the others read only the device. Events come from
-//! the main thread, except `ADMISSION`, which any thread may ask, and `DRAIN`,
-//! which the native worker runs because it may erase secrets.
-//! Events of an address check belong to `address_flow` and use this same shape.
+//! order, waiting, retry and every answer are decided here. Events come from the
+//! main thread with every fact, except `ADMISSION`, which any thread may ask and
+//! which reads only the device, and `DRAIN`, which the native worker runs because
+//! it may erase secrets. Events of an address check belong to `address_flow` and
+//! use this same shape with the two facts that check reads.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,6 +22,7 @@ pub const LIFECYCLE_INACTIVE: u32 = 2;
 /// `arg` is the Auto-lock delay in seconds. A value other than 0, 30 or 60
 /// means the preference is unreadable.
 pub const LIFECYCLE_BACKGROUND: u32 = 3;
+/// `arg` is one when the screen can no longer show private work.
 pub const LIFECYCLE_LOCK_NOW: u32 = 4;
 /// The timer fired. `arg` is a ticket native still owes a reply, or zero.
 pub const LIFECYCLE_WAKE: u32 = 5;
@@ -31,27 +32,41 @@ pub const LIFECYCLE_ADMISSION: u32 = 6;
 pub const LIFECYCLE_DRAIN: u32 = 7;
 /// `arg` is one when the public frame already replaced the wallet on screen.
 pub const LIFECYCLE_USER_LOCK: u32 = 8;
-/// Closes the extra-word vault. A user asks [`vault_admission`] first;
-/// background retirement does not.
+/// Closes the extra-word vault for a user, who asks [`vault_admission`] first.
+/// `BACKGROUND` closes it by itself.
 pub const LIFECYCLE_CLOSE_HIDDEN: u32 = 9;
 /// A network switch ended. Its answer waits until no Lock or hidden close is
 /// still draining, so the caller's next request is not refused as busy.
 pub const LIFECYCLE_SETTLE: u32 = 10;
+/// The screen that private work was shown on is replaced, or, when `arg` is
+/// one, destroyed.
+pub const LIFECYCLE_DETACHED: u32 = 11;
 
 /// Cover private content.
 pub const LIFECYCLE_EFFECT_COVER: u32 = 1;
-/// Release the response QR and keep-awake, and retire registered work.
+/// Release the response QR, previews and keep-awake, and retire registered work.
 pub const LIFECYCLE_EFFECT_RETIRE: u32 = 2;
+/// End every flow that was bound to the replaced screen.
+pub const LIFECYCLE_EFFECT_END_OWNERS: u32 = 4;
+/// Cancel the protected operation and a camera permission request.
+pub const LIFECYCLE_EFFECT_STOP: u32 = 8;
+/// Withdraw the camera admission.
+pub const LIFECYCLE_EFFECT_RELEASE_CAMERA: u32 = 16;
+/// Reset the native session that no work owns.
+pub const LIFECYCLE_EFFECT_IDLE_RESET: u32 = 32;
 /// Publish the retired session.
-pub const LIFECYCLE_EFFECT_PUBLISH: u32 = 4;
+pub const LIFECYCLE_EFFECT_PUBLISH: u32 = 64;
+/// Ask the OS not to suspend the process until `RELEASE`.
+pub const LIFECYCLE_EFFECT_HOLD: u32 = 128;
+pub const LIFECYCLE_EFFECT_RELEASE: u32 = 256;
 /// Resume owners that waited for the Lock, if the app is in the foreground.
-pub const LIFECYCLE_EFFECT_RESUME: u32 = 8;
+pub const LIFECYCLE_EFFECT_RESUME: u32 = 512;
 /// Ask for a fresh public frame behind the cover.
-pub const LIFECYCLE_EFFECT_REFRESH_COVER: u32 = 16;
+pub const LIFECYCLE_EFFECT_REFRESH_COVER: u32 = 1024;
 /// The painted public frame stays. The cover only observes that Lock settled.
-pub const LIFECYCLE_EFFECT_KEEP_FRAME: u32 = 32;
+pub const LIFECYCLE_EFFECT_KEEP_FRAME: u32 = 2048;
 /// Show the public retry screen. The fence stays.
-pub const LIFECYCLE_EFFECT_LOCK_FAILED: u32 = 64;
+pub const LIFECYCLE_EFFECT_LOCK_FAILED: u32 = 4096;
 
 pub const LIFECYCLE_REPLY_LOCKED: u32 = 1;
 pub const LIFECYCLE_REPLY_BUSY: u32 = 2;
@@ -64,13 +79,16 @@ pub const LIFECYCLE_REPLY_SETTLED: u32 = 7;
 
 /// Auto-lock admits protected work in this foreground.
 pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
-/// This event began a new background epoch.
-pub const LIFECYCLE_FLAG_ENTERED: u32 = 2;
 /// Run one `DRAIN` on the native worker now.
-pub const LIFECYCLE_FLAG_DRAIN: u32 = 4;
+pub const LIFECYCLE_FLAG_DRAIN: u32 = 2;
 
 const LOCK_EFFECTS: u32 =
     LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_PUBLISH;
+/// Leaves nothing private on screen or running, whatever the owner can report.
+const LEAVE_EFFECTS: u32 = LIFECYCLE_EFFECT_COVER
+    | LIFECYCLE_EFFECT_RETIRE
+    | LIFECYCLE_EFFECT_STOP
+    | LIFECYCLE_EFFECT_RELEASE_CAMERA;
 
 /// A failed report cannot reach the owner's request state. Native still locks
 /// only once until a report succeeds again.
@@ -102,8 +120,8 @@ impl VaultLifecycleResult {
         }
     }
 
-    /// A failure admits nothing, begins a new epoch and locks once. The worker
-    /// step still erases what a poisoned owner holds.
+    /// A failure admits nothing and locks once. The worker step still erases
+    /// what a poisoned owner holds.
     pub(crate) fn fail_closed(status: VaultNativeStatus) -> Self {
         let first = !FAILED_REPORT_LOCK.swap(true, Ordering::SeqCst);
         Self {
@@ -111,7 +129,7 @@ impl VaultLifecycleResult {
             reply: LIFECYCLE_REPLY_STORAGE,
             ..Self::new(
                 if first { LOCK_EFFECTS } else { 0 },
-                LIFECYCLE_FLAG_ENTERED | if first { LIFECYCLE_FLAG_DRAIN } else { 0 },
+                if first { LIFECYCLE_FLAG_DRAIN } else { 0 },
             )
         }
     }
@@ -125,10 +143,10 @@ pub extern "C" fn vault_lifecycle_event(
     facts: u32,
     arg: u64,
 ) -> VaultLifecycleResult {
-    if facts & !KNOWN_FACTS != 0 {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
-    }
-    catch_unwind(|| {
+    let mut result = catch_unwind(|| {
+        if facts & !KNOWN_FACTS != 0 {
+            return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
+        }
         if (LIFECYCLE_SCAN_START..=LIFECYCLE_EFFECTS_DONE).contains(&event) {
             return address_flow::event(event, now_ms, facts, arg);
         }
@@ -136,7 +154,14 @@ pub extern "C" fn vault_lifecycle_event(
         address_flow::follow(now_ms, &mut result);
         result
     })
-    .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal))
+    .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
+    // An owner that cannot answer still may not leave private work running.
+    if result.status != VaultNativeStatus::Ok
+        && matches!(event, LIFECYCLE_ACTIVE..=LIFECYCLE_LOCK_NOW)
+    {
+        result.effects |= LEAVE_EFFECTS;
+    }
+    result
 }
 
 fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
@@ -146,14 +171,21 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
         LIFECYCLE_BACKGROUND => {
             let delay_seconds = Some(arg)
                 .filter(|delay| super::auto_lock::AUTO_LOCK_DELAYS_SECONDS.contains(delay));
-            report(
-                AutoLockEvent::Background { delay_seconds },
-                now_ms,
-                facts,
-                0,
-            )
+            let _network_entry = crate::network_api::entry();
+            let event = AutoLockEvent::Background { delay_seconds };
+            let mut result = report(event, now_ms, facts, 0);
+            // A Lock retires the extra-word vault itself. Grace does not keep it.
+            if result.effects & (LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_PUBLISH)
+                == LIFECYCLE_EFFECT_STOP
+                && session::request_close(now_ms).is_ok()
+                && let Ok(mut owner) = healthy_lock()
+            {
+                hold(&mut owner, now_ms, facts, &mut result);
+                wait(&mut owner, now_ms, &mut result);
+            }
+            result
         }
-        LIFECYCLE_LOCK_NOW => report(AutoLockEvent::LockNow, now_ms, facts, 0),
+        LIFECYCLE_LOCK_NOW => report(AutoLockEvent::LockNow, now_ms, facts, arg),
         LIFECYCLE_ADMISSION => report(AutoLockEvent::Admission, now_ms, facts, 0),
         LIFECYCLE_WAKE => {
             let _network_entry = crate::network_api::entry();
@@ -166,11 +198,22 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
         LIFECYCLE_SETTLE => settled(now_ms),
+        // Native already covered the screen it is replacing.
+        LIFECYCLE_DETACHED => VaultLifecycleResult::new(
+            LIFECYCLE_EFFECT_END_OWNERS
+                | if arg != 0 {
+                    LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
+                } else {
+                    0
+                },
+            0,
+        ),
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
     }
 }
 
-fn report(event: AutoLockEvent, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
+/// `arg` is the ticket of a `Wake`, or whether a `LockNow` also lost its screen.
+fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
     if crate::ensure_custody_healthy().is_err() {
         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
     }
@@ -180,14 +223,12 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
     FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
     let owner = &mut *owner;
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
+    let was_foreground = owner.auto_lock.is_foreground();
     let decision = decide(owner, event, now_ms, device_safe);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
         flags |= LIFECYCLE_FLAG_ADMITTED;
-    }
-    if decision.entered {
-        flags |= LIFECYCLE_FLAG_ENTERED;
     }
     let mut waits = decision.request || decision.entered;
     match event {
@@ -204,18 +245,82 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
         AutoLockEvent::Wake => waits = true,
         _ => {}
     }
-    let mut result =
-        VaultLifecycleResult::new(if decision.request { LOCK_EFFECTS } else { 0 }, flags);
-    if ticket != 0 {
-        result.reply = control.reply(ticket, owner.generation);
+    let mut result = VaultLifecycleResult::new(0, flags);
+    if event == AutoLockEvent::Wake && arg != 0 {
+        result.reply = control.reply(arg, owner.generation);
         if result.reply != 0 {
-            control.answered(ticket);
+            control.answered(arg);
         }
+    }
+    result.effects = effects(owner, event, facts, arg != 0, &decision);
+    if event == AutoLockEvent::Inactive && !was_foreground {
+        // One inactive interval resets once, however often the OS reports it.
+        result.effects &= !LIFECYCLE_EFFECT_IDLE_RESET;
+    }
+    if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
+        hold(owner, now_ms, facts, &mut result);
     }
     if waits {
         wait(owner, now_ms, &mut result);
     }
     result
+}
+
+/// What native runs for this event, after the registry already retired its work.
+fn effects(
+    owner: &ViewingOwner,
+    event: AutoLockEvent,
+    facts: u32,
+    screen_lost: bool,
+    decision: &AutoLockDecision,
+) -> u32 {
+    let lock = if decision.request { LOCK_EFFECTS } else { 0 };
+    let inactive = event == AutoLockEvent::Inactive;
+    // Only an OS transition may stop native owners. A wake or an admission check
+    // that finds the grace over reports the Lock and nothing else.
+    let leaves = inactive
+        || decision.entered
+        || decision.lock && matches!(event, AutoLockEvent::Active | AutoLockEvent::LockNow);
+    if !leaves {
+        let idle = event == AutoLockEvent::Active
+            && decision.admitted
+            && facts & VAULT_FACT_FOREGROUND != 0
+            && session_is_idle(owner, facts);
+        return lock | if idle { LIFECYCLE_EFFECT_IDLE_RESET } else { 0 };
+    }
+    let mut effects = lock | LIFECYCLE_EFFECT_RETIRE;
+    if decision.lock {
+        effects |= LIFECYCLE_EFFECT_COVER;
+    }
+    if facts & VAULT_FACT_CAMERA_RETAINED == 0 {
+        effects |= LIFECYCLE_EFFECT_RELEASE_CAMERA;
+    }
+    // Retained work keeps its exact operation, and the OS permission prompt is
+    // itself the reason for this inactivity. A Lock in a foreground that stays
+    // on screen retires registered work and resumes after it drains.
+    let prompt = inactive && !decision.lock && facts & VAULT_FACT_PERMISSION_PROMPT != 0;
+    let stays = event == AutoLockEvent::LockNow
+        && !screen_lost
+        && facts & VAULT_FACT_DEVICE_SAFE != 0
+        && owner.auto_lock.is_foreground();
+    if !owner.private_work.any_live() && !prompt && !stays {
+        effects |= LIFECYCLE_EFFECT_STOP;
+        if inactive && !decision.lock && session_is_idle(owner, facts) {
+            effects |= LIFECYCLE_EFFECT_IDLE_RESET;
+        }
+    }
+    effects
+}
+
+/// Keeps the process running while the background still owes a Lock, a close or
+/// a native cleanup. A kept signing display and a grace period owe nothing.
+fn hold(owner: &mut ViewingOwner, now_ms: u64, facts: u32, result: &mut VaultLifecycleResult) {
+    let live = owner.private_work.any_live();
+    let owes = owner.auto_lock.is_background()
+        && (owner.session_control.next_wake(now_ms).is_some()
+            || owner.private_work.any_retired()
+            || !live && facts & VAULT_FACT_OPERATION != 0);
+    result.effects |= owner.session_control.hold(now_ms, owes);
 }
 
 /// Asks for a worker step when one is due, and for the next wake.
@@ -229,6 +334,7 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
         .into_iter()
         .chain(owner.auto_lock.grace_ms(now_ms))
         .chain(owner.address_flows.wake(now_ms))
+        .chain(owner.session_control.hold_wake())
         .min()
         .unwrap_or(0);
 }

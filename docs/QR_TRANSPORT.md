@@ -109,6 +109,11 @@ rendered-hidden review handoff releases it. Dismissal, Lock and background
 release the exact presentation grants. For revocation and reacquisition, follow
 [transient inactivity](SECURITY.md#transient-inactivity).
 
+Rust `vault_qr_display` decides which id may show and which may raise
+brightness: the current account display or the published response, one at a
+time, and full brightness only for the response. Native keeps the lease and the
+brightness to restore.
+
 ## Plain receive-address scan
 
 Bind the native preview purpose separately from UR accumulation. Recognition

@@ -54,17 +54,17 @@ class AutoLockTest {
         fun codes() = events.map { it.code }
     }
 
-    @Test fun eachEventCarriesTheSleepInclusiveClockAndOnlyTheFactsRustReads() {
+    @Test fun eachEventCarriesTheSleepInclusiveClockAndEveryFactButAnAdmissionOnlyTheDevice() {
         val f = Fixture(60); f.clock.time = 5_000
-        f.owner.pause(); f.owner.stop(f); f.owner.checkBeforeAdmission()
+        f.owner.pause(f); f.owner.stop(f); f.owner.checkBeforeAdmission()
         f.clock.time = 6_000; f.owner.start(f); f.owner.active()
         f.answer = { LifecycleResult(ticket = 4) }; f.owner.request(LifecycleEvent.USER_LOCK, 1) {}
         assertEquals(listOf(LifecycleEvent.INACTIVE, LifecycleEvent.BACKGROUND, LifecycleEvent.ADMISSION,
             LifecycleEvent.ACTIVE, LifecycleEvent.ACTIVE, LifecycleEvent.USER_LOCK), f.codes())
         assertEquals(listOf(5_000L, 5_000L, 5_000L, 6_000L, 6_000L, 6_000L), f.events.map { it.now })
         assertEquals(60L, f.events[1].arg); assertEquals(1L, f.events[5].arg)
-        assertTrue(f.events.take(5).all { it.facts == AdmissionFact.DEVICE_SAFE })
-        assertEquals(AdmissionFact.DEVICE_SAFE or AdmissionFact.FOREGROUND, f.events[5].facts)
+        for (event in f.events) assertEquals(AdmissionFact.DEVICE_SAFE or
+            if (event.code == LifecycleEvent.ADMISSION) 0 else AdmissionFact.FOREGROUND, event.facts)
     }
 
     @Test fun unreadableOrInvalidPreferenceAndUnknownDeviceSafetyAreReportedForRustToLock() {
@@ -82,15 +82,15 @@ class AutoLockTest {
     @Test fun admissionIsExactlyRustsAnswer() {
         val f = Fixture()
         for (admitted in listOf(true, false, true)) {
-            f.answer = { LifecycleResult(flags = if (admitted) LifecycleFlag.ADMITTED else LifecycleFlag.ENTERED) }
+            f.answer = { LifecycleResult(flags = if (admitted) LifecycleFlag.ADMITTED else LifecycleFlag.DRAIN) }
             assertEquals(admitted, f.owner.checkBeforeAdmission()); assertEquals(admitted, f.owner.active())
         }
     }
 
     @Test fun effectsRunFromTheLowestBitAndTheOneTimerIsReplaced() {
-        val f = Fixture(); f.answer = { LifecycleResult(effects = 127, wakeMs = 1_500) }
+        val f = Fixture(); f.answer = { LifecycleResult(effects = 8191, wakeMs = 1_500) }
         f.owner.lockImmediately(); f.owner.lockImmediately()
-        assertEquals(listOf(1, 2, 4, 8, 16, 32, 64).let { it + it }, f.effects)
+        assertEquals(List(13) { 1 shl it }.let { it + it }, f.effects)
         assertEquals(listOf(true, false), f.clock.timers.map { it.cancelled })
         f.answer = { LifecycleResult() }; f.owner.lockImmediately()
         assertFalse("Zero leaves the timer alone", f.clock.timers.last().cancelled)
@@ -142,7 +142,8 @@ class AutoLockTest {
     @Test fun aFailingOwnerCoversAdmitsNothingAndAsksAgain() {
         val f = Fixture(); f.answer = { error("Rust owner unavailable") }
         assertFalse(f.owner.checkBeforeAdmission())
-        assertEquals(listOf(LifecycleEffect.COVER, LifecycleEffect.RETIRE, LifecycleEffect.PUBLISH), f.effects)
+        assertEquals(listOf(LifecycleEffect.COVER, LifecycleEffect.RETIRE, LifecycleEffect.STOP,
+            LifecycleEffect.RELEASE_CAMERA, LifecycleEffect.PUBLISH), f.effects)
         assertEquals(1_000L, f.clock.timers.single().due)
         var reply = 0; f.owner.request(LifecycleEvent.USER_LOCK) { reply = it }
         assertEquals(LifecycleReply.STORAGE, reply)
@@ -160,9 +161,19 @@ class AutoLockTest {
     @Test fun onlyLosingTheLastWindowAsksForALock() {
         val f = Fixture(); val other = Fixture()
         f.owner.attach(other); f.owner.start(other); f.events.clear()
-        f.owner.detach(f); assertTrue(f.events.isEmpty())
-        f.owner.detach(other)
-        assertEquals(listOf(LifecycleEvent.BACKGROUND, LifecycleEvent.LOCK_NOW), f.codes())
+        f.owner.detach(f); assertEquals(listOf(LifecycleEvent.DETACHED), f.codes())
+        f.events.clear(); f.owner.detach(other)
+        assertEquals(listOf(LifecycleEvent.BACKGROUND, LifecycleEvent.DETACHED, LifecycleEvent.LOCK_NOW), f.codes())
+        assertEquals(1L, f.events[1].arg)
+    }
+
+    @Test fun aPausedOrReplacedWindowLeavesTheOtherWindowAlone() {
+        val f = Fixture(); val other = Fixture()
+        f.owner.attach(other); f.owner.start(other)
+        f.answer = { LifecycleResult(LifecycleEffect.STOP) }
+        f.owner.pause(f); f.owner.replaceScreen(f)
+        assertEquals(listOf(LifecycleEffect.STOP, LifecycleEffect.STOP), f.effects); assertTrue(other.effects.isEmpty())
+        f.owner.lockImmediately(); assertEquals(listOf(LifecycleEffect.STOP), other.effects)
     }
 
     @Test fun onlyCanonicalPreferenceRecordsRoundTripAndAbsenceMeans30() {

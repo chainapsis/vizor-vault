@@ -13,9 +13,6 @@ extension IOSVaultCoordinator {
     fileprivate(set) var operation: Operation?
     fileprivate var phraseDisplay: PhraseDisplay?
     fileprivate var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
-    fileprivate var inactiveResetAttempted = false
-    // Coalesces duplicate OS background callbacks only.
-    fileprivate var backgroundCloseAttempted = false
     fileprivate var retiringPhraseId: String?
     fileprivate var retiringPassphraseId: String?
   }
@@ -72,69 +69,24 @@ extension IOSVaultCoordinator {
 
   func didBecomeActive() {
     precondition(Thread.isMainThread)
-    operationState.inactiveResetAttempted = false
-    operationState.backgroundCloseAttempted = false
     resources.lifetime.didBecomeActive()
     if let operation = operationState.operation, let result = operation.ready {
       deliver(operation, result, passphraseAttempt: operation.passphraseAttempt)
     }
   }
 
-  func willResignActive(allowIdleReset: Bool = true, preserveAdmittedOperation: Bool) {
+  /// Leaves an admitted operation alone, but starts no new one.
+  func suspend() { resources.lifetime.suspend() }
+
+  func stop() {
     precondition(Thread.isMainThread)
-    resources.lifetime.willResignActive(
-      preserveAdmittedOperation: preserveAdmittedOperation)
-    guard !preserveAdmittedOperation else { return }
+    resources.lifetime.stop()
     if let display = operationState.phraseDisplay {
       retirePhraseDisplay(display, failure: .phraseInterrupted)
     }
-    cancelAndResetOwner(
-      allowIdleReset: allowIdleReset, closeSelectedContext: false)
-  }
-
-  func didEnterBackground(allowIdleReset: Bool = true) {
-    precondition(Thread.isMainThread)
-    resources.lifetime.didEnterBackground()
-    if let display = operationState.phraseDisplay {
-      retirePhraseDisplay(display, failure: .phraseInterrupted)
-    }
-    cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: true)
-  }
-
-  private func cancelAndResetOwner(allowIdleReset: Bool, closeSelectedContext: Bool) {
-    let resetOwner = !operationState.inactiveResetAttempted
-    let closeContext = closeSelectedContext && !operationState.backgroundCloseAttempted
-    guard resetOwner || closeContext else { return }
-    operationState.inactiveResetAttempted = true
-    if closeContext { operationState.backgroundCloseAttempted = true }
-    let finishInterruption = { [weak self] in
-      guard let self else { return }
-      // A permission prompt can make the scene inactive without backgrounding
-      // it. Retire the request, but keep the selected viewing-only identity.
-      guard closeContext else {
-        if resetOwner, allowIdleReset, !self.isBusy { _ = self.resetNativeOwner() }
-        return
-      }
-      self.closePassphraseContext { result in
-        if case .success(false) = result, resetOwner, allowIdleReset, !self.isBusy {
-          _ = self.resetNativeOwner()
-        }
-      }
-    }
-    if let operation = operationState.operation {
-      // A public status read is informational and may itself be unavailable.
-      // The native close-begin result is the authority for hidden ownership.
-      operationState.cleanupWaiters.append { _ in finishInterruption() }
-      let failure: IOSVaultFailure
-      if case .read(.phrase) = operation.intent {
-        failure = .phraseInterrupted
-      } else {
-        failure = .cancelled
-      }
-      retire(operation, failure: failure)
-    } else {
-      finishInterruption()
-    }
+    guard let operation = operationState.operation else { return }
+    if case .read(.phrase) = operation.intent { retire(operation, failure: .phraseInterrupted) }
+    else { retire(operation, failure: .cancelled) }
   }
 
   func cancel(completion: ((Result<Void, IOSVaultFailure>) -> Void)? = nil) {
@@ -147,18 +99,15 @@ extension IOSVaultCoordinator {
     }
   }
 
-  @discardableResult
-  private func resetNativeOwner() -> Bool {
+  /// Rust found nothing that owns the session. The root still proves it.
+  func resetIdleSession() {
     precondition(Thread.isMainThread)
-    precondition(!isBusy)
-    let custody: Custody
-    do { custody = try resources.captureCustody() } catch { return false }
+    guard let custody = try? resources.captureCustody() else { return }
     let released = resources.admission.transition {
       custody.isCurrent && resources.sessions.reset()
     }
     if !released { resources.latchCleanupFault() }
     custody.close(released: released)
-    return released && !hasCleanupFault
   }
 
   fileprivate func finishPassphraseAttempt(

@@ -449,6 +449,7 @@ class MainActivityUnifiedClosureTest {
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
         org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         assertTrue(AndroidAutoLock.deviceSafe(f.activity))
+        f.activity.lifecycleDriver.start(f.activity.lifecycleHost)
         f.ready()
         val pending = f.call("acknowledgeSigningScanHidden", f.selectedArgs())
         assertNull(pending.value)

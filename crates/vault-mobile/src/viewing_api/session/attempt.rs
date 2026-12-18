@@ -13,6 +13,10 @@ use super::*;
 
 /// How soon to look again at a drain or a native cleanup that is not done.
 const POLL_MS: u64 = 10;
+const HOLD_POLL_MS: u64 = 50;
+/// iOS grants a background task about this long. A cleanup that outlives it
+/// finishes when the process runs again.
+const HOLD_BUDGET_MS: u64 = 30_000;
 const SCANS: u32 = 1 << private_work::VAULT_WORK_ADDRESS_SCAN
     | 1 << private_work::VAULT_WORK_SIGNING_ROUND
     | 1 << private_work::VAULT_WORK_UNIFIED_SCAN;
@@ -48,6 +52,8 @@ pub(in crate::viewing_api) struct LockPolicy {
     /// A hidden close whose answer native has not collected. Native is busy
     /// until then, even when nothing was open and the close ended at once.
     owed_close: Option<u64>,
+    /// When to give up the running process hold.
+    hold: Option<u64>,
 }
 
 impl LockPolicy {
@@ -87,6 +93,26 @@ impl SessionControl {
         let queue = self.drain_needed() && !self.policy.drain_queued;
         self.policy.drain_queued |= queue;
         queue
+    }
+
+    /// Starts the process hold when the background owes something, and ends it
+    /// once nothing is owed, the budget is spent or the app returned.
+    pub(in crate::viewing_api) fn hold(&mut self, now: u64, owes: bool) -> u32 {
+        match self.policy.hold {
+            None if owes => {
+                self.policy.hold = Some(now.saturating_add(HOLD_BUDGET_MS));
+                LIFECYCLE_EFFECT_HOLD
+            }
+            Some(deadline) if !owes || now >= deadline => {
+                self.policy.hold = None;
+                LIFECYCLE_EFFECT_RELEASE
+            }
+            _ => 0,
+        }
+    }
+
+    pub(in crate::viewing_api) fn hold_wake(&self) -> Option<u64> {
+        self.policy.hold.map(|_| HOLD_POLL_MS)
     }
 
     /// Whether the running user Lock leaves the painted public frame uncovered.

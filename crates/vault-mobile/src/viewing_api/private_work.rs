@@ -88,6 +88,11 @@ impl Registry {
         self.pending.iter().any(|work| work.retirement == 0)
     }
 
+    /// Retired work that still owes its exact cleanup.
+    pub(super) fn any_retired(&self) -> bool {
+        self.pending.iter().any(|work| work.retirement != 0)
+    }
+
     pub(super) fn inactive(&mut self) {
         self.inactive = true;
         for work in &mut self.pending {
