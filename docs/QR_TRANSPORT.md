@@ -42,24 +42,20 @@ capture or hidden-frame acknowledgement boundary below.
 - Revocation/cancellation and hidden-frame ACK are separate calls. Reject an
   early ACK while presentation is active; terminal ACK joins worker cleanup and
   keeps replacement blocked until the exact barrier settles.
-- A neutral-to-selected handoff may retain one bounded native-only inert image
-  of the already-visible preview. It is not hidden and grants no input or key
-  authority. Apply allocation bounds before copies, including temporary images.
-- Bind that image lease once to the same logical operation and exact selected
-  owner. A matching selected native first-presented frame retires it for
-  multipart capture. Ready review/address content starts no camera and reports
+- Bind native presentation cleanup once to the same logical operation and exact
+  selected owner. Ready review/address content starts no camera and reports
   `acknowledgeScanPresentation` only after delivery ACK and route commit.
-  Native drains/removes the image before confirming absence; actions remain
+  Native drains pending camera work before confirming absence; actions remain
   disabled until that confirmation.
 - Selection progress comes from native adoption counters, never prefix
   recognition. Validate bounds and preserve counters across selection.
 - Privacy/capture, exit, cancellation, expiry, background, replacement and lost
-  reply cleanup remove pixels and join pending image/video work before terminal
-  hidden ACK or root release. Stale callbacks cannot affect a successor. The
-  finite camera-start budget cannot replace or revive the presentation owner.
-- Images, textures and raw fragments never enter Dart, storage, diagnostics or
-  accessibility. Only the deliberately verified full-address result crosses
-  into Dart for address presentation.
+  reply cleanup join pending camera/video work before terminal hidden ACK or
+  root release. Stale callbacks cannot affect a successor. The finite
+  camera-start budget cannot replace or revive the presentation owner.
+- Textures, preview images and raw fragments never enter Dart, storage,
+  diagnostics or accessibility. Only the deliberately verified full-address
+  result crosses into Dart for address presentation.
 
 Use one shared incoming native-channel handler with purpose/id subscribers;
 service construction cannot replace another consumer's handler, and stale

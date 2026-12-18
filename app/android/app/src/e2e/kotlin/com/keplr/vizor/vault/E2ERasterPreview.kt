@@ -1,11 +1,9 @@
 package com.keplr.vizor.vault
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.view.TextureView
 import android.view.View
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.MutableLiveData
@@ -44,16 +42,6 @@ internal class E2ERasterPreview(
     private var posted = false
     private var presented = false
     private val waiters = mutableListOf<() -> Unit>()
-    private val texture = object : TextureView(context) {
-        override fun isAvailable() = presented && !stopped
-        override fun getBitmap(bitmap: Bitmap): Bitmap {
-            check(presented && !stopped)
-            check(bitmap.width.toLong() * bitmap.height <= FrozenPreviewImage.MAX_PIXELS)
-            raster(Canvas(bitmap), bitmap.width, bitmap.height)
-            evidence.record(admission, "bounded-native-copy", bitmap.width, bitmap.height)
-            return bitmap
-        }
-    }
     private val raster = object : View(context) {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -73,7 +61,6 @@ internal class E2ERasterPreview(
     }
     init {
         view.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        view.addView(texture, android.widget.FrameLayout.LayoutParams(-1, -1))
         view.addView(raster, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
     fun whenSyntheticPresented(body: () -> Unit) {

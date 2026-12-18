@@ -1413,7 +1413,9 @@ private enum IOSSigningRoundE2E {
   // The System Keychain route snapshots its actual count at the first scan.
   // Signing still proves the exact +2 Root64 read, +1 selected PIN and
   // +1 native-finish deltas. Opening a hidden wallet adds one read in the
-  // synthetic-custody lane.
+  // synthetic-custody lane, and the hidden-context lifecycle test also
+  // exports its account QR with a PIN, whose selected credential verification
+  // adds one more read.
   private static var systemSetupProtectedReads: Int?
   private static var setupProtectedReads: Int {
     if IOSSystemKeychainE2E.enabled {
@@ -1422,7 +1424,7 @@ private enum IOSSigningRoundE2E {
       }
       return systemSetupProtectedReads
     }
-    return usesHiddenContext ? 5 : 4
+    return usesHiddenContext ? 6 : 4
   }
   private static var usesSingleReview: Bool {
     profile == .ordinary || profile == .pq16 || profile == .votingSingle || profile == .votingMulti
@@ -5922,6 +5924,9 @@ final class IOSAppE2EQrFactory: NSObject, FlutterPlatformViewFactory {
 
 /// Excluded public raster input waits for actual UIKit attachment, never a sensor frame.
 final class IOSAppE2EPreviewSurface: UILabel {
+  private static let startupBudget: TimeInterval = 10
+  private static let maximumSide = 1024
+  private static let maximumPixels = 1024 * 1024
   private var ready: (() -> Void)?
   private var failed: (() -> Void)?
   private var allowed: (() -> Bool)?
@@ -5929,6 +5934,18 @@ final class IOSAppE2EPreviewSurface: UILabel {
   private var observers: [NSObjectProtocol] = []
   private var generation: UInt64 = 0
   private var scheduled = false
+
+  private static func boundedSize(_ size: CGSize, scale: CGFloat) -> CGSize? {
+    guard size.width.isFinite, size.height.isFinite, scale.isFinite,
+          size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let requested = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
+    guard requested.width.isFinite, requested.height.isFinite else { return nil }
+    let factor = min(1, CGFloat(maximumSide) / max(requested.width, requested.height))
+    let output = CGSize(width: max(1, floor(requested.width * factor)),
+                        height: max(1, floor(requested.height * factor)))
+    guard output.width * output.height <= CGFloat(maximumPixels) else { return nil }
+    return output
+  }
 
   func awaitReady(allowed: @escaping () -> Bool, ready: @escaping () -> Void,
                   failed: @escaping () -> Void) {
@@ -5941,7 +5958,7 @@ final class IOSAppE2EPreviewSurface: UILabel {
       self.cancelReady(); failure?()
     }
     deadline = expiry
-    DispatchQueue.main.asyncAfter(deadline: .now() + IOSScanPreviewPresentation.startupBudget, execute: expiry)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.startupBudget, execute: expiry)
     for name in [UIApplication.didBecomeActiveNotification, NativeBridge.custodyResumed] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
         [weak self] _ in self?.checkReady()
@@ -5958,7 +5975,7 @@ final class IOSAppE2EPreviewSurface: UILabel {
           UIApplication.shared.applicationState == .active,
           let root = window.rootViewController?.view, isDescendant(of: root),
           !isHidden, alpha == 1,
-          IOSScanPreviewPresentation.boundedSize(bounds.size, scale: 1) != nil else { return false }
+          Self.boundedSize(bounds.size, scale: 1) != nil else { return false }
     let rect = convert(bounds, to: window)
     return !rect.isEmpty && rect.width.isFinite && rect.height.isFinite && window.bounds.contains(rect)
   }

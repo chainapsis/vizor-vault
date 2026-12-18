@@ -7001,7 +7001,7 @@ final class VaultTests: XCTestCase {
     wait(for: [drainedRemoval], timeout: 2)
   }
 
-  func testSelectedAddressCancelConcealsImmediatelyAndJoinsExactImageWorkBeforeReply() throws {
+  func testSelectedAddressCancelJoinsExactCameraWorkBeforeReply() throws {
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
@@ -7014,35 +7014,14 @@ final class VaultTests: XCTestCase {
     let id = String(repeating: "cd", count: 32), args: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
     let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", args) as? [String: Any])
     let alias = try XCTUnwrap(start["handle"] as? String)
-    let lazy = try XCTUnwrap(Mirror(reflecting: bridge).children.first { $0.label?.contains("addressScans") == true })
-    let address = try XCTUnwrap((lazy.value as? IOSVaultAddressScan)
-      ?? (Mirror(reflecting: lazy.value).children.first?.value as? IOSVaultAddressScan))
-    let root = try XCTUnwrap(address.storageOwner(for: alias))
     let lease = try XCTUnwrap(Mirror(reflecting: bridge).children
       .first { $0.label == "scanPreviewPresentation" }?.value as? IOSScanPreviewPresentation)
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
-    let prior = scene.windows.first { $0.isKeyWindow }
-    let window = UIWindow(windowScene: scene); let host = UIViewController()
-    window.rootViewController = host; window.makeKeyAndVisible(); host.view.frame = window.bounds
-    let preview = UIView(frame: CGRect(x: 20, y: 80, width: 120, height: 120)); host.view.addSubview(preview)
-    defer { window.isHidden = true; prior?.makeKey() }
-    let source = try XCTUnwrap(lease.begin(id: id,
-      admission: IOSCameraAdmission(token: 10, viewId: 12, handle: String(repeating: "e", count: 64), generation: 1, purpose: .unified),
-      view: preview, root: root, cancelWork: {}, expired: { _, _ in }))
-    let format = UIGraphicsImageRendererFormat(); format.scale = 1
-    let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
-      UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-    }.cgImage!
-    XCTAssertTrue(lease.install(image, source: source, preview: preview)); lease.finishedWork(source)
-    XCTAssertTrue(lease.associate(id: id, sourceHandle: source.admission.handle,
-      selectedHandle: alias, selection: "address"))
     let work = IOSCameraAdmission(token: 11, viewId: 13, handle: alias, generation: 2, purpose: .receiveAddress)
     XCTAssertTrue(lease.registerCameraWork(id: id, admission: work))
     var reply: [String: Any]?
     onMain { messenger.call("cancelVaultAddressScan", arguments: args) { reply = $0 as? [String: Any] } }
-    XCTAssertFalse(lease.hasPresentation, "Cancel conceals before publishing a cleanup reply")
-    XCTAssertNil(reply, "Pending exact native image work must drain first")
+    XCTAssertNil(reply, "Pending exact native camera work must drain first")
+    XCTAssertFalse(lease.isAbsent(id: id))
     lease.cameraDrained(work)
     XCTAssertEqual(reply?["status"] as? String, "revoked")
     XCTAssertTrue(lease.isAbsent(id: id))
@@ -7050,10 +7029,6 @@ final class VaultTests: XCTestCase {
     _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", args)
     XCTAssertFalse(coordinator.storageGate.hasForeignOwner(nil))
     XCTAssertEqual(sessions.roundReviews, 0)
-  }
-
-  func testSelectedCameraFailureAfterFirstPresentationAllowsFreshNeutralFreeze() throws {
-    try reproduceSelectedCameraFailure(firstFramePresented: true)
   }
 
   func testActualUnifiedCameraShowsUnsupportedGuidanceForNonASCIIFrameAndKeepsScanning() throws {
@@ -7286,17 +7261,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keys.readPolicies.count, reads)
   }
 
-  func testSelectedCameraFailureBeforeFirstPresentationClearsPendingFreeze() throws {
-    try reproduceSelectedCameraFailure(firstFramePresented: false)
-  }
-
   func testSelectedCameraFailureCleanupWaitsForExactCameraDrain() throws {
-    try reproduceSelectedCameraFailure(firstFramePresented: false, drainBeforeCleanup: false)
-  }
-
-  private func reproduceSelectedCameraFailure(
-    firstFramePresented: Bool, drainBeforeCleanup: Bool = true
-  ) throws {
     // Public synthetic coordinator state; no private request, camera or device.
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
@@ -7317,41 +7282,12 @@ final class VaultTests: XCTestCase {
     let presentation = try XCTUnwrap(Mirror(reflecting: bridge).children
       .first { $0.label == "scanPreviewPresentation" }?.value as? IOSScanPreviewPresentation)
     let root = round.owner
+    defer { root.close() }
     let selected = round.begin(0x72)
     XCTAssertTrue(registry.beginScan(selected, purpose: .requestReview))
     let camera = try XCTUnwrap(bridge.reserveCamera(viewId: 190, handle: selected))
     XCTAssertTrue(bridge.attachCamera(camera) {})
     XCTAssertTrue(bridge.registerScanPreviewCameraWork(camera))
-
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
-    let prior = scene.windows.first { $0.isKeyWindow }
-    let window = UIWindow(windowScene: scene), host = UIViewController()
-    window.rootViewController = host; window.makeKeyAndVisible(); host.view.frame = window.bounds
-    let preview = UIView(frame: CGRect(x: 20, y: 80, width: 120, height: 120))
-    host.view.addSubview(preview)
-    var nextRoot: IOSVaultStorageGate.Owner?
-    defer {
-      presentation.clearAll(); root.close(); nextRoot?.close()
-      window.isHidden = true; prior?.makeKey()
-    }
-    let neutral = IOSCameraAdmission(token: 1, viewId: 189,
-      handle: String(repeating: "e", count: 64), generation: 1, purpose: .unified)
-    let source = try XCTUnwrap(presentation.begin(id: id, admission: neutral,
-      view: preview, root: root, cancelWork: {}, expired: { _, _ in }))
-    let format = UIGraphicsImageRendererFormat(); format.scale = 1
-    let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
-      UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-    }.cgImage!
-    XCTAssertTrue(presentation.install(image, source: source, preview: preview))
-    presentation.finishedWork(source)
-    XCTAssertTrue(presentation.associate(id: id, sourceHandle: neutral.handle,
-      selectedHandle: selected, selection: "request"))
-    if firstFramePresented {
-      presentation.clear(id: id, handle: selected, retainAssociation: true) {}
-    }
-    XCTAssertEqual(presentation.hasPresentation, !firstFramePresented)
-    XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
 
     // Stale callers cannot consume another id or another selected handle.
     for stale in [
@@ -7360,55 +7296,34 @@ final class VaultTests: XCTestCase {
     ] as [[String: Any]] {
       XCTAssertEqual((bridgeCall(messenger, "cancelSigningScan", stale) as? [String: Any])?["status"] as? String, "absent")
       XCTAssertTrue(rounds.hasOwner)
-      XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
     }
     XCTAssertEqual(nativeCancels, 0)
 
     // The actual error/stop path releases the camera before Dart asks to cancel.
     bridge.scanPreviewCameraClosing(camera)
     bridge.releaseCamera(camera)
-    if drainBeforeCleanup { bridge.scanPreviewCameraDrained(camera) }
     XCTAssertFalse(rounds.hasOwner)
     XCTAssertEqual(nativeCancels, 1, "Rust's immediate answer removes the scan before Dart cleanup")
     let args: [String: Any] = ["version": 1, "id": id, "handle": selected]
-    let cancelled: [String: Any]
-    if drainBeforeCleanup {
-      cancelled = try XCTUnwrap(bridgeCall(messenger, "cancelSigningScan", args) as? [String: Any])
-    } else {
-      var reply: [String: Any]?
-      onMain { messenger.call("cancelSigningScan", arguments: args) { reply = $0 as? [String: Any] } }
-      XCTAssertFalse(presentation.hasPresentation, "Pixels hide before the camera drain barrier")
-      XCTAssertNil(reply)
-      let stale = IOSCameraAdmission(token: camera.token, viewId: camera.viewId,
-        handle: camera.handle, generation: camera.generation &+ 1, purpose: camera.purpose)
-      bridge.scanPreviewCameraDrained(stale)
-      XCTAssertNil(reply, "A stale camera drain cannot finish exact cleanup")
-      bridge.scanPreviewCameraDrained(camera)
-      cancelled = try XCTUnwrap(reply)
-    }
+    var reply: [String: Any]?
+    onMain { messenger.call("cancelSigningScan", arguments: args) { reply = $0 as? [String: Any] } }
+    XCTAssertNil(reply)
+    let stale = IOSCameraAdmission(token: camera.token, viewId: camera.viewId,
+      handle: camera.handle, generation: camera.generation &+ 1, purpose: camera.purpose)
+    bridge.scanPreviewCameraDrained(stale)
+    XCTAssertNil(reply, "A stale camera drain cannot finish exact cleanup")
+    bridge.scanPreviewCameraDrained(camera)
+    let cancelled = try XCTUnwrap(reply)
     XCTAssertEqual(cancelled["status"] as? String, "absent")
     XCTAssertEqual((bridgeCall(messenger, "cancelSigningScan",
       ["version": 1, "id": id, "handle": selected]) as? [String: Any])?["status"] as? String, "absent")
     XCTAssertEqual(nativeCancels, 1)
     XCTAssertFalse(presentation.hasWork)
-    // Preserve the first failure and avoid secondary owner-reservation errors.
-    if presentation.hasWork { return }
     XCTAssertTrue(presentation.isAbsent(id: id))
     XCTAssertFalse(coordinator.storageGate.hasForeignOwner(nil))
-    nextRoot = try coordinator.storageGate.reserveOwner()
-    let fresh = IOSCameraAdmission(token: 2, viewId: 191,
-      handle: String(repeating: "f", count: 64), generation: 2, purpose: .unified)
-    let next = presentation.begin(id: String(repeating: "e", count: 64), admission: fresh,
-      view: preview, root: nextRoot!, cancelWork: {}, expired: { _, _ in })
-    XCTAssertNotNil(next, "Acknowledged camera-error cleanup must not leave a completed association that rejects the next neutral freeze")
-    if let next {
-      _ = bridgeCall(messenger, "cancelSigningScan", ["version": 1, "id": id, "handle": selected])
-      XCTAssertTrue(presentation.isCurrent(next), "Duplicate old cleanup must not clear a fresh presentation")
-      presentation.clear(id: next.id) {}; presentation.finishedWork(next)
-    }
   }
 
-  func testRequestCancellationPreservesOtherPurposeWorkAndAddressAssociation() throws {
+  func testRequestCancellationPreservesOtherPurposeCameraWork() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission)
@@ -7427,35 +7342,6 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual((bridgeCall(messenger, "cancelSigningScan", args) as? [String: Any])?["status"] as? String, "absent")
       XCTAssertFalse(presentation.isAbsent(id: id), "Request cleanup cannot consume another purpose's work")
       presentation.cameraDrained(work)
-    }
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      .first { $0.activationState == .foregroundActive })
-    let prior = scene.windows.first { $0.isKeyWindow }
-    let window = UIWindow(windowScene: scene), host = UIViewController()
-    window.rootViewController = host; window.makeKeyAndVisible(); host.view.frame = window.bounds
-    let preview = UIView(frame: CGRect(x: 20, y: 80, width: 120, height: 120)); host.view.addSubview(preview)
-    let root = try coordinator.storageGate.reserveOwner()
-    let sourceAdmission = IOSCameraAdmission(token: 11, viewId: 51,
-      handle: String(repeating: "c", count: 64), generation: 1, purpose: .unified)
-    let source = try XCTUnwrap(presentation.begin(id: id, admission: sourceAdmission,
-      view: preview, root: root, cancelWork: {}, expired: { _, _ in }))
-    defer { presentation.clearAll(); root.close(); window.isHidden = true; prior?.makeKey() }
-    let format = UIGraphicsImageRendererFormat(); format.scale = 1
-    let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
-      UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-    }.cgImage!
-    XCTAssertTrue(presentation.install(image, source: source, preview: preview)); presentation.finishedWork(source)
-    _ = bridgeCall(messenger, "cancelSigningScan", ["version": 1, "id": id, "handle": sourceAdmission.handle])
-    XCTAssertTrue(presentation.isCurrent(source), "A neutral source handle grants no request cleanup authority")
-    XCTAssertTrue(presentation.hasPresentation)
-    XCTAssertTrue(presentation.associate(id: id, sourceHandle: sourceAdmission.handle,
-      selectedHandle: selected, selection: "address"))
-    for completed in [false, true] {
-      if completed { presentation.clear(id: id, handle: selected, retainAssociation: true) {} }
-      XCTAssertFalse(presentation.ownsRequestAssociation(id: id, selectedHandle: selected))
-      XCTAssertEqual((bridgeCall(messenger, "cancelSigningScan", args) as? [String: Any])?["status"] as? String, "absent")
-      XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "address"))
-      XCTAssertEqual(presentation.hasPresentation, !completed)
     }
   }
 

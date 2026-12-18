@@ -246,12 +246,11 @@ class SigningRoundAdapterTest {
         var foreground = true
         var cameraRegistrations = 0
         var onRegistration: () -> Unit = {}
-        var presentationClear = true
         var awake = false
         val idle = AndroidIdlePreferenceController({ awake }, { awake = it }, scheduler)
         val keepAwake = AndroidRequestKeepAwakeController(idle)
         val coordinator = roundCoordinator(scheduler, native, protected, { foreground }, { cameraRegistrations++; onRegistration(); true },
-            event = events::add, jsonDecoder = native::decode, approvalPresentationClear = { presentationClear },
+            event = events::add, jsonDecoder = native::decode,
             beginKeepAwake = keepAwake::begin, endKeepAwake = { keepAwake.end(it) })
         val id = "ab".repeat(32)
         fun capture(id: String = this.id): String {
@@ -1823,16 +1822,4 @@ class SigningRoundAdapterTest {
         assertTrue(f.native.terminals > 0)
         assertEquals(1, f.protected.reads)
     }
-    @Test fun nativeApprovalCannotStartWhileAnInertPreviewStillOwnsPixels() {
-        val f = Fixture(); val review = f.reviewed()
-        f.presentationClear = false
-        var result: Result<Map<String, Any?>>? = null
-        f.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
-        assertEquals(VaultFailureCode.BUSY, (result!!.exceptionOrNull() as VaultFailure).code)
-        assertEquals(0, f.native.approvals); assertEquals(0, f.protected.reads)
-        f.presentationClear = true
-        f.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
-        assertTrue(result!!.isSuccess); assertEquals(1, f.native.approvals)
-    }
-
 }

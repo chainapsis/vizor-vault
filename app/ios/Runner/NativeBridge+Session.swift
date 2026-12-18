@@ -285,7 +285,6 @@ extension NativeBridge {
     case VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER...VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: addressScans.effect(effect); return
     case VAULT_LIFECYCLE_EFFECT_RETIRE:
       revokeQrKeepAwake()
-      scanPreviewPresentation.clearAll()
       let qrRevoked = session.qrPresentation?.revokeAll() == true
       #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
       if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: lifecycleGate.foregroundActive ? "inactive" : "background") }
@@ -575,7 +574,6 @@ extension NativeBridge {
 
   private func revokePrivatePresentation(closePhrase: Bool) {
     revokeQrKeepAwake()
-    scanPreviewPresentation.clearAll()
     precondition(Thread.isMainThread)
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
     let unifiedRequest = unifiedScans.ownsSelected(.request)

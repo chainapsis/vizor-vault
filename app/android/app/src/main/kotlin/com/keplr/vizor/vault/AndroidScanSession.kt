@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
@@ -52,7 +51,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         { value -> deliverSharedSpendEvent(value) },
         beginKeepAwake = host.requestKeepAwake::begin,
         endKeepAwake = { host.requestKeepAwake.end(it) },
-        approvalPresentationClear = activity.frozenPreview::absent,
         native = activity.signingRoundNative(),
         ownerRetained = activity::signingOwnerRetained,
     )
@@ -130,22 +128,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         releaseCapture = ::releaseCaptureSlot,
     )
 
-    fun createFrozenPreview() = AndroidFrozenPreviewHandoff(
-        SystemVaultScheduler(),
-        { activity.findViewById<ViewGroup>(android.R.id.content) },
-        { id -> host.nativeScope?.takeIf { it.id == id && it.owner.isCurrent && host.isForeground }?.owner },
-        { host.appPrivacyCover.held },
-        { id, _ ->
-            if (activity.unifiedScans.owns(id)) activity.unifiedScans.presentationFailure(id)
-            else host.nativeScope?.takeIf { it.id == id }?.let { scope ->
-                if (scope.kind == ScopeKind.SHARED_SPEND) {
-                    activity.sharedSpends.terminateRound(id) { }
-                    deliverSharedSpendEvent(sharedSpendError(id, "unavailable"))
-                } else if (scope.kind == ScopeKind.ADDRESS) activity.addressScans.interrupt()
-            }
-        },
-    )
-
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = activity.runOnUiThread {
         if (value["kind"] == "sharedSpend") {
             val selectedId = value["id"] as? String
@@ -188,10 +170,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (handleScanPresentationCall(call, result)) return true
-        if (activity.frozenPreview.hasOwner && call.method == "finishSharedSpend") {
-            result.error("vault_busy", "Finish the current step first.", null)
-            return true
-        }
         if (handleUnifiedCall(call, result)) return true
         if (handleRoundCall(call, result)) return true
         if (handleAddressCloseCall(call, result)) return true
@@ -382,8 +360,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 "cancelSigningScan", "cancelSharedSpendReview", "terminateSigningOperation")) {
             failed(VaultFailure(VaultFailureCode.BUSY)); return true
         }
-        if (cleanupScope != null && call.method in setOf("cancelSigningScan", "cancelSharedSpendReview", "terminateSigningOperation") &&
-            !activity.frozenPreview.clear(id)) { failed(VaultFailure(VaultFailureCode.STORAGE)); return true }
         when (call.method) {
             "startSigningScan" -> {
                 val refusal = activity.admissionRefusal(if (round) Admit.RESUME else Admit.START)
@@ -648,7 +624,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     }
 
     fun coverReviewDisplay(userCancelled: Boolean = false) {
-        activity.frozenPreview.clearAll()
         if (!userCancelled || !host.isForeground || !host.screenIsInteractive() || host.appPrivacyCover.held) host.appPrivacyCover.protectForOsTransition()
     }
     private fun revokeScan(kind: String, id: String, userCancelled: Boolean) {

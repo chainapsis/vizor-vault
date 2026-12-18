@@ -302,7 +302,6 @@ open class MainActivity : FlutterActivity() {
 
     internal val sharedSpends: AndroidSharedSpendCoordinator by lazy { scanSession.createSharedSpends() }
     internal val unifiedScans: AndroidUnifiedScanCoordinator by lazy { scanSession.createUnifiedScans() }
-    internal val frozenPreview: AndroidFrozenPreviewHandoff by lazy { scanSession.createFrozenPreview() }
     internal open fun createNativeVault(
         admission: AndroidRustAdmission, owner: () -> AndroidVaultStorageGate.Owner,
         onAdmission: () -> Unit,
@@ -407,7 +406,7 @@ open class MainActivity : FlutterActivity() {
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
     internal val nativeOperationActive get() = walletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
-    internal val previewPending get() = frozenPreview.hasOwner || scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
+    internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int {
         val gate = AndroidVaultStorageGate.process
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
