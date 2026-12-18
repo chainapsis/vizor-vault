@@ -20,7 +20,7 @@ struct IOSSystemVaultKeychain: IOSVaultKeychain {
 }
 
 enum IOSVaultQueries {
-  static let payloadBytes = 80
+  static let payloadBytes = Int(VAULT_LIMIT_VAULT_PAYLOAD_BYTES)
 
   #if DEBUG
   /// The bound policy marker for this namespace’s network.

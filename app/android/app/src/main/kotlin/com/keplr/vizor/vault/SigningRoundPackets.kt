@@ -112,13 +112,13 @@ internal sealed class SigningRoundPackets(
                 if (outcome == 1 && stage.replacementCandidate ||
                     outcome == 3 && !stage.replacementCandidate) fail(VaultFailureCode.NATIVE)
                 requireToken(retire); requireToken(terminal); requireToken(binding)
-                if (bytes !in 1..ResponseLimits.maximumReviewBytes || pair.any { it != 0.toByte() }) {
+                if (pair.any { it != 0.toByte() }) {
                     fail(VaultFailureCode.NATIVE)
                 }
             } finally { packet.fill(0) }
             val snapshot = native.preparedReview(candidate) ?: fail(VaultFailureCode.NATIVE)
             val (root, facts) = try {
-                if (snapshot.size !in 68..(68 + ResponseLimits.maximumReviewBytes)) fail(VaultFailureCode.NATIVE)
+                if (snapshot.size < 68) fail(VaultFailureCode.NATIVE)
                 val snapshotStatus = ByteBuffer.wrap(snapshot).int
                 if (snapshotStatus != 0) {
                     if (snapshot.size != 68 || (4 until snapshot.size).any { snapshot[it] != 0.toByte() }) {

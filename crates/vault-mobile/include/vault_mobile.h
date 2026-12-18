@@ -21,14 +21,6 @@ void vault_mobile_free(VaultMobileBuffer buffer);
 uint32_t vault_signer_network(void);
 /* Public core metadata. UTF-8; free the result with vault_mobile_free. */
 VaultMobileBuffer vault_supported_network_upgrade_name(void);
-/* Type-only SDK classification; never a signing/admission grant. */
-typedef enum VaultUrMessageType {
-  VAULT_UR_UNKNOWN = 0, VAULT_UR_ACCOUNT = 1,
-  VAULT_UR_SIGN_REQUEST = 2, VAULT_UR_SIGN_RESPONSE = 3,
-  VAULT_UR_ROUND_REQUEST = 4, VAULT_UR_ROUND_RESPONSE = 5,
-  VAULT_UR_BATCH_REQUEST = 6, VAULT_UR_BATCH_RESPONSE = 7,
-  VAULT_UR_UNSUPPORTED_PROTOCOL = 8
-} VaultUrMessageType;
 /* Native result statuses. Rust's VaultNativeStatus owns the numbers; they are
  * never serialized as response QR data. */
 /* BEGIN generated VaultNativeStatus */
@@ -185,6 +177,18 @@ enum {
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
 #define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
+#define VAULT_LIMIT_VAULT_PAYLOAD_BYTES 80u
+#define VAULT_LIMIT_SECURITY_LOG_BYTES 211u
+#define VAULT_LIMIT_SECURITY_LOG_MAX_DAY 2932896u
+#define VAULT_LIMIT_SECURITY_LOG_MAX_COUNT 255u
+#define VAULT_LIMIT_VAULT_NAME_BYTES 128u
+#define VAULT_LIMIT_AVATARS 15u
+#define VAULT_LIMIT_PIN_DIGITS 6u
+#define VAULT_LIMIT_PASSWORD_MIN_BYTES 8u
+#define VAULT_LIMIT_PASSWORD_MAX_BYTES 64u
+#define VAULT_LIMIT_PASSPHRASE_BYTES 256u
+#define VAULT_LIMIT_UR_FRAGMENT_BYTES 4096u
+#define VAULT_LIMIT_SCANNED_ADDRESS_BYTES 512u
 /* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 

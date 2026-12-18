@@ -100,9 +100,7 @@ extension IOSSigningRoundCoordinator {
     let nonzero = Self.nonzero(result.scan)
     let isProgress = result.status == VaultStatusCode.pending && [UInt32(1), 2].contains(result.frame_state)
     let isReady = result.status == 0 && result.frame_state == 3
-    guard nonzero, isProgress || isReady,
-          (1...UInt32(IOSSigningRoundLimits.requestUniqueFragments)).contains(result.unique_fragments),
-          (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else {
+    guard nonzero, isProgress || isReady else {
       // A failed adoption with an unexpected scan token cannot carry a refusal.
       if nonzero { _ = round.cancelIntake(result.scan) }
       round.markCleanupFault(); storageOwner.block()
@@ -244,10 +242,6 @@ extension IOSSigningRoundCoordinator {
       round.rollbackStage(current, stage: stage, failure: .native); return nil
     }
     guard IOSSharedSpendBytes.sameToken(result.scan, stage.scan.value) else {
-      round.rollbackStage(current, stage: stage, failure: .native); return nil
-    }
-    guard (1...UInt32(IOSSigningRoundLimits.requestUniqueFragments)).contains(result.unique_fragments),
-          (1...UInt32(IOSSigningRoundLimits.requestSourceParts)).contains(result.expected_fragments) else {
       round.rollbackStage(current, stage: stage, failure: .native); return nil
     }
     let isProgress = result.status == VaultStatusCode.pending && [UInt32(1), 2].contains(result.frame_state)
@@ -401,7 +395,7 @@ extension IOSSigningRoundCoordinator {
             guard let displayId = self.round.makeAlias() else {
               metadata.close(); completion(.failure(.native)); self.round.terminateCurrent(.native); return
             }
-            current.nativeOperationId = metadata.operationId
+            current.nativeOperationId = metadata.identity.operationId
             if let display = current.response?.displayId { self.round.concealDisplay(display) }
             current.response?.frameFence.close(); current.response?.metadata?.close()
             current.response = Response(
@@ -561,9 +555,7 @@ extension IOSSigningRoundCoordinator {
           }
           stage.prepared = IOSNativeHandle(prepared)
           guard Self.nonzero(prepared.request_retire), Self.nonzero(prepared.terminal_cancel),
-                Self.zero(prepared.response.display), Self.zero(prepared.response.acknowledgement),
-                prepared.review_bytes > 0,
-                Int(prepared.review_bytes) <= IOSSigningRoundLimits.maximumReviewBytes else {
+                Self.zero(prepared.response.display), Self.zero(prepared.response.acknowledgement) else {
             self.round.rollbackStage(current, stage: stage, failure: .native); return
           }
         } else {
@@ -836,15 +828,14 @@ extension IOSSigningRoundCoordinator {
     if round.operation?.id == id, round.operation?.stage != nil { reply(.failure(.busy)); return }
     guard let current = round.operation, current.id == id, !current.lifecycleTerminating,
       let response = current.response, response.displayId == displayId,
-      let metadata = response.metadata, !metadata.isClosed, !response.framePending,
-      let count = metadata.identity.countForSlot(index), current.retained else {
+      let metadata = response.metadata, !metadata.isClosed, !response.framePending, current.retained else {
       reply(.failure(round.operation == nil ? .cancelled : .native)); return
     }
     guard round.foreground() else { reply(.failure(.inactive)); return }
     let fence = response.frameFence
     response.framePending = true
     var replied = false
-    round.fetchFrame(response.handle.value, index, metadata.identity, current.storageOwner, fence,
+    round.fetchFrame(response.handle.value, index, current.storageOwner, fence,
                response.diagnostics) { result in
       precondition(Thread.isMainThread)
       // A platform adapter owns exactly one callback; reject a broken duplicate
@@ -881,7 +872,7 @@ extension IOSSigningRoundCoordinator {
         }
         reply(.success([
           "version": 1, "id": id, "displayId": displayId,
-          "index": index, "count": count, "size": frame.size, "modules": modules,
+          "index": index, "count": frame.count, "size": frame.size, "modules": modules,
         ]))
       }
     }

@@ -12,7 +12,7 @@ final class IOSPassphraseUTF8 {
   private var closed = false
 
   init?(_ bytes: UnsafeBufferPointer<UInt8>) {
-    guard bytes.count <= 256 else { return nil }
+    guard bytes.count <= Int(VAULT_LIMIT_PASSPHRASE_BYTES) else { return nil }
     capacity = max(1, bytes.count)
     count = bytes.count
     pointer = .allocate(capacity: capacity)

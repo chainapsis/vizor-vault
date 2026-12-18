@@ -1357,7 +1357,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    try IOSWalletAdditionMetadata(origin: origin, setupMonth: "2026-11").bytes
+    Data([origin]) + Data("2026-11".utf8)
   }
 
   private func actualMultiWalletStore(
@@ -3950,7 +3950,7 @@ final class VaultTests: XCTestCase {
             vault.redisplaySigningRound(response: pair, deadline: deadline, diagnostics: diagnostics, completion: done)
           }
         },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+        frame: { _, _, _, _, _, done in done(.failure(.unavailable)) },
         cancelIntake: { vault_round_cancel_intake($0) },
         concealRequest: { vault_round_conceal_request($0) },
         terminalCancel: { vault_round_terminal_cancel($0) }, clearCamera: { _ in },
@@ -4062,7 +4062,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(actual.status, 0)
     if let bytes = actual.metadata_json.data {
       let metadata = IOSSigningRoundMetadata(bytes: UnsafeBufferPointer(start: bytes, count: actual.metadata_json.len))
-      XCTAssertEqual(metadata?.operationId, (ready["review"] as? [String: Any])?["operation_id"] as? String)
+      XCTAssertEqual(metadata?.identity.operationId, (ready["review"] as? [String: Any])?["operation_id"] as? String)
       XCTAssertEqual(metadata?.identity.aggregateReviewHash, ready["binding"] as? String)
       metadata?.close()
     } else { XCTFail("Original response metadata was lost") }
@@ -8265,7 +8265,7 @@ final class VaultTests: XCTestCase {
       workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
       foreground: { true }, acknowledge: { _, _ in XCTFail() }, review: { _, _, _, _ in XCTFail() },
       finish: { _, _, _, _, _, _ in XCTFail() }, redisplay: { _, _, _, _, _ in XCTFail() },
-      frame: { _, _, _, _, _, _, _ in XCTFail() }, cancelIntake: { _ in 0 },
+      frame: { _, _, _, _, _, _ in XCTFail() }, cancelIntake: { _ in 0 },
       concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
       event: { _ in }, preparedHandoff: handoff)
     let gate = IOSVaultStorageGate()

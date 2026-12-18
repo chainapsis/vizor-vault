@@ -15,7 +15,7 @@ internal class VaultEnvelope private constructor(
 
     companion object {
         const val HEADER_BYTES = 11
-        const val PLAINTEXT_BYTES = 80
+        const val PLAINTEXT_BYTES = VaultLimits.VAULT_PAYLOAD_BYTES
         const val BYTES = 8 + 2 + 1 + 12 + PLAINTEXT_BYTES + 16
         private val MAGIC = byteArrayOf(0x56, 0x5a, 0x41, 0x56, 0x4c, 0x54, 0x31, 0)
         // Keep the current network-authenticated envelope bytes unchanged.

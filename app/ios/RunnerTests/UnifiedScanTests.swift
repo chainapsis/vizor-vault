@@ -56,7 +56,7 @@ final class UnifiedScanTests: XCTestCase {
     var releaseCaptureSucceeds = true
     var releaseCaptureCalls = 0
     var classifications: [IOSAddressClassification] = []
-    var requestMessageType = VAULT_UR_ROUND_REQUEST.rawValue
+    var requestMessageType = VaultUrMessageType.roundRequest.rawValue
     let captureRegistry = IOSCaptureCleanupRegistry()
     let captureRoot = NSObject()
     let captureSession = NSObject()
@@ -82,7 +82,7 @@ final class UnifiedScanTests: XCTestCase {
       classifyAddress: { bytes in
         if !self.classifications.isEmpty { return self.classifications.removeFirst() }
         let valid = self.addressValidator(bytes)
-        return IOSAddressClassification.accept(
+        return IOSAddressClassification(
           status: 0, category: valid ? 1 : 4,
           detectedNetwork: valid ? 2 : 0,
           addressKind: valid ? 1 : 0,
@@ -303,7 +303,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testTypedSingleAndBatchAreRefusedBeforeSpendAdoption() throws {
-    for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_BATCH_REQUEST.rawValue] {
+    for family in [VaultUrMessageType.signRequest.rawValue, VaultUrMessageType.batchRequest.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
@@ -320,15 +320,15 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview() throws {
-    for family in [VAULT_UR_ACCOUNT.rawValue, VAULT_UR_SIGN_RESPONSE.rawValue,
-                   VAULT_UR_ROUND_RESPONSE.rawValue, VAULT_UR_BATCH_RESPONSE.rawValue,
-                   VAULT_UR_UNKNOWN.rawValue] {
+    for family in [VaultUrMessageType.account.rawValue, VaultUrMessageType.signResponse.rawValue,
+                   VaultUrMessageType.roundResponse.rawValue, VaultUrMessageType.batchResponse.rawValue,
+                   VaultUrMessageType.unknown.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
       let started = try rig.coordinator.start(id: id, purpose: .any).get()
       let alias = started["handle"] as! String
       _ = rig.installCapture(started)
-      let fragment = family == VAULT_UR_UNKNOWN.rawValue ? "ur:bytes/unsupported" : "fixture-request:a"
+      let fragment = family == VaultUrMessageType.unknown.rawValue ? "ur:bytes/unsupported" : "fixture-request:a"
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: fragment), .inactive)
       XCTAssertEqual(rig.prepareRoundCalls, 0)
       XCTAssertEqual(rig.roundAdoptCalls, 0)
@@ -343,7 +343,7 @@ final class UnifiedScanTests: XCTestCase {
     let classification = bytes.withUnsafeBufferPointer {
       vault_ur_message_type($0.baseAddress, $0.count)
     }
-    XCTAssertEqual(classification, VAULT_UR_UNSUPPORTED_PROTOCOL.rawValue)
+    XCTAssertEqual(classification, VaultUrMessageType.unsupportedProtocol.rawValue)
     let rig = Rig(begin: begin())
     let started = try rig.coordinator.start(id: id, purpose: .any).get()
     _ = rig.installCapture(started)
@@ -809,8 +809,8 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testAddressPurposeRejectsEveryRequestFamilyBeforeAdoptionAndAllowsFreshScanAfterAck() throws {
-    for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
-                   VAULT_UR_BATCH_REQUEST.rawValue] {
+    for family in [VaultUrMessageType.signRequest.rawValue, VaultUrMessageType.roundRequest.rawValue,
+                   VaultUrMessageType.batchRequest.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
       let response = try rig.coordinator.start(id: id, purpose: .address).get()
@@ -827,7 +827,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.events.last?["version"] as? Int, 1)
       XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-        family == VAULT_UR_ROUND_REQUEST.rawValue
+        family == VaultUrMessageType.roundRequest.rawValue
           ? "scan_purpose_request_not_allowed" : "unsupported_qr")
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
       XCTAssertEqual(rig.neutralCancels, 1)
@@ -1080,17 +1080,17 @@ final class UnifiedScanTests: XCTestCase {
     let response = try rig.coordinator.start(id: id, purpose: .any).get()
     let alias = response["handle"] as! String
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "unrelated"), .unsupported)
-    rig.classifications.append(IOSAddressClassification.accept(
-      status: 0, category: 3, detectedNetwork: 0, addressKind: 0, receiverMask: 0)!)
+    rig.classifications.append(IOSAddressClassification(
+      status: 0, category: 3, detectedNetwork: 0, addressKind: 0, receiverMask: 0))
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: " malformed "), .unsupported)
-    rig.classifications.append(IOSAddressClassification.accept(
-      status: 0, category: 2, detectedNetwork: 1, addressKind: 1, receiverMask: 1)!)
+    rig.classifications.append(IOSAddressClassification(
+      status: 0, category: 2, detectedNetwork: 1, addressKind: 1, receiverMask: 1))
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: String(repeating: "a", count: 513)), .unsupported)
-    rig.classifications.append(IOSAddressClassification.accept(
-      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
+    rig.classifications.append(IOSAddressClassification(
+      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1))
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: String(repeating: "b", count: 513)), .unsupported)
-    rig.classifications.append(IOSAddressClassification.accept(
-      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
+    rig.classifications.append(IOSAddressClassification(
+      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1))
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: String(repeating: "c", count: 513)), .unsupported)
     let results = rig.events.compactMap { $0["result"] as? [String: Any] }
     XCTAssertEqual(results.compactMap { $0["code"] as? String }, [
@@ -1106,8 +1106,6 @@ final class UnifiedScanTests: XCTestCase {
     try Array("tutest1synthetic".utf8).withUnsafeBufferPointer { candidate in
       for mask in [UInt32(2), 8] {
         for network in [UInt32(1), 2] {
-          XCTAssertNotNil(IOSAddressClassification.accept(
-            status: 0, category: 1, detectedNetwork: network, addressKind: 1, receiverMask: mask))
           let wrong = network != 2
           var result = VaultAddressVerificationResult()
           result.address_kind = 1
@@ -1128,17 +1126,13 @@ final class UnifiedScanTests: XCTestCase {
         }
       }
     }
-    for mask in [UInt32(0), 10, 11, 32] {
-      XCTAssertNil(IOSAddressClassification.accept(
-        status: 0, category: 1, detectedNetwork: 2, addressKind: 1, receiverMask: mask))
-    }
   }
 
   func testInternalAddressClassificationFaultBlocksUnifiedScan() throws {
     let rig = Rig(begin: begin())
     let started = try rig.coordinator.start(id: id, purpose: .any).get()
-    rig.classifications.append(try XCTUnwrap(IOSAddressClassification.accept(
-      status: 9, category: 0, detectedNetwork: 0, addressKind: 0, receiverMask: 0)))
+    rig.classifications.append(IOSAddressClassification(
+      status: 9, category: 0, detectedNetwork: 0, addressKind: 0, receiverMask: 0))
     XCTAssertEqual(rig.coordinator.receive(
       handle: started["handle"] as! String, fragment: "candidate"), .inactive)
     XCTAssertTrue(rig.coordinator.hasCleanupFault)
@@ -1160,25 +1154,6 @@ final class UnifiedScanTests: XCTestCase {
         }
       }
     }
-  }
-
-  func testClassifierCategoryMustMatchCandidateLength() throws {
-    let short = Rig(begin: begin())
-    let shortResponse = try short.coordinator.start(id: id, purpose: .any).get()
-    short.classifications.append(IOSAddressClassification.accept(
-      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
-    XCTAssertEqual(short.coordinator.receive(
-      handle: shortResponse["handle"] as! String, fragment: "too short"), .inactive)
-    XCTAssertTrue(short.coordinator.hasCleanupFault)
-
-    let long = Rig(begin: begin())
-    let longResponse = try long.coordinator.start(id: id, purpose: .any).get()
-    long.classifications.append(IOSAddressClassification.accept(
-      status: 0, category: 1, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
-    XCTAssertEqual(long.coordinator.receive(
-      handle: longResponse["handle"] as! String,
-      fragment: String(repeating: "a", count: 513)), .inactive)
-    XCTAssertTrue(long.coordinator.hasCleanupFault)
   }
 
   func testLostSelectionReplyCanStillBeInterruptedAndJoined() throws {

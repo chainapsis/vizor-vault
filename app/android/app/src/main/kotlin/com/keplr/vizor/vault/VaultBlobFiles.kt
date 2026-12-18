@@ -113,16 +113,11 @@ internal fun syncVaultDirectory(path: Path) {
     } finally { Os.close(descriptor) }
 }
 
-internal enum class AndroidVaultPublishTarget(val wire: Int, val fileName: String) {
-    RECORD(1, "vault.bin"), EXPECTATION(2, "vault.expected"), PENDING_CREATION(3, "vault.creation.pending"),
-}
-
 internal fun publishAndroidVaultFile(source: Path, target: Path) {
-    val kind = AndroidVaultPublishTarget.entries.singleOrNull {
-        target == source.parent.resolve(it.fileName)
-    } ?: throw VaultFailure(VaultFailureCode.STORAGE)
+    if (target.parent != source.parent) throw VaultFailure(VaultFailureCode.STORAGE)
     when (NativeBridge.publishVaultFile(
-        source.parent.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray(), kind.wire,
+        source.parent.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray(),
+        target.fileName.toString().encodeToByteArray(),
     )) {
         0 -> Unit
         1 -> throw java.nio.file.FileAlreadyExistsException(target.toString())

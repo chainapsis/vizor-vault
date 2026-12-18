@@ -5,9 +5,7 @@ import Security
 
 /// The native-selected protocol network (`vault_signer_network` wire values).
 /// Only explicit Settings activation changes it; QR data never selects it.
-enum IOSVaultNetwork: UInt32 {
-  case mainnet = 1, testnet = 2
-
+extension IOSVaultNetwork {
   var label: String { self == .mainnet ? "mainnet" : "testnet" }
 
   static var selected: IOSVaultNetwork {
@@ -129,11 +127,6 @@ enum IOSNativeOwner {
           let dictionary = object as? [String: Any], dictionary.count == 1 else { return false }
     return dictionary["ok"] as? Bool == true
   }
-}
-
-enum IOSAccountExportKind: UInt32 {
-  case account = 1
-  case receiveAddress = 2
 }
 
 /// Owns one selected-context export lease from consent until the rendered QR
@@ -630,9 +623,7 @@ final class IOSVaultAnswers {
     lock.lock()
     defer { lock.unlock() }
     let origin: UInt8 = restored ? 2 : 1
-    return (try? IOSWalletAdditionMetadata(
-      origin: origin,
-      setupMonth: IOSVaultSetupMonth.local()).bytes) ?? Data()
+    return Data([origin]) + Data(IOSVaultSetupMonth.local().utf8)
   }
 
   init?(_ source: UnsafeRawBufferPointer) {

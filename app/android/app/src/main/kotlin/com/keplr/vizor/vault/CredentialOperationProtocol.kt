@@ -129,7 +129,7 @@ internal object CredentialOperationProtocol {
         val confirmation = fields["confirmation"]
         val combinedPassword = method == "commit" && credentialMethod == WalletCredentialMethod.PASSWORD
         if (combinedPassword) {
-            if (confirmation !is ByteArray || walletCredentialMethod(confirmation) != WalletCredentialMethod.PASSWORD) return null
+            if (confirmation !is ByteArray) return null
         } else if (confirmation != null) return null
         return CredentialOperationCommand.Submit(operation, fields["token"] as ByteArray, credentialMethod,
             primary, confirmation as ByteArray?, method == "commit")

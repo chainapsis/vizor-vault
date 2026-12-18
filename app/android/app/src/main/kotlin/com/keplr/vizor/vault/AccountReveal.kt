@@ -8,38 +8,11 @@ internal object AccountReveal {
         return id.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
     }
 
-    fun validateOwnedDisplay(display: ByteArray, kind: String = "account"): ByteArray = try {
-        validateDisplay(display, kind)
-    } catch (failure: Throwable) {
-        display.fill(0)
-        throw failure
-    }
-
-    fun consumePqAccountQr(packet: ByteArray): ByteArray = consumePqDisplay(packet, "account")
-
-    /** Rust builds the requested display. Check the status and bounded envelope before transfer. */
-    private fun consumePqDisplay(packet: ByteArray, kind: String): ByteArray = try {
-        if (packet.size !in 4..(4 + MAX_DISPLAY_BYTES)) throw VaultFailure(VaultFailureCode.NATIVE)
+    /** The display Rust serialized, after its status. */
+    fun consumeDisplay(packet: ByteArray, failure: (Int) -> VaultFailureCode): ByteArray = try {
+        if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
         val status = java.nio.ByteBuffer.wrap(packet).int
-        if (status != 0) {
-            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(pqDisplayFailure(status))
-        }
-        validateOwnedDisplay(packet.copyOfRange(4, packet.size), kind)
+        if (status != 0) throw VaultFailure(failure(status))
+        packet.copyOfRange(4, packet.size)
     } finally { packet.fill(0) }
-
-    private const val MAX_DISPLAY_BYTES = 96 * 1024
-
-    fun validateDisplay(display: ByteArray, kind: String = "account"): ByteArray {
-        // Rust serializes AccountDisplay deterministically with these first two
-        // fields. Keeping this check byte-exact avoids reparsing a native-owned
-        // QR frame array on the platform boundary and rejects error envelopes.
-        val prefix = "{\"ok\":true,\"kind\":\"$kind\",".encodeToByteArray()
-        if (display.size !in (prefix.size + 1)..MAX_DISPLAY_BYTES ||
-            !display.copyOfRange(0, prefix.size).contentEquals(prefix) ||
-            display.last() != '}'.code.toByte()) {
-            throw VaultFailure(VaultFailureCode.NATIVE)
-        }
-        return display
-    }
 }

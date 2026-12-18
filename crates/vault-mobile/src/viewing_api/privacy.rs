@@ -22,6 +22,11 @@ pub(crate) const FORCE: u32 = 64;
 pub(crate) const SELECTION_RETIRED: u32 = 128;
 pub(crate) const DID_REMOVE: u32 = 256;
 pub(crate) const ATTACH: u32 = 512;
+// The custody inventory, in the two low bits of the facts.
+pub(crate) const INVENTORY_DEFERRED: u32 = 0;
+pub(crate) const INVENTORY_EMPTY: u32 = 1;
+pub(crate) const INVENTORY_OCCUPIED: u32 = 2;
+pub(crate) const INVENTORY_UNAVAILABLE: u32 = 3;
 const KNOWN_FACTS: u32 = 1023;
 const MAX_EPOCH: u64 = i64::MAX as u64;
 
@@ -119,7 +124,7 @@ pub(super) struct PrivacyCover {
 
 impl PrivacyCover {
     pub(super) fn inventory_unavailable(&self) -> bool {
-        self.inventory == 3
+        self.inventory == INVENTORY_UNAVAILABLE
     }
 }
 
@@ -133,7 +138,7 @@ impl Default for PrivacyCover {
                 selection: 1,
                 state: State::Unavailable,
             },
-            inventory: 0,
+            inventory: INVENTORY_DEFERRED,
             attached: false,
             held: true,
             waiting: false,
@@ -401,7 +406,10 @@ impl PrivacyCover {
 mod tests;
 
 fn state(owner: &ViewingOwner, inventory: u32, facts: u32) -> State {
-    if facts & NATIVE_FAULT != 0 || owner.session_control.cleanup_faulted() || inventory == 3 {
+    if facts & NATIVE_FAULT != 0
+        || owner.session_control.cleanup_faulted()
+        || inventory == INVENTORY_UNAVAILABLE
+    {
         State::Unavailable
     } else if owner.session_control.lock_pending() || owner.wallet_transition {
         State::LockUnconfirmed
@@ -409,8 +417,8 @@ fn state(owner: &ViewingOwner, inventory: u32, facts: u32) -> State {
         State::Open
     } else {
         match inventory {
-            1 => State::Empty,
-            2 => State::Locked,
+            INVENTORY_EMPTY => State::Empty,
+            INVENTORY_OCCUPIED => State::Locked,
             _ => State::Unavailable,
         }
     }
