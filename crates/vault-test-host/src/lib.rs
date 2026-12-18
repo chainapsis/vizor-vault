@@ -59,6 +59,7 @@ pub mod byte_boundary_fixture;
 pub mod dynamic_voting_response;
 pub mod finalization;
 pub mod fixture;
+pub mod gift_card_fixture;
 pub mod governance_app_fixture;
 pub mod intake_budget_fixture;
 pub mod native_immediate_corpus;

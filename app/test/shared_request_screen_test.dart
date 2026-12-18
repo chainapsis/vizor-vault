@@ -6319,6 +6319,38 @@ void main() {
     );
   }
 
+  testWidgets(
+    'a 100-card Gift Card group lists every recipient above a fixed dock',
+    (tester) async {
+      configureCaptureViewport(tester, captureViewports.first, safeArea: true);
+      final value = rig(nativeReview: _nativeMigrationReview('gift-card-100'));
+      await _reachReview(tester, value);
+      final selected = value.controller.review! as SharedRoundReviewReady;
+      final outputs = selected.review.members.single.review.review.payments;
+      expect(outputs, hasLength(100));
+      final dock = tester.getRect(find.byType(SlideToApprove));
+      for (var index = 0; index < outputs.length; index++) {
+        final row = vaultControl(VaultSemanticIds.reviewOutputSummary(index));
+        await tester.ensureVisible(row);
+        await tester.pump();
+        expect(row.hitTestable(), findsOneWidget);
+        final summary = tester.widget<NavRow>(
+          find.ancestor(of: row, matching: find.byType(NavRow)),
+        );
+        expect(summary.title, 'Recipient ${index + 1}');
+        expect(summary.subtitle, compactReviewAddress(outputs[index].address));
+        expect(summary.trailing, formatZat(outputs[index].amountZat));
+        expect(tester.getRect(find.byType(SlideToApprove)), dock);
+      }
+      // The last card opens its own page.
+      await tester.tap(vaultControl(VaultSemanticIds.reviewOutputSummary(99)));
+      await tester.pumpAndSettle();
+      expect(find.text('Recipient 100 of 100').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
+    },
+  );
+
   testWidgets('approval timeout requires another slide on the frozen review', (
     tester,
   ) async {
