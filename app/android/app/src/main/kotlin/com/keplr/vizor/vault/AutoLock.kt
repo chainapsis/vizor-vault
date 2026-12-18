@@ -36,7 +36,11 @@ internal class AndroidLifecycleDriver(
     private val scheduler: VaultScheduler,
     private val rust: (event: Int, nowMs: Long, facts: Int, arg: Long) -> LifecycleResult,
 ) : AddressFlowNative {
-    interface Host { fun lifecycleFacts(): Int; fun lifecycleEffect(effect: Int) }
+    interface Host {
+        fun lifecycleFacts(): Int
+        fun lifecycleEffect(effect: Int)
+        fun lifecycleDrainApplied() {}
+    }
     private val hosts = linkedSetOf<Host>()
     private val started = mutableSetOf<Host>()
     /** The callers each waiting ticket still owes an answer. */
@@ -108,7 +112,10 @@ internal class AndroidLifecycleDriver(
             (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleEffect(1 shl bit) }
         if (result.flags and LifecycleFlag.DRAIN != 0) scheduler.worker {
             val step = report(LifecycleEvent.DRAIN, 0, 0)
-            scheduler.main { apply(step, 0) }
+            scheduler.main {
+                apply(step, 0)
+                hosts.toList().forEach { it.lifecycleDrainApplied() }
+            }
         }
         if (result.reply != 0) replies.remove(ticket)?.forEach { runCatching { it(result.reply) } }
     }

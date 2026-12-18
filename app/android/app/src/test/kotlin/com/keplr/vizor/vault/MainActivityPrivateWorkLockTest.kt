@@ -65,6 +65,55 @@ class MainActivityPrivateWorkLockTest {
         assertEquals(AdmissionFact.FOREGROUND, facts())
     }
 
+    @Test fun backgroundHiddenCloseDrainNotifiesCoordinatorCleanupWaiters() {
+        val activity = testMainActivityController().get()
+        activity.setContentView(FrameLayout(activity))
+        activity.privateWorkFactory = { TestPrivateWork() }
+        val scheduler = RoundScheduler()
+        var closePending = false
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+            check(method.name == "sessionTransition")
+            val command = (arguments!![0] as Number).toInt()
+            val ticket = (arguments[1] as Number).toLong()
+            SessionTransitionResult(0, if (closePending) SessionCommand.CLOSE_PENDING else 0,
+                0, 1, 1, 1).takeIf { command == SessionCommand.STATE }
+                ?: SessionTransitionResult(0, 0, ticket, 1, 1, 1)
+        } as VaultNativeSessions
+        val coordinator = AndroidVaultCoordinator(
+            { error("No protected read") }, AndroidRustAdmission(), scheduler, sessions,
+            { error("No new root") }, {})
+        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(coordinator))
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        var lifecycle: AndroidLifecycleDriver? = null
+        lifecycle = AndroidLifecycleDriver({ true }, scheduler) { event, _, _, _ ->
+            when (event) {
+                LifecycleEvent.BACKGROUND -> {
+                    closePending = true
+                    LifecycleResult(effects = LifecycleEffect.STOP, flags = LifecycleFlag.DRAIN, wakeMs = 1)
+                }
+                LifecycleEvent.DRAIN -> {
+                    closePending = false
+                    LifecycleResult(wakeMs = 1)
+                }
+                else -> LifecycleResult()
+            }
+        }.also { driver ->
+            activity.lifecycleDriver = driver
+            driver.attach(activity.lifecycleHost)
+            driver.start(activity.lifecycleHost)
+        }
+        val answers = mutableListOf<Result<Unit>>()
+        lifecycle!!.stop(activity.lifecycleHost)
+        coordinator.cancel { answers += it }
+        assertTrue(answers.isEmpty())
+        assertTrue(coordinator.isBusy)
+        scheduler.drain()
+        assertEquals(1, answers.size)
+        assertTrue(answers.single().isSuccess)
+        assertFalse(coordinator.isBusy)
+    }
+
     @Test fun eachLockAnswerKeepsItsChannelReply() {
         val activity = activity()
         val expected = mapOf(LifecycleReply.LOCKED to mapOf("version" to 1, "status" to "locked"),

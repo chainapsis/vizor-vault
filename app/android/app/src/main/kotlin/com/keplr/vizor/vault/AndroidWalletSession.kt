@@ -229,6 +229,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         }
     }
 
+    override fun lifecycleDrainApplied() {
+        activity.nativeVault.lifecycleDrainApplied()
+    }
+
     fun lockWallet(result: MethodChannel.Result, publicFramePainted: Boolean) =
         activity.lifecycleDriver.request(LifecycleEvent.USER_LOCK, if (publicFramePainted) 1 else 0) { reply ->
             when (reply) {
