@@ -188,6 +188,11 @@ extension NativeBridge {
       terminalCancel: { [unowned self] token in
         self.rustAdmission.transition { vault_round_terminal_cancel(token) }
       },
+      cancelProtected: { [unowned self] completion in
+        self.vault.cancel { cleanup in
+          if case .success = cleanup { completion(true) } else { completion(false) }
+        }
+      },
       clearCamera: { [unowned self] alias in
         self.clearSigningRoundCamera(alias)
       },

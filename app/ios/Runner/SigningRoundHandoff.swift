@@ -737,8 +737,10 @@ extension IOSSigningRoundCoordinator {
             !protectedAdmitted else { return }
       protectedAdmitted = true
       stage.phase = .authorizing
+      stage.protectedRunning = true
       admitted()
     }) { result in
+      stage.protectedRunning = false
       guard self.round.operation === current, current.stage === stage,
             stage.phase == (protectedAdmitted ? .authorizing : .reviewing) else {
         // A close may settle before this worker's callback reaches main.
@@ -783,7 +785,9 @@ extension IOSSigningRoundCoordinator {
           diagnostics.fail("expired", nativeStatus: 0)
           completion(.failure(.expired)); self.round.terminateCurrent(.expired); return
         }
+        stage.protectedRunning = true
         self.round.redisplayProtected(response, redisplayDeadline, current.storageOwner, diagnostics) { displayed in
+          stage.protectedRunning = false
           guard self.round.operation === current, current.stage === stage else {
             if case .success(let frames) = displayed { frames.close() }
             if self.round.operation !== current { completion(.failure(.cancelled)) }

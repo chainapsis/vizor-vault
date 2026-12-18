@@ -38,6 +38,8 @@ extension SharedSpendTests {
     var cancelStatus: UInt32 = 0, terminalStatus: UInt32 = 0, concealStatus: UInt32 = 0
     var holdFinish = false
     var signed: (() -> Void)?
+    var protectedCancels = 0, holdProtected = false
+    var protectedReleased: ((Bool) -> Void)?
     var holdPrepare = false, holdFrame = false, loseReceipt = false
     var receiptQuery: ((VaultRoundCommitResult) -> Void)?
     var receiptDeadline: TimeInterval?
@@ -63,7 +65,11 @@ extension SharedSpendTests {
         if self.holdFrame { self.frame = done } else { done(.failure(.unavailable)) }
       },
       cancelIntake: { _ in self.cancelStatus }, drainIntake: { _, done in self.drain = done },
-      concealRequest: { _ in self.concealStatus }, terminalCancel: { _ in self.terminalStatus }, clearCamera: { _ in },
+      concealRequest: { _ in self.concealStatus }, terminalCancel: { _ in self.terminalStatus },
+      cancelProtected: { done in
+        self.protectedCancels += 1
+        if self.holdProtected { self.protectedReleased = done } else { done(true) }
+      }, clearCamera: { _ in },
       makeAlias: { self.aliases += 1; return String(format: "%064llx", UInt64(self.aliases)) },
       event: { self.events.append($0) },
       preparedHandoff: .init(
@@ -358,6 +364,67 @@ extension SharedSpendTests {
           f.assertFaulted()
         }
       }
+    }
+  }
+
+  /// Android: cancelReview drains the request, cancels protected work, and
+  /// only then answers cancelled.
+  func testCancellingAReviewWhileSigningWaitsForNativeAndProtectedWork() {
+    onMain {
+      for concealed: UInt32 in [0, 4] { for released in [true, false] {
+        let f = CleanupFixture(self)
+        let ready = f.reviewed()
+        let reviewId = ready?["reviewId"] as? String ?? ""
+        f.holdFinish = true; f.holdProtected = true
+        var finished: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.finish(id: f.id, reviewId: reviewId, binding: ready?["binding"] as? String ?? "") { finished = $0 }
+        f.concealStatus = concealed; f.terminalStatus = concealed
+        var cancelled: Result<[String: Any], IOSVaultFailure>?, closed: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.cancelReview(id: f.id, reviewId: reviewId) { cancelled = $0 }
+        if concealed == 4 {
+          XCTAssertEqual(f.protectedCancels, 0, "Native retirement settles first")
+          f.retire?(0)
+        }
+        XCTAssertEqual(f.protectedCancels, 1)
+        XCTAssertNil(cancelled, "Protected work has not been released")
+        f.rounds.terminate(id: f.id) { closed = $0 }
+        XCTAssertEqual(f.protectedCancels, 1, "A joining close starts no second cancellation")
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        f.assertStillBlocking()
+        f.signed?()
+        XCTAssertEqual(Self.failure(finished), .cancelled)
+        XCTAssertNil(cancelled)
+
+        f.protectedReleased?(released)
+        if released {
+          XCTAssertEqual(Self.status(cancelled), "cancelled")
+          XCTAssertEqual((try? cancelled?.get())?["retained"] as? Bool, false)
+          XCTAssertEqual(Self.status(closed), "closed")
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(Self.failure(cancelled), .storage); XCTAssertEqual(Self.failure(closed), .storage)
+          f.assertFaulted()
+        }
+      }}
+    }
+  }
+
+  func testClosingWhileSigningCancelsProtectedWorkBeforeReporting() {
+    onMain {
+      let f = CleanupFixture(self)
+      let ready = f.reviewed()
+      f.holdFinish = true; f.holdProtected = true
+      f.rounds.finish(id: f.id, reviewId: ready?["reviewId"] as? String ?? "",
+                      binding: ready?["binding"] as? String ?? "") { _ in }
+      var closed: Result<[String: Any], IOSVaultFailure>?
+      f.rounds.terminate(id: f.id) { closed = $0 }
+      XCTAssertEqual(f.protectedCancels, 1)
+      XCTAssertNil(closed)
+      f.assertStillBlocking()
+      f.protectedReleased?(true)
+      XCTAssertEqual(Self.status(closed), "closed")
+      f.assertRecovered()
     }
   }
 

@@ -71,6 +71,8 @@ final class IOSSigningRoundCoordinator {
     var nativeCallbacks = 0
     var cleanupReady: (() -> Void)?
     var cleanupFailed = false
+    /// Vault work started by this stage has not reported back yet.
+    var protectedRunning = false
     var lateAbortRetained: Bool?
     let replacementCandidate: Bool
     init(alias: String, scan: VaultNativeToken,
@@ -110,7 +112,7 @@ final class IOSSigningRoundCoordinator {
     }
     var terminalCancel: IOSNativeHandle<VaultNativeToken>?
     var lifecycleTerminating = false
-    /// The terminal native close answered Pending and is draining.
+    /// The terminal close is waiting for native or protected work.
     var releasing = false
     var privacyRevocationSent = false
     var retained: Bool {
@@ -136,6 +138,7 @@ final class IOSSigningRoundCoordinator {
   private let drainIntake: DrainIntake
   private let concealRequest: (VaultNativeToken) -> UInt32
   private let terminalCancel: (VaultNativeToken) -> UInt32
+  private let cancelProtected: (@escaping (Bool) -> Void) -> Void
   private let clearCamera: (String) -> Void
   private let makeAlias: () -> String?
   private let concealDisplay: (String) -> Void
@@ -158,6 +161,7 @@ final class IOSSigningRoundCoordinator {
        drainIntake: DrainIntake? = nil,
        concealRequest: @escaping (VaultNativeToken) -> UInt32,
        terminalCancel: @escaping (VaultNativeToken) -> UInt32,
+       cancelProtected: @escaping (@escaping (Bool) -> Void) -> Void = { $0(true) },
        clearCamera: @escaping (String) -> Void,
        makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias,
        concealDisplay: @escaping (String) -> Void = { _ in },
@@ -169,7 +173,7 @@ final class IOSSigningRoundCoordinator {
     self.review = review; finishProtected = finish; redisplayProtected = redisplay; fetchFrame = frame
     self.cancelIntake = cancelIntake; self.concealRequest = concealRequest
     self.drainIntake = drainIntake ?? { token, completion in completion(cancelIntake(token)) }
-    self.terminalCancel = terminalCancel; self.clearCamera = clearCamera
+    self.terminalCancel = terminalCancel; self.cancelProtected = cancelProtected; self.clearCamera = clearCamera
     self.makeAlias = makeAlias; self.concealDisplay = concealDisplay
     self.endKeepAwake = endKeepAwake; self.event = event
     self.workEffects = workEffects; self.retireRoot = retireRoot
@@ -407,16 +411,18 @@ final class IOSSigningRoundCoordinator {
       return
     }
     guard let current = operation, current.id == id, let stage = current.stage,
-          stage.phase == .reviewing, stage.reviewId == reviewId,
+          stage.phase == .reviewing || stage.phase == .authorizing, stage.reviewId == reviewId,
           let token = stage.requestRetire else {
       let retained = operation.map { $0.id == id && $0.storageOwner.isCurrent && $0.response != nil } ?? false
       completion(.success(["version": 1, "id": id, "status": "absent", "retained": retained])); return
     }
     let status = concealRequest(token.value)
-    if status == VaultStatusCode.pending, current.terminalCancel != nil {
+    if !hasCleanupFault, stage.protectedRunning || status == VaultStatusCode.pending && current.terminalCancel != nil {
       // A published review has no predecessor to keep. Its exact terminal token
       // settles the request retirement that Rust has already started.
-      terminateNow(current, completion: cancelled)
+      endKeepAwake(current.id)
+      awaitTermination(current, cancelled)
+      beginRelease(current, status: status)
       return
     }
     guard VaultNativeStatusTable.releasedStatuses.contains(status) else {
@@ -484,8 +490,9 @@ final class IOSSigningRoundCoordinator {
     guard !current.releasing else { return }
     if operation === current { endKeepAwake(current.id) }
     let status = releaseOwner(current)
-    if status == VaultStatusCode.pending, !hasCleanupFault { drainRelease(current) }
-    else { finishRelease(current, status: status) }
+    if !hasCleanupFault, status == VaultStatusCode.pending || current.stage?.protectedRunning == true {
+      beginRelease(current, status: status)
+    } else { finishRelease(current, status: status) }
   }
 
   private func releaseOwner(_ current: Operation) -> UInt32 {
@@ -494,7 +501,9 @@ final class IOSSigningRoundCoordinator {
     return VaultStatusCode.internalError
   }
 
-  private func drainRelease(_ current: Operation) {
+  /// Hides the round, then waits for the native close and for protected work
+  /// that is still running, in that order, before settling.
+  private func beginRelease(_ current: Operation, status: UInt32) {
     current.releasing = true
     current.lifecycleTerminating = true
     if let alias = current.stage?.alias { clearCamera(alias) }
@@ -505,9 +514,18 @@ final class IOSSigningRoundCoordinator {
     let settled: (UInt32) -> Void = { status in
       precondition(Thread.isMainThread)
       guard self.operation === current, current.releasing else { return }
-      current.releasing = false
-      self.finishRelease(current, status: status)
+      guard current.stage?.protectedRunning == true else {
+        current.releasing = false
+        self.finishRelease(current, status: status)
+        return
+      }
+      self.cancelProtected { released in
+        guard self.operation === current, current.releasing else { return }
+        current.releasing = false
+        self.finishRelease(current, status: released ? status : VaultStatusCode.internalError)
+      }
     }
+    guard status == VaultStatusCode.pending else { settled(status); return }
     if let token = current.terminalCancel {
       if let handoff = preparedHandoff { handoff.retire(token.value, nil, settled) }
       else { settled(terminalCancel(token.value)) }
@@ -562,7 +580,7 @@ final class IOSSigningRoundCoordinator {
       return
     }
     let status = releaseOwner(current)
-    if status == VaultStatusCode.pending, !hasCleanupFault { drainRelease(current); return }
+    if status == VaultStatusCode.pending, !hasCleanupFault { beginRelease(current, status: status); return }
     if !VaultNativeStatusTable.releasedStatuses.contains(status) {
       hasCleanupFault = true; current.storageOwner.block()
     }
