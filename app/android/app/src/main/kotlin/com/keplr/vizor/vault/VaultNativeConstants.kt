@@ -218,13 +218,10 @@ internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
 internal enum class VaultUrMessageType(val nativeValue: Int) {
     UNKNOWN(0),
     ACCOUNT(1),
-    SIGN_REQUEST(2),
-    SIGN_RESPONSE(3),
     ROUND_REQUEST(4),
     ROUND_RESPONSE(5),
-    BATCH_REQUEST(6),
-    BATCH_RESPONSE(7),
     UNSUPPORTED_PROTOCOL(8),
+    RETIRED_PROTOCOL(9),
     ;
     companion object
 }

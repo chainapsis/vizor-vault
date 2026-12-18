@@ -292,6 +292,7 @@ pub enum SigningRoundPrepareError {
     Binding,
     MixedPurpose,
     Validation,
+    UnsupportedConsensusBranch,
     ConsensusBranchExpiry,
     ExpiryOutOfRange,
     NetworkMismatch,
@@ -633,6 +634,9 @@ pub(crate) fn member_resource_bytes(
 pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepareError {
     use crate::spend::SpendError;
     match error {
+        MemberError::Spend(SpendError::UnsupportedConsensusBranch) => {
+            SigningRoundPrepareError::UnsupportedConsensusBranch
+        }
         MemberError::Spend(SpendError::ConsensusBranchExpiry) => {
             SigningRoundPrepareError::ConsensusBranchExpiry
         }
@@ -1128,6 +1132,13 @@ mod producer_tests;
 #[cfg(test)]
 mod member_error_mapping_tests {
     use super::*;
+    #[test]
+    fn an_unsupported_consensus_branch_keeps_its_own_preparation_error() {
+        assert_eq!(
+            map_member_prepare_error(MemberError::Spend(SpendError::UnsupportedConsensusBranch)),
+            SigningRoundPrepareError::UnsupportedConsensusBranch
+        );
+    }
     #[test]
     fn member_resource_errors_keep_resource_classification() {
         for error in [

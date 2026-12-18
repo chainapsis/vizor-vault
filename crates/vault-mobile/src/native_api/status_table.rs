@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 31] = [
+pub(super) const ALL: [VaultNativeStatus; 32] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -40,6 +40,7 @@ pub(super) const ALL: [VaultNativeStatus; 31] = [
     ExpiryOutOfRange,
     PqTransparentNotOwned,
     MultipleExternalRecipients,
+    RetiredRequest,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +105,7 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | OneTimeAddressVerificationDisabled
         | UnsupportedRequest
         | UnsupportedVersion
+        | RetiredRequest
         | RoundContinuationUnavailable
         | ExternalSaplingRecipient
         | OrchardInflow
@@ -181,9 +183,10 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | SaplingNewFunds
         | MultipleExternalRecipients
         | ExpiryOutOfRange => Admission::Prefixed,
-        OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
-            Admission::PrefixedAndBare
-        }
+        OneTimeAddressVerificationDisabled
+        | UnsupportedRequest
+        | UnsupportedVersion
+        | RetiredRequest => Admission::PrefixedAndBare,
         MixedPurpose | PqTransparentNotOwned => Admission::Excluded,
         Ok | InvalidHandle | Pending | Expired | InvalidLease | Unavailable | Internal
         | ResponseLimit | ViewingUnavailable | ViewingStale | PassphraseMismatch

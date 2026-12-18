@@ -158,7 +158,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
     ));
     assert!(matches!(
         admission.resolve(&unknown),
-        Err(VaultNativeStatus::InvalidInput)
+        Err(VaultNativeStatus::UnsupportedVersion)
     ));
     for raw in [0x42e1_3091, 0x42e1_3093, 0x7719_0ad8] {
         let neighbour = final_one_child_round(child(
@@ -168,7 +168,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
         ));
         assert!(matches!(
             admission.resolve(&neighbour),
-            Err(VaultNativeStatus::InvalidInput)
+            Err(VaultNativeStatus::UnsupportedVersion)
         ));
     }
     let other = match crate::selected_network() {

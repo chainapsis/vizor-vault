@@ -672,6 +672,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             "Vizor Vault cannot read this request type. Update Vizor Vault, then scan a new request."
         VaultFailureCode.UNSUPPORTED_VERSION ->
             "Vizor Vault cannot read this request version. Update Vizor Vault, then scan a new request."
+        VaultFailureCode.RETIRED_REQUEST ->
+            "This request comes from an older Vizor Wallet. Update Vizor Wallet, then scan a new request."
         else -> fallback
     }
 }

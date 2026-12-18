@@ -417,6 +417,7 @@ class VaultCoordinatorTest {
             20 to VaultFailureCode.CONSENSUS_BRANCH_EXPIRY,
             21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
             22 to VaultFailureCode.UNSUPPORTED_REQUEST, 23 to VaultFailureCode.UNSUPPORTED_VERSION,
+            35 to VaultFailureCode.RETIRED_REQUEST,
         )
         for ((status, code) in cases) {
             assertEquals(code, unifiedFailure(status))

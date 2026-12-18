@@ -712,6 +712,7 @@ void main() {
       'signing_failed',
       'unsupported_request',
       'unsupported_version',
+      'retired_request',
       'round_continuation_unavailable',
       'orchard_inflow',
       'external_sapling_recipient',
@@ -904,6 +905,8 @@ void main() {
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
         ('vault_unsupported_version', 'unsupported_version'),
+        ('retired_request', 'retired_request'),
+        ('vault_retired_request', 'retired_request'),
         (
           'vault_round_continuation_unavailable',
           'round_continuation_unavailable',

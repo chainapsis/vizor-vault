@@ -1787,6 +1787,12 @@ final class SharedRequestController extends ChangeNotifier {
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
     NativeFailure()
         when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.retiredRequest,
+        ) =>
+      const ControllerMessage(ControllerMessageCode.retiredRequest),
+    NativeFailure()
+        when _matchesRequestRefusal(
               failure,
               VaultNativeStatus.externalSaplingRecipient,
             ) &&

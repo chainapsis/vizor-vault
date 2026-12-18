@@ -34,7 +34,7 @@ internal interface E2ECameraPaymentUi {
     fun requireDetailRow(section: E2ECameraPaymentSection, role: String, value: String, address: String? = null)
     fun requirePoolFlow(from: String, to: String)
     fun backToReview()
-    fun showAddress(address: String) = show("Full address, ${address.chunked(4).joinToString(" ")}")
+    fun showAddress(address: String) = show("Full address, $address")
     fun showMemo(text: String) = show(text)
 }
 
@@ -119,7 +119,7 @@ internal enum class E2ECameraPaymentSection(val heading: String?) {
 
 internal object E2ECameraPaymentSemantics {
     fun rowLabel(role: String, value: String, address: String? = null): String =
-        listOfNotNull(role, value, address?.let { "Full address, ${it.chunked(4).joinToString(" ")}" })
+        listOfNotNull(role, value, address?.let { "Full address, $it" })
             .joinToString("\n")
 
     private fun sectionNodes(
