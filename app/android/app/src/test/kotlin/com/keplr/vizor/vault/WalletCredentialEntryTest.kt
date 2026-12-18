@@ -47,7 +47,7 @@ class WalletCredentialEntryTest {
         entry.close()
     }
 
-    @Test fun passwordSetChecksTwoSeparatelyBoundedInputsNatively() {
+    @Test fun passwordSetNeedsTheSameConfirmation() {
         val entry = WalletCredentialEntry(WalletPasscodePurpose.SET, WalletCredentialMethod.PASSWORD)
         val primary = password()
         val confirmation = password()
@@ -61,7 +61,7 @@ class WalletCredentialEntryTest {
         assertSame(WalletCredentialEntry.Input.ConfirmationMismatch, entry.consume(password(), wrong))
         assertTrue(wrong.all { it == 0.toByte() })
         val tooLong = ByteArray(65) { 49 }
-        assertSame(WalletCredentialEntry.Input.Invalid, entry.consume(password(), tooLong))
+        assertSame(WalletCredentialEntry.Input.ConfirmationMismatch, entry.consume(password(), tooLong))
         assertTrue(tooLong.all { it == 0.toByte() })
         entry.close()
     }

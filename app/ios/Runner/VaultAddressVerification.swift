@@ -197,12 +197,10 @@ final class IOSVaultAddressScan {
     precondition(Thread.isMainThread)
     guard let current = operation, current.alias == handle, current.phase == .scanning else { return false }
     if let failure = activeFailure(current) { retire(current, reason: failure); return false }
-    guard (1...512).contains(text.utf8.count), text.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return false }
+    guard (1...Int(VAULT_LIMIT_SCANNED_ADDRESS_BYTES)).contains(text.utf8.count), text.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return false }
     var bytes = Array(text.utf8)
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard let classified = bytes.withUnsafeBufferPointer({ IOSAddressClassification.classify($0) }) else {
-      retire(current, reason: .storage); return false
-    }
+    let classified = bytes.withUnsafeBufferPointer { IOSAddressClassification.classify($0) }
     guard classified.status == 0, classified.category == 1 else {
       if let failure = classified.terminalFailure { retire(current, reason: failure) }
       return false

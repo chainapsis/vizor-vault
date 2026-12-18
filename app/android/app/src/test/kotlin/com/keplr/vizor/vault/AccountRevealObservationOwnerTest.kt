@@ -9,7 +9,7 @@ class AccountRevealObservationOwnerTest {
     private fun value(bytes: ByteArray) = mapOf("version" to 1, "id" to id, "display" to bytes)
 
     private fun consumePreparedAddress(packet: ByteArray): ByteArray =
-        AccountReveal.validateOwnedDisplay(consumeNativeProductPacket(packet, 96 * 1024), "receiveAddress")
+        consumeNativeProductPacket(packet, 96 * 1024)
 
     @Test fun largeOriginalDisplayTransfersOnceWithoutNewAuthentication() {
         val engine = Any()
@@ -43,14 +43,6 @@ class AccountRevealObservationOwnerTest {
         }
         assertEquals("vault_network_mismatch", androidVaultChannelCode(VaultFailureCode.NETWORK_MISMATCH))
         assertEquals("vault_binding_mismatch", androidVaultChannelCode(VaultFailureCode.BINDING_MISMATCH))
-        // A refusal carries no body; success needs one of this exact kind.
-        val other = "{\"ok\":true,\"kind\":\"account\",}".encodeToByteArray()
-        for (packet in listOf(ByteBuffer.allocate(5).putInt(32).array(), ByteArray(4), ByteArray(3),
-            ByteBuffer.allocate(4 + other.size).putInt(0).put(other).array())) {
-            assertEquals(VaultFailureCode.NATIVE,
-                assertThrows(VaultFailure::class.java) { consumePreparedAddress(packet) }.code)
-            assertTrue(packet.all { it == 0.toByte() })
-        }
         val display = syntheticReceiveAddressDisplay()
         val packet = ByteBuffer.allocate(4 + display.size).putInt(0).put(display).array()
         assertArrayEquals(display, consumePreparedAddress(packet))
@@ -67,42 +59,13 @@ class AccountRevealObservationOwnerTest {
         )
         for ((status, code) in cases) {
             val packet = ByteBuffer.allocate(4).putInt(status).array()
-            assertEquals(code, assertThrows(VaultFailure::class.java) { AccountReveal.consumePqAccountQr(packet) }.code)
+            assertEquals(code, assertThrows(VaultFailure::class.java) { AccountReveal.consumeDisplay(packet, ::pqDisplayFailure) }.code)
             assertTrue(packet.all { it == 0.toByte() })
         }
-        // A refusal carries no body. Successful packets keep the generic display envelope.
-        for (packet in listOf(ByteBuffer.allocate(5).putInt(32).array(), ByteArray(4), ByteArray(3),
-            ByteArray(4) + syntheticReceiveAddressDisplay())) {
-            assertEquals(VaultFailureCode.NATIVE,
-                assertThrows(VaultFailure::class.java) { AccountReveal.consumePqAccountQr(packet) }.code)
-            assertTrue(packet.all { it == 0.toByte() })
-        }
-        // Nor is it ever taken as a receive address.
-        val accountPacket = ByteBuffer.allocate(4).putInt(0).array() + syntheticPqAccountQrDisplay()
-        assertEquals(VaultFailureCode.NATIVE,
-            assertThrows(VaultFailure::class.java) { consumePreparedAddress(accountPacket) }.code)
         val display = syntheticPqAccountQrDisplay()
         val packet = ByteBuffer.allocate(4 + display.size).putInt(0).put(display).array()
-        assertArrayEquals(display, AccountReveal.consumePqAccountQr(packet))
+        assertArrayEquals(display, AccountReveal.consumeDisplay(packet, ::pqDisplayFailure))
         assertTrue(packet.all { it == 0.toByte() })
-    }
-
-    @Test fun pqDisplaysPreserveFieldOrderAndEnforceTheByteLimitBeforeDelivery() {
-        val account = """{"ok":true,"kind":"account","quantumStorage":true,"frames":[]}"""
-        val address = """{"ok":true,"kind":"receiveAddress","address":"synthetic"}"""
-        for ((json, consume) in listOf(account to AccountReveal::consumePqAccountQr,
-            address to ::consumePreparedAddress)) {
-            fun display(size: Int) = (json.dropLast(1).padEnd(size - 1) + "}").encodeToByteArray()
-            val oversized = ByteArray(4) + display(96 * 1024 + 1)
-            assertEquals(VaultFailureCode.NATIVE, assertThrows(VaultFailure::class.java) {
-                consume(oversized)
-            }.code)
-            assertTrue(oversized.all { it == 0.toByte() })
-            val bounded = display(96 * 1024)
-            val packet = ByteArray(4) + bounded
-            assertArrayEquals(bounded, consume(packet))
-            assertTrue(packet.all { it == 0.toByte() })
-        }
     }
 
     @Test fun quantumStorageAccountQrIsStoredForReadAccountRevealAndEndsOnClose() {

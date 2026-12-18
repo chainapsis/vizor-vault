@@ -133,11 +133,14 @@ final class IOSSigningRoundLeaseOwner {
 
 final class IOSSharedSpendFrame {
   let size: Int
+  /// The length of the cycle this frame belongs to.
+  let count: Int
   private let lock = NSLock()
   private var modules: [UInt8]
 
-  init(size: Int, modules: [UInt8]) {
+  init(size: Int, count: Int, modules: [UInt8]) {
     self.size = size
+    self.count = count
     self.modules = modules
   }
 
@@ -197,9 +200,8 @@ final class IOSSigningRoundReviewBuffer {
 }
 
 /// Rust signing review and the exact 32-byte approval binding returned by the
-/// canonical signing-round ABI. Rust owns the review contract and re-reads it
-/// strictly before export; Flutter decodes it for display. This owner only
-/// bounds the projected response QR and extracts the correlation facts.
+/// canonical signing-round ABI. Rust owns every bound and Flutter decodes the
+/// review for display. This owner only reads the correlation facts.
 final class IOSSigningRoundReview {
   let review: [String: Any]
   private(set) var binding: [UInt8]
@@ -210,20 +212,14 @@ final class IOSSigningRoundReview {
   let fragmentCount: Int
 
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
-    guard binding.count == 32, !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumReviewBytes,
-          Self.hasOnlyIntegerNumberTokens(bytes),
-          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
-          let review = object as? [String: Any],
+    guard binding.count == 32,
+          let review = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)) as? [String: Any],
           let operationId = review["operation_id"] as? String,
           let requestDigest = review["request_digest"] as? String,
-          let memberCount = Self.positive(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers),
-          let purpose = review["purpose"] as? String,
-          IOSSigningRoundLimits.supportsPurpose(purpose),
+          let memberCount = review["member_count"] as? Int,
           let geometry = review["projected_response_geometry"] as? [String: Any],
-          Set(geometry.keys) == SigningReviewKeys.projectedResponseGeometry,
-          let canonicalBytes = Self.positive(geometry["canonical_bytes"], maximum: IOSSigningRoundLimits.maximumResponseBytes),
-          let fragmentCount = Self.positive(geometry["fragment_count"], maximum: IOSSigningRoundLimits.maximumFrames),
-          geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull
+          let canonicalBytes = geometry["canonical_bytes"] as? Int,
+          let fragmentCount = geometry["fragment_count"] as? Int
     else { return nil }
     self.review = review
     self.binding = binding
@@ -234,39 +230,6 @@ final class IOSSigningRoundReview {
     self.fragmentCount = fragmentCount
   }
 
-  /// Foundation may normalize an integral JSON decimal such as `1.0` to an
-  /// integer NSNumber. Preserve the canonical integer-only wire contract before
-  /// JSONSerialization erases that distinction. JSONSerialization remains the
-  /// grammar authority after this bounded lexical pass.
-  static func hasOnlyIntegerNumberTokens(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
-    var index = 0
-    var insideString = false
-    var escaped = false
-    while index < bytes.count {
-      let byte = bytes[index]
-      if insideString {
-        if escaped { escaped = false }
-        else if byte == 0x5c { escaped = true }
-        else if byte == 0x22 { insideString = false }
-        index += 1
-        continue
-      }
-      if byte == 0x22 {
-        insideString = true
-        index += 1
-        continue
-      }
-      if byte == 0x2d || (0x30...0x39).contains(byte) {
-        index += 1
-        while index < bytes.count, (0x30...0x39).contains(bytes[index]) { index += 1 }
-        if index < bytes.count, [UInt8(0x2e), 0x45, 0x65].contains(bytes[index]) { return false }
-        continue
-      }
-      index += 1
-    }
-    return true
-  }
-
   deinit { close() }
 
   var bindingHex: String { IOSSharedSpendBytes.hex(binding) }
@@ -275,19 +238,12 @@ final class IOSSigningRoundReview {
     binding.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) }
     binding.removeAll(keepingCapacity: false)
   }
-
-  private static func positive(_ value: Any?, maximum: Int) -> Int? {
-    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-          !["f", "d"].contains(String(cString: value.objCType)),
-          let integer = Int(value.stringValue), (1...maximum).contains(integer) else { return nil }
-    return integer
-  }
 }
 
-/// Bounded public response metadata. Matrices are generated individually by
-/// the native indexed-frame ABI; this owner never retains a frame list.
+/// Public response metadata as Rust derived it. Matrices are generated one at a
+/// time by the indexed-frame ABI; this owner never retains a frame list.
 final class IOSSigningRoundMetadata {
-  struct Identity: Equatable {
+  struct Identity: Equatable, Decodable {
     let operationId: String
     let requestDigest: String
     let aggregateReviewHash: String
@@ -299,99 +255,22 @@ final class IOSSigningRoundMetadata {
     /// repair tail.
     let coarserFrameCounts: [Int]
     let repairFrameCount: Int
-
-    func countForSlot(_ index: Int) -> Int? {
-      guard index >= 0 else { return nil }
-      var position = index
-      for count in [frameCount] + coarserFrameCounts {
-        if position < count { return count }
-        position -= count
-      }
-      return position < repairFrameCount ? frameCount : nil
-    }
-
-    /// Whether a slot shows the primary density, whose side the metadata bounds.
-    func isPrimarySlot(_ index: Int) -> Bool {
-      let repair = index - frameCount - coarserFrameCounts.reduce(0, +)
-      return (0..<frameCount).contains(index) || (0..<repairFrameCount).contains(repair)
-    }
-
   }
-  private static let fields: Set<String> = [
-    "ok", "kind", "protocolVersion", "operationId", "requestDigest",
-    "aggregateReviewHash", "itemCount", "canonicalBytes", "frameCount", "maxSide",
-    "coarserFrameCounts", "repairFrameCount",
-  ]
   let identity: Identity
   private(set) var isClosed = false
-  var operationId: String { identity.operationId }
-  var count: Int { identity.frameCount }
 
   init?(bytes: UnsafeBufferPointer<UInt8>) {
-    guard !bytes.isEmpty, bytes.count <= IOSSigningRoundLimits.maximumMetadataBytes,
-          let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
-          let value = object as? [String: Any], Set(value.keys) == Self.fields,
-          let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["kind"] as? String == "signingRoundResponse",
-          Self.integer(value["protocolVersion"]) == 1,
-          ["operationId", "requestDigest", "aggregateReviewHash"].allSatisfy({
-            guard let digest = value[$0] as? String else { return false }
-            return IOSSharedSpendBytes.isDigest(digest)
-          }),
-          let items = Self.integer(value["itemCount"]),
-          (1...IOSSigningRoundLimits.maximumMembers).contains(items),
-          let bytes = Self.integer(value["canonicalBytes"]), (1...IOSSigningRoundLimits.maximumEnvelopeBytes).contains(bytes),
-          let count = Self.integer(value["frameCount"]), (1...IOSSigningRoundLimits.maximumFrames).contains(count),
-          let side = Self.integer(value["maxSide"]), (21...IOSSigningRoundLimits.maximumSide).contains(side), side % 4 == 1,
-          let coarser = Self.schedule(value["coarserFrameCounts"], after: count),
-          let repair = Self.integer(value["repairFrameCount"]),
-          // Bound the repair tail by the unique fragments left after all cycles.
-          case let originals = count + coarser.reduce(0, +),
-          case let budget = IOSSigningRoundLimits.responseUniqueFragments - originals,
-          budget >= 0, repair >= 0, repair <= IOSSigningRoundLimits.repairSlotsPerFragment * budget,
-          repair <= IOSSigningRoundLimits.maximumResponseSlots - originals
-    else { return nil }
-    identity = Identity(operationId: value["operationId"] as! String,
-      requestDigest: value["requestDigest"] as! String, aggregateReviewHash: value["aggregateReviewHash"] as! String,
-      itemCount: items,
-      canonicalBytes: bytes, frameCount: count, maxSide: side,
-      coarserFrameCounts: coarser, repairFrameCount: repair)
+    guard let identity = try? JSONDecoder().decode(Identity.self, from: Data(buffer: bytes)) else { return nil }
+    self.identity = identity
   }
 
   func matches(_ review: IOSSigningRoundReview) -> Bool {
-    // A validated review already applies its purpose-specific byte/frame caps.
-    // Unclassified metadata is publishable only with that exact projection.
-    guard !isClosed, operationId == review.operationId, identity.requestDigest == review.requestDigest,
-      identity.aggregateReviewHash == review.bindingHex,
-      review.memberCount == identity.itemCount,
-      review.canonicalBytes == identity.canonicalBytes,
-      review.fragmentCount == count else { return false }
-    return true
+    !isClosed && identity.operationId == review.operationId && identity.requestDigest == review.requestDigest &&
+      identity.aggregateReviewHash == review.bindingHex && identity.itemCount == review.memberCount &&
+      identity.canonicalBytes == review.canonicalBytes && identity.frameCount == review.fragmentCount
   }
 
   func close() { isClosed = true }
-
-  private static func integer(_ value: Any?) -> Int? {
-    guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-      !["f", "d"].contains(String(cString: value.objCType)) else { return nil }
-    return Int(value.stringValue)
-  }
-
-  /// Rust derives the schedule; this only bounds it. Each coarser cycle is longer than the one
-  /// before and within the fragment cap.
-  private static func schedule(_ value: Any?, after frameCount: Int) -> [Int]? {
-    guard let raw = value as? [Any], raw.count <= IOSSigningRoundLimits.maximumCoarserCycles else { return nil }
-    var previous = frameCount
-    var counts: [Int] = []
-    for item in raw {
-      guard let count = integer(item), count > previous,
-        count <= IOSSigningRoundLimits.maximumCycleFrames else { return nil }
-      counts.append(count)
-      previous = count
-    }
-    if counts.count == 2 && counts[0] > IOSSigningRoundLimits.maximumFirstOfPair { return nil }
-    return counts
-  }
 }
 
 /// Revokes exactly one display generation before queued work can publish.
@@ -420,22 +299,14 @@ final class IOSSigningRoundFrameBuffer {
     result.modules = VaultMobileBuffer(data: nil, len: 0)
     free(owned)
   }
-  func copy(index: Int, metadata: IOSSigningRoundMetadata.Identity) -> Result<IOSSharedSpendFrame, IOSVaultFailure> {
+  func copy() -> Result<IOSSharedSpendFrame, IOSVaultFailure> {
     guard !disposed else { return .failure(.native) }
-    if result.status != 0 {
-      guard result.modules.data == nil, result.modules.len == 0, result.index == 0,
-        result.frame_count == 0, result.side == 0
-      else { return .failure(.native) }
-      return .failure(VaultNativeStatusTable.roundPacketFailure(result.status))
-    }
-    let maximumSide = metadata.isPrimarySlot(index) ? metadata.maxSide : IOSSigningRoundLimits.maximumSide
-    guard let count = metadata.countForSlot(index),
-      result.index == index, result.frame_count == count,
-      (21...maximumSide).contains(Int(result.side)), result.side % 4 == 1,
-      let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side) else { return .failure(.native) }
-    let bytes = UnsafeBufferPointer(start: data, count: result.modules.len)
-    guard bytes.allSatisfy({ $0 == 0x30 || $0 == 0x31 }) else { return .failure(.native) }
-    return .success(IOSSharedSpendFrame(size: Int(result.side), modules: Array(bytes)))
+    guard result.status == 0 else { return .failure(VaultNativeStatusTable.roundPacketFailure(result.status)) }
+    guard let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side)
+    else { return .failure(.native) }
+    return .success(IOSSharedSpendFrame(
+      size: Int(result.side), count: Int(result.frame_count),
+      modules: Array(UnsafeBufferPointer(start: data, count: result.modules.len))))
   }
 }
 

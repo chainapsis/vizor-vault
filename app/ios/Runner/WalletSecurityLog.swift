@@ -2,10 +2,6 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// Fixed local activity kinds, matching the Rust log format. Never request-derived text.
-enum IOSSecurityEventKind: UInt8, CaseIterable {
-  case created = 1, restored, signed, network, ignored, settings, phraseViewed, failedUnlock
-}
 /// One log row: local calendar day (days since 1970-01-01) and how many times it happened in a row.
 struct IOSSecurityLogEvent: Equatable {
   let kind: IOSSecurityEventKind
@@ -19,10 +15,7 @@ struct IOSSecurityLogEvent: Equatable {
 /// vault's sealed bytes between Rust and one file, and forwards the extra-word vault's events
 /// to Rust's in-memory log, which never reaches storage.
 final class IOSWalletSecurityLog {
-  static let capacity = 20
-  static let sealedBytes = 211
-  /// 9999-12-31 as a local epoch day; the same bound Rust enforces.
-  static let maximumDay = 2_932_896
+  static let sealedBytes = Int(VAULT_LIMIT_SECURITY_LOG_BYTES)
   static let shared: IOSWalletSecurityLog = {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     let log = IOSWalletSecurityLog(
@@ -114,7 +107,8 @@ final class IOSWalletSecurityLog {
   func record(_ ticket: IOSSecurityLogTicket, kind: IOSSecurityEventKind, count: Int = 1,
               failed: @escaping () -> Void = {}, current: @escaping () -> Bool) {
     let day = today()
-    guard (0...Self.maximumDay).contains(day), (1...255).contains(count) else { return failed() }
+    guard (0...Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY)).contains(day),
+          (1...Int(VAULT_LIMIT_SECURITY_LOG_MAX_COUNT)).contains(count) else { return failed() }
     var event = Data([kind.rawValue]); event.append(Self.bigEndian(day)); event.append(UInt8(count))
     if ticket.hidden {
       do {
@@ -151,7 +145,7 @@ final class IOSWalletSecurityLog {
       try schedule { [self] in
         completion(Result {
           let day = today()
-          guard (0...Self.maximumDay).contains(day) else { throw IOSVaultFailure.unavailable }
+          guard (0...Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY)).contains(day) else { throw IOSVaultFailure.unavailable }
           guard current() else { throw IOSVaultFailure.cancelled }
           let events: [IOSSecurityLogEvent]
           if let key {
@@ -176,16 +170,14 @@ final class IOSWalletSecurityLog {
   static func decode(_ plain: inout Data) throws -> [IOSSecurityLogEvent] {
     defer { plain.resetBytes(in: 0..<plain.count) }
     return try plain.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-      guard raw.count >= 2, raw[0] == 1, Int(raw[1]) <= capacity, raw.count == 2 + Int(raw[1]) * 6 else {
+      guard raw.count >= 2, raw.count == 2 + Int(raw[1]) * 6 else {
         throw IOSVaultFailure.storage
       }
       return try (0..<Int(raw[1])).map { index in
         let offset = 2 + index * 6
         guard let kind = IOSSecurityEventKind(rawValue: raw[offset]) else { throw IOSVaultFailure.storage }
         let day = (1...4).reduce(0) { ($0 << 8) | Int(raw[offset + $1]) }
-        let count = Int(raw[offset + 5])
-        guard day <= maximumDay, count >= 1 else { throw IOSVaultFailure.storage }
-        return IOSSecurityLogEvent(kind: kind, day: day, count: count)
+        return IOSSecurityLogEvent(kind: kind, day: day, count: Int(raw[offset + 5]))
       }
     }
   }
@@ -299,7 +291,7 @@ enum IOSSecurityLogSource {
     let args = arguments as? [String: Any]
     switch method {
     case "autoLockSet":
-      guard let previousDelaySeconds, [0, 30, 60].contains(previousDelaySeconds),
+      guard let previousDelaySeconds, autoLockDelays.contains(previousDelaySeconds),
             let requested = IOSPresentationRequest.autoLockSet(arguments),
             IOSPresentationRequest.autoLockSet(response) == requested,
             requested != previousDelaySeconds else { return nil }

@@ -2,8 +2,6 @@ package com.keplr.vizor.vault
 
 import org.json.JSONObject
 
-internal const val MAX_NATIVE_BYTES = 256 * 1024
-
 internal fun MainActivity.reserveCamera(viewId: Int, handle: String): CameraAdmission? {
     if (!cameraAllowed(handle)) return null
     return cameraAdmissions.reserve(viewId, handle)
@@ -63,8 +61,7 @@ internal fun MainActivity.rejectSharedSpendCameraResource(admission: CameraAdmis
         sharedSpends.rejectResourceLimit(admission.handle)
 
 internal fun MainActivity.dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
-    if (admission.purpose != CameraPurpose.SHARED_SPEND ||
-        payload.size > MAX_NATIVE_BYTES || !isCameraActive(admission)) return null
+    if (admission.purpose != CameraPurpose.SHARED_SPEND || !isCameraActive(admission)) return null
     val progress = rustAdmission.transition {
         if (!isCameraActive(admission)) null else sharedSpends.scanFrame(admission.handle, payload)
     } ?: return null

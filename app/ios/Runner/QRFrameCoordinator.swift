@@ -1,7 +1,7 @@
 import Foundation
 
 enum IOSQrFrameValidator {
-  static let maximumFragmentBytes = 4096
+  static let maximumFragmentBytes = Int(VAULT_LIMIT_UR_FRAGMENT_BYTES)
 
   static func isValidHandle(_ handle: String) -> Bool {
     handle.utf8.count == 64 && handle.utf8.allSatisfy {

@@ -109,7 +109,7 @@ class PresentationPreferencesTest {
             setOf("version", "target", "session"),
         ))
         assertEquals(
-            "03" to "0807060504030201",
+            3 to "0807060504030201",
             VaultAvatarId.writeV2(
                 mapOf("version" to 2, "avatar" to "03", "session" to "0807060504030201"),
             ),
@@ -121,7 +121,7 @@ class PresentationPreferencesTest {
         val parsed = checkNotNull(PresentationRequest.slotWrite(request))
         assertEquals("Local", parsed.first)
         assertEquals("0807060504030201", parsed.second)
-        assertEquals(VaultAvatarId.parse("02"), parsed.third)
+        assertEquals(2, parsed.third)
         for (avatar in listOf(null, 2, "2", "00", "16")) {
             assertNull(PresentationRequest.slotWrite(request + ("avatar" to avatar)))
         }
@@ -141,21 +141,15 @@ class PresentationPreferencesTest {
 
 
 
-    @Test fun setupMonthUsesLocalZoneAndRejectsInvalidValues() {
+    @Test fun setupMonthUsesLocalZone() {
         val clock = Clock.fixed(Instant.parse("2025-12-31T15:30:00Z"), ZoneId.of("Asia/Seoul"))
         assertEquals("2026-01", VaultSetupMonth.local(clock))
-        assertTrue(VaultSetupMonth.isCanonical("2026-01"))
-        assertFalse(VaultSetupMonth.isCanonical("2026-1"))
-        assertFalse(VaultSetupMonth.isCanonical("2026-13"))
     }
 
-    @Test fun setupCommandIsOriginThenMonthAndRejectsUnknownOriginsAndMonths() {
+    @Test fun setupCommandIsOriginThenMonth() {
         for (origin in 1..2) {
             assertArrayEquals(byteArrayOf(origin.toByte()) + "2026-11".toByteArray(),
                 VaultSetupMonth.setupCommand(origin, "2026-11"))
-        }
-        for ((origin, month) in listOf(0 to "2026-11", 3 to "2026-11", 2 to "2026-13")) {
-            assertThrows(VaultFailure::class.java) { VaultSetupMonth.setupCommand(origin, month) }
         }
     }
 

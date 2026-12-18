@@ -23,6 +23,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     var tokenBytes = 32
     var wordReads = 0
     var wordValue = 0
+    var wordBytes = 48
     var abortStatus = 0
     var resetSucceeds = true
     var inputReference: ByteArray? = null
@@ -48,7 +49,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     override fun words(token: ByteArray): ByteArray {
         wordReads++
         tokenReferences.add(token)
-        return packet(ByteBuffer.allocate(48).apply { repeat(24) { putShort(wordValue.toShort()) } }.array())
+        return packet(ByteBuffer.allocate(48).apply { repeat(24) { putShort(wordValue.toShort()) } }.array().copyOf(wordBytes))
     }
     var quizIndex = 0
     var quizGeneration = 0L
@@ -250,7 +251,7 @@ class RecoverySessionTest {
     @Test fun failedFreshWordConsumeAfterQuizReturnRetiresItsDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.exhaust()
-        f.native.wordValue = 2048
+        f.native.wordBytes = 47
         f.session.returnToQuizWords()
         assertEquals(0, f.native.wordReads)
         assertCode(VaultFailureCode.NATIVE) { f.session.consumeDisplayWords() }
@@ -266,7 +267,7 @@ class RecoverySessionTest {
     @Test fun uncertainFreshWordConsumeCleanupBlocksFurtherCreation() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.exhaust()
-        f.native.wordValue = 2048
+        f.native.wordBytes = 47
         f.native.abortStatus = 6
         f.native.resetSucceeds = false
         f.session.returnToQuizWords()
@@ -396,8 +397,7 @@ class RecoverySessionTest {
 
     @Test fun malformedIndexSubmissionNeverReachesNativeRestore() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        val outside = f.phrase().also { it[46] = 8 } // Index 2048 is past the dictionary.
-        for (bytes in listOf(ByteArray(0), ByteArray(47), ByteArray(49), outside))
+        for (bytes in listOf(ByteArray(0), ByteArray(47), ByteArray(49)))
             assertCode(VaultFailureCode.INVALID_INPUT) { f.session.adoptRestoreIndices(bytes) }
         assertEquals(0, f.native.restores)
         assertEquals(0, f.session.selectedCount)
@@ -489,7 +489,7 @@ class RecoverySessionTest {
     }
 
     @Test fun malformedWordsAbortRatherThanOfferingConfirmation() {
-        val native = SyntheticRecoveryNative().also { it.wordValue = 2048 }
+        val native = SyntheticRecoveryNative().also { it.wordBytes = 47 }
         val pending = AndroidRecoverySession(native, { 0 }, AndroidRecoverySession.Mode.CREATE)
         assertEquals(0, native.wordReads)
         assertCode(VaultFailureCode.NATIVE) { pending.consumeDisplayWords() }

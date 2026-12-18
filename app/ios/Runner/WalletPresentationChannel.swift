@@ -54,7 +54,7 @@ enum IOSWalletPresentationMethod: String {
       guard let request = IOSPresentationRequest.selectedWrite(arguments) else {
         result(NativeBridge.flutterError(code: "invalid_argument", message: "Invalid account name.")); return
       }
-      update(request.0, request.2.flatMap { UInt8($0.rawValue) }, request.1) { outcome in
+      update(request.0, request.2, request.1) { outcome in
         switch outcome {
         case .success(let saved):
           #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -63,7 +63,7 @@ enum IOSWalletPresentationMethod: String {
           var reply: [String: Any] = ["version": 2, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
                   "accountName": IOSAccountNameChannelValue.encode(saved.name),
                   "session": saved.session.wire]
-          if request.2 != nil { reply["avatar"] = String(format: "%02d", saved.avatar) }
+          if request.2 != nil { reply["avatar"] = IOSVaultAvatar.name(saved.avatar) }
           result(reply)
         case .failure(let failure):
           result(NativeBridge.flutterError(failure: failure, message: "Account name could not be saved."))
@@ -128,15 +128,11 @@ enum IOSWalletPresentationMethod: String {
       return
     }
     if let requested {
-      guard let avatar = UInt8(requested.0.rawValue) else {
-        result(NativeBridge.flutterError(code: "invalid_argument", message: "Profile image is unavailable now."))
-        return
-      }
-      update(nil, avatar, requested.1) { outcome in
+      update(nil, requested.0, requested.1) { outcome in
         switch outcome {
         case .success(let presentation):
           let avatarValue: Any = presentation.avatar == 0
-            ? NSNull() : String(format: "%02d", presentation.avatar)
+            ? NSNull() : IOSVaultAvatar.name(presentation.avatar)
           result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
                   "avatar": avatarValue, "session": presentation.session.wire])
         case .failure(let failure):
@@ -148,7 +144,7 @@ enum IOSWalletPresentationMethod: String {
     do {
       let presentation = try store.selectedPresentation()
       let avatarValue: Any = presentation.avatar == 0
-        ? NSNull() : String(format: "%02d", presentation.avatar)
+        ? NSNull() : IOSVaultAvatar.name(presentation.avatar)
       result(["version": 2, "network": context.network == .mainnet ? 0 : 1,
               "avatar": avatarValue, "session": presentation.session.wire])
     } catch {

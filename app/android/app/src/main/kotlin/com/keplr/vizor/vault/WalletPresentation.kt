@@ -12,7 +12,7 @@ internal class WalletPresentation(
     private val sessionBytes: ByteArray,
 ) {
     init { require(sessionBytes.size == 8) }
-    val avatarId: String? get() = if (avatar == 0) null else VaultAvatarId.entries[avatar - 1].wire
+    val avatarId: String? get() = if (avatar == 0) null else VaultAvatarId.name(avatar)
     val session: String get() = sessionBytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     fun copySessionBytes(): ByteArray = sessionBytes.copyOf()
 

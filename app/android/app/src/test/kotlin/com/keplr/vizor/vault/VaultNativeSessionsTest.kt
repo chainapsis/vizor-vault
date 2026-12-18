@@ -16,7 +16,7 @@ class VaultNativeSessionsTest {
         )
         for ((status, code) in cases) {
             assertEquals(code, failure(status) { consumeNativeProductPacket(it, 64) })
-            assertEquals(VaultFailureCode.NATIVE, failure(status, ::consumeNativeAccountDisplayPacket))
+            assertEquals(VaultFailureCode.NATIVE, failure(status) { AccountReveal.consumeDisplay(it, ::vaultAccountDisplayFailure) })
         }
     }
 
@@ -24,7 +24,7 @@ class VaultNativeSessionsTest {
         for ((status, code) in mapOf(9 to VaultFailureCode.STORAGE, 30 to VaultFailureCode.NATIVE,
             Int.MAX_VALUE to VaultFailureCode.NATIVE)) {
             assertEquals(code, failure(status) { consumeNativeProductPacket(it, 64) })
-            assertEquals(code, failure(status, ::consumeNativeAccountDisplayPacket))
+            assertEquals(code, failure(status) { AccountReveal.consumeDisplay(it, ::vaultAccountDisplayFailure) })
         }
     }
 

@@ -173,47 +173,12 @@ class UnifiedScanContractTest {
 
     @Test fun malformedOrAmbiguousPacketsFailClosedAndAreAlwaysErased() {
         for (packet in listOf(round(0, 0), round(0, 4), round(4, 3), round(0, 1), round(9, 0), round().copyOf(47),
-            round().also { it.fill(0, 4, 36) }, round().also { ByteBuffer.wrap(it).putInt(36, -1) })) {
+            round().also { it.fill(0, 4, 36) })) {
             try { UnifiedRoundAdoption.consume(packet).close(); fail("Malformed packet accepted") }
             catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
         }
         try { UnifiedRoundAdoption.consume(null); fail("Null delivery accepted") }
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
     }
-
-    @Test fun spendAdoptionPreservesExactReplayProgress() {
-        for (packet in listOf(spend(), spend(0, 0, 0))) {
-            val complete = ByteBuffer.wrap(packet).int == 0
-            UnifiedSpendAdoption.consume(packet).use { parsed ->
-                assertEquals(complete, parsed.complete)
-                assertEquals(if (complete) 0 else 1, parsed.unique)
-                assertEquals(if (complete) 0 else 2, parsed.expected)
-
-            }
-            assertTrue(packet.all { it == 0.toByte() })
-        }
-        for (packet in listOf(spend(0, 1, 2), spend(4, 0, 0), spend(4, 257, 128), spend(22, 1, 2))) {
-            try { UnifiedSpendAdoption.consume(packet).close(); fail("Malformed packet accepted") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-        val unsupported = ByteBuffer.allocate(44).putInt(22).array()
-        try { UnifiedSpendAdoption.consume(unsupported); fail("Unsupported request accepted") }
-        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.UNSUPPORTED_REQUEST, failure.code) }
-        assertTrue(unsupported.all { it == 0.toByte() })
-    }
-
-    @Test fun adoptedFamiliesKeepTheirNativeTransportBounds() {
-        UnifiedSpendAdoption.consume(spend(4, 256, 128)).close()
-        UnifiedRoundAdoption.consume(round(unique = 512, expected = 180)).close()
-        for (packet in listOf(spend(4, 257, 128), spend(4, 256, 129))) {
-            try { UnifiedSpendAdoption.consume(packet).close(); fail("Spend bound widened") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-        for (packet in listOf(round(unique = 513, expected = 180), round(unique = 512, expected = 257))) {
-            try { UnifiedRoundAdoption.consume(packet).close(); fail("Round bound widened") }
-            catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
-        }
-    }
-
 
 }

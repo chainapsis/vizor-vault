@@ -299,8 +299,9 @@ The `repairFrameCount` includes primary repeats. For example, the 40- and
 repairs and 58 repeats for 348 slots. Finish also renders the
 widest tail frame, the one with the largest sequence number, into the maximum
 side. **Scan not working?** cycles stay pure. Rust sends the schedule in the
-response metadata, as `coarserFrameCounts` and `repairFrameCount`, and Kotlin,
-Swift and Dart look slots up in it instead of deriving it. They admit up to
+response metadata, as `coarserFrameCounts` and `repairFrameCount`. Kotlin and
+Swift pass it on unchanged, and Rust refuses a slot outside it. Dart looks slots
+up in it instead of deriving it, and admits up to
 two coarser cycles, each longer than the one before and at most 128 frames.
 When both cycles are present, the first has at most 64 frames. The repair tail
 has at most two slots per fragment left in the receiver's budget. The side of

@@ -19,7 +19,7 @@ import java.time.YearMonth
 
 /** Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content. */
 internal object VaultAccountName {
-    const val MAX_UTF8_BYTES = 128
+    const val MAX_UTF8_BYTES = VaultLimits.VAULT_NAME_BYTES
 
     fun withinTransportBounds(value: String): String? {
         val encoded = try {
@@ -53,7 +53,7 @@ internal object PresentationRequest {
         return source.keys == setOf("version") && source["version"] is Int && source["version"] == 2
     }
 
-    fun slotWrite(arguments: Any?): Triple<String, String, VaultAvatarId?>? {
+    fun slotWrite(arguments: Any?): Triple<String, String, Int?>? {
         val source = arguments as? Map<*, *> ?: return null
         if ((source.keys != setOf("version", "name", "session") &&
              source.keys != setOf("version", "name", "session", "avatar")) ||
@@ -125,14 +125,10 @@ internal enum class ExperimentalPreferenceFaultPoint {
 
 internal object VaultSetupMonth {
     fun local(clock: Clock = Clock.systemDefaultZone()): String = YearMonth.now(clock).toString()
-    fun isCanonical(value: String): Boolean =
-        value.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$")) && value.substring(0, 4).toInt() in 1..9999
 
     /** Command 14 setup metadata: origin (1 created or 2 restored) + YYYY-MM. */
-    fun setupCommand(origin: Int, month: String): ByteArray {
-        if (origin !in 1..2 || !isCanonical(month)) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-        return byteArrayOf(origin.toByte()) + month.toByteArray(Charsets.US_ASCII)
-    }
+    fun setupCommand(origin: Int, month: String): ByteArray =
+        byteArrayOf(origin.toByte()) + month.toByteArray(Charsets.US_ASCII)
 }
 
 /** App-wide presentation and experimental policies, independent of wallet metadata. */

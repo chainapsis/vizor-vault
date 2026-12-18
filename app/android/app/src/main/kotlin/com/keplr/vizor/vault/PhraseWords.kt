@@ -27,20 +27,11 @@ internal class AndroidPhraseWords(
                 if ((4..51).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
                 throw VaultFailure(phraseReadFailure(status))
             }
-            if ((0..23).any { position ->
-                val offset = 4 + position * 2
-                (packet[offset].toInt() and 255) * 256 + (packet[offset + 1].toInt() and 255) >= 2048
-            }) throw VaultFailure(VaultFailureCode.NATIVE)
         }
     }
 }
 
-internal fun consumeRecoveryDictionary(packet: ByteArray): List<String> {
-    try {
-        if (packet.size !in 5..(4 + 20 * 1024) || ByteBuffer.wrap(packet).int != 0) throw VaultFailure(VaultFailureCode.NATIVE)
-        val words = String(packet, 4, packet.size - 4, Charsets.US_ASCII).trimEnd('\n').split('\n')
-        if (words.size != 2048 || words.toSet().size != 2048 || words != words.sorted() ||
-            words.any { it.length !in 1..8 || it.any { c -> c !in 'a'..'z' } }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return words
-    } finally { packet.fill(0) }
-}
+internal fun consumeRecoveryDictionary(packet: ByteArray): List<String> = try {
+    if (packet.size < 4 || ByteBuffer.wrap(packet).int != 0) throw VaultFailure(VaultFailureCode.NATIVE)
+    String(packet, 4, packet.size - 4, Charsets.US_ASCII).trimEnd('\n').split('\n')
+} finally { packet.fill(0) }

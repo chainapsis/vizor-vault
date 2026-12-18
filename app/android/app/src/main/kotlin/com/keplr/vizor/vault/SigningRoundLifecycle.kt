@@ -77,7 +77,7 @@ internal sealed class SigningRoundLifecycle(
         try {
             val packet = reader.review(handle)
             try {
-                check(packet.size in 69..(ResponseLimits.maximumReviewBytes + 68))
+                check(packet.size > 68)
                 check(ByteBuffer.wrap(packet).int == 0)
                 check(handle.indices.all { packet[it + 4] == handle[it] })
                 check(review.binding.indices.all { packet[it + 36] == review.binding[it] })
@@ -202,7 +202,6 @@ internal sealed class SigningRoundLifecycle(
             alias,
             first.unique,
             first.expected,
-            SelectedScanTransportBounds.ROUND,
         ) }
         catch (failure: Exception) { rejectUnified(first.scan); throw failure }
         val stage = Stage(alias, first.scan.copyOf(), false).also {
@@ -268,10 +267,7 @@ internal sealed class SigningRoundLifecycle(
             val matches = scan.contentEquals(stage.scan); scan.fill(0)
             val unique = value.int; val expected = value.int
             val state = value.int
-            if (!matches || unique !in 0..ResponseLimits.requestUniqueFragments ||
-                expected !in 0..ResponseLimits.requestSourceParts ||
-                state !in 1..3 ||
-                (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
+            if (!matches || (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
             // Rust already consumed this frame. Inactivity that began meanwhile
             // must not discard its result; the original ownership still applies.
             if (operation !== current || current.stage !== stage || !retained(current)) fail(VaultFailureCode.CANCELLED)
@@ -797,7 +793,6 @@ internal sealed class SigningRoundLifecycle(
         val packet = try { native.redisplay(displayToken, acknowledgement) }
             finally { displayToken.fill(0); acknowledgement.fill(0) }
         try {
-            if (packet.size !in 5..(ResponseLimits.maximumMetadataBytes + 4)) fail(VaultFailureCode.NATIVE)
             requireStatus(packet)
             val metadata = RoundResponseMetadata.parse(decodeObject(packet.copyOfRange(4, packet.size)),
                 checkNotNull(current.nativeOperationId))
