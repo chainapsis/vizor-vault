@@ -450,8 +450,7 @@ abstract final class ScreenCopy {
   static const transactionDetailsContents = 'Pools, inputs, outputs, expiry';
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
-  static String fullAddress(String address) =>
-      'Full address, ${reviewAddressGroups(address).join(' ')}';
+  static String fullAddress(String address) => 'Full address, $address';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
   static String transactionCount(int count) => '$count transactions';
@@ -474,7 +473,7 @@ abstract final class ScreenCopy {
   static const round = 'Round';
   static const delegationRecipient = 'Delegation recipient';
   static String delegationRecipientSemantics(String address) =>
-      'Delegation recipient, ${reviewAddressGroups(address).join(' ')}';
+      'Delegation recipient, $address';
   static const delegationDetails = 'Delegation details';
   static const amountBeforeRounding = 'Amount before rounding';
   static const snapshotHeight = 'Snapshot height';

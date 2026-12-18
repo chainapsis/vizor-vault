@@ -592,8 +592,8 @@ radius and a 3-point stroke.
   chevron tag has a 44-point target and an independent screen-reader action;
   it opens the existing floating sheet with From/To pool amounts, without
   computing new totals. Retire that sheet with its bound review.
-  Transparent batch-member pages retain their full native facts and exact
-  address-prefix grouping. Human-readable block heights use grouped decimal
+  Transparent batch-member pages retain their full native facts and whole
+  addresses. Human-readable block heights use grouped decimal
   formatting; displayed memo bytes retain their exact source values.
   On approval timeout show the retry message above a reset slider on the
   same review. Conceal review and response QR on inactivity and clear all
@@ -1550,7 +1550,7 @@ design and keep their recovery presentation.
   when an opaque zero-value output is present. Reserve **Change** for
   funds returned by a payment.
 - Payment review shows the serif amount and a recipient card with the pool sign,
-  address-type label and full grouped address. For multiple recipients
+  address-type label and full address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
   own amount, address, memo and applicable fee. Return to the same
   summary. Details group Pools, Inputs, Outputs and Expiry as plain rows.

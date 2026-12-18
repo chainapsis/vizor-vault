@@ -27,10 +27,7 @@ class RecoveryInstrumentation : Instrumentation() {
     // Public test-only wallet passcode for the fixed abandon/art recovery fixture.
     private val publicTestWalletPasscode = listOf(1, 2, 3, 4, 5, 6)
 
-    private fun fullAddressLabel(address: String): String {
-        // ScreenCopy.fullAddress groups the complete value from its first character.
-        return "Full address, " + address.trim().chunked(4).joinToString(" ")
-    }
+    private fun fullAddressLabel(address: String): String = "Full address, $address"
 
     private fun reviewBlockHeight(height: Long): String =
         height.toString().replace(Regex("\\B(?=(\\d{3})+(?!\\d))"), ",")
