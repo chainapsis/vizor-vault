@@ -230,6 +230,9 @@ pub unsafe extern "C" fn vault_round_approve(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
+            if let Err(status) = round_api::validate_now_ms(now_ms) {
+                return VaultRoundLeaseResult::error(status);
+            }
             if observed_binding.is_null() || observed_len != 32 {
                 return VaultRoundLeaseResult::error(VaultNativeStatus::InvalidInput);
             }
@@ -280,6 +283,9 @@ pub unsafe extern "C" fn vault_custody_round_finish(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
+            if let Err(status) = round_api::validate_now_ms(now_ms) {
+                return VaultRoundResponseResult::error(status);
+            }
             if protected_record.is_null() || len != vault_store::native_vault::PAYLOAD_BYTES {
                 return VaultRoundResponseResult::error(VaultNativeStatus::InvalidInput);
             }

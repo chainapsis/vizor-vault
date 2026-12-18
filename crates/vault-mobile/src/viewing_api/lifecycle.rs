@@ -171,7 +171,7 @@ pub extern "C" fn vault_lifecycle_event(
     arg: u64,
 ) -> VaultLifecycleResult {
     let mut result = catch_unwind(|| {
-        if facts & !KNOWN_FACTS != 0 {
+        if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
         if (LIFECYCLE_SCAN_START..=LIFECYCLE_EFFECTS_DONE).contains(&event) {

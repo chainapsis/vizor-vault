@@ -1450,10 +1450,15 @@ final class VaultTests: XCTestCase {
           do {
             let pin = IOSWalletPIN()
             [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
+            // Rust owns a signing approval's window, so its native request has no deadline.
+            let deadline: TimeInterval
+            if let value = request.deadline { deadline = value }
+            else if request.purpose == .signingRoundFinish { deadline = .infinity }
+            else { throw IOSVaultFailure.expired }
             let result = try store.reauthorizeSelected(
               pin: pin, intent: request.intent,
               selectedSession: try store.selectionSession(), policy: .credential,
-              deadline: try XCTUnwrap(request.deadline), current: { true })
+              deadline: deadline, current: { true })
             outcome = result.outcome == .ok
               ? .success(result.continuation)
               : .failure(IOSMultiWalletStore.failure(for: result.outcome))
@@ -3890,6 +3895,12 @@ final class VaultTests: XCTestCase {
     wait(for: [redisplayed], timeout: 15)
     XCTAssertEqual(keychain.protectedQueryFlags.count, reads)
     onMain { XCTAssertTrue(rounds.hasOwner); XCTAssertTrue(root.isCurrent); XCTAssertFalse(rounds.hasCleanupFault) }
+    let followingBegin = vault_custody_round_scan_begin()
+    XCTAssertEqual(followingBegin.status, 0)
+    var following: Result<IOSSigningRoundCoordinator.Adoption, IOSVaultFailure>!
+    onMain { following = rounds.adopt(id: id, begin: followingBegin, storageOwner: root) }
+    XCTAssertNoThrow(try following.get())
+    XCTAssertEqual(vault_round_phase(), VAULT_ROUND_PHASE_SCANNING, "A following scan starts after the close settles")
   }
 
   func testStoragePreparationRequiresExplicitSuccessForEachOperation() {
