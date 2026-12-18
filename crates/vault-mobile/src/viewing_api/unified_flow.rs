@@ -260,7 +260,6 @@ pub const FLOW_REPORT_PROGRESS: u32 = 1;
 pub const FLOW_REPORT_READY: u32 = 2;
 pub const FLOW_REPORT_FAILURE: u32 = 3;
 pub const FLOW_REPORT_REVOKED: u32 = 4;
-pub const FLOW_REPORT_RETIRED: u32 = 5;
 /// Reports a native-side failure that closes the unified flow `value` code,
 /// with `extra` as the optional native refusal status.
 pub const FLOW_REPORT_FLOW_FAILURE: u32 = 6;
@@ -1479,11 +1478,6 @@ fn report_locked(
             }
             if mailbox.contract_fault {
                 result.status = VaultNativeStatus::Internal;
-            }
-        }
-        FLOW_REPORT_RETIRED => {
-            if let Some(mailbox) = flow.mailbox.as_mut() {
-                mailbox.retired = true;
             }
         }
         FLOW_REPORT_FLOW_FAILURE => {

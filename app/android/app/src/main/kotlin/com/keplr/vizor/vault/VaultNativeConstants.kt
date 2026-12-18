@@ -162,7 +162,6 @@ internal object FlowReport {
     const val READY = 2
     const val FAILURE = 3
     const val REVOKED = 4
-    const val RETIRED = 5
     const val FLOW_FAILURE = 6
 }
 

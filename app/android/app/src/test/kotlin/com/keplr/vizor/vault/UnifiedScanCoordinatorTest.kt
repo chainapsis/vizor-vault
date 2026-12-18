@@ -226,11 +226,6 @@ private class ScriptedUnifiedNative(
                     deliveredChanged()
                 } else deliver(0)
             }
-            FlowReport.RETIRED -> {
-                retired = true
-                flags = flags or FlowFlag.MAILBOX_RETIRED
-                deliver(0)
-            }
             FlowReport.FLOW_FAILURE -> {
                 lastFlowFailure = value to extra
                 if (phase < UnifiedPhase.CLOSING) {
