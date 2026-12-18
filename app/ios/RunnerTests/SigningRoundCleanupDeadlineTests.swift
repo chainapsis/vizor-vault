@@ -472,6 +472,41 @@ extension SharedSpendTests {
     }
   }
 
+  func testClosesDuringAPendingScanCancellationJoinItsRelease() {
+    onMain {
+      for late: UInt32 in [0, 9] {
+        let f = CleanupFixture(self)
+        let scan = try! f.rounds.adopt(id: f.id, begin: roundScan(10), storageOwner: f.owner).get()
+        // The interrupted scan keeps its scanning phase while Rust is pending.
+        f.cancelStatus = 4
+        f.rounds.interrupt()
+        XCTAssertNotNil(f.drain)
+        f.assertStillBlocking()
+        var replies: [Result<[String: Any], IOSVaultFailure>] = []
+        f.rounds.terminate(id: f.id) { replies.append($0) }
+        f.rounds.terminate(id: f.id) { replies.append($0) }
+        f.rounds.cancelScan(id: f.id, handle: scan.handle) { replies.append($0) }
+        XCTAssertTrue(replies.isEmpty)
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        f.rounds.terminate(id: f.id) { replies.append($0) }
+        f.assertNotices(2)
+        XCTAssertTrue(replies.isEmpty)
+        f.assertStillBlocking()
+
+        f.drain?(late)
+        XCTAssertEqual(replies.count, 4)
+        if late == 0 {
+          XCTAssertEqual(replies.compactMap { Self.status($0) }, ["closed", "closed", "revoked", "closed"])
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(replies.compactMap { Self.failure($0) }, Array(repeating: .storage, count: 4))
+          f.assertFaulted()
+        }
+      }
+    }
+  }
+
   func testCancellingAReviewWaitsForAPendingNativeRetirement() {
     onMain {
       for late: UInt32 in [0, 9] {

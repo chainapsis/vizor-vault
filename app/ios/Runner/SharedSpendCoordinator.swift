@@ -441,6 +441,13 @@ final class IOSSigningRoundCoordinator {
     }
     current.abortedScan = nil
     guard current.stage?.cleanupFailed != true else { completion(.failure(.storage)); return }
+    if current.releasing {
+      // The stage keeps the phase it had when its release began. Join that
+      // release instead of starting another cleanup for the phase.
+      awaitTermination(current, completion)
+      joinCleanup(current)
+      return
+    }
     if current.response?.framePending == true {
       awaitTermination(current, completion)
       interrupt()
