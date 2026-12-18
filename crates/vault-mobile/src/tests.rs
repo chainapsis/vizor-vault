@@ -207,11 +207,17 @@ fn retired_headers_preserve_native_refusal_without_decoding_the_body() {
             VaultNativeStatus::UnsupportedRequest
         );
     }
-    assert_eq!(native_ur_message_type(b"ur:vv-future/body"), 8);
-    assert_eq!(
-        unsupported_request_status("ur:vv-future/body"),
-        VaultNativeStatus::UnsupportedVersion
-    );
+    for frame in [
+        "ur:vv-future/body",
+        "ur:vv-pq-request/body",
+        "ur:vv-pq-response/body",
+    ] {
+        assert_eq!(native_ur_message_type(frame.as_bytes()), 8);
+        assert_eq!(
+            unsupported_request_status(frame),
+            VaultNativeStatus::UnsupportedVersion
+        );
+    }
     for frame in [
         "ur:vv-sign-request",
         "ur:vv-SIGN-request/body",

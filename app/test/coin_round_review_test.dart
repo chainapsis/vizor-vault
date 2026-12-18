@@ -15,6 +15,7 @@ void main() {
   for (final (name, action, amount, count) in const [
     ('send', PaymentAction.send, 1450000, 2),
     ('batch_send', PaymentAction.send, 2900000, 4),
+    ('send_and_shield', PaymentAction.send, 1450000, 2),
     ('batch_shielding', PaymentAction.shielding, 2880000, 0),
     ('mixed', PaymentAction.send, 3935000, 3),
     ('move_out_send', PaymentAction.send, 2990000, 1),
@@ -128,6 +129,21 @@ void main() {
     final raw = coinRoundCapture('batch_send');
     raw['content']['presentation'].remove('public_recipient_count');
     expect(() => _decode(raw), throwsFormatException);
+  });
+
+  test('Rust keeps recipient counts when a batch crosses pools', () {
+    for (final name in ['send_and_shield', 'mixed_recipients']) {
+      final round = _decode(coinRoundCapture(name));
+      expect(round.members.map((m) => m.review.review.movesBetweenPools), [
+        false,
+        true,
+      ]);
+      expect(round.presentation.coinWarning, CoinWarning.batchPaymentCrossPool);
+      expect(round.presentation.publicRecipientCount, 2);
+      final raw = coinRoundCapture(name);
+      raw['content']['presentation'].remove('public_recipient_count');
+      expect(() => _decode(raw), throwsFormatException);
+    }
   });
 
   test('only the Rust TEX decision selects the route', () {

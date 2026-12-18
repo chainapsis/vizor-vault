@@ -371,6 +371,7 @@ CoinFunding _coinFunding(Object? value, {bool aggregate = false}) =>
 enum CoinWarning {
   payment,
   batchPayment,
+  batchPaymentCrossPool,
   shieldedRecipient,
   shieldedRecipientPublicReturn,
   mixedRecipients,
@@ -400,13 +401,31 @@ final class PaymentPresentation {
 
   factory PaymentPresentation._decode(Object? raw, {required bool coinFunded}) {
     final value = _object(raw);
+    final warning = switch (value['coin_warning']) {
+      'payment' => CoinWarning.payment,
+      'batch_payment' => CoinWarning.batchPayment,
+      'batch_payment_cross_pool' => CoinWarning.batchPaymentCrossPool,
+      'shielded_recipient' => CoinWarning.shieldedRecipient,
+      'shielded_recipient_public_return' =>
+        CoinWarning.shieldedRecipientPublicReturn,
+      'mixed_recipients' => CoinWarning.mixedRecipients,
+      'tex_payment' => CoinWarning.texPayment,
+      'move_in' => CoinWarning.moveIn,
+      'move_out' => CoinWarning.moveOut,
+      'shielding' => CoinWarning.shielding,
+      'move' => CoinWarning.move,
+      null when !coinFunded => null,
+      _ => throw const FormatException(),
+    };
+    final batch =
+        warning == CoinWarning.batchPayment ||
+        warning == CoinWarning.batchPaymentCrossPool;
     _keys(value, {
       'action',
       'headline_zat',
       'recipient_count',
       if (coinFunded) ...{'coin_funding', 'coin_warning'},
-      if (coinFunded && value['coin_warning'] == 'batch_payment')
-        'public_recipient_count',
+      if (batch) 'public_recipient_count',
     });
     final recipients = _uint(value['recipient_count'], 0xffffffff);
     return PaymentPresentation._(
@@ -422,24 +441,8 @@ final class PaymentPresentation {
       _uint(value['headline_zat'], _maximumMoney),
       recipients,
       coinFunded ? _coinFunding(value['coin_funding'], aggregate: true) : null,
-      switch (value['coin_warning']) {
-        'payment' => CoinWarning.payment,
-        'batch_payment' => CoinWarning.batchPayment,
-        'shielded_recipient' => CoinWarning.shieldedRecipient,
-        'shielded_recipient_public_return' =>
-          CoinWarning.shieldedRecipientPublicReturn,
-        'mixed_recipients' => CoinWarning.mixedRecipients,
-        'tex_payment' => CoinWarning.texPayment,
-        'move_in' => CoinWarning.moveIn,
-        'move_out' => CoinWarning.moveOut,
-        'shielding' => CoinWarning.shielding,
-        'move' => CoinWarning.move,
-        null when !coinFunded => null,
-        _ => throw const FormatException(),
-      },
-      value['coin_warning'] == 'batch_payment'
-          ? _uint(value['public_recipient_count'], recipients)
-          : null,
+      warning,
+      batch ? _uint(value['public_recipient_count'], recipients) : null,
     );
   }
 }

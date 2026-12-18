@@ -129,10 +129,7 @@ impl Round {
             purpose: &'a str,
         }
         let header: Header = serde_json::from_str(raw).map_err(|_| VaultNativeStatus::Internal)?;
-        supported(
-            matches!(header.purpose, "payment" | "pq_transparent"),
-            stage,
-        )?;
+        supported(header.purpose == "payment", stage)?;
         Ok(
             json!({"event":"reviewed","purpose":header.purpose,"binding":hex::encode(shown.review_binding),"review_json":raw}),
         )
