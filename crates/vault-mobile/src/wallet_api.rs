@@ -580,6 +580,15 @@ fn clear_claim(epoch: u64) {
     }
 }
 
+fn counter_matches_staged(
+    disk: &Option<Vec<u8>>,
+    original: &Option<Vec<u8>>,
+    counter_written: bool,
+    staged: &[u8],
+) -> bool {
+    disk == original || (counter_written && disk.as_deref() == Some(staged))
+}
+
 fn settlement_state(prepared: &Prepared) -> SettlementResult {
     let state = crate::storage::with_wallet(|files| Ok((files.document()?, files.is_uncertain())));
     let (document, uncertain) = match state {
@@ -1252,11 +1261,12 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let _exclusive = storage_writer_exclusion()?;
             let document = crate::storage::with_wallet(|files| files.document())
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-            let occupied = if let Some(document) = document.as_deref() {
-                VaultDocument::open(&root, document)?.occupied() != 0
-            } else {
-                false
+            // Without a custody document there is nothing to authenticate; do
+            // not discard an auxiliary checkpoint or clear the uncertainty latch.
+            let Some(document) = document else {
+                return Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]));
             };
+            let occupied = VaultDocument::open(&root, &document)?.occupied() != 0;
             let stored_counter = crate::storage::with_wallet(|files| {
                 Ok(match files.counter_or_lost() {
                     Ok(value) => Ok(value),

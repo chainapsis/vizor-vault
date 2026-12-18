@@ -334,9 +334,12 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let document_current = files.document()?.as_deref()
             == Some(prepared.original_document.as_slice());
         let disk_counter = files.counter()?;
-        let counter_current = disk_counter == prepared.original_counter
-            || (prepared.counter_written
-                && disk_counter == Some(prepared.counter.clone()));
+        let counter_current = counter_matches_staged(
+            &disk_counter,
+            &prepared.original_counter,
+            prepared.counter_written,
+            &prepared.counter,
+        );
         if !document_current || !counter_current {
             return Ok(CounterStep::Mismatch);
         }

@@ -1455,3 +1455,56 @@ fn cancel_result_survives_another_command_finishing_pending_retirement() {
     assert_eq!(unknown.extra.as_slice(), &[UNKNOWN_HANDLE]);
     call(6, [&[]; 8]);
 }
+
+#[test]
+fn validate_refuses_staged_entry_and_skips_missing_document_discard() {
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let staged = call(
+        12,
+        [
+            &root,
+            &added.doc,
+            &added.counter,
+            &[],
+            b"Staged validate",
+            &clock(),
+            &call(15, [&[]; 8]).extra,
+            &[2],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    let before = crate::storage::with_wallet(|files| Ok((files.document()?.unwrap(), files.counter()?.unwrap()))).unwrap();
+    let refused = call(
+        8,
+        [&root, &[], &[], &[], &[], &clock(), &[], &[]],
+    );
+    assert_eq!(refused.code, PENDING);
+    let after = crate::storage::with_wallet(|files| Ok((files.document()?.unwrap(), files.counter()?.unwrap()))).unwrap();
+    assert_eq!(before, after);
+    assert!(gate().unwrap().entry.is_some());
+    call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+
+    // A missing document skips the counter discard and latch clear entirely.
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let damaged = vec![9u8; 128];
+    crate::storage::with_wallet(|files| {
+        files.set_test_file("attempts.bin", &damaged)?;
+        files.latch_uncertainty();
+        Ok(())
+    })
+    .unwrap();
+    let validated = call(8, [&root, &[], &[], &[], &[], &clock(), &[], &[]]);
+    assert_eq!(validated.code, OK);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.counter()).unwrap(),
+        Some(damaged)
+    );
+    assert!(crate::storage::with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    call(6, [&[]; 8]);
+}

@@ -121,12 +121,21 @@ pub(super) fn finish_addition(
         if auth.deadline.is_some_and(|deadline| deadline <= Instant::now())
             || (auth.deadline.is_none() && draft.is_none())
             || auth.document != f[1]
-            // An exact active addition already owns its authenticated, durably
-            // settled checkpoint. Losing auxiliary bytes does not revoke that
-            // authorization or grant another probe. A different present checkpoint
-            // still indicates a conflicting write and must fail closed.
             || (!f[2].is_empty() && auth.counter != f[2])
             || !selection::setup_is_current(&auth.ticket)
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let (disk_document, disk_counter) =
+            crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+        if disk_document != auth.document
+            || !counter_matches_staged(
+                &disk_counter,
+                &auth.original_counter,
+                auth.counter_written,
+                &auth.counter,
+            )
         {
             return Err(MultiWalletError::StaleSelection);
         }
