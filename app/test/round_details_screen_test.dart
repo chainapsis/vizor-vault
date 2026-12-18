@@ -6,21 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     show BackChevron;
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/review_format.dart';
+import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
-typedef _SyntheticOrdinaryPair = ({
-  Map<String, dynamic> source,
-  String binding,
-});
+typedef _SyntheticOrdinaryPair =
+    ({Map<String, dynamic> source, String binding});
 
 // Display-only repetition; this does not establish native batch admission.
 _SyntheticOrdinaryPair _syntheticOrdinaryPair() {
@@ -70,14 +70,20 @@ void main() {
     const filename = 'signing_round_schema2_review.json';
     final file = File('../fixtures/app/$filename');
     final source = file.readAsStringSync();
-    final provenance = jsonDecode(
-      File('../fixtures/app/signing_round_schema2_review.provenance.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final publication = jsonDecode(
-      File('../fixtures/app/wire-compaction-provenance.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final provenance =
+        jsonDecode(
+              File(
+                '../fixtures/app/signing_round_schema2_review.provenance.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    final publication =
+        jsonDecode(
+              File(
+                '../fixtures/app/wire-compaction-provenance.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
     final projection = (publication['files'] as List).cast<Map>().singleWhere(
       (entry) => entry['path'] == 'app/test/fixtures/$filename',
     );
@@ -119,9 +125,10 @@ void main() {
         addTearDown(tester.view.reset);
         final service = RecordingSharedSpendService(canonicalRound: true);
         addTearDown(service.dispose);
-        final source = voting
-            ? service.votingRoundReview('ab' * 32, memberCount: 2)
-            : _syntheticOrdinaryPair().source;
+        final source =
+            voting
+                ? service.votingRoundReview('ab' * 32, memberCount: 2)
+                : _syntheticOrdinaryPair().source;
         final round = NativeSigningRoundReview.fromNative(
           source,
           expectedBinding: source['review_binding'] as String,
@@ -277,9 +284,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final outputs = round.members
-          .expand((member) => member.review.review.internalOutputs)
-          .toList();
+      final outputs =
+          round.members
+              .expand((member) => member.review.review.internalOutputs)
+              .toList();
       expect(
         tester
             .widgetList<AddressBlock>(find.byType(AddressBlock))
@@ -357,4 +365,184 @@ void main() {
       },
     );
   }
+
+  for (final memberCount in [1, 2]) {
+    testWidgets(
+      memberCount == 1
+          ? 'voting details hide the part label when there is one part'
+          : 'voting details show every part label and member amount for $memberCount parts',
+      (tester) async {
+        final service = RecordingSharedSpendService(canonicalRound: true);
+        addTearDown(service.dispose);
+        final source = service.votingRoundReview(
+          'ab' * 32,
+          memberCount: memberCount,
+        );
+        final round = NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        );
+        final vote = round.voting!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RoundDetailsScreen(
+              round: round,
+              walletName: 'Vault 1',
+              onBack: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (memberCount == 1) {
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is DetailRow && widget.label.startsWith('Part '),
+            ),
+            findsNothing,
+          );
+          expect(find.text(ScreenCopy.qrPart(1, 1)), findsNothing);
+        } else {
+          expect(vote.members, hasLength(memberCount));
+          for (final (index, member) in vote.members.indexed) {
+            final label = ScreenCopy.qrPart(index + 1, memberCount);
+            final row = find.widgetWithText(DetailRow, label);
+            expect(row, findsOneWidget, reason: label);
+            expect(
+              tester.widget<DetailRow>(row).value,
+              formatZat(member.delegatedAmountZat),
+              reason: label,
+            );
+          }
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'round details show the linked source transaction, pool and amount',
+    (tester) async {
+      final fixture =
+          jsonDecode(
+                File(
+                  '../fixtures/review-display/linked-transparent-parent.json',
+                ).readAsStringSync(),
+              )
+              as Map<String, dynamic>;
+      final source = fixture['review'] as Map<String, dynamic>;
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      expect(round.intermediates, hasLength(1));
+      final link = round.intermediates.single;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RoundDetailsScreen(
+            round: round,
+            walletName: 'Vault 1',
+            onBack: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Spent from an earlier transaction'), findsOneWidget);
+      final label =
+          '${ScreenCopy.fromTransaction(link.parentOrdinal + 1)} · Transparent';
+      final row = find.widgetWithText(DetailRow, label);
+      expect(row, findsOneWidget);
+      expect(
+        tester.widget<DetailRow>(row).value,
+        round.network.amount(link.valueZat),
+      );
+      expect(
+        find.text(ScreenCopy.outputOrdinal(link.actionIndex + 1)),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'mixed-round input address sources stay distinguishable in details',
+    (tester) async {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      addTearDown(service.dispose);
+      final source = repeatIndependentRoundMembers(
+        service.defaultRoundReview('ab' * 32),
+        count: 2,
+      );
+      final members = (source['content'] as Map)['members'] as List;
+      final second = jsonDecode(jsonEncode(members[1])) as Map<String, dynamic>;
+      final secondInputs = (second['review'] as Map)['inputs'] as List;
+      (secondInputs.singleWhere(
+                (input) => (input as Map)['authorization'] == 'required',
+              )
+              as Map)['address_source'] =
+          'one_time';
+      members[1] = second;
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      expect(
+        round.members.first.review.review.inputs.where(
+          (input) => input.addressSource.name == 'oneTime',
+        ),
+        isEmpty,
+      );
+      expect(
+        round.members.last.review.review.inputs.where(
+          (input) => input.addressSource.name == 'oneTime',
+        ),
+        hasLength(1),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RoundDetailsScreen(
+            round: round,
+            walletName: 'Vault 1',
+            onBack: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder section(int index) => find.byWidgetPredicate(
+        (widget) =>
+            widget is Section &&
+            widget.label == ScreenCopy.transactionOf(index, 2),
+      );
+      expect(
+        find.descendant(
+          of: section(1),
+          matching: find.byType(ReviewInputAddressBadge),
+        ),
+        findsNothing,
+      );
+      final badge = find.descendant(
+        of: section(2),
+        matching: find.byType(ReviewInputAddressBadge),
+      );
+      expect(badge, findsOneWidget);
+      expect(
+        tester.widget<ReviewInputAddressBadge>(badge).kind,
+        ReviewInputAddressKind.oneTime,
+      );
+      expect(find.text('One-time address'), findsOneWidget);
+      final inputRow = find.widgetWithText(DetailRow, 'Input 2 · Ironwood');
+      expect(inputRow, findsOneWidget);
+      expect(
+        tester.widget<DetailRow>(inputRow).value,
+        formatZat(round.members.last.review.review.inputs[1].valueZat),
+      );
+      expect(find.text('Input 1 · Ironwood'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

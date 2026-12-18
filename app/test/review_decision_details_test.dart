@@ -1,25 +1,29 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
-import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
+import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
+import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_native_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
@@ -122,12 +126,13 @@ void main() {
           ('change', ScreenCopy.changeIndexUnusualWarning),
         ]) {
           expect(find.text(copy), findsNothing);
-          final fact = find
-              .descendant(
-                of: find.byType(PaymentDetailsScreen),
-                matching: find.text(kind == 'fee' ? 'Fee' : 'Change'),
-              )
-              .first;
+          final fact =
+              find
+                  .descendant(
+                    of: find.byType(PaymentDetailsScreen),
+                    matching: find.text(kind == 'fee' ? 'Fee' : 'Change'),
+                  )
+                  .first;
           await tester.ensureVisible(fact);
           await tester.pumpAndSettle();
           expect(fact.hitTestable(), findsOneWidget);
@@ -171,22 +176,26 @@ void main() {
           home: Scaffold(
             body: ValueListenableBuilder<bool>(
               valueListenable: shown,
-              builder: (context, value, _) => value
-                  ? Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Section(
-                        children: [
-                          DetailRow(
-                            label: 'Moves',
-                            mergeSemantics: false,
-                            spacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            valueContent: ReviewPoolFlow(reviews: [review]),
-                          ),
-                        ],
-                      ),
-                    )
-                  : const Text('Review retired'),
+              builder:
+                  (context, value, _) =>
+                      value
+                          ? Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Section(
+                              children: [
+                                DetailRow(
+                                  label: 'Moves',
+                                  mergeSemantics: false,
+                                  spacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  valueContent: ReviewPoolFlow(
+                                    reviews: [review],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                          : const Text('Review retired'),
             ),
           ),
         ),
@@ -209,15 +218,16 @@ void main() {
       await tester.tap(tag);
       await tester.pumpAndSettle();
       expect(find.byType(VaultSheetContents), findsOneWidget);
-      final values = tester
-          .widgetList<DetailRow>(
-            find.descendant(
-              of: find.byType(VaultSheetContents),
-              matching: find.byType(DetailRow),
-            ),
-          )
-          .map((row) => row.value)
-          .toList();
+      final values =
+          tester
+              .widgetList<DetailRow>(
+                find.descendant(
+                  of: find.byType(VaultSheetContents),
+                  matching: find.byType(DetailRow),
+                ),
+              )
+              .map((row) => row.value)
+              .toList();
       expect(values, unorderedEquals(['0.001 TAZ', '0.009 TAZ', '0.0099 TAZ']));
       expect(find.text('Total'), findsNothing);
       shown.value = false;
@@ -290,10 +300,13 @@ void main() {
   testWidgets('opaque outputs stay explicit without a support disclosure', (
     tester,
   ) async {
-    final raw = jsonDecode(
-      File('../fixtures/app/vault2084_opaque_native_review.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final raw =
+        jsonDecode(
+              File(
+                '../fixtures/app/vault2084_opaque_native_review.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
     List<int> bytes(String key) {
       final hex = raw[key] as String;
       return [
@@ -302,17 +315,18 @@ void main() {
       ];
     }
 
-    final review = NativeSpendReview.decodeJson(
-      jsonEncode(raw),
-      identity: NativeSpendReviewIdentity(
-        requestId: bytes('request_id'),
-        requestDigest: bytes('request_digest'),
-        accountCommitment: bytes('account_commitment'),
-        reviewHash: bytes('review_hash'),
-        effectHash: bytes('effect_hash'),
-        shieldedSighash: bytes('shielded_sighash'),
-      ),
-    ).review;
+    final review =
+        NativeSpendReview.decodeJson(
+          jsonEncode(raw),
+          identity: NativeSpendReviewIdentity(
+            requestId: bytes('request_id'),
+            requestDigest: bytes('request_digest'),
+            accountCommitment: bytes('account_commitment'),
+            reviewHash: bytes('review_hash'),
+            effectHash: bytes('effect_hash'),
+            shieldedSighash: bytes('shielded_sighash'),
+          ),
+        ).review;
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
@@ -334,4 +348,242 @@ void main() {
     expect(find.text('1 · Orchard'), findsOneWidget);
     expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
   });
+
+  testWidgets(
+    'mixed producer details show exact refund and one-time input rows',
+    (tester) async {
+      final capture = independentNativeReview('mixed.json');
+      addTearDown(capture.verifyUnchanged);
+      final round = NativeSigningRoundReview.fromNative(
+        capture.review,
+        expectedBinding: capture.binding,
+      );
+      final review = round.members.single.review.review;
+      expect(review.inputs, hasLength(3));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: PaymentDetailsScreen(
+            review: review,
+            account: 'Vault 1',
+            onBack: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final aggregate = find.widgetWithText(DetailRow, '3 notes · Ironwood');
+      expect(aggregate, findsOneWidget);
+      expect(
+        tester.widget<DetailRow>(aggregate).value,
+        review.network.amount(330000),
+      );
+      final refund = find.widgetWithText(DetailRow, 'Input 1 · Ironwood');
+      expect(refund, findsOneWidget);
+      expect(
+        tester.widget<DetailRow>(refund).value,
+        review.network.amount(120000),
+      );
+      expect(
+        find.descendant(of: refund, matching: find.text('Refund address')),
+        findsOneWidget,
+      );
+      final oneTime = find.widgetWithText(DetailRow, 'Input 2 · Ironwood');
+      expect(oneTime, findsOneWidget);
+      expect(
+        tester.widget<DetailRow>(oneTime).value,
+        review.network.amount(100000),
+      );
+      final badge = find.descendant(
+        of: oneTime,
+        matching: find.byType(ReviewInputAddressBadge),
+      );
+      expect(badge, findsOneWidget);
+      expect(
+        tester.widget<ReviewInputAddressBadge>(badge).kind,
+        ReviewInputAddressKind.oneTime,
+      );
+      expect(find.text('Input 3 · Ironwood'), findsNothing);
+      expect(find.text('Standard address'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  const inputViewports =
+      <({String name, Size size, double textScale, Brightness brightness})>[
+        (
+          name: '390-light',
+          size: Size(390, 844),
+          textScale: 1.0,
+          brightness: Brightness.light,
+        ),
+        (
+          name: '320-200-light',
+          size: Size(320, 740),
+          textScale: 2.0,
+          brightness: Brightness.light,
+        ),
+      ];
+  for (final viewport in inputViewports) {
+    for (final sources in const [
+      ['one_time', 'one_time'],
+      ['refund', 'refund'],
+      ['one_time', 'refund'],
+      ['standard', 'one_time'],
+    ]) {
+      final names = sources.join('/');
+      testWidgets(
+        'details keep exact input source rows for $names at ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, (
+            name: viewport.name,
+            size: viewport.size,
+            textScale: viewport.textScale,
+            brightness: viewport.brightness,
+          ), safeArea: true);
+          final fields = spendReviewFields('multiple-inputs');
+          final inputs =
+              (fields['inputs'] as List).cast<Map<String, dynamic>>();
+          for (var index = 0; index < sources.length; index++) {
+            inputs[index]['address_source'] = sources[index];
+          }
+          final review = SpendReview.fromVerifiedFacts(fields);
+          expect(review.inputs.map((input) => input.valueZat), [
+            300000,
+            700000,
+          ]);
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              home: PaymentDetailsScreen(
+                review: review,
+                account: 'Vault 1',
+                onBack: () {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final aggregate = find.widgetWithText(
+            DetailRow,
+            '2 notes · Ironwood',
+          );
+          expect(aggregate, findsOneWidget);
+          expect(
+            tester.widget<DetailRow>(aggregate).value,
+            review.network.amount(1000000),
+          );
+          for (final (index, source) in sources.indexed) {
+            final row = find.widgetWithText(
+              DetailRow,
+              'Input ${index + 1} · Ironwood',
+            );
+            if (source == 'standard') {
+              expect(row, findsNothing);
+              continue;
+            }
+            expect(row, findsOneWidget);
+            await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+            await tester.pumpAndSettle();
+            expect(
+              tester.widget<DetailRow>(row).value,
+              review.network.amount(index == 0 ? 300000 : 700000),
+            );
+            if (source == 'refund') {
+              expect(
+                find.descendant(of: row, matching: find.text('Refund address')),
+                findsOneWidget,
+              );
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.byType(ReviewInputAddressBadge),
+                ),
+                findsNothing,
+              );
+            } else {
+              final badge = find.descendant(
+                of: row,
+                matching: find.byType(ReviewInputAddressBadge),
+              );
+              expect(badge, findsOneWidget);
+              expect(
+                tester.widget<ReviewInputAddressBadge>(badge).kind,
+                ReviewInputAddressKind.oneTime,
+              );
+            }
+          }
+          expect(find.text('Input 3 · Ironwood'), findsNothing);
+          expect(find.text('Standard address'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final viewport in inputViewports) {
+    testWidgets(
+      'full pool tags stay on one line and inside bounds at ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: viewport.name,
+          size: viewport.size,
+          textScale: viewport.textScale,
+          brightness: viewport.brightness,
+        ), safeArea: true);
+        final review = SpendReview.fromVerifiedFacts(
+          spendReviewFields('migration-orchard'),
+        );
+        expect(
+          review.poolBalances
+              .where((balance) => balance.inputZat > 0)
+              .map((balance) => balance.pool),
+          [SpendPool.orchard],
+        );
+        expect(
+          review.poolBalances
+              .where((balance) => balance.outputZat > 0)
+              .map((balance) => balance.pool),
+          [SpendPool.ironwood],
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.all(20),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ReviewPoolFlow(reviews: [review]),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Orchard'), findsOneWidget);
+        expect(find.text('Ironwood'), findsOneWidget);
+        expect(find.text('Mixed'), findsNothing);
+        for (final pool in ['Orchard', 'Ironwood']) {
+          final text = find.text(pool);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: text, matching: find.byType(RichText)),
+          );
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: 0, extentOffset: pool.length),
+          );
+          expect(boxes, hasLength(1), reason: '$pool must stay on one line');
+          expect(paragraph.didExceedMaxLines, isFalse);
+          final rect = tester.getRect(text);
+          expect(rect.left, greaterThanOrEqualTo(20 - .5));
+          expect(rect.right, lessThanOrEqualTo(viewport.size.width - 20 + .5));
+        }
+        expect(
+          tester
+              .stateList<ScrollableState>(find.byType(Scrollable))
+              .where((state) => state.position.axis == Axis.horizontal),
+          isEmpty,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

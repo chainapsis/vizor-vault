@@ -2053,7 +2053,7 @@ final class VaultTests: XCTestCase {
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
         admission: admission, storageGate: gate)
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
         testPresentationSafe: { true }, testCameraAuthorized: { true })
       let messenger = NativeBridgeTestMessenger()
       onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
@@ -2085,6 +2085,7 @@ final class VaultTests: XCTestCase {
     let messenger = NativeBridgeTestMessenger()
     onMain {
       messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
       messenger.call("vaultInventory", arguments: nil) {
         XCTAssertEqual(($0 as? FlutterError)?.code, "vault_inactive")
         self.expectRemovalBlocked(gate, by: .busy); replied.fulfill()
@@ -2093,7 +2094,7 @@ final class VaultTests: XCTestCase {
     wait(for: [entered], timeout: 8)
     expectRemovalBlocked(gate, by: .busy)
     onMain { bridge.resetSensitiveState(); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
     release.signal(); wait(for: [replied], timeout: 8)
     let removal = try gate.reserveRemoval(); removal.close()
   }
@@ -5891,6 +5892,7 @@ final class VaultTests: XCTestCase {
       window.makeKeyAndVisible()
       messenger.configure(bridge, presenter: presenter)
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
     }
     defer {
       onMain {
@@ -5960,7 +5962,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.readPolicies.count, readsBeforeUnlock + 3)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
   }
 
   func testSimulatorKeychainReturnedAttributesValidateExactFalseSynchronization() throws {
@@ -6555,7 +6557,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .rustStatus(26))
     XCTAssertEqual(IOSVaultFailure.roundContinuationUnavailable.channelCode,
                    "vault_round_continuation_unavailable")
-    for status: UInt32 in [24, 25, 35] {
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(35), .rustStatus(35))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(35), .rustStatus(35))
+    XCTAssertEqual(IOSVaultFailure.retiredRequest.channelCode, "vault_retired_request")
+    for status: UInt32 in [24, 25, 36] {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
@@ -6823,6 +6828,7 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { safe }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
     create(coordinator)
     // This fixture creates custody outside the bridge. Observe its current
     // session before the messenger echoes context on the first wallet-data call.
@@ -6843,7 +6849,7 @@ final class VaultTests: XCTestCase {
         safe = true
       }
     }
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
   }
 
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() throws {
@@ -6852,6 +6858,7 @@ final class VaultTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
     create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let id = String(repeating: "cd", count: 32), arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
@@ -6881,7 +6888,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", wrong) as? [String: Any])?["status"] as? String, "absent")
     XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
-    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertEqual(sessions.resets, 1)
   }
 
   func testLivePreviewWorkResumesActualSceneCoverWhileClosingWorkStaysCovered() throws {
@@ -9514,6 +9521,9 @@ final class VaultTests: XCTestCase {
   }
 
   func testProtectedDataReadinessResumesOnlyTheCurrentForegroundAfterRealLock() throws {
+    // The notice reaches the whole process. A bridge an earlier test left alive
+    // may still owe a resume, so let it take that before this test counts.
+    onMain { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
     for availableBeforeLock in [false, true] {
       for leavesBeforeAvailability in [false, true] {
         let (store, _, directory) = try actualMultiWalletStore()
@@ -12849,6 +12859,7 @@ final class VaultTests: XCTestCase {
   func testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether() throws {
     let context = try preparedBridgePhrase()
     defer { closeBridgePhrase(context) }
+    XCTAssertEqual(context.sessions.resets, 1, "The first activation resets the idle session")
     let replied = expectation(description: "background closes phrase operation and PIN owner")
     var response: Any?
     let setupReads = context.keychain.readPolicies.count
@@ -12877,7 +12888,7 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(context.coordinator.isBusy)
     XCTAssertEqual(context.sessions.phraseWrites, 0)
     XCTAssertEqual(context.sessions.cancellations, 1)
-    XCTAssertEqual(context.sessions.resets, 0)
+    XCTAssertEqual(context.sessions.resets, 1)
     XCTAssertEqual(context.keychain.readPolicies.count, setupReads,
       "Closing the presented PIN before submit must not attempt selected authorization")
     let latePIN = expectation(description: "background must not present a late PIN")

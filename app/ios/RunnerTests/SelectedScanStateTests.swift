@@ -150,7 +150,7 @@ final class SelectedScanStateTests: XCTestCase {
   }
 
   func testOnlyUnifiedRefusalsCanStartANumericFailure() {
-    for status: UInt32 in [12, 17, 18, 32, 33, 35] {
+    for status: UInt32 in [12, 17, 18, 32, 33, 36] {
       let state = mailbox()
       XCTAssertFalse(state.publishFailure(code: "native", nativeStatus: status))
       XCTAssertTrue(state.contractFault)

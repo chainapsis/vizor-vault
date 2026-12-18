@@ -1962,10 +1962,13 @@ or substitute debug/JIT artifacts.
 
 ## Platform installation and updates
 
-Vault distribution uses the App Store on iOS, and Google Play and a direct APK
-on Android. Google Play is the default Android build. A direct APK build passes
-`--dart-define=VIZOR_DEGOOGLED=true`, which Dart and Gradle both read. The update
-refusal and the update guide name the same source within one build.
+Vault distribution uses the App Store on iOS and Google Play on Android. Google
+Play is the default Android build. The direct APK lane is not selected: do not
+distribute a direct APK until its trust anchor, signing identity, downgrade
+behavior and recovery procedure are recorded here. All four are undecided. A
+direct APK build passes `--dart-define=VIZOR_DEGOOGLED=true`, which Dart and
+Gradle both read. The update refusal and the update guide name the same source
+within one build.
 First trust anchor, publisher
 identity, artifact verification, signing/provisioning identity, dependency
 verification, reproducibility and signing-key operations are separate controls.
