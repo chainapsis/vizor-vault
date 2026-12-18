@@ -30,6 +30,48 @@ fn pq_uses_the_same_transport_and_its_own_response_budget() {
     assert_eq!((response.bytes, response.frames), (131_072, 219));
 }
 
+/// `bytes` with thousands separators, as PROTOCOL.md writes it.
+fn grouped(bytes: usize) -> String {
+    let digits = bytes.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+#[test]
+fn the_protocol_states_each_direction_of_the_round_limits() {
+    use vault_protocol::signing_limits as limits;
+    let text = include_str!("../PROTOCOL.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let request = format!(
+        "A signing round request body is at most {} KiB.",
+        MAX_SIGNING_ENVELOPE_BYTES / 1024
+    );
+    let ordinary = limits::ORDINARY_RESPONSE;
+    let ordinary = format!(
+        "is at most {} canonical bytes and {} primary frames.",
+        grouped(ordinary.bytes),
+        ordinary.frames
+    );
+    let bonsai = limits::PQ_RESPONSE;
+    let bonsai = format!(
+        "rises to {} bytes and {} primary frames only when a verified member requires a Bonsai signature.",
+        grouped(bonsai.bytes),
+        bonsai.frames
+    );
+    for statement in [request, ordinary, bonsai] {
+        assert!(text.contains(&statement), "PROTOCOL.md: {statement}");
+    }
+    assert_eq!(grouped(57_570), "57,570");
+}
+
 #[test]
 fn every_byte_budget_follows_the_transport_envelope() {
     use vault_protocol::{MAX_PCZT_BYTES, signing_limits as limits};
