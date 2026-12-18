@@ -1,7 +1,7 @@
 //! QR scan handoff, signing rounds, address verification and account display over JNI.
 
 use super::*;
-use jni::objects::{JString, JObject as JniObject};
+use jni::objects::{JObject as JniObject, JString};
 use jni::sys::jstring;
 
 mod account;
@@ -214,8 +214,12 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeName<'loc
     catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: The static name stays valid for the whole JNI copy.
         let name = unsafe { std::ffi::CStr::from_ptr(vault_flow_code_name(code as u32)) };
-        let Ok(text) = name.to_str() else { return ptr::null_mut() };
-        env.new_string(text).map(|value| value.into_raw()).unwrap_or(ptr::null_mut())
+        let Ok(text) = name.to_str() else {
+            return ptr::null_mut();
+        };
+        env.new_string(text)
+            .map(|value| value.into_raw())
+            .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -227,12 +231,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeNamed<'lo
     name: JString<'local>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
-        let Ok(text) = env.get_string(&name).map(|value| -> String { value.into() }) else {
+        let Ok(text) = env
+            .get_string(&name)
+            .map(|value| -> String { value.into() })
+        else {
             return crate::viewing_api::unified_flow::FLOW_NAME_UNKNOWN as jint;
         };
         let bytes = text.as_bytes();
         // SAFETY: The converted JNI string bytes remain readable for this call.
-        vault_flow_code_named(bytes.as_ptr(), bytes.len()) as jint
+        // SAFETY: The converted JNI string bytes remain readable for this call.
+        (unsafe { vault_flow_code_named(bytes.as_ptr(), bytes.len()) }) as jint
     }))
     .unwrap_or(crate::viewing_api::unified_flow::FLOW_NAME_UNKNOWN as jint)
 }
@@ -252,7 +260,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowNetworkName<'
         let Ok(text) = unsafe { std::ffi::CStr::from_ptr(pointer) }.to_str() else {
             return ptr::null_mut();
         };
-        env.new_string(text).map(|value| value.into_raw()).unwrap_or(ptr::null_mut())
+        env.new_string(text)
+            .map(|value| value.into_raw())
+            .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -266,8 +276,15 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedRead<
     handle: JString<'local>,
 ) -> jstring {
     catch_unwind(AssertUnwindSafe(|| {
-        let Ok(id) = env.get_string(&id).map(|value| -> String { value.into() }) else { return ptr::null_mut() };
-        let Ok(handle) = env.get_string(&handle).map(|value| -> String { value.into() }) else { return ptr::null_mut() };
+        let Ok(id) = env.get_string(&id).map(|value| -> String { value.into() }) else {
+            return ptr::null_mut();
+        };
+        let Ok(handle) = env
+            .get_string(&handle)
+            .map(|value| -> String { value.into() })
+        else {
+            return ptr::null_mut();
+        };
         let id_bytes = id.as_bytes();
         let handle_bytes = handle.as_bytes();
         // SAFETY: Both JNI byte slices remain readable during this call.
@@ -285,12 +302,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedRead<
         } else {
             // SAFETY: The Rust entry point returned this bounded allocation.
             let bytes = unsafe { std::slice::from_raw_parts(output.data, output.len) };
-            let decoded = std::str::from_utf8(bytes).map(str::to_owned).unwrap_or_default();
+            let decoded = std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .unwrap_or_default();
             // SAFETY: The allocation is freed exactly once here after copying.
             unsafe { vault_mobile_free(output) };
             decoded
         };
-        env.new_string(text).map(|value| value.into_raw()).unwrap_or(ptr::null_mut())
+        env.new_string(text)
+            .map(|value| value.into_raw())
+            .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -304,8 +325,15 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedEvent
     handle: JString<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let Ok(event) = env.convert_byte_array(&event) else { return ptr::null_mut() };
-        let Ok(handle) = env.get_string(&handle).map(|value| -> String { value.into() }) else { return ptr::null_mut() };
+        let Ok(event) = env.convert_byte_array(&event) else {
+            return ptr::null_mut();
+        };
+        let Ok(handle) = env
+            .get_string(&handle)
+            .map(|value| -> String { value.into() })
+        else {
+            return ptr::null_mut();
+        };
         let handle_bytes = handle.as_bytes();
         // SAFETY: The owned event and converted handle remain readable during this call.
         let result = unsafe {
@@ -335,12 +363,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowNotice<'local
         } else {
             // SAFETY: The Rust entry point returned this bounded allocation.
             let bytes = unsafe { std::slice::from_raw_parts(output.data, output.len) };
-            let decoded = std::str::from_utf8(bytes).map(str::to_owned).unwrap_or_default();
+            let decoded = std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .unwrap_or_default();
             // SAFETY: The allocation is freed exactly once here after copying.
             unsafe { vault_mobile_free(output) };
             decoded
         };
-        env.new_string(text).map(|value| value.into_raw()).unwrap_or(ptr::null_mut())
+        env.new_string(text)
+            .map(|value| value.into_raw())
+            .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }

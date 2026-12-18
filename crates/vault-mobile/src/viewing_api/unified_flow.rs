@@ -163,6 +163,9 @@ fn flow_code_name_text(code: u32) -> &'static str {
 }
 
 /// Flow code for a flat UTF-8 name, or `FLOW_NAME_UNKNOWN`.
+///
+/// # Safety
+/// `bytes` must remain readable for `len` bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_flow_code_named(bytes: *const u8, len: usize) -> u32 {
     if len > 64 || (len != 0 && bytes.is_null()) {
@@ -183,23 +186,7 @@ pub unsafe extern "C" fn vault_flow_code_named(bytes: *const u8, len: usize) -> 
 fn unified_refusal_status(status: u32) -> bool {
     matches!(
         status,
-        1 | 3
-            | 8
-            | 11
-            | 13
-            | 19
-            | 20
-            | 21
-            | 22
-            | 23
-            | 26
-            | 27
-            | 28
-            | 29
-            | 30
-            | 31
-            | 34
-            | 35
+        1 | 3 | 8 | 11 | 13 | 19 | 20 | 21 | 22 | 23 | 26 | 27 | 28 | 29 | 30 | 31 | 34 | 35
     )
 }
 
@@ -353,17 +340,9 @@ impl Mailbox {
             return false;
         }
         if self.phase == FLOW_FLAG_MAILBOX_ERROR || self.phase == FLOW_FLAG_MAILBOX_REVOKED {
-            if self.phase == phase
-                && self.failure_code == code
-                && self.native_status == native_status
-            {
-                return true;
-            }
-            self.contract_fault = true;
             return false;
         }
         if self.phase == FLOW_FLAG_MAILBOX_READY && self.consumed {
-            self.contract_fault = true;
             return false;
         }
         if !self.advance() {
@@ -678,7 +657,6 @@ fn step(
     result: &mut VaultLifecycleResult,
 ) {
     let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
-    let interrupt = interruption(owner, ticket, facts);
     // A fenced or closed capture keeps its accepted candidate through transient
     // inactivity; only a real cleanup fault or lost ticket ends the flow.
     let camera_refusal = if fault || owner.session_control.cleanup_faulted() {
@@ -846,7 +824,9 @@ fn cancelled_hidden(
         result.status = VaultNativeStatus::InvalidHandle;
         return 0;
     };
-    if !matches!(flow.phase, UNIFIED_PHASE_CLOSING | UNIFIED_PHASE_DRAINED) {
+    let waiting = matches!(flow.phase, UNIFIED_PHASE_CLOSING | UNIFIED_PHASE_DRAINED)
+        || (flow.phase == UNIFIED_PHASE_TRANSFERRING && flow.adopt_pending_cancel.is_some());
+    if !waiting {
         result.status = VaultNativeStatus::Pending;
         return 0;
     }
@@ -1558,10 +1538,7 @@ pub unsafe extern "C" fn vault_flow_selected_read(
             serde_json::json!(state.flags & FLOW_FLAG_CONSUMED != 0),
         );
         if phase == "error" || phase == "revoked" {
-            if phase == "error"
-                && state.refusal != 0
-                && unified_refusal_status(state.refusal)
-            {
+            if phase == "error" && state.refusal != 0 && unified_refusal_status(state.refusal) {
                 reply.insert("nativeStatus".into(), serde_json::json!(state.refusal));
             } else {
                 reply.insert(
@@ -1585,9 +1562,9 @@ pub unsafe extern "C" fn vault_flow_selected_read(
 
 fn event_u32(value: Option<&serde_json::Value>) -> Option<u32> {
     match value? {
-        serde_json::Value::Number(number) => number
-            .as_u64()
-            .and_then(|value| u32::try_from(value).ok()),
+        serde_json::Value::Number(number) => {
+            number.as_u64().and_then(|value| u32::try_from(value).ok())
+        }
         _ => None,
     }
 }
@@ -1644,8 +1621,14 @@ pub unsafe extern "C" fn vault_flow_selected_event(
     };
     if event_u32(object.get("version")) != Some(1)
         || object.get("kind").and_then(serde_json::Value::as_str) != Some("sharedSpend")
-        || object.get("id").and_then(serde_json::Value::as_str).is_none()
-        || object.get("phase").and_then(serde_json::Value::as_str).is_none()
+        || object
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .is_none()
+        || object
+            .get("phase")
+            .and_then(serde_json::Value::as_str)
+            .is_none()
     {
         result.status = VaultNativeStatus::InvalidInput;
         return result;
@@ -1691,8 +1674,8 @@ pub unsafe extern "C" fn vault_flow_selected_event(
             let state = flow.snapshot();
             let unique =
                 event_u32(result_object.get("uniqueFragments")).unwrap_or(state.unique_fragments);
-            let expected =
-                event_u32(result_object.get("expectedFragments")).unwrap_or(state.expected_fragments);
+            let expected = event_u32(result_object.get("expectedFragments"))
+                .unwrap_or(state.expected_fragments);
             (FLOW_REPORT_READY, unique, expected)
         }
         "error" => {
