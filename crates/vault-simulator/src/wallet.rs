@@ -1,0 +1,378 @@
+use vault_mobile::*;
+use vault_protocol::NetworkId;
+
+pub type Result<T> = std::result::Result<T, VaultNativeStatus>;
+pub fn check(status: VaultNativeStatus) -> Result<()> {
+    if status == VaultNativeStatus::Ok {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+pub struct Work(u64);
+impl Work {
+    pub fn start(kind: u32) -> Result<Self> {
+        let id = vault_work_begin(kind);
+        if id == 0 {
+            return Err(VaultNativeStatus::Unavailable);
+        }
+        Ok(Self(id))
+    }
+    pub fn phase(&self, phase: u32) -> Result<()> {
+        check(vault_work_phase(self.0, phase))
+    }
+    pub fn end(mut self) -> Result<()> {
+        let id = std::mem::take(&mut self.0);
+        check(vault_work_end(id))
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            vault_work_end(self.0);
+        }
+    }
+}
+
+// Keep native allocations with their original zeroizing deallocator.
+pub struct Buffer(Option<VaultMobileBuffer>);
+impl Buffer {
+    /// # Safety
+    /// Transfer a unique, unmodified mobile allocation (or its empty result).
+    /// The allocation must be readable for raw.len bytes until vault_mobile_free.
+    pub unsafe fn take(status: VaultNativeStatus, raw: VaultMobileBuffer) -> Result<Self> {
+        let owner = Self(Some(raw));
+        check(status)?;
+        Ok(owner)
+    }
+    /// # Safety
+    /// The response must be a fresh ABI result as required by Self::take.
+    unsafe fn finish(r: VaultNativeFinishResult) -> Result<Self> {
+        // SAFETY: Move the unique response directly into its owner.
+        unsafe { Self::take(r.status, r.response) }
+    }
+    pub fn bytes(&self) -> &[u8] {
+        let raw = self.0.as_ref().expect("live allocation");
+        if raw.len == 0 || raw.data.is_null() {
+            return &[];
+        }
+        // SAFETY: The ABI returns an owned initialized byte slice valid until Drop.
+        unsafe { std::slice::from_raw_parts(raw.data, raw.len) }
+    }
+}
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        if let Some(raw) = self.0.take() {
+            // SAFETY: Transfer the unchanged allocation back exactly once.
+            unsafe { vault_mobile_free(raw) }
+        }
+    }
+}
+
+const INVALID: VaultNativeStatus = VaultNativeStatus::InvalidInput;
+struct Reply {
+    data: Buffer,
+    fields: [std::ops::Range<usize>; 3],
+}
+impl Reply {
+    fn token(&self) -> &[u8] {
+        &self.data.bytes()[12..44]
+    }
+    fn counter(&self) -> &[u8] {
+        &self.data.bytes()[self.fields[0].clone()]
+    }
+    fn document(&self) -> &[u8] {
+        &self.data.bytes()[self.fields[1].clone()]
+    }
+    fn extra(&self) -> &[u8] {
+        &self.data.bytes()[self.fields[2].clone()]
+    }
+    fn acknowledge(&self) -> Result<Self> {
+        call(
+            4,
+            [
+                &[],
+                self.document(),
+                self.counter(),
+                &[],
+                &[],
+                &[],
+                self.token(),
+                &[],
+            ],
+        )
+    }
+}
+
+fn call(command: u32, fields: [&[u8]; 8]) -> Result<Reply> {
+    let size = 32 + fields.iter().map(|f| f.len()).sum::<usize>();
+    if size > 4096 {
+        return Err(INVALID);
+    }
+    let mut packet = zeroize::Zeroizing::new(Vec::with_capacity(size));
+    for field in fields {
+        packet.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        packet.extend_from_slice(field);
+    }
+    // SAFETY: The immutable packet has exactly size initialized bytes, at most 4096.
+    // Transfer the freshly returned allocation once, including on error.
+    let data = unsafe { Buffer::finish(vault_wallet_call(command, packet.as_ptr(), size)) }?;
+    let bytes = data.bytes();
+    let number = |at: usize| -> Result<u32> {
+        Ok(u32::from_be_bytes(
+            bytes
+                .get(at..at + 4)
+                .ok_or(INVALID)?
+                .try_into()
+                .map_err(|_| INVALID)?,
+        ))
+    };
+    let expected = if matches!(command, 3 | 14) { 7 } else { 0 };
+    if number(0)? != expected {
+        return Err(VaultNativeStatus::InvalidLease);
+    }
+    let mut pos = 44;
+    let mut fields = std::array::from_fn(|_| 0..0);
+    for range in &mut fields {
+        let len = number(pos)? as usize;
+        pos += 4;
+        *range = pos..pos + len;
+        pos += len;
+        if pos > bytes.len() {
+            return Err(INVALID);
+        }
+    }
+    if pos != bytes.len() {
+        return Err(INVALID);
+    }
+    Ok(Reply { data, fields })
+}
+
+// One in-memory installation. Only a compiled public BIP39 test vector is accepted.
+pub struct Wallet {
+    root: Reply,
+    current: Reply,
+}
+impl Wallet {
+    pub fn hidden(&self, extra: &'static str) -> Result<()> {
+        let start = vault_passphrase_context_begin();
+        check(start.status)?;
+        // SAFETY: Both inputs borrow the same immutable public vector for the call.
+        check(unsafe {
+            vault_passphrase_context_submit(
+                start.context.clone(),
+                extra.as_ptr(),
+                extra.len(),
+                extra.as_ptr(),
+                extra.len(),
+            )
+        })?;
+        let read = self.read_selected(&start.context)?;
+        // SAFETY: Keep the native read live and immutable until prepare returns.
+        check(unsafe {
+            vault_custody_passphrase_context_prepare(
+                start.context.clone(),
+                read.extra().as_ptr(),
+                read.extra().len(),
+            )
+        })?;
+        drop(read);
+        check(vault_passphrase_context_commit(start.context))
+    }
+    fn read_selected(&self, token: &VaultNativeToken) -> Result<Reply> {
+        call(
+            5,
+            [
+                self.root.extra(),
+                self.current.document(),
+                &[],
+                &[],
+                &[],
+                &[],
+                &token.bytes,
+                &[],
+            ],
+        )
+    }
+    fn authorize(&mut self, kind: u8, intent: &[u8]) -> Result<Reply> {
+        let session = call(15, [&[]; 8])?;
+        self.credential(kind, intent, session.extra())
+    }
+    fn protected_read(&mut self, purpose: u8, operation: &[u8; 32]) -> Result<Reply> {
+        let mut intent = zeroize::Zeroizing::new([0u8; 33]);
+        intent[0] = purpose;
+        intent[1..].copy_from_slice(operation);
+        let grant = self.authorize(7, &intent[..])?;
+        call(
+            5,
+            [
+                self.root.extra(),
+                self.current.document(),
+                &[],
+                &[],
+                &intent[..],
+                &[],
+                &[],
+                grant.token(),
+            ],
+        )
+    }
+    pub fn finish(&mut self, lease: VaultNativeToken) -> Result<VaultRoundResponseHandle> {
+        let read = self.protected_read(3, &lease.bytes)?;
+        // SAFETY: The lease's fresh protected record stays readable for this call only.
+        let signed =
+            unsafe { vault_custody_round_finish(lease, read.extra().as_ptr(), read.extra().len()) };
+        check(signed.status)?;
+        Ok(signed.response)
+    }
+    pub fn account(&mut self) -> Result<Buffer> {
+        // SAFETY: This fixed synthetic operation id is readable for all 32 bytes.
+        let export = unsafe { vault_custody_export_begin(1, [0x61; 32].as_ptr(), 32) };
+        check(export.status)?;
+        self.authorize(8, &export.lease.bytes)?;
+        // SAFETY: Transfer the freshly returned allocation once.
+        unsafe { Buffer::finish(vault_custody_export_finish(export.lease)) }
+    }
+    pub fn display(&mut self, pq: bool) -> Result<Buffer> {
+        if pq {
+            let read = self.protected_read(6, &[42; 32])?;
+            // SAFETY: The purpose-6 read owns these bytes until the reveal returns.
+            // Transfer the resulting allocation once to the buffer owner.
+            return unsafe {
+                Buffer::finish(vault_custody_pq_account_qr(
+                    read.extra().as_ptr(),
+                    read.extra().len(),
+                ))
+            };
+        }
+        let account = self.account()?;
+        // SAFETY: The immutable export allocation lives through rendering.
+        let shown = unsafe {
+            vault_custody_render_account(account.bytes().as_ptr(), account.bytes().len())
+        };
+        // SAFETY: Move the unmodified mobile allocation into its sole owner.
+        unsafe { Buffer::take(shown.status, shown.display) }
+    }
+
+    pub fn open() -> Result<Self> {
+        let setup = Work::start(VAULT_WORK_SETUP)?;
+        let mut words = [0u8; 48];
+        words[47] = 102;
+        // SAFETY: 24 big-endian dictionary indices remain immutable for restore.
+        let draft = unsafe { vault_custody_restore(words.as_ptr(), words.len()) };
+        check(draft.status)?;
+        let root = call(0, [&[]; 8])?;
+        let current = call(1, [root.extra(), &[], &[], &[], &[], &[], &[], &[]])?;
+        let mut wallet = Self { root, current };
+        let addition = wallet.credential(6, &[], &[])?;
+        let staged = call(
+            14,
+            [
+                wallet.root.extra(),
+                wallet.current.document(),
+                wallet.current.counter(),
+                &[],
+                &draft.lease.bytes,
+                &[],
+                addition.token(),
+                b"\x022026-12",
+            ],
+        )?;
+        staged.acknowledge()?;
+        wallet.current = staged;
+
+        // Committing the selected document already installs viewing. As in
+        // install_viewing_for_test, do not install again when it is ready.
+        check(vault_viewing_status())?;
+        setup.end()?;
+        wallet.testnet()?;
+        Ok(wallet)
+    }
+    fn credential(&mut self, kind: u8, intent: &[u8], session: &[u8]) -> Result<Reply> {
+        let work = Work::start(VAULT_WORK_CREDENTIAL)?;
+        work.phase(VAULT_WORK_PHASE_PRIVATE)?;
+        let mut clock = [0; 24];
+        clock[..16].fill(1);
+        let root = self.root.extra();
+        let doc = self.current.document();
+        let reserved = call(
+            2,
+            [
+                root,
+                doc,
+                self.current.counter(),
+                &[],
+                intent,
+                &clock,
+                session,
+                &[kind],
+            ],
+        )?;
+        let prepared = call(
+            3,
+            [
+                root,
+                doc,
+                reserved.counter(),
+                b"012345",
+                &[],
+                &clock,
+                reserved.token(),
+                &[],
+            ],
+        )?;
+        let ack = prepared.acknowledge()?;
+        self.current = prepared;
+        work.end()?;
+        Ok(ack)
+    }
+    fn testnet(&mut self) -> Result<()> {
+        let binding = call(13, [&[]; 8])?;
+        let generation = binding.extra();
+        if generation.len() != 32 {
+            return Err(INVALID);
+        }
+        // SAFETY: The exact 32-byte generation lives across both calls and switch begin.
+        let challenge = unsafe {
+            check(vault_network_bind_current(
+                generation.as_ptr(),
+                generation.len(),
+            ))?;
+            vault_network_authorization_begin(generation.as_ptr(), generation.len())
+        };
+        check(challenge.status)?;
+        self.authorize(9, &challenge.token.bytes)?;
+        let testnet = NetworkId::Testnet as u32;
+        // SAFETY: Both immutable 32-byte values remain owned through this call.
+        let pending = unsafe {
+            vault_network_switch_begin(
+                testnet,
+                generation.as_ptr(),
+                generation.len(),
+                challenge.token.bytes.as_ptr(),
+                32,
+            )
+        };
+        check(pending.status)?;
+        if pending.requires_read != 1 {
+            return Err(INVALID);
+        }
+        let read = self.read_selected(&pending.token)?;
+        // SAFETY: The protected read result is borrowed unchanged until prepare returns.
+        check(unsafe {
+            vault_network_switch_prepare(
+                pending.token.clone(),
+                read.extra().as_ptr(),
+                read.extra().len(),
+            )
+        })?;
+        drop(read);
+        check(vault_network_switch_commit(pending.token))?;
+        check(vault_viewing_status())?;
+        if vault_signer_network() != testnet {
+            return Err(VaultNativeStatus::NetworkMismatch);
+        }
+        Ok(())
+    }
+}

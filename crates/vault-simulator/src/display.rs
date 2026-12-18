@@ -1,0 +1,282 @@
+//! Read the product's display slots. No QR encoding or fountain selection here.
+use crate::wallet::{Buffer, Result};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use vault_mobile::{
+    VaultNativeStatus as Status, VaultRoundResponseHandle, vault_round_redisplay,
+    vault_round_response_frame,
+};
+use vault_protocol::signing_limits::MAX_SIDE;
+use zeroize::Zeroizing;
+
+#[derive(Deserialize, Copy, Clone)]
+#[serde(rename_all = "snake_case")]
+pub enum Render {
+    Text,
+    Png,
+    Both,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Account<'a> {
+    #[serde(borrow)]
+    frames: Vec<Matrix<'a>>,
+    #[serde(borrow)]
+    coarser_frames: Vec<Vec<Matrix<'a>>>,
+}
+#[derive(Deserialize)]
+struct Matrix<'a> {
+    size: usize,
+    modules: &'a str,
+}
+impl rqrr::BitGrid for &Matrix<'_> {
+    fn size(&self) -> usize {
+        self.size
+    }
+    fn bit(&self, y: usize, x: usize) -> bool {
+        self.modules.as_bytes()[y * self.size + x] == b'1'
+    }
+}
+impl Matrix<'_> {
+    fn frame(&self, slot: usize, render: Render) -> Result<Value> {
+        if !(21..=MAX_SIDE).contains(&self.size)
+            || self.size % 4 != 1
+            || self.modules.len() != self.size * self.size
+            || !self.modules.bytes().all(|b| matches!(b, b'0' | b'1'))
+        {
+            return Err(Status::Internal);
+        }
+        let mut frame = json!({"event":"frame","slot":slot,"side":self.size});
+        if matches!(render, Render::Text | Render::Both) {
+            let (_, mut ur) = rqrr::Grid::new(self)
+                .decode()
+                .map_err(|_| Status::Internal)?;
+            ur.make_ascii_lowercase();
+            if !ur.starts_with("ur:vv-") || ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+                return Err(Status::Internal);
+            }
+            frame["ur"] = Value::String(ur);
+        }
+        if matches!(render, Render::Png | Render::Both) {
+            frame["png"] = Value::String(self.png().map_err(|_| Status::Internal)?);
+        }
+        Ok(frame)
+    }
+
+    fn png(&self) -> std::result::Result<String, png::EncodingError> {
+        // Two pixels per module. Packed monochrome rows keep even the maximum
+        // side plus both quiet zones within the one-line control budget.
+        let width = (self.size + 8) * 2;
+        let stride = width.div_ceil(8);
+        let mut pixels = Zeroizing::new(vec![0xff; stride * width]);
+        for (i, bit) in self.modules.bytes().enumerate() {
+            if bit == b'1' {
+                let x = (4 + i % self.size) * 2;
+                let y = (4 + i / self.size) * 2;
+                for row in [y, y + 1] {
+                    pixels[row * stride + x / 8] &= !(0xc0 >> (x % 8));
+                }
+            }
+        }
+        let mut bytes = Zeroizing::new(Vec::new());
+        let mut encoder = png::Encoder::new(&mut *bytes, width as u32, width as u32);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::One);
+        encoder.set_filter(png::FilterType::Up);
+        encoder.set_compression(png::Compression::Best);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&pixels)?;
+        writer.finish()?;
+        Ok(STANDARD.encode(&*bytes))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Schedule {
+    frame_count: usize,
+    coarser_frame_counts: Vec<usize>,
+    repair_frame_count: usize,
+}
+impl Schedule {
+    fn account(data: &Buffer) -> Result<Self> {
+        let display: Account =
+            serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)?;
+        Ok(Self {
+            frame_count: display.frames.len(),
+            coarser_frame_counts: display.coarser_frames.iter().map(Vec::len).collect(),
+            repair_frame_count: 0,
+        })
+    }
+    fn response(handle: &VaultRoundResponseHandle) -> Result<Self> {
+        let shown = vault_round_redisplay(handle.clone());
+        // SAFETY: Move the unmodified mobile allocation into its sole owner.
+        let data = unsafe { Buffer::take(shown.status, shown.metadata_json) }?;
+        serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)
+    }
+    fn cycle(&self, density: usize) -> Result<(usize, usize)> {
+        if density == 0 {
+            return Ok((0, self.frame_count + self.repair_frame_count));
+        }
+        let count = *self
+            .coarser_frame_counts
+            .get(density - 1)
+            .ok_or(Status::InvalidInput)?;
+        Ok((
+            self.frame_count
+                + self.coarser_frame_counts[..density - 1]
+                    .iter()
+                    .sum::<usize>(),
+            count,
+        ))
+    }
+    fn slot(&self, density: usize, index: usize) -> Result<usize> {
+        let (offset, count) = self.cycle(density)?;
+        if index >= count {
+            return Err(Status::InvalidInput);
+        }
+        // The primary player skips the reserved coarser slots en route to the tail.
+        Ok(if density == 0 && index >= self.frame_count {
+            index + self.coarser_frame_counts.iter().sum::<usize>()
+        } else {
+            offset + index
+        })
+    }
+}
+
+enum Source {
+    Account(Buffer),
+    Response(VaultRoundResponseHandle),
+}
+pub struct Player {
+    source: Source,
+    schedule: Schedule,
+    density: usize,
+    index: usize,
+}
+impl Player {
+    pub fn account(data: Buffer, density: usize) -> Result<Self> {
+        let schedule = Schedule::account(&data)?;
+        schedule.cycle(density)?;
+        Ok(Self {
+            source: Source::Account(data),
+            schedule,
+            density,
+            index: 0,
+        })
+    }
+    pub fn response(handle: VaultRoundResponseHandle) -> Result<Self> {
+        let schedule = Schedule::response(&handle)?;
+        Ok(Self {
+            source: Source::Response(handle),
+            schedule,
+            density: 0,
+            index: 0,
+        })
+    }
+    pub fn redisplay(&mut self) -> Result<Value> {
+        let Source::Response(handle) = &self.source else {
+            return Err(Status::InvalidHandle);
+        };
+        *self = Self::response(handle.clone())?;
+        Ok(self.ready())
+    }
+    pub fn ready(&self) -> Value {
+        let s = &self.schedule;
+        let event = match self.source {
+            Source::Account(_) => "account_ready",
+            Source::Response(_) => "response_ready",
+        };
+        json!({"event":event,"frame_count":s.frame_count,"coarser":s.coarser_frame_counts,"repair":s.repair_frame_count})
+    }
+    pub fn next(
+        &mut self,
+        slot: Option<usize>,
+        density: Option<usize>,
+        render: Render,
+    ) -> Result<Value> {
+        let density = density.unwrap_or(self.density);
+        let index = slot.unwrap_or(if density == self.density {
+            self.index
+        } else {
+            0
+        });
+        let slot = self.schedule.slot(density, index)?;
+        let frame = match &self.source {
+            Source::Account(data) => {
+                let display: Account =
+                    serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)?;
+                display
+                    .frames
+                    .iter()
+                    .chain(display.coarser_frames.iter().flatten())
+                    .nth(slot)
+                    .ok_or(Status::Internal)?
+                    .frame(slot, render)?
+            }
+            Source::Response(handle) => {
+                let r = vault_round_response_frame(handle.clone(), slot as u32);
+                // SAFETY: Move the unmodified mobile allocation into its sole owner.
+                let data = unsafe { Buffer::take(r.status, r.modules) }?;
+                if r.index as usize != slot {
+                    return Err(Status::Internal);
+                }
+                Matrix {
+                    size: r.side as usize,
+                    modules: std::str::from_utf8(data.bytes()).map_err(|_| Status::Internal)?,
+                }
+                .frame(slot, render)?
+            }
+        };
+        self.density = density;
+        self.index = (index + 1) % self.schedule.cycle(density)?.1;
+        Ok(frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn maximum_grid_round_trips_without_resampling() {
+        // A standalone test pattern, never a re-encoding of a mobile frame.
+        let input = format!("UR:VV-PQ-RESPONSE/{}", "ABCD1234".repeat(165));
+        let code =
+            qrcode::QrCode::with_version(&input, qrcode::Version::Normal(25), qrcode::EcLevel::M)
+                .unwrap();
+        assert_eq!(code.width(), MAX_SIDE);
+        let modules: String = code
+            .into_colors()
+            .into_iter()
+            .map(|c| if c == qrcode::Color::Dark { '1' } else { '0' })
+            .collect();
+        let frame = Matrix {
+            size: MAX_SIDE,
+            modules: &modules,
+        }
+        .frame(0, Render::Both)
+        .unwrap();
+        assert!(frame["ur"] == input.to_ascii_lowercase());
+        assert!(serde_json::to_vec(&frame).unwrap().len() + 64 < crate::LINE);
+        let png = STANDARD.decode(frame["png"].as_str().unwrap()).unwrap();
+        let mut reader = png::Decoder::new(png.as_slice()).read_info().unwrap();
+        let width = (MAX_SIDE + 8) * 2;
+        let mut pixels = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), (width as u32, width as u32));
+        for y in 0..width {
+            for x in 0..width {
+                let white = pixels[y * info.line_size + x / 8] & (0x80 >> (x % 8)) != 0;
+                let inside = |v| (8..width - 8).contains(&v);
+                assert_eq!(
+                    white,
+                    !inside(x)
+                        || !inside(y)
+                        || modules.as_bytes()[(y / 2 - 4) * MAX_SIDE + x / 2 - 4] == b'0'
+                );
+            }
+        }
+    }
+}

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 import sys
 
@@ -298,6 +299,20 @@ class DisplayResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("display", Buffer),]
 
 
+def check_simulator(public_symbols):
+    # Rust linkage alone would allow an entry point absent from the platform header.
+    sources = ROOT / "crates/vault-simulator"
+    calls = {symbol for path in sources.rglob("*.rs")
+             for symbol in re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", path.read_text())}
+    assert calls and calls <= public_symbols, sorted(calls - public_symbols)
+    tree = subprocess.check_output(
+        ["cargo", "tree", "--locked", "-p", "vault-simulator", "--edges",
+         "normal,build,features", "--prefix", "none", "--format", "{p}|{f}"],
+        cwd=ROOT, text=True, timeout=120)
+    for forbidden in ("test-authorization", "vault-test-host", "native-test-isolation"):
+        assert forbidden not in tree, forbidden
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--library", type=Path)
@@ -321,6 +336,7 @@ def main():
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     public_symbols = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert public_symbols
+    check_simulator(public_symbols)
     for symbol in sorted(public_symbols):
         assert hasattr(library, symbol), f"declared native ABI missing: {symbol}"
     for retired in ('vault_custody_challenge', 'vault_custody_check_confirmation', 'vault_custody_confirm',
