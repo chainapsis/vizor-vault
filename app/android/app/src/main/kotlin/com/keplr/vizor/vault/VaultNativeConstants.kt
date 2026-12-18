@@ -29,16 +29,23 @@ internal object LifecycleEvent {
     const val DRAIN = 7
     const val USER_LOCK = 8
     const val CLOSE_HIDDEN = 9
+    const val DETACHED = 10
 }
 
 internal object LifecycleEffect {
     const val COVER = 1
     const val RETIRE = 2
-    const val PUBLISH = 4
-    const val RESUME = 8
-    const val REFRESH_COVER = 16
-    const val KEEP_FRAME = 32
-    const val LOCK_FAILED = 64
+    const val END_OWNERS = 4
+    const val STOP = 8
+    const val RELEASE_CAMERA = 16
+    const val IDLE_RESET = 32
+    const val PUBLISH = 64
+    const val HOLD = 128
+    const val RELEASE = 256
+    const val RESUME = 512
+    const val REFRESH_COVER = 1024
+    const val KEEP_FRAME = 2048
+    const val LOCK_FAILED = 4096
 }
 
 internal object LifecycleReply {
@@ -52,8 +59,7 @@ internal object LifecycleReply {
 
 internal object LifecycleFlag {
     const val ADMITTED = 1
-    const val ENTERED = 2
-    const val DRAIN = 4
+    const val DRAIN = 2
 }
 
 internal object PrivacyCommand {
@@ -114,6 +120,8 @@ internal object AdmissionFact {
     const val UNREGISTERED = 256
     const val UNCOVERED = 512
     const val DEVICE_SAFE = 1024
+    const val PERMISSION_PROMPT = 2048
+    const val CAMERA_RETAINED = 4096
 }
 
 internal object AdmissionCode {

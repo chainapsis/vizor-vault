@@ -46,7 +46,11 @@ pub const VAULT_FACT_UNREGISTERED: u32 = 256;
 pub const VAULT_FACT_UNCOVERED: u32 = 512;
 /// The OS reports the device unlocked and its protected data available.
 pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
-pub(super) const KNOWN_FACTS: u32 = 2047;
+/// The OS camera permission prompt is what took the foreground.
+pub const VAULT_FACT_PERMISSION_PROMPT: u32 = 2048;
+/// The camera belongs to registered work, which still owes its exact stop.
+pub const VAULT_FACT_CAMERA_RETAINED: u32 = 4096;
+pub(super) const KNOWN_FACTS: u32 = 8191;
 
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;
@@ -88,6 +92,12 @@ fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
     } else {
         VAULT_ADMISSION_OK
     }
+}
+
+/// Whether nothing owns the native session, so it may be reset. The foreground
+/// is the caller's question, because leaving it resets too.
+pub(super) fn session_is_idle(owner: &ViewingOwner, facts: u32) -> bool {
+    decide(owner, VAULT_ADMIT_START, facts | VAULT_FACT_FOREGROUND) == VAULT_ADMISSION_OK
 }
 
 /// Decides whether native may begin `purpose` now. Unknown input and an
