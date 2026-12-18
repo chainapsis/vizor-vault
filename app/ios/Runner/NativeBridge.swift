@@ -353,10 +353,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
-    var phraseAdmission: IOSRecoveryAdmission { owner.phraseAdmission }
     var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
-    var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
     var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
       get { owner.accountRevealObservation }
