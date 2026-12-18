@@ -1839,6 +1839,8 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.passphrase.entry")
     wait(identifier: "vault.screen.extra_word")
+    // The page compares the raw entries. Rust normalizes the word they share.
+    rejectMismatchedExtraWords(nfkd: true)
     fillFlutterExtraWordFixture(nfkd: true)
     tap(identifier: "vault.extraWord.submit")
     waitForExtraWordVaultSettings()
@@ -1883,8 +1885,9 @@ final class AppFlowUITests: XCTestCase {
       app.state == .runningBackgroundSuspended)
     wait(for: [backgroundDrain.expectation], timeout: 20)
     app.activate()
-    unlockPublicFixtureWithPIN("123456")
+    // The hidden vault closed on background; grace keeps the base one open.
     waitForLockedHome()
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
     XCTAssertEqual(selectedWalletName(), baseWalletName)
     XCTAssertEqual(selectedVaultID(), baseVaultID)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -5010,6 +5013,19 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
+  /// Differing entries keep Open disabled. Leaves and reopens the page, so the
+  /// next fill starts from empty fields.
+  private func rejectMismatchedExtraWords(nfkd: Bool = false) {
+    fillFlutterExtraWordFixture(mismatch: true, nfkd: nfkd)
+    let open = element(identifier: "vault.extraWord.submit")
+    XCTAssertTrue(open.exists)
+    XCTAssertFalse(open.isEnabled, "Differing entries must not open a vault")
+    tap(identifier: "vault.action.back")
+    wait(identifier: "vault.screen.settings")
+    tap(identifier: "vault.passphrase.entry")
+    wait(identifier: "vault.screen.extra_word")
+  }
+
   func testPassphraseWalletNativeFlowAccessibilityBaseline() throws {
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     launchRecoveryFromWelcome(
@@ -5150,11 +5166,12 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
                   app.state == .runningBackgroundSuspended)
     app.activate()
-    unlockPublicFixtureWithPIN("123456")
+    // A short background closes the hidden vault and its account QR at once.
+    // Auto-lock grace keeps only the base vault, so Home needs no PIN.
     waitForLockedHome()
-    XCTAssertFalse(element("To Vizor Wallet").exists)
-    XCTAssertEqual(selectedWalletName(), baseWalletName)
-    XCTAssertEqual(selectedVaultID(), baseVaultID)
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    XCTAssertEqual(selectedWalletName(), baseWalletName, "Home must show the base vault")
+    XCTAssertEqual(selectedVaultID(), baseVaultID, "Home must show the base vault")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     tap(identifier: "vault.home.connect_wallet")
@@ -5182,9 +5199,7 @@ final class AppFlowUITests: XCTestCase {
     let confirmation = element(identifier: "vault.extraWord.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
     XCTAssertTrue(confirmation.exists)
-    fillFlutterExtraWordFixture(mismatch: true)
-    tap(identifier: "vault.extraWord.submit")
-    wait("The entries do not match. Enter the extra word again.")
+    rejectMismatchedExtraWords()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     capturePassphraseEvidence("mismatch")
 

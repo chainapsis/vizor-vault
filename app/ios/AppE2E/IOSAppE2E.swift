@@ -4879,6 +4879,7 @@ enum IOSAppE2E {
       "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-mismatch-confirmation",
       "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-primary",
       "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-mismatch-confirmation",
     ] {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosPassphraseE2ENotificationCallback, name as CFString, nil, .deliverImmediately)
@@ -4912,7 +4913,8 @@ enum IOSAppE2E {
       "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-confirmation": " public café passphrase ",
       "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-mismatch-confirmation": " public cafe passphrase ",
       "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-primary": "Café",
-      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation": "Cafe\u{301}",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-confirmation": "Café",
+      "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase-mismatch-confirmation": "Cafe\u{301}",
     ]
     if let value = publicInputs[raw] {
       DispatchQueue.main.async { fillExtraWordPublicFixture(value: value, notification: raw) }
