@@ -14,7 +14,6 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -394,15 +393,7 @@ void main() {
             expect(find.byType(AppBar), findsOneWidget);
             expect(
               tester.getSize(find.byType(SlideToApprove)).width,
-              size.width -
-                  2 *
-                      (tester
-                              .widget<ReviewApprovalDock>(
-                                find.byType(ReviewApprovalDock),
-                              )
-                              .foundationAppearance
-                          ? VaultSpace.page
-                          : VaultSpacing.md),
+              size.width - 2 * VaultSpace.page,
             );
             expect(dock.height, lessThan(220));
           }

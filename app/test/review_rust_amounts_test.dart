@@ -14,17 +14,19 @@ import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_collection_review.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart'
     show ReviewSheetSummaryRow;
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart'
     show SpendRetainedSummary;
 import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/independent_adapter_fixtures.dart';
 import 'support/independent_native_review_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/synthetic_round_amounts.dart';
+import 'support/product_review_harness.dart';
+import 'support/vault_semantic_finders.dart';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 // Every amount below is read from the unmodified Rust review JSON. The screens
 // must present Rust's value; Flutter adds no amount of its own.
@@ -46,12 +48,16 @@ int _presentation(Map<String, dynamic> source, String key) =>
 int _member(Map<String, dynamic> source, int index, String key) =>
     source['content']['members'][index]['amounts'][key] as int;
 
-Future<void> _pump(WidgetTester tester, Widget child) async {
+void _tallPage(WidgetTester tester) {
   tester.view
     ..physicalSize = const Size(390, 4000)
     ..devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _pump(WidgetTester tester, Widget child) async {
+  _tallPage(tester);
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
@@ -64,15 +70,6 @@ Future<void> _pump(WidgetTester tester, Widget child) async {
   );
   await tester.pumpAndSettle();
 }
-
-SigningIntentReview _intent(NativeSigningRoundReview round) =>
-    SigningIntentReview(
-      roundReview: round,
-      amountZat: round.presentation.headlineZat,
-      action: ScreenCopy.youSend,
-      accountName: AccountDisplayName.defaultAccount0,
-      detailsContent: const SizedBox.shrink(),
-    );
 
 Finder _amountIn(Finder row, int value) => find.descendant(
   of: row,
@@ -146,20 +143,15 @@ void main() {
     });
   }
 
-  testWidgets('a single send presents Rust member change as back to you', (
-    tester,
-  ) async {
+  testWidgets('a single send presents Rust member change', (tester) async {
     final source = independentNativeReview('mixed.json').review;
     final change = _member(source, 0, 'change_zat');
     expect(change, greaterThan(0));
-    await _pump(tester, _intent(_decode(source)));
-    final row = tester.widget<IntentSummaryRow>(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is IntentSummaryRow && widget.label == ScreenCopy.backToYou,
-      ),
+    final round = (await pumpProductReview(tester, source)).round;
+    expect(
+      _detailRow(tester, ScreenCopy.change).value,
+      round.network.amount(change),
     );
-    expect(row.amountZat, change);
   });
 
   for (final (name, source) in [('move in', coinRoundCapture('move_in'))]) {
@@ -169,17 +161,7 @@ void main() {
       final round = _decode(source);
       final change = _presentation(source, 'unlisted_change_zat');
       expect(change, greaterThan(0));
-      await _pump(
-        tester,
-        SigningIntentReview(
-          roundReview: round,
-          amountZat: round.presentation.headlineZat,
-          action: ScreenCopy.youMove,
-          accountName: AccountDisplayName.defaultAccount0,
-          detailsContent: const SizedBox.shrink(),
-          onOpenDetails: (_) {},
-        ),
-      );
+      await pumpProductReview(tester, source);
       expect(
         _detailRow(tester, ScreenCopy.change).value,
         round.network.amount(change),
@@ -326,7 +308,7 @@ void main() {
       'change_zat',
       member,
       independentNativeReview('mixed.json').review,
-      (NativeSigningRoundReview round) => _intent(round),
+      null,
     ),
     (
       'retained value',
@@ -347,29 +329,14 @@ void main() {
       'unlisted_change_zat',
       shown,
       coinRoundCapture('move_in'),
-      (NativeSigningRoundReview round) => SigningIntentReview(
-        roundReview: round,
-        amountZat: round.presentation.headlineZat,
-        action: ScreenCopy.youMove,
-        accountName: AccountDisplayName.defaultAccount0,
-        detailsContent: const SizedBox.shrink(),
-        onOpenDetails: (_) {},
-      ),
+      null,
     ),
     (
       'member unlisted change',
       'unlisted_change_zat',
       member,
-      coinRoundCapture('move_in'),
-      (NativeSigningRoundReview round) => SigningIntentReview(
-        review: round.members.single.review.review,
-        memberAmounts: round.members.single.amounts,
-        amountZat: round.presentation.headlineZat,
-        action: ScreenCopy.youMove,
-        accountName: AccountDisplayName.defaultAccount0,
-        detailsContent: const SizedBox.shrink(),
-        onOpenDetails: (_) {},
-      ),
+      coinRoundCapture('batch_send'),
+      null,
     ),
     (
       'TEX vault funds',
@@ -383,11 +350,24 @@ void main() {
       final changed = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
       owner(changed['content'] as Map<String, dynamic>)[key] = sentinel;
       final round = _decode(changed);
-      await _pump(tester, build(round));
+      if (build == null) {
+        _tallPage(tester);
+        await pumpProductReview(tester, changed);
+        if (round.members.length > 1) {
+          await tester.tap(
+            vaultControl(VaultSemanticIds.reviewOutputSummary(0)),
+          );
+          await tester.pumpAndSettle();
+        }
+      } else {
+        await _pump(tester, build(round));
+      }
       expect(
         find.byWidgetPredicate(
           (widget) =>
               (widget is VaultAmountText && widget.amount == sentinel) ||
+              (widget is DetailRow &&
+                  widget.value == round.network.amount(sentinel)) ||
               (widget is Text && widget.data == round.network.amount(sentinel)),
         ),
         findsWidgets,

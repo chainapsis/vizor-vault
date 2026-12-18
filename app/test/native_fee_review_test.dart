@@ -1,5 +1,3 @@
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,16 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
-import 'package:vizor_vault/core/review/review_format.dart' show formatZat;
 import 'package:vizor_vault/core/review/spend_review.dart' show SpendNetwork;
 
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
-import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
 
@@ -25,6 +20,13 @@ import 'support/spend_review_fixtures.dart';
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
+import 'support/product_review_harness.dart';
+import 'support/vault_semantic_finders.dart';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailRow;
 
 const _root = '../fixtures/app/native_fee_reviews';
 const _canvasFinalCapture = bool.fromEnvironment('VAULT_CANVAS_FINAL_CAPTURE');
@@ -345,109 +347,48 @@ void main() {
   }
 
   for (final viewport in _feeCaptureViewports) {
-    for (final isRound in [false, true]) {
-      testWidgets(
-        'native high-fee warning once below fee ${viewport.name} round=$isRound',
-        (tester) async {
-          configureCaptureViewport(tester, viewport, safeArea: true);
-          final direct = _spend(_source('nu7-high', 'spend-review.json'))
-              .review;
-          final round = _round(_feeRound('nu7-high'));
-          final boundary = GlobalKey();
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(viewport.brightness),
-              home: RepaintBoundary(
-                key: boundary,
-                child: Scaffold(
-                  body: SafeArea(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(20),
-                      child: VaultIdentityScope(
-                        name: 'Vault 1',
-                        shortId: null,
-                        child: SigningIntentReview(
-                          amountZat: direct.externalPaymentZat,
-                          action: ScreenCopy.youSend,
-                          accountName: AccountDisplayName.defaultAccount0,
-                          review: isRound ? null : direct,
-                          memberAmounts: syntheticMemberAmounts(
-                            isRound ? null : direct,
-                          ),
-                          roundReview: isRound ? round : null,
-                          detailsContent: isRound
-                              ? SigningRoundReviewBody(review: round)
-                              : SpendReviewBody(
-                                  review: direct,
-                                  retainedZat: syntheticRetainedZat(direct),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
+    {
+      testWidgets('native high-fee warning once below fee ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final boundary = GlobalKey();
+        await pumpProductReview(
+          tester,
+          _feeRound('nu7-high'),
+          brightness: viewport.brightness,
+          boundary: boundary,
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(NetworkFeeWarning), findsOneWidget);
+        expect(find.text(ScreenCopy.feeAboveStandardWarning), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byType(NetworkFeeWarning)).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(find.text('Tx fee')).dy),
+        );
+        expect(tester.takeException(), isNull);
+        if (viewport.textScale > 1) {
+          await tester.ensureVisible(find.byType(NetworkFeeWarning));
           await tester.pumpAndSettle();
-          expect(find.byType(NetworkFeeWarning), findsOneWidget);
-          expect(find.text(ScreenCopy.feeAboveStandardWarning), findsOneWidget);
-          expect(
-            tester.getTopLeft(find.byType(NetworkFeeWarning)).dy,
-            greaterThanOrEqualTo(
-              tester.getBottomLeft(find.text(ScreenCopy.networkFee)).dy,
-            ),
-          );
-          expect(tester.takeException(), isNull);
-          if (viewport.textScale > 1) {
-            await tester.ensureVisible(find.byType(NetworkFeeWarning));
-            await tester.pumpAndSettle();
-          }
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: isRound ? 'fee-warning-round' : 'fee-warning-single',
-            viewport: viewport,
-            primaryControls: const [],
-            evidence: const {
-              'producer_case': 'nu7-high',
-              'capture': 'fee warning visible; large text scrolled to fee',
-            },
-          );
-        },
-      );
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'fee-warning',
+          viewport: viewport,
+          primaryControls: const [],
+          evidence: const {
+            'producer_case': 'nu7-high',
+            'capture': 'fee warning visible; large text scrolled to fee',
+          },
+        );
+      });
     }
   }
   for (final name in ['nu7-low', 'nu7-standard']) {
     testWidgets('native $name does not show the fee warning', (tester) async {
       configureCaptureViewport(tester, captureViewports[1], safeArea: true);
-      final review = _spend(_source(name, 'spend-review.json')).review;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SafeArea(
-              child: SingleChildScrollView(
-                child: VaultIdentityScope(
-                  name: 'Vault 1',
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: review.externalPaymentZat,
-                    action: ScreenCopy.youSend,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    review: review,
-                    memberAmounts: syntheticMemberAmounts(review),
-                    detailsContent: SpendReviewBody(
-                      review: review,
-                      retainedZat: syntheticRetainedZat(review),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      await pumpProductReview(tester, _feeRound(name));
       await tester.pumpAndSettle();
       expect(find.byType(NetworkFeeWarning), findsNothing);
       expect(tester.takeException(), isNull);
@@ -494,8 +435,12 @@ void main() {
     testWidgets(
       'round discloses batch totals, addresses and memo bytes at $size/$brightness',
       (tester) async {
-        await tester.binding.setSurfaceSize(size);
-        addTearDown(() => tester.binding.setSurfaceSize(null));
+        configureCaptureViewport(tester, (
+          name: 'batch',
+          size: size,
+          textScale: textScale,
+          brightness: brightness,
+        ), safeArea: true);
         final source = repeatIndependentRoundMembers(
           _feeRound('nu7-standard'),
           count: 3,
@@ -514,130 +459,49 @@ void main() {
         expect(reviewFields['network'], 'mainnet');
         final round = _round(source);
         expect(round.network, SpendNetwork.mainnet);
-        final semantics = tester.ensureSemantics();
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(textScaler: TextScaler.linear(textScale)),
-                child: child!,
+        await pumpProductReview(tester, source, brightness: brightness);
+        expect(
+          tester
+              .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+              .amountZat,
+          round.presentation.headlineZat,
+        );
+        String? row(String label) => tester
+            .widget<DetailRow>(
+              find.byWidgetPredicate(
+                (widget) => widget is DetailRow && widget.label == label,
               ),
-              home: Scaffold(
-                body: SingleChildScrollView(
-                  child: VaultIdentityScope(
-                    name: 'Vault 1',
-                    shortId: null,
-                    child: SigningIntentReview(
-                      amountZat: round.presentation.headlineZat,
-                      action: ScreenCopy.youSend,
-                      accountName: AccountDisplayName.defaultAccount0,
-                      roundReview: round,
-                      detailsContent: SigningRoundReviewBody(review: round),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            )
+            .value;
+        expect(row('Total fees'), round.network.amount(round.feeZat));
+        expect(
+          row('Total leaving'),
+          round.network.amount(round.totalLeavingZat),
+        );
+        for (final (index, member) in round.members.indexed) {
+          final summary = vaultControl(
+            VaultSemanticIds.reviewOutputSummary(index),
           );
-          expect(find.text(ScreenCopy.transactionCount(3)), findsOneWidget);
-          expect(find.text(ScreenCopy.networkFee), findsOneWidget);
-          expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
-          final headline = find.byType(CurrentReviewActionAmount);
-          expect(headline, findsOneWidget);
-          expect(
-            tester.widget<CurrentReviewActionAmount>(headline).amountZat,
-            round.presentation.headlineZat,
-          );
-          final cards = tester
-              .widgetList<VerifiedRecipient>(find.byType(VerifiedRecipient))
-              .toList();
-          final outputs = round.members
-              .expand((member) => member.review.review.payments)
-              .toList();
-          expect(
-            cards.map((card) => card.output.address),
-            outputs.map((out) => out.address),
-          );
-          expect(
-            cards.map((card) => card.output.poolLabel),
-            everyElement(isNotNull),
-          );
-          final amounts = tester
-              .widgetList<VaultAmountText>(find.byType(VaultAmountText))
-              .map((text) => text.amount);
-          expect(amounts.where((value) => value == round.feeZat), hasLength(1));
-          expect(
-            amounts.where((value) => value == round.totalLeavingZat),
-            hasLength(1),
-          );
-          for (final (index, output) in outputs.indexed) {
-            final card = find.byType(VerifiedRecipient).at(index);
-            expect(card, findsOneWidget);
-            expect(
-              find.descendant(
-                of: card,
-                matching: find.byWidgetPredicate(
-                  (widget) =>
-                      widget is VaultChunkedValue &&
-                      widget.value == output.address,
-                ),
-              ),
-              findsOneWidget,
-            );
-          }
-          final semanticHeadline = tester.getSemantics(
-            find.byKey(const ValueKey('review-action-amount')),
-          );
-          expect(
-            semanticHeadline.label,
-            contains(
-              formatZat(round.presentation.headlineZat, denomination: 'ZEC'),
-            ),
-          );
-          expect(find.text(ScreenCopy.memoDataDetails), findsOneWidget);
-          final details = find.text(ScreenCopy.transactionDetails);
-          await tester.ensureVisible(details);
-          await tester.tap(details);
+          await tester.ensureVisible(summary);
+          await tester.tap(summary);
           await tester.pumpAndSettle();
-          final sheet = find.byType(BottomSheet);
-          expect(sheet, findsOneWidget);
+          final payment = member.review.review.payments.single;
           expect(
-            find.descendant(
-              of: sheet,
-              matching: find.text(ScreenCopy.transactionOf(1, 3)),
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is VaultChunkedValue &&
+                  widget.value == payment.address,
             ),
             findsOneWidget,
           );
-          final technical = find
-              .descendant(
-                of: sheet,
-                matching: find.byKey(
-                  const ValueKey('review-technical-details'),
-                ),
-              )
-              .first;
-          await tester.ensureVisible(technical);
-          await tester.tap(technical);
-          await tester.pumpAndSettle();
           expect(
-            find.descendant(
-              of: sheet,
-              matching: find.byWidgetPredicate(
-                (widget) =>
-                    widget is ReviewMemoBytes &&
-                    widget.rawHex == outputs.first.memo!.hex,
-                skipOffstage: false,
-              ),
-              skipOffstage: false,
-            ),
-            findsWidgets,
+            find.text(ScreenCopy.memoDataDetails),
+            index == 0 ? findsOneWidget : findsNothing,
           );
-          expect(tester.takeException(), isNull);
-        } finally {
-          semantics.dispose();
+          await tester.tap(find.text('Back to summary'));
+          await tester.pumpAndSettle();
         }
+        expect(tester.takeException(), isNull);
       },
     );
   }

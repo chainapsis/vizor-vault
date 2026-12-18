@@ -2851,11 +2851,7 @@ void main() {
           expect(find.byType(KindChip), findsNothing);
           expect(find.text('Type'), findsNothing);
           expect(find.text('Stays in'), findsOneWidget);
-          final approval = tester.widget<SlideToApprove>(
-            find.byType(SlideToApprove),
-          );
-          expect(approval.foundationAppearance, isTrue);
-          expect(approval.currentReviewAppearance, isFalse);
+          expect(find.byType(SlideToApprove), findsOneWidget);
           final frozen = value.controller.review! as SharedRoundReviewReady;
           final hero = tester.widget<AmountHero>(find.byType(AmountHero));
           expect(
@@ -3414,12 +3410,6 @@ void main() {
             );
             expect(find.byType(CurrentDetailsLink), findsNothing);
             expect(find.byType(DetailsLink), findsOneWidget);
-            expect(
-              tester
-                  .widget<SlideToApprove>(find.byType(SlideToApprove))
-                  .currentReviewAppearance,
-              isFalse,
-            );
             expect(
               find.byKey(const ValueKey('review-pool-direction')),
               findsOneWidget,
@@ -5764,7 +5754,6 @@ void main() {
             find.byType(SlideToApprove),
           );
           expect(slide.label, 'Slide to send $exact TAZ');
-          expect(slide.compactLabel, 'Slide to send $exact TAZ');
           final frozen = value.controller.review!;
           expect(
             slide.binding,

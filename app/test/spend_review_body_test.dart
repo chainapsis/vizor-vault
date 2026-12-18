@@ -25,6 +25,8 @@ import 'support/spend_review_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
+
 Widget frame(
   SpendReview review, {
   GlobalKey? boundary,
@@ -54,10 +56,10 @@ Widget frame(
                 VaultSemanticIds.reviewTransactionDetails,
           ),
         ),
-        bottomNavigationBar: ReviewApprovalDock(
-          binding: 'presentation-only',
-          onCompleted: () {},
-          onCancel: () {},
+        bottomNavigationBar: Dock(
+          children: [
+            SlideToApprove(binding: 'presentation-only', onCompleted: () {}),
+          ],
         ),
       ),
     ),

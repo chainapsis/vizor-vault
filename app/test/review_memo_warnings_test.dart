@@ -1,5 +1,3 @@
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/rendering.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -21,6 +18,7 @@ import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'support/design_capture.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/product_review_harness.dart';
 
 Widget host(Widget child, {double scale = 1}) => MaterialApp(
   theme: buildAppTheme(Brightness.light),
@@ -374,23 +372,7 @@ void main() {
           final fields = spendReviewFields('empty-memo')
             ..['change_index_unusual'] = unusual
             ..['expiry_height'] = expiry;
-          final review = SpendReview.fromVerifiedFacts(fields);
-          await tester.pumpWidget(
-            host(
-              VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: review.externalPaymentZat,
-                  action: ScreenCopy.youSend,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  review: review,
-                  memberAmounts: syntheticMemberAmounts(review),
-                  detailsContent: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          );
+          await pumpProductReview(tester, productRoundFromFields(fields));
           expect(
             find.text(ScreenCopy.changeIndexUnusualWarning),
             unusual ? findsOneWidget : findsNothing,
@@ -401,12 +383,12 @@ void main() {
           );
           if (expiry == 0) {
             expect(
-              tester.getTopLeft(find.text(ScreenCopy.networkFee)).dy,
+              tester.getTopLeft(find.text('Tx fee')).dy,
               lessThan(tester.getTopLeft(find.text(ScreenCopy.expiry)).dy),
             );
             expect(
               tester.getTopLeft(find.text(ScreenCopy.expiry)).dy,
-              lessThan(tester.getTopLeft(find.text(ScreenCopy.intentTotal)).dy),
+              lessThan(tester.getTopLeft(find.text('Total leaving')).dy),
             );
           }
         },
@@ -437,25 +419,7 @@ void main() {
           member['change_index_unusual'] = terminal;
           member['review']['change_index_unusual'] = true;
         }
-        final round = NativeSigningRoundReview.fromNative(
-          raw,
-          expectedBinding: binding,
-        );
-        await tester.pumpWidget(
-          host(
-            VaultIdentityScope(
-              name: 'Vault 1',
-              shortId: null,
-              child: SigningIntentReview(
-                amountZat: round.presentation.headlineZat,
-                action: ScreenCopy.youSend,
-                accountName: AccountDisplayName.defaultAccount0,
-                roundReview: round,
-                detailsContent: const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        );
+        await pumpProductReview(tester, raw);
         expect(
           find.text(ScreenCopy.changeIndexUnusualWarning),
           terminal ? findsOneWidget : findsNothing,

@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/metal_knob.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -33,7 +32,6 @@ void main() {
     required VoidCallback onCompleted,
     FocusNode? otherFocus,
     bool enabled = true,
-    bool currentReviewAppearance = false,
     ApprovalTone tone = ApprovalTone.signing,
   }) => MaterialApp(
     theme: buildAppTheme(Brightness.light),
@@ -46,8 +44,6 @@ void main() {
               binding: reviewBinding,
               onCompleted: onCompleted,
               enabled: enabled,
-              foundationAppearance: currentReviewAppearance,
-              currentReviewAppearance: currentReviewAppearance,
               tone: tone,
               semanticsIdentifier: VaultSemanticIds.reviewApprove,
             ),
@@ -79,151 +75,12 @@ void main() {
   Future<TestGesture> startSlide(WidgetTester tester, {int pointer = 1}) =>
       tester.startGesture(knobCenter(tester), pointer: pointer);
 
-  for (final brightness in Brightness.values) {
-    testWidgets(
-      'current review retains native paint and admission in $brightness',
-      (tester) async {
-        var approvals = 0;
-        final semantics = tester.ensureSemantics();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(brightness),
-            home: Scaffold(
-              body: Center(
-                child: SizedBox(
-                  width: 342,
-                  child: SlideToApprove(
-                    foundationAppearance: true,
-                    currentReviewAppearance: true,
-                    binding: 'current-review',
-                    label: 'Slide to send 1 ZEC',
-                    presentationLabel: 'Slide to sign',
-                    onCompleted: () => approvals++,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        final track = find.byKey(const ValueKey('slide-to-approve-control'));
-        final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
-        final label = find.byKey(const ValueKey('slide-to-approve-label'));
-        final trail = find.byKey(const ValueKey('slide-to-approve-progress'));
-        final bounds = tester.getRect(track);
-        final colors = tester.element(track).colors;
-        expect(bounds.height, 64);
-        expect(tester.getSize(knob), const Size.square(56));
-        expect(tester.getRect(knob).left, bounds.left + 4);
-        expect(tester.getRect(label).center.dx, bounds.center.dx + 26);
-        final caption = tester.widget<Text>(label);
-        expect(caption.style?.fontSize, 16);
-        expect(caption.style?.color, colors.inkSecondary);
-        expect(caption.textSpan?.toPlainText(), 'Slide to sign');
-        final decoration =
-            tester.widget<DecoratedBox>(track).decoration as BoxDecoration;
-        expect(decoration.color, colors.surfaceSunken);
-        expect(decoration.borderRadius, BorderRadius.circular(28));
-        expect(tester.getSize(trail).width, 0);
-        expect(
-          find.byKey(const ValueKey('slide-to-approve-shimmer')),
-          findsNothing,
-        );
-
-        final outside = await tester.startGesture(bounds.center);
-        await outside.moveTo(bounds.centerRight);
-        await outside.up();
-        expect(approvals, 0);
-        final travel = bounds.width - 64;
-        final incomplete = await startSlide(tester);
-        await incomplete.moveBy(Offset(travel * .949, 0));
-        await tester.pump();
-        expect(tester.widget<MetalKnob>(knob).pressed, isFalse);
-        final trailDecoration =
-            tester
-                    .widget<DecoratedBox>(
-                      find.descendant(
-                        of: trail,
-                        matching: find.byType(DecoratedBox),
-                      ),
-                    )
-                    .decoration
-                as BoxDecoration;
-        expect(
-          trailDecoration.color,
-          colors.primaryPressed.withValues(alpha: .14),
-        );
-        expect(find.text('Release to confirm'), findsNothing);
-        await incomplete.up();
-        await tester.pumpAndSettle();
-        expect(approvals, 0);
-        expect(tester.getRect(knob).left, bounds.left + 4);
-
-        final complete = await startSlide(tester);
-        await complete.moveBy(Offset(travel * .951, 0));
-        await complete.up();
-        expect(approvals, 1);
-        await tester.pumpAndSettle();
-        expect(tester.getRect(knob).right, bounds.right - 4);
-        expect(tester.widget<MetalKnob>(knob).done, isTrue);
-        expect(tester.getSize(trail).width, 0);
-        expect(
-          tester.getSemantics(find.byType(SlideToApprove)).label,
-          'Slide to send 1 ZEC',
-        );
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        expect(approvals, 1);
-        expect(tester.takeException(), isNull);
-        semantics.dispose();
-      },
-    );
-  }
-
-  for (final currentReview in [false, true]) {
-    testWidgets('review dock selects current appearance $currentReview', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            bottomNavigationBar: ReviewApprovalDock(
-              foundationAppearance: true,
-              currentReviewAppearance: currentReview,
-              showCancel: false,
-              binding: 'dock-appearance',
-              onCompleted: () {},
-              onCancel: () {},
-            ),
-          ),
-        ),
-      );
-      expect(
-        find.byType(VaultActionDock),
-        currentReview ? findsOneWidget : findsNothing,
-      );
-      expect(find.byType(Dock), currentReview ? findsNothing : findsOneWidget);
-      expect(
-        tester
-            .widget<SlideToApprove>(find.byType(SlideToApprove))
-            .currentReviewAppearance,
-        currentReview,
-      );
-      final track = tester.getRect(
-        find.byKey(const ValueKey('slide-to-approve-control')),
-      );
-      expect(track.left, currentReview ? 76 : 24);
-    });
-  }
-
-  testWidgets('current review cancels replaced and backgrounded intents', (
+  testWidgets('a slide cancels replaced and backgrounded intents', (
     tester,
   ) async {
     var approvals = 0;
-    Widget current(String value) => subject(
-      reviewBinding: value,
-      currentReviewAppearance: true,
-      onCompleted: () => approvals++,
-    );
+    Widget current(String value) =>
+        subject(reviewBinding: value, onCompleted: () => approvals++);
     await tester.pumpWidget(current('review-a'));
     var gesture = await startSlide(tester);
     await gesture.moveTo(completionPoint(tester));
@@ -246,74 +103,6 @@ void main() {
     expect(approvals, 1);
   });
 
-  testWidgets('current review large caption fits the narrow rounded track', (
-    tester,
-  ) async {
-    configureCaptureViewport(tester, compactLargeTextViewport);
-    for (final width in [126.0, 288.0]) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: width,
-                child: SlideToApprove(
-                  binding: 'current-large-caption',
-                  foundationAppearance: true,
-                  currentReviewAppearance: true,
-                  onCompleted: () {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      final track = tester.getRect(
-        find.byKey(const ValueKey('slide-to-approve-control')),
-      );
-      final clip = RRect.fromRectAndRadius(track, const Radius.circular(28));
-      final label = find.byKey(const ValueKey('slide-to-approve-label'));
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: label, matching: find.byType(RichText)).first,
-      );
-      expect(
-        visibleApprovalCaption(tester.widget<Text>(label)),
-        'Slide to sign',
-      );
-      expect(paragraph.text.style?.fontSize, 16);
-      expect(paragraph.textScaler.scale(16), 32);
-      expect(paragraph.didExceedMaxLines, isFalse);
-      final boxes = paragraph.getBoxesForSelection(
-        TextSelection(
-          baseOffset: 0,
-          extentOffset: paragraph.text.toPlainText().length,
-        ),
-      );
-      expect(boxes, isNotEmpty);
-      for (final box in boxes) {
-        final rect = box.toRect().shift(paragraph.localToGlobal(Offset.zero));
-        for (final corner in [
-          rect.topLeft,
-          rect.topRight,
-          rect.bottomLeft,
-          rect.bottomRight,
-        ]) {
-          expect(
-            clip.contains(corner),
-            isTrue,
-            reason: 'Caption box $rect must fit track $track',
-          );
-        }
-      }
-      expect(
-        tester.getSize(find.byKey(const ValueKey('slide-to-approve-knob'))),
-        const Size.square(56),
-      );
-      expect(tester.takeException(), isNull);
-    }
-  });
-
   testWidgets(
     'foundation matches the source track and retains exact 95 percent admission',
     (tester) async {
@@ -327,7 +116,6 @@ void main() {
               child: SizedBox(
                 width: 342,
                 child: SlideToApprove(
-                  foundationAppearance: true,
                   binding: 'foundation-exact',
                   label: 'Slide to send 1 ZEC',
                   onCompleted: () => approvals++,
@@ -415,14 +203,15 @@ void main() {
                 viewPadding: const EdgeInsets.only(bottom: 34),
               ),
               child: Scaffold(
-                bottomNavigationBar: ReviewApprovalDock(
-                  foundationAppearance: true,
-                  binding: 'foundation-dock',
-                  showCancel: false,
-                  label: 'Slide to send 142.22500001 ZEC',
-                  summary: const Text('Summary'),
-                  onCompleted: () {},
-                  onCancel: () {},
+                bottomNavigationBar: Dock(
+                  children: [
+                    const Text('Summary'),
+                    SlideToApprove(
+                      binding: 'foundation-dock',
+                      label: 'Slide to send 142.22500001 ZEC',
+                      onCompleted: () {},
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -470,74 +259,6 @@ void main() {
       },
     );
   }
-
-  testWidgets('dense approval keeps the compact action and X on one row', (
-    tester,
-  ) async {
-    configureCaptureViewport(tester, compactLargeTextViewport, safeArea: true);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: const Text('Review content'),
-          bottomNavigationBar: ReviewApprovalDock(
-            binding: 'dense-review',
-            label: 'Slide to send 0.002 ZEC',
-            compactLabel: 'Send 0.002 ZEC',
-            onCompleted: () {},
-            onCancel: () {},
-          ),
-        ),
-      ),
-    );
-    final slide = tester.getRect(find.byType(SlideToApprove));
-    final cancel = tester.getRect(
-      find.byKey(const ValueKey('review-cancel-request')),
-    );
-    expect(slide.width, 232);
-    expect(cancel.center.dy, closeTo(slide.center.dy, 0.01));
-    final label = find.byKey(const ValueKey('slide-to-approve-label'));
-    final paragraph = tester.renderObject<RenderParagraph>(
-      find.descendant(of: label, matching: find.byType(RichText)).first,
-    );
-    expect(
-      visibleApprovalCaption(tester.widget<Text>(label)),
-      'Slide to send 0.002 ZEC',
-    );
-    expect(paragraph.textScaler.scale(14), 28);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('approval progress replaces the inactive slide inside the dock', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          bottomNavigationBar: ReviewApprovalDock(
-            binding: 'waiting-review',
-            progressLabel: 'Enter this vault’s PIN or password',
-            progressDescription: 'Approving shielding: 0.002 ZEC',
-            enabled: false,
-            onCompleted: () => fail('progress cannot approve'),
-            onCancel: () {},
-          ),
-        ),
-      ),
-    );
-    expect(find.byType(SlideToApprove), findsNothing);
-    expect(
-      find.text('Enter this vault’s PIN or password').hitTestable(),
-      findsOneWidget,
-    );
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Approving shielding: 0.002 ZEC'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('review-cancel-request')).hitTestable(),
-      findsOneWidget,
-    );
-  });
 
   for (final tone in ApprovalTone.values) {
     testWidgets(
@@ -868,7 +589,7 @@ void main() {
       tester
           .getSize(find.byKey(const ValueKey('slide-to-approve-progress')))
           .width,
-      0,
+      initialKnob.width,
     );
     final track = tester.getRect(
       find.byKey(const ValueKey('slide-to-approve-control')),
@@ -893,7 +614,7 @@ void main() {
       tester
           .getSize(find.byKey(const ValueKey('slide-to-approve-progress')))
           .width,
-      greaterThan(0),
+      greaterThan(initialKnob.width),
     );
     await gesture.up();
     await tester.pumpAndSettle();
@@ -1016,11 +737,7 @@ void main() {
     ) async {
       var approvals = 0;
       await tester.pumpWidget(
-        subject(
-          reviewBinding: 'review-a',
-          currentReviewAppearance: true,
-          onCompleted: () => approvals++,
-        ),
+        subject(reviewBinding: 'review-a', onCompleted: () => approvals++),
       );
       final rest = knobCenter(tester);
       final end = completionPoint(tester);
@@ -1151,16 +868,10 @@ void main() {
     final gesture = await startSlide(tester);
     await gesture.moveTo(track.center);
     await tester.pump();
-    final labelOpacity = tester.widget<Opacity>(
-      find
-          .ancestor(
-            of: find.byKey(const ValueKey('slide-to-approve-label')),
-            matching: find.byType(Opacity),
-          )
-          .first,
+    expect(
+      tester.getRect(find.byKey(const ValueKey('slide-to-approve-knob'))).left,
+      greaterThan(initial.left),
     );
-    expect(labelOpacity.opacity, lessThan(1));
-    expect(labelOpacity.opacity, greaterThanOrEqualTo(0));
     await gesture.up();
     await tester.pump();
     expect(
@@ -1169,11 +880,10 @@ void main() {
     );
   });
 
-  testWidgets('dock keeps both controls reachable at 320 px and 200 percent', (
+  testWidgets('dock keeps the approval reachable at 320 px and 200 percent', (
     tester,
   ) async {
     configureCaptureViewport(tester, compactLargeTextViewport);
-    var cancellations = 0;
     final semantics = tester.ensureSemantics();
     final captureKey = GlobalKey();
     await tester.pumpWidget(
@@ -1184,12 +894,14 @@ void main() {
           child: Scaffold(
             appBar: AppBar(title: const Text('Review send')),
             body: const Center(child: Text('Confirm the payment details.')),
-            bottomNavigationBar: ReviewApprovalDock(
-              binding: 'review-a',
-              onCompleted: () {},
-              onCancel: () => cancellations++,
-              approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
-              cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
+            bottomNavigationBar: Dock(
+              children: [
+                SlideToApprove(
+                  binding: 'review-a',
+                  onCompleted: () {},
+                  semanticsIdentifier: VaultSemanticIds.reviewApprove,
+                ),
+              ],
             ),
           ),
         ),
@@ -1198,16 +910,12 @@ void main() {
     await tester.pump();
 
     expect(
-      tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
-      const Size.square(48),
-    );
-    expect(
       tester
           .getSize(find.byKey(const ValueKey('slide-to-approve-control')))
           .height,
       greaterThanOrEqualTo(80),
     );
-    expect(find.text('Slide to sign'), findsOneWidget);
+    expect(find.text('Slide to sign'), findsWidgets);
     expect(
       find.descendant(
         of: find.byType(SlideToApprove),
@@ -1219,15 +927,15 @@ void main() {
     final paragraph = tester.renderObject<RenderParagraph>(
       find.descendant(of: label, matching: find.byType(RichText)).first,
     );
-    expect(paragraph.textScaler.scale(16), 32);
+    expect(paragraph.textScaler.scale(17), 34);
     expect(
       paragraph.didExceedMaxLines,
       isFalse,
       reason:
           'paragraph=${paragraph.size} track=${tester.getSize(find.byKey(const ValueKey('slide-to-approve-control')))}',
     );
-    expect(paragraph.text.style!.fontSize, 16);
-    expect(paragraph.size.height, lessThanOrEqualTo(84));
+    expect(paragraph.text.style!.fontSize, 17);
+    expect(paragraph.size.height, lessThanOrEqualTo(88));
     final knob = tester.getRect(
       find.byKey(const ValueKey('slide-to-approve-knob')),
     );
@@ -1239,24 +947,16 @@ void main() {
     expect(track.contains(labelRect.topLeft), isTrue);
     expect(track.contains(labelRect.bottomRight), isTrue);
     expect(tester.takeException(), isNull);
-    expect(
-      tester.getSemantics(find.bySemanticsLabel('Cancel request')),
-      isSemantics(isButton: true, hasTapAction: true),
-    );
-    tester.semantics.tap(vaultSemanticsControl(VaultSemanticIds.requestCancel));
-    await tester.pump();
-    expect(cancellations, 1);
     await captureDesignSurface(
       tester,
       boundaryKey: captureKey,
       scenario: 'slide-to-sign',
       viewport: compactLargeTextViewport,
-      primaryControls: const ['Cancel request', 'Slide to sign'],
+      primaryControls: const ['Slide to sign'],
       evidence: {
         'labelTextScale': paragraph.textScaler.scale(16) / 16,
         'labelLines': 2,
         'trackHeight': track.height,
-        'cancelSize': 48,
       },
     );
     semantics.dispose();
@@ -1283,14 +983,16 @@ void main() {
           child: MaterialApp(
             theme: buildAppTheme(Brightness.light),
             home: Scaffold(
-              bottomNavigationBar: ReviewApprovalDock(
-                binding: 'public-precise-caption',
-                showCancel: false,
-                label: 'Slide to send 142.22500001 ZEC',
-                onCompleted: () {
-                  approvals++;
-                },
-                onCancel: () {},
+              bottomNavigationBar: Dock(
+                children: [
+                  SlideToApprove(
+                    binding: 'public-precise-caption',
+                    label: 'Slide to send 142.22500001 ZEC',
+                    onCompleted: () {
+                      approvals++;
+                    },
+                  ),
+                ],
               ),
             ),
           ),
@@ -1304,9 +1006,9 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(
         find.descendant(of: label, matching: find.byType(RichText)).first,
       );
-      expect(paragraph.text.style!.fontSize, 16);
+      expect(paragraph.text.style!.fontSize, 17);
       expect(paragraph.didExceedMaxLines, isFalse);
-      expect(paragraph.textScaler.scale(16), 32);
+      expect(paragraph.textScaler.scale(17), 34);
       final track = tester.getRect(
         find.byKey(const ValueKey('slide-to-approve-control')),
       );

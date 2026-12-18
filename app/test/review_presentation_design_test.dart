@@ -12,6 +12,7 @@ import 'support/spend_review_fixtures.dart';
 
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -175,11 +176,14 @@ void main() {
                   home: RepaintBoundary(
                     key: boundaryKey,
                     child: Scaffold(
-                      bottomNavigationBar: ReviewApprovalDock(
-                        binding: 'public-numeric-layout-control',
-                        label: 'Slide to send $expected TAZ',
-                        onCompleted: () {},
-                        onCancel: () {},
+                      bottomNavigationBar: Dock(
+                        children: [
+                          SlideToApprove(
+                            binding: 'public-numeric-layout-control',
+                            label: 'Slide to send $expected TAZ',
+                            onCompleted: () {},
+                          ),
+                        ],
                       ),
                       body: SafeArea(
                         child: SingleChildScrollView(
@@ -308,7 +312,7 @@ void main() {
               final unitInline = rich.text
                   .toPlainText(includeSemanticsLabels: false)
                   .endsWith(' TAZ');
-              final dock = tester.getRect(find.byType(ReviewApprovalDock));
+              final dock = tester.getRect(find.byType(Dock));
               expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
               expect(dock.bottom, lessThanOrEqualTo(viewport.size.height));
               expect(
@@ -537,6 +541,7 @@ void main() {
         late StateSetter rebuild;
         await tester.pumpWidget(
           MaterialApp(
+            theme: buildAppTheme(Brightness.light),
             home: StatefulBuilder(
               builder: (context, setState) {
                 rebuild = setState;

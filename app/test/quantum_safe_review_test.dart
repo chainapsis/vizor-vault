@@ -2,22 +2,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
-import 'package:vizor_vault/features/signing/review/review_presentation.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
-import 'support/vault_semantic_finders.dart';
+import 'support/product_review_harness.dart';
 
 /// Payments from Ironwood to Quantum-Safe addresses: the own-address label on
 /// the review's recipient card, and the Quantum-Safe type in details, where
@@ -52,81 +45,28 @@ void main() {
   Future<String> pumpReview(
     WidgetTester tester,
     GlobalKey boundary,
-    SpendReview review,
+    String scenario,
     CaptureViewport viewport,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    final approval = ScreenCopy.slideTo(
-      ScreenCopy.sendAmountVerb(
-        formatReviewZecAmount(review.externalPaymentZat),
-      ),
-    );
     configureCaptureViewport(
       tester,
       viewport,
       safeArea: true,
       devicePixelRatio: 3,
     );
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: boundary,
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(viewport.brightness),
-          home: Builder(
-            builder: (context) => Scaffold(
-              appBar: vaultAppBar(
-                context,
-                title: const Text(ScreenCopy.reviewPayment),
-              ),
-              body: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: VaultIdentityScope(
-                  name: 'Vault 1',
-                  shortId: null,
-                  child: SigningIntentReview(
-                    amountZat: review.externalPaymentZat,
-                    action: ScreenCopy.youSend,
-                    accountName: AccountDisplayName.defaultAccount0,
-                    review: review,
-                    memberAmounts: syntheticMemberAmounts(review),
-                    detailsIncludeAccount: false,
-                    // The product discards this widget and opens its own page.
-                    detailsContent: const SizedBox.shrink(),
-                    onOpenDetails: (_) => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (page) => PaymentDetailsScreen(
-                          review: review,
-                          account: 'Vault 1',
-                          onBack: () => Navigator.of(page).pop(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              bottomNavigationBar: ReviewApprovalDock(
-                binding: 'public-presentation-only',
-                label: approval,
-                onCompleted: () {},
-                onCancel: () {},
-              ),
-            ),
-          ),
-        ),
-      ),
+    await pumpProductReview(
+      tester,
+      productSpendRound(scenario),
+      brightness: viewport.brightness,
+      boundary: boundary,
     );
-    await tester.pumpAndSettle();
-    return approval;
+    return tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label;
   }
 
   Future<void> openDetails(WidgetTester tester) async {
-    final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-    await Scrollable.ensureVisible(tester.element(details));
-    await tester.pumpAndSettle();
-    await tester.tap(details);
-    await tester.pumpAndSettle();
+    await openProductReviewDetails(tester);
     expect(find.byType(PaymentDetailsScreen), findsOneWidget);
   }
 
@@ -151,7 +91,7 @@ void main() {
           true => SpendOutputRole.claimedOwnPayment,
           false => SpendOutputRole.externalPayment,
         });
-        final approval = await pumpReview(tester, boundary, review, viewport);
+        final approval = await pumpReview(tester, boundary, scenario, viewport);
 
         // The own card names the address as ours where the external one
         // names its type; nothing is added above the amount.
@@ -203,8 +143,7 @@ void main() {
   testWidgets('details badges every Quantum-Safe output and nothing else', (
     tester,
   ) async {
-    final review = spendReviewFixture('quantum-safe');
-    await pumpReview(tester, GlobalKey(), review, viewports.first);
+    await pumpReview(tester, GlobalKey(), 'quantum-safe', viewports.first);
     await openDetails(tester);
     expect(detailBadges(tester), [
       ReviewInputAddressKind.quantumSafe,
