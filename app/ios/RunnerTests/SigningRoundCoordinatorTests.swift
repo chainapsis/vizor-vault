@@ -141,9 +141,13 @@ extension SharedSpendTests {
       var failure: IOSVaultFailure?
       f.sign(f.review(f.scanned())!) { failure = $0.failure }
       XCTAssertEqual(failure, .rustStatus(33))
-      let result = f.events.last?["result"] as? [String: Any]
+      let result = f.events.first { $0["phase"] as? String == "error" }?["result"] as? [String: Any]
       XCTAssertEqual(result?["nativeStatus"] as? UInt32, 33); XCTAssertNil(result?["code"])
       XCTAssertFalse(f.events.contains { $0["phase"] as? String == "response" })
+      let errorIndex = f.events.firstIndex { $0["phase"] as? String == "error" }
+      let revokedIndex = f.events.firstIndex { $0["phase"] as? String == "revoked" }
+      XCTAssertNotNil(revokedIndex)
+      if let errorIndex, let revokedIndex { XCTAssertLessThan(errorIndex, revokedIndex) }
       XCTAssertFalse(f.rounds.hasOwner)
     }
   }
