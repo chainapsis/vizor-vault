@@ -52,6 +52,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   CredentialFormState? _previous;
   bool _previousCovered = false;
   bool _returning = false;
+
+  /// A concealed page comes back as it was. Only a new request enters.
+  bool _restoring = false;
   Object? _destination;
   int? _concealment;
   PrivacyCoverController? _privacy;
@@ -141,6 +144,8 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           _concealment != null &&
           _concealment != credentials.concealmentGeneration;
       final retired = _previous != null && frame == null;
+      if (retired && concealed) _restoring = true;
+      if (credentials.phase == CredentialRoutePhase.absent) _restoring = false;
       final ordinaryReturn = retired && !_previousCovered;
       final destination = widget.destinationIdentity ?? widget.child.key;
       final destinationChanged = _destination != destination;
@@ -152,7 +157,11 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           destinationChanged &&
           !ordinaryReturn &&
           !_returning;
-      if (!_allowed || covered || concealed || interruptedDestination) {
+      if (!_allowed ||
+          covered ||
+          concealed ||
+          interruptedDestination ||
+          (frame != null && _restoring)) {
         _finish();
       } else if (frame != null && _previous == null) {
         _returning = false;
@@ -180,6 +189,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       } else if (frame != null && _returning) {
         _finish();
       }
+      if (frame != null) _restoring = false;
       _previous = frame;
       _previousCovered = covered;
       _destination = destination;

@@ -70,6 +70,7 @@ class VaultApp extends StatefulWidget {
     this.credentialClient,
     this.appearanceClient,
     this.screenshotBlockedEvents,
+    this.coverMarkReady,
   });
 
   final VaultController controller;
@@ -97,6 +98,9 @@ class VaultApp extends StatefulWidget {
 
   /// Defaults to the native iOS screenshot-shield event.
   final Stream<void>? screenshotBlockedEvents;
+
+  /// Holds the first cover until Flutter can paint the same mark under it.
+  final Future<void>? coverMarkReady;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
@@ -348,6 +352,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         shortId: _appController.walletDisplayIdentity?.shortId,
         child: AppPrivacyHost(
           privacy: _privacy,
+          coverMarkReady: widget.coverMarkReady,
           lockFailure: _appController.privacyLockFailure,
           preparingExplicitLock:
               _appController.preparingExplicitLock &&

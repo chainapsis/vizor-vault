@@ -33,8 +33,13 @@ class AppPrivacyHost extends StatefulWidget {
     this.explicitLockFrameKey,
     this.onExplicitLockPresented,
     this.onRetry,
+    this.coverMarkReady,
   });
   final PrivacyCoverController privacy;
+
+  /// Completes once the waiting mark can be painted. A frame without it would
+  /// let the native cover fade to a blank page.
+  final Future<void>? coverMarkReady;
   final bool lockFailure;
   final bool retrying;
   final bool retryFailed;
@@ -116,6 +121,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
         final generation = privacy.frameGeneration;
         _queuedGeneration = generation;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (widget.coverMarkReady case final ready?) await ready;
           WidgetsBinding.instance.scheduleFrame();
           await WidgetsBinding.instance.endOfFrame;
           if (mounted &&
