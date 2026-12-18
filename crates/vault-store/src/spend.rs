@@ -207,7 +207,7 @@ fn sign_v7_spend(
         signatures.push(ActionSignature {
             pool: PoolId::Ironwood,
             action_index: location.action_index,
-            signature,
+            signature: signature.into(),
         });
     }
     Ok(SignedSpend {
@@ -255,7 +255,7 @@ fn finish_revalidated_spend(
             ActionSignature {
                 pool: PoolId::Transparent,
                 action_index: location.action_index,
-                signature: signature.signature,
+                signature: signature.signature.into(),
             }
         } else if location.pool == ReviewPool::Sapling {
             sapling_signatures
@@ -306,7 +306,7 @@ pub(crate) fn sign_shielded_actions(
                 .sign_ironwood(location.action_index as usize, ask)
                 .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
             ReviewPool::Transparent => {} // Signed and bound independently above.
-            ReviewPool::Sapling => {
+            ReviewPool::Sapling | ReviewPool::QuantumSafe => {
                 return Err(SpendError::UnsupportedInputPool);
             }
         }
@@ -334,7 +334,7 @@ pub(crate) fn shielded_action_signature(
     Ok(ActionSignature {
         pool: location.pool.into(),
         action_index: location.action_index,
-        signature,
+        signature: signature.into(),
     })
 }
 

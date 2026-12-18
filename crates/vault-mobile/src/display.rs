@@ -313,7 +313,7 @@ pub(crate) fn signing_round_response_geometry(
         .map_err(|_| StableError::TransportLimit)?;
     let canonical_bytes = canonical.len();
     drop(canonical);
-    response_geometry(canonical_bytes, SIGNING_ROUND_RESPONSE_LIMIT, &|size| {
+    response_geometry(canonical_bytes, response.limit(), &|size| {
         UrFragmentEncoder::for_signing_round_response(response, size)
     })
 }

@@ -45,7 +45,7 @@ fn transparent_signatures(count: u32) -> Vec<ActionSignature> {
         .map(|action_index| ActionSignature {
             pool: PoolId::Transparent,
             action_index,
-            signature: [5; 64],
+            signature: [5; 64].into(),
         })
         .collect()
 }
@@ -773,7 +773,7 @@ fn child_signature() -> Vec<ActionSignature> {
     vec![ActionSignature {
         pool: PoolId::Transparent,
         action_index: 0,
-        signature: [6; 64],
+        signature: [6; 64].into(),
     }]
 }
 

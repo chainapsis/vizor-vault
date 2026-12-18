@@ -156,8 +156,8 @@ void main() {
     final review = value.members.single.review.review;
     expect(review.inputs.where((i) => i.pool == SpendPool.sapling).length, 2);
     expect(review.requiredSignatures.map((s) => s.pool), [
-      SpendPool.sapling,
-      SpendPool.sapling,
+      SpendSignaturePool.sapling,
+      SpendSignaturePool.sapling,
     ]);
     expect(
       review.outputs.every((o) => o.role != SpendOutputRole.externalPayment),

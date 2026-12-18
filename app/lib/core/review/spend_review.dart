@@ -168,6 +168,27 @@ final class SpendTransparentInput {
   final List<int> sighash;
 }
 
+/// Public review facts for a Quantum-Safe coin. Rust owns origin and digest verification.
+final class QuantumSafeInput {
+  const QuantumSafeInput._({
+    required this.actionIndex,
+    required this.prevoutTxid,
+    required this.prevoutIndex,
+    required this.valueZat,
+    required this.commitment,
+    required this.keyIndex,
+    required this.digest,
+  });
+
+  final int actionIndex;
+  final List<int> prevoutTxid;
+  final int prevoutIndex;
+  final int valueZat;
+  final List<int> commitment;
+  final int keyIndex;
+  final List<int> digest;
+}
+
 final class SpendOutput {
   const SpendOutput._({
     required this.pool,
@@ -215,13 +236,15 @@ final class SpendPoolBalance {
   final int netZat;
 }
 
+enum SpendSignaturePool { transparent, sapling, orchard, ironwood, quantumSafe }
+
 final class SpendSignatureLocation {
   const SpendSignatureLocation._({
     required this.pool,
     required this.actionIndex,
   });
 
-  final SpendPool pool;
+  final SpendSignaturePool pool;
   final int actionIndex;
 }
 
@@ -295,15 +318,22 @@ final class SpendReview {
         value['inputs'],
         _maximumTotalActions,
       ).map(_input).toList(growable: false);
+      final quantumSafeInputs = schemaVersion == _roundMemberSchemaVersion
+          ? _boundedList(
+              value['quantum_safe_inputs'],
+              ResponseLimits.maximumPqInputs,
+            ).map(_coinInput)
+          : const <QuantumSafeInput>[];
       final transparentInputs = schemaVersion == _roundMemberSchemaVersion
           ? _boundedList(
               value['transparent_inputs'],
               _maximumTotalActions,
             ).map(_transparentInput).toList(growable: false)
           : const <SpendTransparentInput>[];
-      final outputs = _boundedList(value['outputs'], _maximumTotalActions)
-          .map(_output)
-          .toList(growable: false);
+      final outputs = _boundedList(
+        value['outputs'],
+        _maximumTotalActions,
+      ).map(_output).toList(growable: false);
       final opaqueZeroOutputs = _boundedList(
         value['opaque_zero_outputs'],
         2,
@@ -369,6 +399,9 @@ final class SpendReview {
         effectHash: effectHash,
         shieldedSighash: shieldedSighash,
         inputs: List<SpendInput>.unmodifiable(inputs),
+        quantumSafeInputs: List<QuantumSafeInput>.unmodifiable(
+          quantumSafeInputs,
+        ),
         transparentInputs: List<SpendTransparentInput>.unmodifiable(
           transparentInputs,
         ),
@@ -420,6 +453,7 @@ final class SpendReview {
     required this.effectHash,
     required this.shieldedSighash,
     required this.inputs,
+    required this.quantumSafeInputs,
     required this.transparentInputs,
     required this.outputs,
     required this.opaqueZeroOutputs,
@@ -467,6 +501,7 @@ final class SpendReview {
   };
   static const _roundMemberTopLevelKeys = {
     ..._topLevelKeys,
+    'quantum_safe_inputs',
     'transparent_inputs',
   };
 
@@ -482,7 +517,11 @@ final class SpendReview {
   final List<int> effectHash;
   final List<int> shieldedSighash;
   final List<SpendInput> inputs;
+  final List<QuantumSafeInput> quantumSafeInputs;
   final List<SpendTransparentInput> transparentInputs;
+  bool get isCoinFundedV7 =>
+      transactionVersion == 7 &&
+      (quantumSafeInputs.isNotEmpty || transparentInputs.isNotEmpty);
   final List<SpendOutput> outputs;
   final List<SpendOpaqueZeroOutput> opaqueZeroOutputs;
   final List<SpendPoolBalance> poolBalances;
@@ -500,7 +539,7 @@ final class SpendReview {
   final List<SpendOutput> internalOutputs;
 
   bool get hasSaplingSpends => requiredSignatures.any(
-    (signature) => signature.pool == SpendPool.sapling,
+    (signature) => signature.pool == SpendSignaturePool.sapling,
   );
 
   /// Owned zero Sapling padding stays in the facts and details, not the
@@ -612,6 +651,32 @@ SpendInput _input(Object? value) {
     randomizedKey: _bytes(map['randomized_key'], 32),
     authorization: _inputAuthorization(map['authorization']),
     addressSource: _inputAddressSource(map['address_source']),
+  );
+}
+
+QuantumSafeInput _coinInput(Object? value) {
+  final row = _object(value);
+  _requireKeys(row, const {
+    'receiver_kind',
+    'action_index',
+    'prevout_txid',
+    'prevout_index',
+    'value_zat',
+    'commitment',
+    'key_index',
+    'digest',
+  });
+  if (_receiverKind(row['receiver_kind']) != SpendReceiverKind.quantumSafe) {
+    throw const FormatException();
+  }
+  return QuantumSafeInput._(
+    actionIndex: _uint(row['action_index'], _maximumUint32),
+    prevoutTxid: _bytes(row['prevout_txid'], 32),
+    prevoutIndex: _uint(row['prevout_index'], _maximumUint32),
+    valueZat: _uint(row['value_zat'], _maximumMoney),
+    commitment: _bytes(row['commitment'], 32),
+    keyIndex: _uint(row['key_index'], _maximumUint32),
+    digest: _bytes(row['digest'], 32),
   );
 }
 
@@ -750,12 +815,8 @@ SpendPoolBalance _poolBalance(Object? value) {
 SpendSignatureLocation _signatureLocation(Object? value) {
   final map = _object(value);
   _requireKeys(map, const {'pool', 'action_index'});
-  final pool = decodeSpendPool(map['pool']);
-  if (!_allowedReviewPools.contains(pool)) {
-    throw const FormatException();
-  }
   return SpendSignatureLocation._(
-    pool: pool,
+    pool: _signaturePool(map['pool']),
     actionIndex: _uint(map['action_index'], _maximumUint32),
   );
 }

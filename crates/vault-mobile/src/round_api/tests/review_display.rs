@@ -80,6 +80,7 @@ fn pool_name(pool: ReviewPool) -> &'static str {
         ReviewPool::Sapling => "sapling",
         ReviewPool::Orchard => "orchard",
         ReviewPool::Ironwood => "ironwood",
+        ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -317,6 +318,7 @@ fn orchard_to_ironwood(review: &vault_core::spend::SpendReview) -> Option<u64> {
             ReviewPool::Ironwood => {
                 balance.input_zat == 0 && balance.output_zat == destination.amount_zat
             }
+            ReviewPool::QuantumSafe => false,
             ReviewPool::Transparent | ReviewPool::Sapling => {
                 balance.input_zat == 0 && balance.output_zat == 0
             }

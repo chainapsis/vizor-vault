@@ -187,9 +187,7 @@ class SpecialRequestReview extends StatelessWidget {
       1 => '1 note in one transaction',
       _ => '$notes notes in one transaction',
     };
-    final amount = shielding
-        ? round.shieldedValueIncreaseZat
-        : round.internalOutputZat;
+    final amount = round.presentation.headlineZat;
     final spends = round.members.map((m) => m.review.review).toList();
     final compact = reviewProvesOwnedDestinations(spends);
     final stays = DetailRow(

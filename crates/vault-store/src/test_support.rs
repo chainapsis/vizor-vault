@@ -26,6 +26,7 @@ fn pool_id(pool: ReviewPool) -> PoolId {
         ReviewPool::Orchard => PoolId::Orchard,
         ReviewPool::Ironwood => PoolId::Ironwood,
         ReviewPool::Sapling => PoolId::Sapling,
+        ReviewPool::QuantumSafe => PoolId::QuantumSafe,
     }
 }
 fn fixture_root() -> PathBuf {

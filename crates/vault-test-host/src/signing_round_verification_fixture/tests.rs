@@ -69,7 +69,7 @@ fn captured_app_response_uses_original_bound_crypto_verification() {
 
     fn signature_start(bytes: &[u8]) -> usize {
         let response = SigningRoundResponse::decode(bytes).unwrap();
-        let signature = &response.children()[0].signatures()[0].signature;
+        let signature = response.children()[0].signatures()[0].signature.as_ref();
         let offsets = bytes
             .windows(signature.len())
             .enumerate()
@@ -220,7 +220,7 @@ fn projected_app_cases_use_current_account_and_preserve_signatures() {
             .unwrap();
             assert_eq!(current.children(), historical.children());
 
-            let signature = current.children()[0].signatures()[0].signature;
+            let signature = current.children()[0].signatures()[0].signature.as_ref();
             let signature_offsets = round
                 .response
                 .windows(signature.len())

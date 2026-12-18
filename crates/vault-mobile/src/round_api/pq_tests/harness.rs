@@ -455,7 +455,7 @@ pub(super) fn completes_move_in(
     let returned: Vec<[u8; 64]> = response
         .transparent_signatures()
         .iter()
-        .map(|value| value.signature)
+        .map(|value| value.compact().unwrap())
         .collect();
     assert_eq!(returned, signatures);
     assert_eq!(unsigned.complete_coins(&returned).unwrap(), transaction);

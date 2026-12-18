@@ -1272,7 +1272,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  const primaryLimit = ResponseLimits.ordinaryResponseFrames;
+  const primaryLimit = ResponseLimits.maximumFrames;
   for (final count in [13, primaryLimit, primaryLimit + 1]) {
     testWidgets('round player checks the primary limit for $count frames', (
       tester,

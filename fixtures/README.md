@@ -75,6 +75,13 @@ and its review [`bonsai-tex.json`](hash-domains-v1/adapter-contracts/bonsai-tex.
 [`linked_tex_adapter_contract_signs_both_transactions_in_one_approval`](../crates/vault-mobile/src/round_api/pq_tests/linked_tex.rs).
 The export of the other inputs alone cannot reproduce them.
 
+The [coin round samples](hash-domains-v1/adapter-contracts/coin-round-review.json)
+pin the action, headline and recipient count for nine Testnet payments
+produced by the synthetic wallet and reviewed by the live Rust owner.
+The adjacent `coin-*.json` payment envelopes drive Flutter decode and screen
+tests. The two randomized Ironwood requests in `coin-round-inputs/` freeze
+public test inputs for byte-for-byte Rust regeneration.
+
 Regenerate the [review and response samples](hash-domains-v1/adapter-contracts)
 including linked TEX from the repository root.
 

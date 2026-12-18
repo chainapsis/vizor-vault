@@ -361,7 +361,7 @@ impl PqPrepared {
                 .map(|action_index| ActionSignature {
                     pool: PoolId::Transparent,
                     action_index,
-                    signature: [0; 64],
+                    signature: [0; 64].into(),
                 })
                 .collect()
         };

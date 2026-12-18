@@ -1614,15 +1614,13 @@ private enum IOSSigningRoundE2E {
     let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames", "urType"])
     precondition(source["schema"] as? String == "vault.signing-round-app-e2e-frames.v1")
-    let pq16 = selected.caseName == "pq16"
-    // The mobile ABI maps both request families to 4. Pin the PQ wire type separately.
-    if pq16 { precondition(source["urType"] as? String == "vv-pq-request") }
-    precondition(source["message"] as? String == (pq16 ? "PqTransparentRequest" : "SigningRoundRequest"))
+    precondition(source["urType"] as? String == "vv-round-request")
+    precondition(source["message"] as? String == "SigningRoundRequest")
     precondition(source["fragmentDataBytes"] as? Int == 200)
     let frames = source["frames"] as! [String]
     let expected: Int
     switch selected.caseName {
-    case "pq16": expected = 23
+    case "pq16": expected = 18
     case "voting-single": expected = 11
     case "voting-multi": expected = 21
     case "base-ordinary-ironwood": expected = 8

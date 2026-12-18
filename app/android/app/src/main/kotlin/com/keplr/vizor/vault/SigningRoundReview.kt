@@ -22,8 +22,9 @@ internal fun signingRoundReviewFacts(root: Map<String, Any?>): SigningRoundRevie
     val operationId = root["operation_id"] as? String ?: return null
     val requestDigest = root["request_digest"] as? String ?: return null
     val memberCount = positive(root["member_count"], ResponseLimits.maximumMembers.toLong()) ?: return null
-    // Unclassified metadata has wider structural limits. The captured review already knows its purpose.
-    val (maxBytes, maxFrames) = ResponseLimits.forReview(root["purpose"] as? String) ?: return null
+    if (!ResponseLimits.supportsPurpose(root["purpose"] as? String)) return null
+    val maxBytes = ResponseLimits.maximumResponseBytes.toLong()
+    val maxFrames = ResponseLimits.maximumFrames.toLong()
     val geometry = root["projected_response_geometry"] as? Map<*, *> ?: return null
     if (geometry.keys != projectedResponseGeometryKeys ||
         geometry["max_qr_side"] != null || geometry["qr_payload_bytes"] != null) return null

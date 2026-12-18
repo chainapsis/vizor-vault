@@ -85,7 +85,7 @@ pub fn verify_and_finalize(
         let value_pool = match signature.pool {
             PoolId::Orchard => orchard::ValuePool::Orchard,
             PoolId::Ironwood => orchard::ValuePool::Ironwood,
-            PoolId::Transparent | PoolId::Sapling => {
+            PoolId::QuantumSafe | PoolId::Transparent | PoolId::Sapling => {
                 return Err(HostVerificationError::UnsupportedPool);
             }
         };
@@ -95,7 +95,9 @@ pub fn verify_and_finalize(
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 value_pool,
                 action_index,
-                signature.signature,
+                signature
+                    .compact()
+                    .map_err(|_| HostVerificationError::SignatureSetMismatch)?,
             ))
             .map_err(|e| HostVerificationError::InvalidSignature(format!("{e:?}")))?;
     }
@@ -190,7 +192,9 @@ fn verify_exact_signature_set(
                 pool: Pool::Ironwood,
                 action_index: signature.action_index,
             }),
-            PoolId::Transparent | PoolId::Sapling => Err(HostVerificationError::UnsupportedPool),
+            PoolId::QuantumSafe | PoolId::Transparent | PoolId::Sapling => {
+                Err(HostVerificationError::UnsupportedPool)
+            }
         })
         .collect::<Result<Vec<_>, _>>()?;
     let supplied_set = supplied.iter().copied().collect::<HashSet<_>>();

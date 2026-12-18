@@ -233,7 +233,7 @@ fn source_part_review_oracle(
                         vault_core::spend::ReviewPool::Transparent => PoolId::Transparent,
                         vault_core::spend::ReviewPool::Sapling => PoolId::Sapling,
                         vault_core::spend::ReviewPool::Orchard => PoolId::Orchard,
-                        vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,
+                        vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,vault_core::spend::ReviewPool::QuantumSafe => PoolId::QuantumSafe,
                     }),
                     "actionIndex": signature.action_index,
                 })).collect::<Vec<_>>(),
@@ -279,6 +279,7 @@ fn pool_name(pool: PoolId) -> &'static str {
         PoolId::Sapling => "sapling",
         PoolId::Orchard => "orchard",
         PoolId::Ironwood => "ironwood",
+        PoolId::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -1039,7 +1040,7 @@ fn verify_original_application(
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 orchard::ValuePool::Ironwood,
                 signature.action_index as usize,
-                signature.signature,
+                signature.compact()?,
             ))
             .map_err(|error| anyhow::anyhow!("apply response signature: {error:?}"))?;
     }
@@ -1147,7 +1148,7 @@ fn build_signed_test_response(
                 Ok(ActionSignature {
                     pool: PoolId::Ironwood,
                     action_index: *action_index,
-                    signature,
+                    signature: signature.into(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;

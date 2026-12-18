@@ -196,7 +196,7 @@ impl Peer {
                     Prepared::Pay(Box::new(p)),
                     g.canonical_bytes(),
                     g.fragment_count(),
-                    ORDINARY_RESPONSE,
+                    g.limit(),
                 )
             }
             "pq-small" | "pq-wallet" | "pq-dynamic" => {
@@ -305,60 +305,39 @@ impl Peer {
         let id = signer_on(network)?
             .process_viewing_identity()
             .map_err(|_| INTERNAL)?;
-        let (prepared, projected) = match case.family {
-            parity::Family::Round => {
-                let SigningRoundRequestReceiveStatus::Complete(req) = self
-                    .pay
-                    .receive(ur, self.clock.elapsed())
-                    .map_err(|_| FRAME)?
-                else {
-                    return Ok("progress");
-                };
-                if req.network() != network {
-                    return Err(DENY);
-                }
-                let first = req.children().first().ok_or(DENY)?;
-                let branch = SupportedConsensusBranch::from_pczt(
-                    first.request().pczt(),
-                    vault_core::MAX_PCZT_BYTES,
+        let (prepared, projected) = {
+            let SigningRoundRequestReceiveStatus::Complete(req) = self
+                .pay
+                .receive(ur, self.clock.elapsed())
+                .map_err(|_| FRAME)?
+            else {
+                return Ok("progress");
+            };
+            if req.network() != network {
+                return Err(DENY);
+            }
+            let first = req.children().first().ok_or(DENY)?;
+            let branch = SupportedConsensusBranch::from_pczt(
+                first.request().pczt(),
+                vault_core::MAX_PCZT_BYTES,
+            )
+            .map_err(|_| REVIEW)?;
+            let p = id
+                .prepare_signing_request(
+                    SpendPolicy::provisional_exact(network, branch),
+                    *req,
+                    SigningRoundLimits::for_signing_request().map_err(|_| REVIEW)?,
                 )
                 .map_err(|_| REVIEW)?;
-                let p = id
-                    .prepare_signing_request(
-                        SpendPolicy::provisional_exact(network, branch),
-                        *req,
-                        SigningRoundLimits::for_signing_request().map_err(|_| REVIEW)?,
-                    )
-                    .map_err(|_| REVIEW)?;
-                parity::check_round(case, &p)?;
-                let g = p.response_projection(SIZE).map_err(|_| LIMIT)?;
-                if g.canonical_bytes() > ORDINARY_RESPONSE.bytes
-                    || g.fragment_count() > ORDINARY_RESPONSE.frames
-                {
-                    return Err(LIMIT);
-                }
-                (
-                    Prepared::Pay(Box::new(p)),
-                    Some((g.canonical_bytes(), g.fragment_count())),
-                )
+            parity::check_round(case, &p)?;
+            let g = p.response_projection(SIZE).map_err(|_| LIMIT)?;
+            if g.canonical_bytes() > g.limit().bytes || g.fragment_count() > g.limit().frames {
+                return Err(LIMIT);
             }
-            parity::Family::Pq => {
-                let PqTransparentReceiveStatus::Complete(req) = self
-                    .pq
-                    .receive(ur, self.clock.elapsed())
-                    .map_err(|_| FRAME)?
-                else {
-                    return Ok("progress");
-                };
-                if req.network() != network {
-                    return Err(DENY);
-                }
-                let p = id.prepare_pq_transparent(req).map_err(|_| REVIEW)?;
-                parity::check_pq(case, p.review())?;
-                // The response's size depends on how many coins of each kind
-                // the request spends; `approve` bounds the actual response.
-                (Prepared::Pq(Box::new(p)), None)
-            }
+            (
+                Prepared::Pay(Box::new(p)),
+                Some((g.canonical_bytes(), g.fragment_count())),
+            )
         };
         self.state = State::ParityReview(seq, prepared, projected);
         Ok("reviewed")
@@ -509,7 +488,7 @@ fn sign(
             (
                 Encoder::for_signing_round_response(r.response(), SIZE).map_err(|_| LIMIT)?,
                 r.canonical_response().len(),
-                ORDINARY_RESPONSE,
+                r.response().limit(),
             )
         }
         Prepared::Pq(p) => {

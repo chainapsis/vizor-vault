@@ -6,10 +6,7 @@
 //! to check which of these requests it can create.
 
 use super::*;
-use crate::round_api::pq_tests::{
-    account_for, assert_retired, install_on, move_in, move_out, request_for, review as pq_review,
-    shielding,
-};
+use crate::round_api::pq_tests::{account_for, install_on, move_in, move_out, shielding};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use vault_test_host::pq_wallet::{EXPIRY_HEIGHT, Output, Payment, PqWallet, Receiver, Unsigned};
@@ -330,20 +327,17 @@ fn sapling_quantum_safe(case: &str, network: NetworkId) -> Outcome {
     )
 }
 
-fn pq(case: &str, network: NetworkId) -> Outcome {
-    let _guard = crate::lock_process_owner_for_test();
-    let _selection = install_on(network);
+fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundRequest {
     let wallet = PqWallet::public_on(network, "").unwrap();
-    let account = account_for(network, None);
     let paying = |edit: &dyn Fn(&mut vault_test_host::pq_wallet::Payment)| -> Unsigned {
         let mut payment = wallet.payment().unwrap();
         edit(&mut payment);
         wallet.build(&payment).unwrap()
     };
-    let request = match case {
+    match case {
         "linked_tex" => {
             let pair = wallet.linked_tex(false).unwrap();
-            pair.request(network, account, &pair.child.pczt)
+            coin_request(network, vec![pair.parent.pczt, pair.child.pczt])
         }
         case => {
             let unsigned = match case {
@@ -382,23 +376,36 @@ fn pq(case: &str, network: NetworkId) -> Outcome {
                 }
                 other => panic!("unknown PQ sample {other}"),
             };
-            request_for(0x71, network, account, &unsigned)
-        }
-    };
-    match pq_review(&request) {
-        Ok(reviewed) => {
-            let (shown, _) = reviewed.shown().unwrap();
-            assert_eq!(
-                crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
-                VaultNativeStatus::Ok
-            );
-            Outcome::Reviewed(vec![shown])
-        }
-        Err(status) => {
-            assert_retired();
-            Outcome::Refused(status)
+            coin_request(network, vec![unsigned.pczt])
         }
     }
+}
+
+fn review_coin_case(request: SigningRoundRequest) -> Outcome {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = request.network();
+    let _selection = install_on(network);
+    run_round(
+        request,
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8),
+    )
+}
+
+/// Only original child bytes cross the air gap.
+fn coin_request(network: NetworkId, children: Vec<Vec<u8>>) -> SigningRoundRequest {
+    SigningRoundRequest::new(
+        LogicalOperationId::new([0x83; 32]),
+        network,
+        account_for(network, None),
+        children
+            .into_iter()
+            .enumerate()
+            .map(|(i, bytes)| {
+                SigningRoundRequestChild::new(i as u32, member(0x71 + i as u8, bytes, network))
+            })
+            .collect(),
+    )
+    .unwrap()
 }
 
 /// Version 7 ordinary rounds: an Ironwood note of the account pays a Quantum-Safe
@@ -504,7 +511,7 @@ fn run(sample: &str, network: NetworkId) -> Outcome {
         "retained" => retained(case, network),
         "sapling_payment" => sapling("sapling-payments", case, network),
         "sapling_self_only" => sapling("sapling-self-only", case, network),
-        "pq" => pq(case, network),
+        "round_coins" => review_coin_case(build_coin_case(case, network)),
         "immediate_migration" => {
             assert_eq!(case, "native", "unknown migration sample");
             immediate_migration(network)
@@ -555,6 +562,9 @@ fn member_funding(member: &Value) -> &'static str {
         .collect();
     if !member["transparent_inputs"].as_array().unwrap().is_empty() {
         pools.insert("transparent");
+    }
+    if !member["quantum_safe_inputs"].as_array().unwrap().is_empty() {
+        pools.insert("quantum_safe");
     }
     one(pools, "funding pool")
 }
@@ -678,69 +688,6 @@ fn payment(shown: &Value) -> Derived {
     }
 }
 
-fn post_quantum(shown: &Value) -> Derived {
-    let content = &shown["content"];
-    assert_eq!(shown["member_count"], 1);
-    let outputs = content["outputs"].as_array().unwrap();
-    let action = content["action"].as_str().unwrap();
-    let funding = match content["input_kind"].as_str().unwrap() {
-        "pq_transparent" => "quantum_safe",
-        "transparent" => "transparent",
-        other => panic!("unknown PQ input kind {other}"),
-    };
-    // The paid output, by role: a recipient, else an own-address payment, else
-    // a verified return. A TEX route's recipient follows its intermediate.
-    let with_role = |role: &str| -> BTreeSet<&str> {
-        outputs
-            .iter()
-            .filter(|output| output["role"] == role)
-            .map(|output| output["kind"].as_str().unwrap())
-            .collect()
-    };
-    let linked = !with_role("intermediate").is_empty();
-    assert_eq!(linked, action == "tex_payment");
-    let paid = with_role("recipient");
-    let (recipient, output_pool) = if !paid.is_empty() {
-        match one(paid, "recipient kind") {
-            "transparent" if linked => ("tex", "transparent"),
-            "transparent" => ("transparent", "transparent"),
-            "pq_transparent" => ("quantum_safe", "quantum_safe"),
-            "shielded_payment" => ("shielded_ua", "ironwood"),
-            other => panic!("PQ recipient {other} is outside the matrix"),
-        }
-    } else if !with_role("own_address_payment").is_empty() {
-        assert_eq!(
-            one(with_role("own_address_payment"), "own kind"),
-            "pq_transparent"
-        );
-        ("own_quantum_safe", "quantum_safe")
-    } else {
-        match one(with_role("verified_return"), "return kind") {
-            "transparent_change" => ("own_transparent", "transparent"),
-            "shielded" => ("own_shielded", "ironwood"),
-            other => panic!("PQ return {other} is outside the matrix"),
-        }
-    };
-    assert_eq!(
-        zat(&content["total_leaving_zat"]),
-        zat(&content["input_zat"]) - zat(&content["kept_zat"])
-    );
-    let headline: u64 = outputs
-        .iter()
-        .filter(|output| output["headline"] == true)
-        .map(|output| zat(&output["amount_zat"]))
-        .sum();
-    assert_eq!(zat(&content["headline_zat"]), headline);
-    Derived {
-        mode: "ordinary",
-        funding,
-        recipient,
-        output_pool: Some(output_pool),
-        review: format!("pq_transparent:{action}"),
-        total_rule: "pq_input_less_kept",
-    }
-}
-
 fn voting(shown: &Value) -> Derived {
     let content = &shown["content"];
     let members = content["members"].as_array().unwrap();
@@ -769,7 +716,7 @@ fn derive(shown: &Value) -> Derived {
     assert_eq!(shown["schema_version"], 1);
     match shown["purpose"].as_str().unwrap() {
         "payment" => payment(shown),
-        "pq_transparent" => post_quantum(shown),
+
         "voting_delegation" => voting(shown),
         other => panic!("unknown review purpose {other}"),
     }
@@ -940,5 +887,277 @@ fn support_matrix_rows_match_live_review_and_refusal() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn sixteen_coin_round_signs_displays_and_reassembles() {
+    use qrcode::{Color, EcLevel, QrCode};
+    use vault_protocol::signing_round::{
+        SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
+    };
+    let network = NetworkId::Testnet;
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = select(network);
+    let wallet = PqWallet::public("").unwrap();
+    let mut payment = wallet.payment().unwrap();
+    payment.inputs = vec![wallet.input(0).unwrap(); 16];
+    let request = coin_request(network, vec![wallet.build(&payment).unwrap().pczt]);
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let export = fixture_tests::public_bip39_vault(network)
+        .account_export()
+        .unwrap();
+    let context =
+        vault_core::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+    let pending = vault_core::signing_round_verification::prepare_request(
+        &context,
+        policy,
+        request.clone(),
+        limits(),
+    )
+    .unwrap();
+    let begun = prepare_request(request, policy, limits()).unwrap();
+    let snapshot = review(begun.review()).unwrap();
+    let shown: Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+    assert_eq!(shown["content"]["presentation"]["action"], "send");
+    assert_eq!(
+        shown["content"]["members"][0]["review"]["quantum_safe_inputs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    assert_eq!(snapshot.projected_response_geometry().fragment_count, 209);
+    let binding = snapshot.review_binding();
+    drop(snapshot);
+    let lease = approve(begun.review(), binding).unwrap().lease;
+    let handle = finish(lease, selection.payload.as_slice())
+        .unwrap()
+        .response;
+    let metadata: Value = serde_json::from_slice(redisplay(&handle).unwrap().metadata()).unwrap();
+    assert_eq!(metadata["frameCount"], 209);
+    let response = {
+        let owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &owner.state else {
+            panic!("round")
+        };
+        let RoundSession::Responded(result) = round.as_ref() else {
+            panic!("response")
+        };
+        SigningRoundResponse::decode(result.value.response.response.canonical_response()).unwrap()
+    };
+    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
+    let mut receiver = SigningRoundResponseReassembler::for_pending_untimed(true);
+    let mut assembled = None;
+    for i in 0..209 {
+        let fragment = encoder.next_fragment().unwrap();
+        let qr =
+            QrCode::with_error_correction_level(fragment.to_ascii_uppercase(), EcLevel::M).unwrap();
+        let modules: Vec<u8> = qr
+            .into_colors()
+            .into_iter()
+            .map(|c| if c == Color::Dark { b'1' } else { b'0' })
+            .collect();
+        assert_eq!(response_frame(&handle, i).unwrap().modules(), modules);
+        if let SigningRoundResponseReceiveStatus::Complete(r) =
+            receiver.receive(&fragment, Duration::ZERO).unwrap()
+        {
+            assembled = Some(r);
+        }
+    }
+    let assembled = assembled.unwrap();
+    assert_eq!(*assembled, response);
+    pending
+        .verify_response(&assembled.encode().unwrap())
+        .unwrap();
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
+fn coin_round_adapter_contract_matches_live_owner() {
+    let mut cases = vec![];
+    for (name, action) in [
+        ("send", "send"),
+        ("move_in", "move_in"),
+        ("move_in_external", "send"),
+        ("linked_tex", "tex_payment"),
+        ("move_out", "move_out"),
+        ("shielding", "shielding"),
+        ("external_ironwood", "send"),
+        ("external_quantum_safe", "send"),
+        ("own_quantum_safe", "send"),
+    ] {
+        let request = if matches!(name, "shielding" | "external_ironwood") {
+            // Retain only the two randomized Ironwood requests.
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs")
+                .join(format!("{name}.cbor"));
+            if !path.exists()
+                && std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1")
+            {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(
+                    &path,
+                    build_coin_case(name, NetworkId::Testnet).encode().unwrap(),
+                )
+                .unwrap();
+            }
+            SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap()
+        } else if name == "linked_tex" {
+            let pair = PqWallet::public("").unwrap().linked_tex(true).unwrap();
+            coin_request(NetworkId::Testnet, vec![pair.parent.pczt, pair.child.pczt])
+        } else {
+            build_coin_case(name, NetworkId::Testnet)
+        };
+        let Outcome::Reviewed(mut shown) = review_coin_case(request) else {
+            panic!("review {name}")
+        };
+        let review = shown.remove(0);
+        assert_eq!(
+            review["content"]["presentation"]["action"], action,
+            "{name}"
+        );
+        cases
+            .push(serde_json::json!({"id":name, "presentation":review["content"]["presentation"]}));
+        if matches!(
+            name,
+            "send"
+                | "linked_tex"
+                | "shielding"
+                | "move_in"
+                | "move_out"
+                | "external_ironwood"
+                | "move_in_external"
+        ) {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/hash-domains-v1/adapter-contracts")
+                .join(format!("coin-{name}.json"));
+            crate::adapter_contracts::check_file(&path, &serde_json::to_vec(&review).unwrap());
+        }
+    }
+    crate::adapter_contracts::check(
+        "coin-round-review.json",
+        serde_json::json!({
+            "schema":"vault.coin-round-adapter-contract.v1", "public_fixture":true,"normalized_fields":[], "cases":cases
+        }),
+    );
+}
+
+#[test]
+fn finish_signs_both_coin_classes_and_linked_tex() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let selection = select(network);
+    let wallet = PqWallet::public("").unwrap();
+    let pair = wallet.linked_tex(true).unwrap();
+    let export = fixture_tests::public_bip39_vault(network)
+        .account_export()
+        .unwrap();
+    let context =
+        vault_core::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let ordinary = move_in(&wallet).pczt;
+    let payment = wallet.build(&wallet.payment().unwrap()).unwrap().pczt;
+    for children in [
+        vec![ordinary.clone()],
+        vec![payment.clone()],
+        vec![payment, ordinary],
+        vec![pair.parent.pczt, pair.child.pczt],
+    ] {
+        let request = coin_request(network, children);
+        let pending = vault_core::signing_round_verification::prepare_request(
+            &context,
+            policy,
+            request.clone(),
+            limits(),
+        )
+        .unwrap();
+        let begun = prepare_request(request, policy, limits()).unwrap();
+        let binding = review(begun.review()).unwrap().review_binding();
+        let lease = approve(begun.review(), binding).unwrap().lease;
+        let result = finish(lease, selection.payload.as_slice()).unwrap();
+        assert!(redisplay(&result.response).is_ok());
+        {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round")
+            };
+            let RoundSession::Responded(result) = round.as_ref() else {
+                panic!("response")
+            };
+            pending
+                .verify_response(result.value.response.response.canonical_response())
+                .unwrap();
+        }
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+}
+
+#[test]
+fn coin_round_refuses_foreign_input_on_finish() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let selection = select(network);
+    let wallet = PqWallet::public("").unwrap();
+    let stranger = PqWallet::public("other").unwrap();
+    let mut payment = stranger.payment().unwrap();
+    payment.inputs[0].origin = Some(wallet.origin(0).unwrap());
+    payment.outputs.truncate(1);
+    payment.outputs[0].value = None;
+    let request = coin_request(
+        network,
+        vec![
+            move_in(&wallet).pczt,
+            stranger.build(&payment).unwrap().pczt,
+        ],
+    );
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let begun = prepare_request(request, policy, limits()).unwrap();
+    let binding = review(begun.review()).unwrap().review_binding();
+    let lease = approve(begun.review(), binding).unwrap().lease;
+    assert!(matches!(
+        finish(lease, selection.payload.as_slice()),
+        Err(VaultNativeStatus::PqTransparentNotOwned)
+    ));
+    assert!(review(begun.review()).is_err());
+}
+
+#[test]
+fn coin_round_readback_rejects_substitution() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = select(network);
+    let wallet = PqWallet::public("").unwrap();
+    let request = coin_request(
+        network,
+        vec![wallet.build(&wallet.payment().unwrap()).unwrap().pczt],
+    );
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    for (field, replacement) in [
+        ("/content/presentation/action", serde_json::json!("move_in")),
+        ("/content/presentation/headline_zat", serde_json::json!(1)),
+        (
+            "/content/presentation/recipient_count",
+            serde_json::json!(99),
+        ),
+        (
+            "/content/members/0/review/quantum_safe_inputs/0/value_zat",
+            serde_json::json!(1),
+        ),
+        (
+            "/content/members/0/review/quantum_safe_inputs/0/digest",
+            serde_json::json!("11".repeat(32)),
+        ),
+    ] {
+        crate::spend_api::mutate_next_round_projection(Box::new(move |actual| {
+            *actual.pointer_mut(field).unwrap() = replacement;
+        }));
+        assert!(
+            matches!(
+                prepare_request(request.clone(), policy, limits()),
+                Err(VaultNativeStatus::BindingMismatch)
+            ),
+            "{field}"
+        );
     }
 }

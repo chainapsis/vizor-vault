@@ -706,7 +706,7 @@ fn verify_original_signatures(
             .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
                 pool,
                 usize::try_from(signature.action_index)?,
-                signature.signature,
+                signature.compact()?,
             ))
             .map_err(|error| anyhow::anyhow!("invalid spend authorization: {error:?}"))?;
     }

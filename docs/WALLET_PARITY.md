@@ -110,20 +110,20 @@ Wallet columns checked against `chainapsis/vizor-wallet-private` commit `5a57cc7
 | M16 | `ordinary-sapling-own-orchard` | refuses `OrchardInflow` (28) | no | #2 |  |
 | M17 | `ordinary-transparent-transparent` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
 | M18 | `ordinary-transparent-shielded-ua` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
-| M19 | `ordinary-transparent-quantum-safe` | reviews `pq_transparent:send` | yes | #8 |  |
+| M19 | `ordinary-transparent-quantum-safe` | reviews `payment` | yes | #8 |  |
 | M20 | `ordinary-transparent-tex` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
 | M21 | `ordinary-transparent-own-transparent` | reviews `payment` | no | — Wallet builds no transparent-funded payment to this recipient for any signer | Wallet refuses transparent funding for a Vault account |
 | M22 | `ordinary-transparent-own-shielded` | reviews `payment` | yes | #12 |  |
-| M23 | `ordinary-transparent-own-quantum-safe` | reviews `pq_transparent:move_in` | yes | #9 |  |
-| M24 | `ordinary-quantum-safe-transparent` | reviews `pq_transparent:send` | yes | #4 |  |
+| M23 | `ordinary-transparent-own-quantum-safe` | reviews `payment` | yes | #9 |  |
+| M24 | `ordinary-quantum-safe-transparent` | reviews `payment` | yes | #4 |  |
 | M25 | `ordinary-orchard-quantum-safe` | reviews `payment` | yes | #7 |  |
 | M26 | `ordinary-orchard-own-quantum-safe` | reviews `payment` | yes | #7 |  |
-| M27 | `ordinary-quantum-safe-tex` | reviews `pq_transparent:tex_payment` | yes | #6 |  |
-| M28 | `ordinary-quantum-safe-quantum-safe` | reviews `pq_transparent:send` | yes | #4 |  |
-| M29 | `ordinary-quantum-safe-own-quantum-safe` | reviews `pq_transparent:send` | yes | #4 |  |
-| M30 | `ordinary-quantum-safe-own-transparent` | reviews `pq_transparent:move_out` | yes | #11 |  |
-| M31 | `ordinary-quantum-safe-own-shielded` | reviews `pq_transparent:shielding` | yes | #10 |  |
-| M32 | `ordinary-quantum-safe-shielded-ua` | reviews `pq_transparent:send` | yes | #5 |  |
+| M27 | `ordinary-quantum-safe-tex` | reviews `payment` | yes | #6 |  |
+| M28 | `ordinary-quantum-safe-quantum-safe` | reviews `payment` | yes | #4 |  |
+| M29 | `ordinary-quantum-safe-own-quantum-safe` | reviews `payment` | yes | #4 |  |
+| M30 | `ordinary-quantum-safe-own-transparent` | reviews `payment` | yes | #11 |  |
+| M31 | `ordinary-quantum-safe-own-shielded` | reviews `payment` | yes | #10 |  |
+| M32 | `ordinary-quantum-safe-shielded-ua` | reviews `payment` | yes | #5 |  |
 | M33 | `batch-orchard-shielded-ua` | reviews `payment` | no | #18 | Wallet's Vault send builds one payment or one linked TEX pair, never independent members |
 | M34 | `voting-orchard-hotkey` | reviews `voting_delegation` | yes | #21 |  |
 <!-- wallet-parity:end -->

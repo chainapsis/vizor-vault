@@ -155,6 +155,7 @@
                 "pool": "transparent"
               }
             ],
+            "quantum_safe_inputs": [],
             "request_digest": "8a215858ab9b476aa1de378f4bb1754336b6d7e46c645426ca61a2f60500bd56",
             "request_id": "4f29fe6b489b12cadd28833bfa7756357251322a0e1b92c73ec38e99e73d7b00",
             "required_signatures": [
@@ -211,6 +212,11 @@
           "pool": "ironwood"
         }
       ],
+      "presentation": {
+        "action": "move",
+        "headline_zat": 280000,
+        "recipient_count": 0
+      },
       "total_leaving_zat": 20000,
       "verified_intermediates": []
     },

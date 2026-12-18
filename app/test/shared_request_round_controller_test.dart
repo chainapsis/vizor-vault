@@ -396,7 +396,7 @@ void main() {
   for (final (primaryCount, coarseCounts, repairFrames) in [
     (32, <int>[64, 128], 285),
     (32, <int>[128], 350),
-    (ResponseLimits.ordinaryResponseFrames, <int>[], 406),
+    (ResponseLimits.maximumFrames, <int>[], 279),
   ]) {
     testWidgets(
       'round screen completes $primaryCount frames with one help step for $coarseCounts',
@@ -413,7 +413,7 @@ void main() {
             review['projected_response_geometry'] = {
               ...review['projected_response_geometry'] as Map<String, dynamic>,
               'canonical_bytes': coarseCounts.isEmpty
-                  ? ResponseLimits.ordinaryResponseBytes
+                  ? ResponseLimits.maximumResponseBytes
                   : primaryCount * ResponseLimits.responseFragmentBytes,
               'fragment_count': primaryCount,
             };
@@ -1536,6 +1536,11 @@ Map<String, dynamic> _shieldingRound(Map<String, dynamic> source) {
   member['review'] = review;
   content
     ..['fee_zat'] = 10000
+    ..['presentation'] = {
+      'action': 'shielding',
+      'headline_zat': 90000,
+      'recipient_count': 0,
+    }
     ..['total_leaving_zat'] = 10000
     ..['members'] = [member]
     ..['pools'] = [

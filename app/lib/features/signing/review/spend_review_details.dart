@@ -122,7 +122,7 @@ class _SingleSendLowerDetails extends StatelessWidget {
       children: [
         VaultIdentifiedSemantics(
           key: ValueKey(
-            'review-value-bar-${inputs.fold<int>(0, (sum, input) => sum + input.valueZat) + review.transparentInputs.fold<int>(0, (sum, input) => sum + input.valueZat)}',
+            'review-value-bar-${inputs.fold<int>(0, (sum, input) => sum + input.valueZat) + review.quantumSafeInputs.fold<int>(0, (sum, input) => sum + input.valueZat) + review.transparentInputs.fold<int>(0, (sum, input) => sum + input.valueZat)}',
           ),
           identifier: VaultSemanticIds.reviewFundingDetails,
           child: ReviewSheetSection(
@@ -162,7 +162,8 @@ class _SingleSendLowerDetails extends StatelessWidget {
               const _SingleSendNote(ScreenCopy.poolNetDetail),
               if (review.payments.isEmpty)
                 _SingleSendNote(
-                  review.transparentInputs.isNotEmpty ||
+                  review.quantumSafeInputs.isNotEmpty ||
+                          review.transparentInputs.isNotEmpty ||
                           outputs.any(
                             (o) => o.poolLabel == ScreenCopy.transparent,
                           )
@@ -239,9 +240,21 @@ class _SingleSendLowerDetails extends StatelessWidget {
               ),
             _SingleSendNote(
               ScreenCopy.inputCount(
-                inputs.length + review.transparentInputs.length,
+                inputs.length +
+                    review.transparentInputs.length +
+                    review.quantumSafeInputs.length,
               ),
             ),
+            if (review.quantumSafeInputs.isNotEmpty) ...[
+              const _SingleSendPoolLabel(ScreenCopy.quantumSafeFunds),
+              for (final (index, input) in review.quantumSafeInputs.indexed)
+                _SingleSendInputRow(
+                  ordinal: input.actionIndex + 1,
+                  amount: input.valueZat,
+                  kind: ReviewInputAddressKind.quantumSafe,
+                  divider: index != review.quantumSafeInputs.length - 1,
+                ),
+            ],
             for (final pool in SpendPool.values)
               if (inputs.any((input) => input.pool == pool) ||
                   (pool == SpendPool.transparent &&

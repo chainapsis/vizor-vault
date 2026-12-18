@@ -139,12 +139,23 @@ impl Default for SigningRoundResponseReassembler {
 }
 
 impl SigningRoundResponseReassembler {
+    /// Select from the locally verified pending request before receiving any frame.
+    pub fn for_pending_untimed(has_bonsai: bool) -> Self {
+        let limits = if has_bonsai {
+            crate::UNIFIED_TRANSPORT
+        } else {
+            crate::ROUND_RESPONSE_TRANSPORT
+        };
+        let mut value = Self::new_untimed();
+        value.inner.pending_response = Some(limits);
+        value
+    }
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
-                UrMessageType::RoundResponse.admission(),
+                crate::ROUND_RESPONSE_TRANSPORT,
             )
             .with_family(crate::UrMessageType::RoundResponse),
         }
@@ -157,7 +168,7 @@ impl SigningRoundResponseReassembler {
         Self {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
-                UrMessageType::RoundResponse.admission(),
+                crate::ROUND_RESPONSE_TRANSPORT,
             )
             .with_family(crate::UrMessageType::RoundResponse),
         }
@@ -367,6 +378,18 @@ impl std::fmt::Debug for SigningRoundResponse {
     }
 }
 impl SigningRoundResponse {
+    pub fn limit(&self) -> crate::ResponseLimit {
+        if self
+            .children
+            .iter()
+            .flat_map(|c| c.signatures())
+            .any(|s| s.pool == PoolId::QuantumSafe)
+        {
+            signing_limits::PQ_RESPONSE
+        } else {
+            signing_limits::ORDINARY_RESPONSE
+        }
+    }
     pub fn new(
         request: &SigningRoundRequest,
         aggregate_review_hash: ReviewHash,
@@ -420,7 +443,7 @@ impl SigningRoundResponse {
         let mut count = Encoder::new(CountingWriter::default());
         encode_response_parts(&mut count, self)?;
         let len = count.into_writer().len();
-        if len > UrMessageType::RoundResponse.admission().envelope_bytes {
+        if len > self.limit().bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
         Ok(len)
@@ -587,6 +610,15 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
         return Err(invalid("too many round members"));
     }
     let mut signature_count = 0usize;
+    let pq_count = value
+        .children
+        .iter()
+        .flat_map(|c| c.signatures())
+        .filter(|s| s.pool == PoolId::QuantumSafe)
+        .count();
+    if pq_count > signing_limits::MAX_PQ_INPUTS {
+        return Err(Error::ActionSignatureCount(pq_count));
+    }
     let mut has_sapling = false;
     for child in &value.children {
         validate_action_signatures(&child.signatures)?;
@@ -686,7 +718,7 @@ mod constructor_cleanup_tests {
                 SigningRoundResponseItem::new(vec![ActionSignature {
                     pool,
                     action_index: 0,
-                    signature: [0x55; 64],
+                    signature: [0x55; 64].into(),
                 }])
             })
             .collect();

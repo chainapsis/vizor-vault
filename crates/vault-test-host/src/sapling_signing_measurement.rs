@@ -1031,9 +1031,12 @@ fn apply_scoped(
     for signature in response.children()[0].signatures() {
         let index = signature.action_index as usize;
         match signature.pool {
-            PoolId::Sapling => signing.apply_sapling_signature(index, signature.signature.into()),
-            PoolId::Orchard => signing.apply_orchard_signature(index, signature.signature.into()),
-            PoolId::Ironwood => signing.apply_ironwood_signature(index, signature.signature.into()),
+            PoolId::QuantumSafe => return Err(anyhow!("unexpected Bonsai signature")),
+            PoolId::Sapling => signing.apply_sapling_signature(index, signature.compact()?.into()),
+            PoolId::Orchard => signing.apply_orchard_signature(index, signature.compact()?.into()),
+            PoolId::Ironwood => {
+                signing.apply_ironwood_signature(index, signature.compact()?.into())
+            }
             PoolId::Transparent => return Err(anyhow!("unexpected transparent signature")),
         }
         .map_err(|e| anyhow!("apply original signature: {e:?}"))?;

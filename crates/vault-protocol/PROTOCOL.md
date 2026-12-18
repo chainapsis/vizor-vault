@@ -74,7 +74,7 @@ choose their own piece sizes and playback interval. Account transport allows
 receive attempts and 512 KiB cumulative UR text. All signing requests and
 responses allow 256 source fragments, sequence number 1024, 512 unique
 fragments, 1024 attempts and 1,572,864 bytes of cumulative UR text. A round
-response message is further limited to the ordinary response bytes below.
+response is further bounded by the verified signing coordinates below.
 One receive session admits exactly
 one UR type and one message. For account and response families, a validated
 fragment with the same message length and CRC32 and a different piece size
@@ -87,7 +87,11 @@ session. Signing requests retain one geometry for the entire scan.
 All signing responses use 600-byte primary pieces. An ordinary round's response
 is at most 57,570 canonical bytes and 96 primary frames; a
 [post-quantum response](#vv-pq-request-and-vv-pq-response) is at most
-131,072 bytes and 219 primary frames.
+131,072 bytes and 219 primary frames. A round uses that larger budget only
+when a verified member requires a Bonsai signature. Wallet selects the
+receiver limit from the pending request before the first fragment. A response
+cannot raise its own receiver limit. Enforce the content limit again on the
+decoded response and require exact coordinate equality.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
 when both are present the 200-byte cycle has at most 64. A cycle with the same
 frame count as the preceding cycle is omitted; generation stops at the first
@@ -109,12 +113,14 @@ receiver's unique fragment budget. See the
 
 Notation: `b32` and `b64` are byte strings of exactly 32 and 64 bytes. Network
 is `1` for Mainnet and `2` for Testnet. Pool is `1` transparent, `2` Sapling,
-`3` Orchard, or `4` Ironwood. Vault admits Sapling signatures only through
+`3` Orchard, `4` Ironwood, or `5` Quantum-Safe for signature coordinates. Vault admits Sapling signatures only through
 canonical rounds subject to the [pool policy](#pool-policy) enforced in
 `vault-core`. A tuple's structural validity does not authorize a transaction
 or establish ownership.
-Signature arrays contain 1 to 64 `[pool:u8, action:u32, signature:b64]` tuples,
-sorted by `(pool, action)` with no duplicates. Transparent signatures use the
+Signature arrays contain 1 to 64 `[pool:u8, action:u32, signature:bstr]` tuples,
+sorted by `(pool, action)` with no duplicates. Pool 5 uses exactly 7,812
+bytes and the original zero-based PQ input index. At most 16 such signatures
+are permitted across the round. Every other pool uses 64 bytes. Transparent signatures use the
 64-byte compact low-S form, not DER.
 
 ### `vv-account`
@@ -231,7 +237,7 @@ Children number 1 to 64, with exact local ordinals `0..n-1` in array order:
 Child IDs and digests are unique. Recompute each child hash from its exact PCZT,
 ID, network and selected account. A child PCZT is encoding 1 or 2, or ZIP 374
 version 3 for a [version 7 Quantum-Safe payment](#quantum-safe-outputs-version-7).
-Each PCZT is at most 64 KiB. Together they
+Each coin-funded version 3 PCZT is at most 8 KiB. Other PCZTs are at most 64 KiB. Together they
 may occupy at most 130,843 bytes, subject to the 128 KiB envelope including
 all headers and metadata. Children are closed maps.
 Admitted bounded top-level information is checked before skipping and never
@@ -246,7 +252,10 @@ Outside-request parents are independently validated inputs. No earlier approval
 is asserted and future requests cannot suppress a current change warning.
 
 Within one request, reject repeated real shielded inputs by (pool, nullifier)
-and repeated transparent inputs by (previous transaction ID, output index).
+and repeated transparent inputs by (previous transaction ID, output index)
+across both ordinary and Quantum-Safe inputs. Refuse a spend of any
+Quantum-Safe output of this same round, in either direction. An independent
+Quantum-Safe input cannot name any member transaction as its source.
 Preauthorized dummy inputs do not participate. Join each shielded input to
 outputs by pool and note commitment. Require equal positive value, identical
 recipient bytes and a verified owned role (external self-payment or internal).
@@ -695,14 +704,25 @@ domain version 1 is independent of the message and review schema versions.
   | Field | Values in order from zero |
   | --- | --- |
   | Network | Testnet, Mainnet |
-  | Pool | Transparent, Sapling, Orchard, Ironwood |
+  | Pool | Transparent, Sapling, Orchard, Ironwood, Quantum-Safe (signatures only) |
   | Input authorization | Required, preauthorized dummy |
   | Output role | External payment, owned external payment, owned internal, claimed own payment |
   | Address | Unified, Sapling, transparent, TEX, Quantum-Safe |
   | Receiver | Transparent, Sapling, Orchard, Quantum-Safe |
   | Memo | None, empty, text, arbitrary |
 
-  Single scope is the one-element array `[0]`.
+  Single scope is the one-element array `[0]`. The 22nd element is the
+  transparent input array, in input order. Ordinary rows are
+  `[input_index, prevout_txid, prevout_index, value_zat, pubkey_b33, scope, child_index, sighash_type, sighash_b32]`.
+  A Quantum-Safe row is
+  `[3, input_index, prevout_txid, prevout_index, value_zat, commitment_b32, key_index, bonsai_digest_b32]`.
+  The first field is the local Quantum-Safe receiver code. The last field is
+  the exact per-input v7 message from the Bonsai signer. Recompute every row
+  from the retained child and require equality before signing. The child hash
+  binds the remaining key origin data. Both kinds count as Transparent value.
+  The tenth element of a v7 review is the Ironwood binding digest when
+  present. Refuse a failed computation or a zero digest. Only members without
+  an Ironwood bundle use 32 zero bytes.
 - **Voting child review**: `SHA256("vizor-vault/voting-delegation-review/v1"
   || NUL || review_cbor)`. `governance/validation.rs::encode_review_into`
   emits the exact 20-element array `["voting_delegation", request_id,
@@ -948,17 +968,18 @@ resource/fee/binding checks remain mandatory.
 ### Quantum-Safe outputs (version 7)
 
 An ordinary round member may be a ZIP 374 version 3 PCZT for a version 7
-transaction on NU8. It pays one or more Quantum-Safe (Bonsai post-quantum
-transparent) outputs from Ironwood notes of the selected account. An
+transaction on NU8. It spends exactly one source class, either Ironwood
+notes of the selected account, 1–16 Quantum-Safe coins or 1–20 ordinary
+P2PKH coins. An
 allocation-free structural pass bounds every collection before the upstream
 parser runs, and the parsed fields must re-encode to the exact request bytes.
 
 - The global is version 7 with its group ID, the NU8 branch and the selected
   network's coin type, lock time 0, no ZIP 233 amount, no modifiable flag and
   no proprietary field. The NU8 expiry rules apply.
-- It has no Sapling or Orchard bundle, no ordinary or post-quantum input and no
-  ordinary transparent output; those remain the [`vv-pq-request`](#vv-pq-request-and-vv-pq-response)
-  and version 5/6 shapes. The Ironwood bundle has canonical flags. Every unsigned
+- Sapling and Orchard bundles are forbidden. Ironwood-funded members pay
+  Quantum-Safe outputs and have no ordinary transparent output.
+  The Ironwood bundle has canonical flags. Every unsigned
   spend is the selected account's note with a nonzero randomizer and is a
   required signature. A signed spend must be zero-valued padding with a valid
   dummy identity.
@@ -978,9 +999,23 @@ parser runs, and the parsed fields must re-encode to the exact request bytes.
 - At most one output, Ironwood or Quantum-Safe, has the external payment
   role; a second is refused before review with `MultipleExternalRecipients`
   (`34`), as for [Quantum-Safe funds](../../docs/SECURITY.md#one-external-recipient-per-quantum-safe-payment).
-- The review's effect hash is the V7 transaction ID, its shielded sighash the
-  Ironwood binding digest, and its conventional fee the pinned NU8 rule;
-  logical actions are that fee over the 5,000-zatoshi marginal fee. Each
+- Coin-funded members follow the same ownership and output checks as
+  [post-quantum payments](#vv-pq-request-and-vv-pq-response), with no funding
+  transactions in the round. Wallet retains local spent-coin verification.
+  A false spent amount can misstate the displayed fee, but the v7 signature
+  commits to all spent coins and fails against the real value. Verify each
+  Bonsai signature with the original input, key commitment, message and
+  canonical counters. Ordinary inputs require compact low-S v7 SIGHASH_ALL.
+- Ordinary outputs come first in Transparent coordinates. Quantum-Safe
+  indices start at the number of ordinary outputs. A scope-2 output of a
+  Quantum-Safe spend requires the linked TEX edge to the matching v7 child.
+  Verify the parent txid, index zero, exact key, script, value and expiry.
+  Reject either leg alone. Other Quantum-Safe outputs of the parent must
+  claim this account's keys and still count as leaving.
+- The review's effect hash is the V7 transaction ID. Use the pinned NU8
+  conventional fee for warnings. For a Bonsai spend, resource actions count
+  Ironwood actions plus the larger of coin count and public output count.
+  Fee weight for long signatures does not allocate additional actions. Each
   spend signature signs its own action digest. A response is verified by
   applying each signature to the original version 3 request.
 - A version 3 member outside this shape is `InvalidInput` (`1`), not a newer

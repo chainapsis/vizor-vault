@@ -529,7 +529,7 @@ fn ordinary_send_adapter_contract() -> serde_json::Value {
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
+        json!(vault_protocol::signing_limits::PQ_RESPONSE.frames + 1);
     json!({"schema": "vault.ordinary-send-adapter-contract.v1", "public_fixture": true,
     "producer": "vault_mobile::round_api::prepare_request/review", "normalized_fields": [],
     "binding_proof": captured.proof, "cases": [
@@ -1328,6 +1328,7 @@ fn protocol_signature_locations(
                 vault_core::spend::ReviewPool::Sapling => PoolId::Sapling,
                 vault_core::spend::ReviewPool::Orchard => PoolId::Orchard,
                 vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,
+                vault_core::spend::ReviewPool::QuantumSafe => PoolId::QuantumSafe,
             };
             (pool, location.action_index)
         })
@@ -1389,7 +1390,7 @@ fn assert_response_locations(
         child
             .signatures()
             .iter()
-            .all(|signature| signature.signature != [0; 64])
+            .all(|signature| signature.signature.as_ref() != [0; 64])
     );
 }
 

@@ -277,11 +277,7 @@ class PaymentCollectionReview extends StatelessWidget {
               action: round.hasExternalPayment
                   ? ScreenCopy.youSend
                   : ScreenCopy.youMove,
-              amountZat: round.hasExternalPayment
-                  ? round.externalOutgoingZat
-                  : round.allMembersInternalMove
-                  ? round.internalOutputZat
-                  : round.paymentOutputZat,
+              amountZat: round.presentation.headlineZat,
               centered: true,
               caption: hasSelfPayment && round.hasExternalPayment
                   ? 'To other recipients'

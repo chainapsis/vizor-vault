@@ -109,7 +109,7 @@ fn check_round(name: &str, request: SigningRoundRequest, review: &Value) {
                             _ => panic!("unexpected fixture pool"),
                         },
                         action_index: coord["action_index"].as_u64().unwrap().try_into().unwrap(),
-                        signature: [0; 64],
+                        signature: [0; 64].into(),
                     })
                     .collect(),
             )
@@ -216,7 +216,7 @@ fn pq_producer_geometry() {
                 .map(|i| ActionSignature {
                     pool: PoolId::Transparent,
                     action_index: i as u32,
-                    signature: [0; 64],
+                    signature: [0; 64].into(),
                 })
                 .collect();
             PqTransparentResponse::for_transparent_inputs(&request, signatures).unwrap()

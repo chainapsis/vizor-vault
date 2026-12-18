@@ -27,7 +27,7 @@ class SigningRoundReviewProjectionTest {
 
     @Test fun unknownPurposeHasNoResponseLimits() {
         for (purpose in listOf(null, "", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting")) {
-            assertNull(ResponseLimits.forReview(purpose))
+            assertFalse(ResponseLimits.supportsPurpose(purpose))
         }
     }
 
@@ -164,8 +164,8 @@ class SigningRoundReviewProjectionTest {
                 return valid(review + ("projected_response_geometry" to geometry))
             }
             // Structural ceilings are independent. Rust computes the exact fragment count.
-            val bytes = ResponseLimits.ordinaryResponseBytes
-            val frames = ResponseLimits.ordinaryResponseFrames
+            val bytes = ResponseLimits.maximumResponseBytes
+            val frames = ResponseLimits.maximumFrames
             for (count in listOf(1, 12, 13, 22, frames)) assertTrue(accepts(bytes, count))
             for (bad in listOf<Any>(0, -1, frames + 1, frames.toDouble(), true, Long.MAX_VALUE)) {
                 assertFalse(accepts(bytes, bad))
@@ -221,9 +221,9 @@ class SigningRoundReviewProjectionTest {
     }
 
     @Test fun boundsResponseEnvelope() {
-        fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to ResponseLimits.ordinaryResponseFrames, "max_qr_side" to null, "qr_payload_bytes" to null)
-        assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.ordinaryResponseBytes) }))
-        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.ordinaryResponseBytes + 1) }))
+        fun geometry(bytes: Int) = mapOf("canonical_bytes" to bytes, "fragment_count" to ResponseLimits.maximumFrames, "max_qr_side" to null, "qr_payload_bytes" to null)
+        assertTrue(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.maximumResponseBytes) }))
+        assertFalse(valid(projection().also { it["projected_response_geometry"] = geometry(ResponseLimits.maximumResponseBytes + 1) }))
     }
 
 }

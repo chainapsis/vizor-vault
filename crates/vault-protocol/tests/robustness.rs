@@ -37,7 +37,7 @@ fn response() -> Message {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: 0,
-            signature: [15; 64],
+            signature: [15; 64].into(),
         }],
     )
 }
@@ -49,7 +49,7 @@ fn round_response() -> Message {
             .map(|index| ActionSignature {
                 pool: PoolId::Ironwood,
                 action_index: index,
-                signature: [15; 64],
+                signature: [15; 64].into(),
             })
             .collect(),
     )

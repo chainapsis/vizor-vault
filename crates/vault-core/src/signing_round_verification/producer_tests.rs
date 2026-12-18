@@ -454,7 +454,7 @@ fn real_linked_producer_retains_raw_true_and_binds_terminal_false() {
                     .map(|s| ActionSignature {
                         pool: s.pool.into(),
                         action_index: s.action_index,
-                        signature: [0; 64],
+                        signature: [0; 64].into(),
                     })
                     .collect(),
             )

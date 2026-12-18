@@ -5,6 +5,7 @@
 //! application, producer-completion, or publication authority.
 
 use zeroize::Zeroize;
+mod coin_edges;
 mod review_binding;
 use review_binding::independent_review_binding;
 
@@ -301,11 +302,15 @@ pub enum SigningRoundVerificationError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SigningRoundResponseProjection {
+    limit: vault_protocol::ResponseLimit,
     canonical_bytes: usize,
     fragment_count: usize,
 }
 
 impl SigningRoundResponseProjection {
+    pub const fn limit(&self) -> vault_protocol::ResponseLimit {
+        self.limit
+    }
     pub const fn canonical_bytes(&self) -> usize {
         self.canonical_bytes
     }
@@ -473,7 +478,8 @@ impl PreparedRoundState {
                 signatures.push(ActionSignature {
                     pool: location.pool.into(),
                     action_index: location.action_index,
-                    signature: [0; 64],
+                    signature: vec![0; PoolId::from(location.pool).signature_bytes()]
+                        .into_boxed_slice(),
                 });
             }
             items.push(SigningRoundResponseItem::new(signatures));
@@ -507,6 +513,7 @@ impl PreparedRoundState {
         let encoder = UrFragmentEncoder::for_signing_round_response(&response, fragment_data_bytes)
             .map_err(|_| SigningRoundProjectionError::Protocol)?;
         Ok(SigningRoundResponseProjection {
+            limit: response.limit(),
             canonical_bytes,
             fragment_count: encoder.fragment_count(),
         })
@@ -659,6 +666,7 @@ pub(crate) fn compute_candidate_review(
                     GraphCheckError::GrowthOverflow => SigningRoundPrepareError::ResourceLimit,
                     _ => SigningRoundPrepareError::Graph,
                 })?;
+            coin_edges::check(&refs, &edges)?;
             aggregate_review(&graph, &edges, &refs)?
         }
         SigningMemberRef::VotingDelegation(_) => {
@@ -725,20 +733,27 @@ fn current_review_budget(
     let mut total_bytes = 0usize;
     let mut total_facts = 0usize;
     let mut total_signatures = 0usize;
+    let mut bonsai = 0usize;
     for (_, member) in members {
         let (facts, bytes, signatures) = match member {
             SigningMemberRef::Payment(m) => {
                 let f = m.verified_facts();
+                bonsai += m.review().quantum_safe_inputs.len();
+                if bonsai > vault_protocol::signing_limits::MAX_PQ_INPUTS {
+                    return Err(SigningRoundPrepareError::ResourceLimit);
+                }
                 let counts = [
                     f.shielded_inputs().len(),
                     f.shielded_outputs().len(),
                     f.transparent_inputs().len(),
+                    m.review().quantum_safe_inputs.len(),
                     f.transparent_outputs().len(),
                 ];
                 let sizes = [
                     size_of::<RetainedShieldedInput>(),
                     size_of::<RetainedShieldedOutput>(),
                     size_of::<RetainedTransparentInput>(),
+                    size_of::<crate::spend::QuantumSafeInput>(),
                     size_of::<RetainedTransparentOutput>(),
                 ];
                 let count = counts
@@ -839,13 +854,20 @@ fn aggregate_review(
     let current_child_edges = edges.iter();
     let same_round_edges = edges.iter();
     for member in members {
-        let mut member_change_index_unusual = false;
+        // Coin reviews also warn for distant external-scope returns.
+        let mut member_change_index_unusual =
+            member.validated.is_v7() && member.validated.review().change_index_unusual;
+        change_index_unusual |= member_change_index_unusual;
         fee = add_money(fee, member.validated.review().fee_zat)?;
         fee_above_standard |= member.validated.review().fee_above_standard();
         let facts = member.validated.verified_facts();
         for input in facts.shielded_inputs() {
             let index = pool_index(input.pool().into())?;
             inputs[index] = add_money(inputs[index], input.value_zat())?;
+        }
+        for input in &member.validated.review().quantum_safe_inputs {
+            let index = pool_index(PoolId::Transparent)?;
+            inputs[index] = add_money(inputs[index], input.value_zat)?;
         }
         for input in facts.transparent_inputs() {
             let index = pool_index(PoolId::Transparent)?;
@@ -1006,6 +1028,7 @@ fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {
         PoolId::Sapling => Ok(1),
         PoolId::Orchard => Ok(2),
         PoolId::Ironwood => Ok(3),
+        PoolId::QuantumSafe => Err(SigningRoundPrepareError::Graph),
     }
 }
 

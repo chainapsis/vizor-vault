@@ -98,6 +98,7 @@ fn pool(value: ReviewPool) -> &'static str {
         ReviewPool::Sapling => "sapling",
         ReviewPool::Orchard => "orchard",
         ReviewPool::Ironwood => "ironwood",
+        ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 

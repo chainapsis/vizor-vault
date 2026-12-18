@@ -100,7 +100,11 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       _sheetNavigator = null;
     }
 
-    Widget side(Set<SpendPool> pools, String direction) {
+    Widget side(
+      Set<SpendPool> pools,
+      String direction, {
+      bool coinSource = false,
+    }) {
       final multiple = pools.length > 1;
       final transparent = pools.contains(SpendPool.transparent);
       final label = multiple
@@ -109,6 +113,8 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
                 : 'Shielded'
           : pools.isEmpty
           ? '—'
+          : coinSource
+          ? ScreenCopy.quantumSafeAddressKind
           : reviewPoolName(pools.single);
       final tag = DecoratedBox(
         decoration: ShapeDecoration(
@@ -160,7 +166,11 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        side(from, 'From'),
+        side(
+          from,
+          'From',
+          coinSource: reviews.every((r) => r.quantumSafeInputs.isNotEmpty),
+        ),
         Icon(
           key: const ValueKey('review-pool-direction'),
           VaultIcons.arrowForward,

@@ -97,8 +97,8 @@ class PqReviewAdapterContractTest {
             return signingRoundReviewFacts(review + ("content" to fields) +
                 ("projected_response_geometry" to geometry)) != null
         }
-        val bytes = ResponseLimits.pqResponseBytes
-        val frames = ResponseLimits.pqResponseFrames
+        val bytes = ResponseLimits.maximumResponseBytes
+        val frames = ResponseLimits.maximumFrames
         assertTrue(accepts(bytes, frames))
         assertFalse(accepts(bytes + 1, frames))
         assertFalse(accepts(bytes, frames + 1))

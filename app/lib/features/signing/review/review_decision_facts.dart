@@ -111,6 +111,17 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
               )
             : const Text('Refund address'),
       ),
+  for (final input in review.quantumSafeInputs)
+    DetailRow(
+      label: ScreenCopy.inputOrdinal(input.actionIndex + 1),
+      value: review.network.amount(input.valueZat),
+      below: const Align(
+        alignment: Alignment.centerLeft,
+        child: ReviewInputAddressBadge(
+          kind: ReviewInputAddressKind.quantumSafe,
+        ),
+      ),
+    ),
   for (final (index, input) in review.transparentInputs.indexed)
     if (input.scope == SpendTransparentInputScope.ephemeral)
       DetailRow(

@@ -15,6 +15,15 @@ SpendPool decodeSpendPool(Object? value) => switch (value) {
   _ => throw const FormatException(),
 };
 
+SpendSignaturePool _signaturePool(Object? value) => switch (value) {
+  'transparent' => SpendSignaturePool.transparent,
+  'sapling' => SpendSignaturePool.sapling,
+  'orchard' => SpendSignaturePool.orchard,
+  'ironwood' => SpendSignaturePool.ironwood,
+  'quantum_safe' => SpendSignaturePool.quantumSafe,
+  _ => throw const FormatException(),
+};
+
 SpendInputAddressSource _inputAddressSource(Object? value) => switch (value) {
   'standard' => SpendInputAddressSource.standard,
   'one_time' => SpendInputAddressSource.oneTime,

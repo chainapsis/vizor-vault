@@ -18,9 +18,8 @@ fn pin(path: &str, expected: &str) -> String {
     actual
 }
 
-/// The limits Kotlin and Swift read, including the response selector's
-/// constants. Flutter receives the whole platform table.
-const NATIVE_LIMITS: [&str; 19] = [
+/// Kotlin and Swift use the transport ceilings. Flutter reads the full table.
+const NATIVE_LIMITS: [&str; 16] = [
     "maximumCoarserCycles",
     "maximumCycleFrames",
     "maximumEnvelopeBytes",
@@ -31,10 +30,7 @@ const NATIVE_LIMITS: [&str; 19] = [
     "maximumResponseSlots",
     "maximumReviewBytes",
     "maximumSide",
-    "ordinaryResponseBytes",
-    "ordinaryResponseFrames",
-    "pqResponseBytes",
-    "pqResponseFrames",
+    "maximumResponseBytes",
     "repairSlotsPerFragment",
     "requestSourceParts",
     "requestUniqueFragments",
@@ -75,10 +71,7 @@ fn response_limits_fixture_matches_rust() {
         }
     }
     let review = serde_json::json!({
-        "ordinaryResponseBytes": ordinary.bytes,
-        "ordinaryResponseFrames": ordinary.frames,
-        "pqResponseBytes": pq.bytes,
-        "pqResponseFrames": pq.frames,
+        "maximumResponseBytes": ordinary.bytes.max(pq.bytes),
         "responseFragmentBytes": SPEND_RESPONSE_FRAGMENT_BYTES,
         "maximumFacts": policy::FACTS,
         "maximumAccountedReviewBytes": policy::ACCOUNTED_REVIEW_BYTES,
@@ -101,8 +94,6 @@ fn response_limits_fixture_matches_rust() {
         "votingUnitZat": policy::BALLOT_DIVISOR,
     });
     let mut limits = serde_json::json!({
-        "ordinary": {"frames": ordinary.frames, "bytes": ordinary.bytes},
-        "pq": {"frames": pq.frames, "bytes": pq.bytes},
         "coarserPieceBytes": COARSER_PIECE_BYTES,
         "platform": {
             "maximumFrames": ordinary.frames.max(pq.frames),
@@ -136,35 +127,17 @@ fn response_limits_fixture_matches_rust() {
     let fixture: serde_json::Value = serde_json::from_str(&json).unwrap();
     let platform: BTreeMap<String, u64> =
         serde_json::from_value(fixture["platform"].clone()).unwrap();
-    // Only classified reviews use this table. Keep unclassified response
-    // metadata on its separate structural ceilings. Unknown purposes fail closed.
-    let mut kotlin = String::from(
-        "\n    internal fun forReview(purpose: String?): Pair<Long, Long>? = when (purpose) {\n",
+    // Rust selects the actual limit and checks it before publishing a review.
+    let purposes = [PAYMENT_PURPOSE, VOTING_PURPOSE, PQ_PURPOSE]
+        .map(|p| format!("{p:?}"))
+        .join(", ");
+    let kotlin = format!(
+        "\n    internal fun supportsPurpose(purpose: String?): Boolean = when (purpose) {{\n        {purposes} -> true\n        else -> false\n    }}\n"
     );
-    let mut swift = String::from(
-        "\n  static func forReview(_ purpose: String) -> (bytes: Int, frames: Int)? {\n    switch purpose {\n",
+    let swift = format!(
+        "\n  static func supportsPurpose(_ purpose: String) -> Bool {{\n    [{purposes}].contains(purpose)\n  }}\n"
     );
-    let mut dart =
-        String::from("\n  static (int, int) forReview(Object? purpose) => switch (purpose) {\n");
-    for (purpose, family) in [
-        (PAYMENT_PURPOSE, "ordinary"),
-        (VOTING_PURPOSE, "ordinary"),
-        (PQ_PURPOSE, "pq"),
-    ] {
-        let bytes = format!("{family}ResponseBytes");
-        let frames = format!("{family}ResponseFrames");
-        assert!(platform.contains_key(&bytes) && platform.contains_key(&frames));
-        kotlin.push_str(&format!(
-            "        \"{purpose}\" -> {bytes}.toLong() to {frames}.toLong()\n"
-        ));
-        swift.push_str(&format!(
-            "    case \"{purpose}\": return ({bytes}, {frames})\n"
-        ));
-        dart.push_str(&format!("    '{purpose}' => ({bytes}, {frames}),\n"));
-    }
-    kotlin.push_str("        else -> null\n    }\n");
-    swift.push_str("    default: return nil\n    }\n  }\n");
-    dart.push_str("    _ => throw const FormatException(),\n  };\n");
+    let dart = String::new();
 
     for key in NATIVE_LIMITS.iter().chain(&SWIFT_LIMITS) {
         assert!(platform.contains_key(*key), "unknown native limit {key}");

@@ -137,6 +137,7 @@
                 "pool": "transparent"
               }
             ],
+            "quantum_safe_inputs": [],
             "request_digest": "8b67d3727ac4d190ddee6260f0c6b86d39f629ed506243e231905481f29fed09",
             "request_id": "dd82f4f68622cf79ee7bb2ba21e42774c27e3b063cbe30cbafba936bf168bc41",
             "required_signatures": [
@@ -197,6 +198,11 @@
           "pool": "ironwood"
         }
       ],
+      "presentation": {
+        "action": "shielding",
+        "headline_zat": 235000,
+        "recipient_count": 0
+      },
       "total_leaving_zat": 15000,
       "verified_intermediates": []
     },

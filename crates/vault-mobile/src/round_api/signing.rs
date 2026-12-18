@@ -216,7 +216,7 @@ fn review_request(
     let geometry = review_geometry(
         projected_response_canonical_bytes,
         projected_response_fragment_count,
-        display::SIGNING_ROUND_RESPONSE_LIMIT,
+        projection.limit(),
     )?;
     let payload = prepared
         .encode_member_review_payload()

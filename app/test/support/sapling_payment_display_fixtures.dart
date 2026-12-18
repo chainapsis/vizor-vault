@@ -111,6 +111,17 @@ Map<String, dynamic> _collection(
       ..['external_output_zat'] = external
       ..['net_zat'] = '${input - owned}';
   }
+  final recipients = members
+      .expand((m) => _outputs(_review(m)))
+      .where((o) => o['role'] == 'external_payment' && o['amount_zat'] != 0);
+  content['presentation'] = {
+    'action': 'send',
+    'headline_zat': recipients.fold<int>(
+      0,
+      (sum, o) => sum + (o['amount_zat'] as int),
+    ),
+    'recipient_count': recipients.length,
+  };
   round['member_count'] = members.length;
   content
     ..['members'] = members

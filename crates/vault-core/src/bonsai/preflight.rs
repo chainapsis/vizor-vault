@@ -50,11 +50,11 @@ pub(super) struct Preflight<'a> {
 }
 
 pub(super) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
-    parse(bytes, coin_type, false)
+    parse_coin_member(bytes, coin_type, Some(false))
 }
 
 pub(super) fn tex_child(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
-    parse(bytes, coin_type, true)
+    parse_coin_member(bytes, coin_type, Some(true))
 }
 
 /// What an ordinary signing-round member's version 3 PCZT declares before upstream
@@ -64,9 +64,7 @@ pub(crate) struct RoundPreflight {
     pub(crate) consensus_branch_id: u32,
 }
 
-/// Walks an ordinary round member: Ironwood spends paying post-quantum outputs. It
-/// admits no ordinary or post-quantum coin, no ordinary output and no Sapling or
-/// Orchard bundle, and bounds every collection the reviewed fields carry.
+/// Select the structural walk before allocating or parsing the member.
 pub(crate) fn round_payment(
     bytes: &[u8],
     coin_type: u32,
@@ -101,6 +99,16 @@ pub(crate) fn round_payment(
     // The transparent bundle carries only post-quantum outputs.
     if !r.option()? {
         return Err(PqError::Unsupported);
+    }
+    // Only Ironwood-funded members have three empty collections here.
+    if !r.bytes.starts_with(&[0, 0, 0]) {
+        if bytes.len() > vault_protocol::signing_limits::MAX_PQ_PCZT_BYTES {
+            return Err(PqError::ResourceLimit);
+        }
+        parse_coin_member(bytes, coin_type, None)?;
+        return Ok(RoundPreflight {
+            consensus_branch_id,
+        });
     }
     r.absent_collection()?; // legacy inputs
     r.absent_collection()?; // legacy outputs
@@ -160,7 +168,11 @@ pub(crate) fn round_payment(
     })
 }
 
-fn parse(bytes: &[u8], coin_type: u32, tex: bool) -> Result<Preflight<'_>, PqError> {
+fn parse_coin_member(
+    bytes: &[u8],
+    coin_type: u32,
+    tex: Option<bool>,
+) -> Result<Preflight<'_>, PqError> {
     let mut r = Reader { bytes };
     if r.take(4)? != b"PCZT" {
         return Err(PqError::Malformed);
@@ -242,7 +254,7 @@ fn parse(bytes: &[u8], coin_type: u32, tex: bool) -> Result<Preflight<'_>, PqErr
         r.absent_collection()?; // proprietary
     }
     // Ordinary coins move to post-quantum keys, so at least one output pays one.
-    if tex {
+    if tex.unwrap_or(transparent_inputs > 0 && pq_outputs == 0) {
         if (transparent_inputs, transparent_outputs, pq_outputs) != (1, 1, 0) {
             return Err(PqError::Unsupported);
         }

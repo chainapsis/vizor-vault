@@ -59,7 +59,7 @@ fn valid_response(request: &SigningRequest) -> SigningResponse {
         vec![ActionSignature {
             pool: PoolId::Ironwood,
             action_index: action_index as u32,
-            signature,
+            signature: signature.into(),
         }],
     )
     .unwrap()

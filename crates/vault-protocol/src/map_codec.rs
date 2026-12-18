@@ -109,8 +109,7 @@ pub(crate) fn signature_count(bytes: &[u8], maximum: usize) -> Result<usize, Err
 
 pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     let values = array_values(bytes, MAX_ACTION_SIGNATURES)?;
-    // Allocate once for the bounded count. Growing the vector would move the
-    // inline signatures and free the old allocation without zeroizing it.
+    // Reserve only the bounded tuple count. Each signature owns its bytes.
     let mut result = DecodedSignatures(Vec::new());
     result
         .0
@@ -121,10 +120,18 @@ pub(crate) fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Erro
         if d.array().map_err(|_| Error::CborDecode)? != Some(3) {
             return Err(Error::CborShape);
         }
+        let pool = PoolId::try_from(d.u8().map_err(|_| Error::CborDecode)?)?;
+        let action_index = d.u32().map_err(|_| Error::CborDecode)?;
+        let raw = d.bytes().map_err(|_| Error::CborDecode)?;
+        if raw.len() != pool.signature_bytes() {
+            return Err(Error::InvalidFixedLength {
+                expected: pool.signature_bytes(),
+            });
+        }
         result.0.push(ActionSignature {
-            pool: PoolId::try_from(d.u8().map_err(|_| Error::CborDecode)?)?,
-            action_index: d.u32().map_err(|_| Error::CborDecode)?,
-            signature: read_fixed(&mut d)?,
+            pool,
+            action_index,
+            signature: raw.into(),
         });
     }
     validate_action_signatures(&result.0)?;
@@ -160,7 +167,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
 }
 
 pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error> {
-    if body.is_empty() || body.len() > kind.admission().envelope_bytes {
+    if body.is_empty() || body.len() > kind.codec_limits().envelope_bytes {
         return Err(Error::EnvelopeTooLarge(body.len()));
     }
     let schema = match kind {
@@ -301,6 +308,9 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 sapling_proof_keys,
             };
             crate::signing_round::validate_response_shape(&value)?;
+            if body.len() > value.limit().bytes {
+                return Err(Error::EnvelopeTooLarge(body.len()));
+            }
             Ok(Message::SigningRoundResponse(Box::new(value)))
         }
         UrMessageType::PqRequest | UrMessageType::PqResponse | UrMessageType::Unknown => {
@@ -319,7 +329,7 @@ mod signature_allocation_tests {
             .map(|action_index| ActionSignature {
                 pool: PoolId::Orchard,
                 action_index,
-                signature: [0x5a; 64],
+                signature: [0x5a; 64].into(),
             })
             .collect();
         let mut e = Encoder::new(Vec::new());

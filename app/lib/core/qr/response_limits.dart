@@ -18,6 +18,7 @@ abstract final class ResponseLimits {
   static const maximumPqInputs = 16;
   static const maximumPqOutputs = 16;
   static const maximumRequiredSignatures = 64;
+  static const maximumResponseBytes = 131072;
   static const maximumResponseSlots = 512;
   static const maximumReviewAddressBytes = 512;
   static const maximumReviewBytes = 262144;
@@ -30,21 +31,10 @@ abstract final class ResponseLimits {
   static const maximumSignatures = 817;
   static const maximumSignerPcztBytes = 65536;
   static const maximumTotalActions = 128;
-  static const ordinaryResponseBytes = 57570;
-  static const ordinaryResponseFrames = 96;
-  static const pqResponseBytes = 131072;
-  static const pqResponseFrames = 219;
   static const repairSlotsPerFragment = 2;
   static const requestSourceParts = 256;
   static const requestUniqueFragments = 512;
   static const responseFragmentBytes = 600;
   static const responseUniqueFragments = 512;
   static const votingUnitZat = 12500000;
-
-  static (int, int) forReview(Object? purpose) => switch (purpose) {
-    'payment' => (ordinaryResponseBytes, ordinaryResponseFrames),
-    'voting_delegation' => (ordinaryResponseBytes, ordinaryResponseFrames),
-    'pq_transparent' => (pqResponseBytes, pqResponseFrames),
-    _ => throw const FormatException(),
-  };
 }
