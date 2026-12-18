@@ -1349,6 +1349,9 @@ fn map_prepare(
         }
         SigningRoundPrepareError::OrchardInflow => VaultNativeStatus::OrchardInflow,
         SigningRoundPrepareError::SaplingNewFunds => VaultNativeStatus::SaplingNewFunds,
+        SigningRoundPrepareError::MultipleExternalRecipients => {
+            VaultNativeStatus::MultipleExternalRecipients
+        }
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         SigningRoundPrepareError::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {

@@ -68,17 +68,23 @@ fn seventeen_outputs_exceed_the_shared_budget_even_across_output_kinds() {
         let _selection = install_on(network);
         let wallet = PqWallet::public_on(network, "").unwrap();
         let account = account_for(network, None);
+        // One recipient; the others pay this account's own key.
+        let own = Output {
+            to: Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+            value: Some(1_234),
+            origin: Some(wallet.origin(0).unwrap()),
+        };
         for receiver in [Receiver::PqTransparent([7; 32]), Receiver::P2pkh] {
             let mut payment = wallet.payment().unwrap();
             let change = payment.outputs.pop().unwrap();
-            payment.outputs = vec![
-                Output {
-                    to: receiver,
-                    value: Some(1_234),
-                    origin: None
-                };
-                MAX_PQ_OUTPUTS
-            ];
+            payment.outputs = vec![Output {
+                to: receiver,
+                value: Some(1_234),
+                origin: None,
+            }];
+            payment
+                .outputs
+                .extend(vec![own.clone(); MAX_PQ_OUTPUTS - 1]);
             payment.outputs.push(change);
             let over = wallet.build(&payment).unwrap();
             refused(
@@ -86,7 +92,7 @@ fn seventeen_outputs_exceed_the_shared_budget_even_across_output_kinds() {
                 VaultNativeStatus::ResourceLimit,
             );
 
-            payment.outputs.remove(0);
+            payment.outputs.remove(1);
             let at = wallet.build(&payment).unwrap();
             let shown = reviewed(&request_for(4, network, account, &at));
             assert_eq!(

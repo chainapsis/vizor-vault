@@ -483,6 +483,26 @@ fn map_signing(error: VaultPqError) -> VaultNativeStatus {
         VaultPqError::IdentityMismatch => VaultNativeStatus::BindingMismatch,
         VaultPqError::Request(PqError::WrongNetwork) => VaultNativeStatus::NetworkMismatch,
         VaultPqError::Request(PqError::NotOwned) => VaultNativeStatus::PqTransparentNotOwned,
+        VaultPqError::Request(PqError::MultipleExternalRecipients) => {
+            VaultNativeStatus::MultipleExternalRecipients
+        }
         VaultPqError::Material(_) | VaultPqError::Request(_) => VaultNativeStatus::SigningFailed,
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn review_and_signing_keep_the_multiple_recipient_refusal() {
+        assert_eq!(
+            map_review(PqError::MultipleExternalRecipients),
+            VaultNativeStatus::MultipleExternalRecipients
+        );
+        assert_eq!(
+            map_signing(VaultPqError::Request(PqError::MultipleExternalRecipients)),
+            VaultNativeStatus::MultipleExternalRecipients
+        );
     }
 }

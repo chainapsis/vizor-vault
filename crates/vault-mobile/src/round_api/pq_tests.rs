@@ -811,8 +811,6 @@ fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
             mismatch,
         ),
         (of(|p| p.coins[1].key = (0, 7)), mismatch),
-        // A post-quantum output that nobody claims.
-        (of(|p| p.outputs[0].origin = None), mismatch),
         // Our origin, on an output that pays another of our keys: refused at review,
         // before any seed, not at signing.
         (
@@ -836,6 +834,80 @@ fn a_move_in_that_is_not_all_ours_is_refused_before_review() {
         assert_eq!(review(&request).err(), Some(expected));
         assert_retired();
     }
+
+    // A post-quantum output that nobody claims pays another wallet: a send, shown in
+    // full with its address and counted as leaving.
+    let reviewed = review(&of(|p| p.outputs[0].origin = None)).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+    let content = &shown["content"];
+    assert_eq!(content["action"], "send");
+    assert_eq!(content["recipient_count"], 1);
+    assert_eq!(content["outputs"][0]["role"], "recipient");
+    assert_eq!(content["kept_zat"], 0);
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
+    // A second wallet beside it is refused with its own status.
+    let two = of(|p| {
+        let mut paid = p.outputs.remove(0);
+        paid.origin = None;
+        paid.value = Some(SEND_VALUE);
+        p.outputs.push(Output {
+            to: Receiver::PqTransparent(PqWallet::public("other").unwrap().commitment(0).unwrap()),
+            value: None,
+            origin: None,
+        });
+        p.outputs.insert(0, paid);
+    });
+    assert_eq!(
+        review(&two).err(),
+        Some(VaultNativeStatus::MultipleExternalRecipients)
+    );
+    assert_retired();
+}
+
+#[test]
+fn quantum_safe_funds_pay_one_other_wallet() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_testnet();
+    let wallet = wallet();
+    let stranger = PqWallet::public("other").unwrap();
+    // A transparent recipient and another wallet's Quantum-Safe address.
+    let mut two = wallet.payment().unwrap();
+    two.outputs.insert(
+        1,
+        Output {
+            to: Receiver::PqTransparent(stranger.commitment(0).unwrap()),
+            value: Some(SEND_VALUE),
+            origin: None,
+        },
+    );
+    // Two Quantum-Safe recipients, with change claimed as ours.
+    let mut both_quantum_safe = two.clone();
+    both_quantum_safe.outputs[0].to = Receiver::PqTransparent([7; 32]);
+    for payment in [two, both_quantum_safe] {
+        let request = request(0x51, &wallet.build(&payment).unwrap());
+        assert_eq!(
+            review(&request).err(),
+            Some(VaultNativeStatus::MultipleExternalRecipients)
+        );
+        assert_retired();
+    }
+    // One Quantum-Safe recipient with change claimed as ours is reviewed.
+    let mut one = wallet.payment().unwrap();
+    one.outputs[0].to = Receiver::PqTransparent(stranger.commitment(0).unwrap());
+    let reviewed = review(&request(0x52, &wallet.build(&one).unwrap())).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+    let outputs = &shown["content"]["outputs"];
+    assert_eq!(outputs[0]["role"], "recipient");
+    assert_eq!(outputs[1]["role"], "own_address_payment");
+    assert_eq!(
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+        VaultNativeStatus::Ok
+    );
+    assert_retired();
 }
 
 #[test]
@@ -846,6 +918,8 @@ fn another_account_or_a_bad_request_is_refused_before_review() {
     let good = unsigned();
     let mut ironwood = wallet.payment().unwrap();
     ironwood.outputs[0].to = Receiver::Ironwood;
+    // The builder writes the memo on the last output, so pay Ironwood last.
+    ironwood.outputs.swap(0, 1);
     ironwood.memo = b"not displayed".to_vec();
     let mut foreign_origin = wallet.payment().unwrap();
     foreign_origin.inputs[0].origin = Some(PqWallet::public("other").unwrap().origin(0).unwrap());
@@ -1007,18 +1081,21 @@ fn a_false_change_claim_is_shown_in_full_and_never_signed() {
     let outputs = &shown["content"]["outputs"];
     assert_eq!(outputs[1]["role"], "own_address_payment");
 
-    // The address shown is the stranger's, as a payment to it would show.
+    // Unclaimed beside the transparent recipient, it would pay a second wallet.
     let mut honest = forged;
     honest.outputs[1].origin = None;
+    assert_eq!(
+        review(&request(0x52, &wallet.build(&honest).unwrap())).err(),
+        Some(VaultNativeStatus::MultipleExternalRecipients)
+    );
+    assert_retired();
+    // The address shown is the stranger's, as a payment to it would show.
+    honest.outputs.remove(0);
     let reviewed = review(&request(0x52, &wallet.build(&honest).unwrap())).unwrap();
     let (honest, _) = reviewed.shown().unwrap();
-    let paid = &honest["content"]["outputs"][1];
+    let paid = &honest["content"]["outputs"][0];
     assert_eq!(paid["role"], "recipient");
-    assert_eq!(honest["content"]["recipient_count"], 2);
-    assert_eq!(
-        honest["content"]["headline_zat"],
-        SEND_VALUE + outputs[1]["amount_zat"].as_u64().unwrap()
-    );
+    assert_eq!(honest["content"]["recipient_count"], 1);
     assert_eq!(paid["address"], outputs[1]["address"]);
     assert_eq!(
         crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
@@ -1254,9 +1331,14 @@ fn a_hidden_vault_shields_only_to_itself() {
     let unsigned = shielding(&hidden_wallet);
     let request = of_hidden(0x52, &unsigned);
     open_hidden_vault(&selection);
+    // The base vault is another wallet here: a send to its address, never a shielding.
+    let reviewed = review(&leaking).unwrap();
+    let (shown, _) = reviewed.shown().unwrap();
+    assert_eq!(shown["content"]["action"], "send");
+    assert_eq!(shown["content"]["outputs"][0]["role"], "recipient");
     assert_eq!(
-        review(&leaking).err(),
-        Some(VaultNativeStatus::UnsupportedRequest)
+        crate::vault_round_terminal_cancel(reviewed.terminal_cancel.clone()),
+        VaultNativeStatus::Ok
     );
     let (_, response) = sign(&request, &selection).unwrap();
     let (_, response) = displayed(response);

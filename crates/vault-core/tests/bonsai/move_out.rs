@@ -463,7 +463,7 @@ fn ironwood_policy_binds_send_approval_to_the_reviewed_payment() {
     let amount = COIN_VALUE - unsigned.fee;
     let address = paid.address().as_bytes();
     let expected = Sha256::new()
-        .chain_update(b"vizor-vault/pq-transparent-review/v1\0")
+        .chain_update(vault_protocol::hash_domains::PQ_REVIEW)
         .chain_update(request.request_digest().as_bytes())
         .chain_update([1]) // PQ coins
         .chain_update(1u32.to_be_bytes())
@@ -637,9 +637,15 @@ fn a_bundle_that_does_not_only_shield_is_refused() {
     let mut payment = wallet.move_in(1).unwrap();
     payment.outputs.push(pay(own, Some(SEND_VALUE)));
     assert_eq!(refusal(&payment), PqError::Unsupported);
-    // More outputs than a review lists.
+    // More outputs than a review lists, each to this account's own key.
     let mut payment = wallet.shield().unwrap();
-    let small = pay(Receiver::P2pkh, Some(1_000));
+    let small = Output {
+        origin: Some(wallet.origin(0).unwrap()),
+        ..pay(
+            Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+            Some(1_000),
+        )
+    };
     payment.outputs.extend(vec![small.clone(); 14]);
     accept(&export(&wallet.build(&payment).unwrap()));
     payment.outputs.push(small);

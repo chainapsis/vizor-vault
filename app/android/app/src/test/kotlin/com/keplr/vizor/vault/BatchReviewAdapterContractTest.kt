@@ -74,8 +74,9 @@ class BatchReviewAdapterContractTest {
         assertFalse(adapter.hasCleanupFault)
     }
 
-    @Test fun status26KeepsTheExistingShortPacketFailure() {
-        // A synthetic transport fault. No current producer capture emits this status.
+    @Test fun status26KeepsItsContinuationRefusal() {
+        // A synthetic refusal. No current producer capture emits this status; the Rust
+        // roundReviewFailure site keeps it as a typed refusal, as on iOS.
         val native = RoundNativeFake().apply {
             reviewPacketOverride = ByteBuffer.allocate(68).putInt(26).array()
         }
@@ -92,7 +93,7 @@ class BatchReviewAdapterContractTest {
         scheduler.drain()
         val failure = requireNotNull(result).exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.NATIVE, failure.code)
-        assertNull(failure.nativeStatus)
+        assertEquals(26L, failure.nativeStatus)
         assertTrue(requireNotNull(native.returnedReviewPacket).all { it == 0.toByte() })
         assertArrayEquals(native.candidate, native.abortedCandidates.single())
         assertEquals(0, native.commits + native.approvals + protected.reads + native.displays)
