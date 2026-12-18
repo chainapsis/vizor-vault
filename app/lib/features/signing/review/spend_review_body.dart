@@ -56,6 +56,7 @@ class SigningRoundReviewBody extends StatelessWidget {
         keyRows: [
           SpendReviewBody(
             review: review.members.single.review.review,
+            retainedZat: review.members.single.amounts.retainedZat,
             accountName: accountName,
             walletName: walletName,
             isPassphraseWallet: isPassphraseWallet,
@@ -113,7 +114,7 @@ class SigningRoundReviewBody extends StatelessWidget {
                 ),
               ),
             if (member.changeIndexUnusual)
-              SpendRetainedSummary(outputs: outputs),
+              SpendRetainedSummary(retainedZat: member.amounts.retainedZat),
             SpendReviewDetails(
               review: spend,
               outputs: outputs,
@@ -246,6 +247,7 @@ class SpendReviewBody extends StatelessWidget {
   const SpendReviewBody({
     super.key,
     required this.review,
+    required this.retainedZat,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.walletName,
     this.isPassphraseWallet = false,
@@ -259,6 +261,9 @@ class SpendReviewBody extends StatelessWidget {
   });
 
   final SpendReview review;
+
+  /// Rust's retained amount for [review].
+  final int retainedZat;
   final AccountDisplayName accountName;
   final String? walletName;
   final bool isPassphraseWallet;
@@ -280,6 +285,7 @@ class SpendReviewBody extends StatelessWidget {
       children: [
         SpendReviewSummary(
           review: review,
+          retainedZat: retainedZat,
           outputs: verifiedSpendOutputs(
             review,
             accountName,

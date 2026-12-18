@@ -782,7 +782,9 @@ void main() {
         expect(find.text(ScreenCopy.networkLabel), findsNothing);
       }
       final unit = capture.network == 'mainnet' ? 'ZEC' : 'TAZ';
-      final amount = formatReviewZecAmount(ready.review.paymentOutputZat);
+      final amount = formatReviewZecAmount(
+        ready.review.presentation.headlineZat,
+      );
       expect(
         tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
         'Slide to send $amount $unit',

@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 
+import 'synthetic_round_amounts.dart';
+
 const sharedSpendFixtureHandle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
 const sharedSpendFixtureDisplayId =
@@ -395,10 +397,11 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         : value;
   }
 
-  Map<String, dynamic> _roundReview(String id) =>
-      roundReviewOverride ??
-      roundReviewBuilder?.call(id) ??
-      _defaultRoundReview(id);
+  Map<String, dynamic> _roundReview(String id) => withSyntheticRoundAmounts(
+    roundReviewOverride ??
+        roundReviewBuilder?.call(id) ??
+        _defaultRoundReview(id),
+  );
 
   Map<String, dynamic> _defaultRoundReview(String id) =>
       signingRoundReviewFixture(id, _review);
@@ -463,6 +466,14 @@ final class RecordingSharedSpendService implements SigningRoundClient {
 }
 
 Map<String, dynamic> signingRoundReviewFixture(
+  String id,
+  Map<String, dynamic> source, {
+  int responseFrames = 2,
+}) => withSyntheticRoundAmounts(
+  _signingRoundReviewFixture(id, source, responseFrames: responseFrames),
+);
+
+Map<String, dynamic> _signingRoundReviewFixture(
   String id,
   Map<String, dynamic> source, {
   int responseFrames = 2,

@@ -23,6 +23,7 @@ import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/synthetic_round_amounts.dart';
 import 'support/design_capture.dart';
 import 'support/payment_round_test_fixtures.dart';
 import 'support/independent_adapter_fixtures.dart';
@@ -46,7 +47,7 @@ Map<String, dynamic> _selfPaymentRound({
     (output) => output['role'] == 'owned_external_payment',
   );
   payment['role'] = external ? 'external_payment' : 'owned_external_payment';
-  if (!zeroValue) return source;
+  if (!zeroValue) return withSyntheticRoundAmounts(source);
 
   final retained = outputs.singleWhere(
     (output) => output['role'] == 'owned_internal',
@@ -84,7 +85,7 @@ Map<String, dynamic> _selfPaymentRound({
       (roundRetainedPool['owned_output_zat'] as int) + amount;
   roundRetainedPool['net_zat'] =
       (int.parse(roundRetainedPool['net_zat'] as String) - amount).toString();
-  return source;
+  return withSyntheticRoundAmounts(source);
 }
 
 typedef _SyntheticOrdinaryPair = ({
@@ -269,7 +270,11 @@ void main() {
                         action: ScreenCopy.youSend,
                         accountName: AccountDisplayName.defaultAccount0,
                         review: review,
-                        detailsContent: SpendReviewBody(review: review),
+                        memberAmounts: syntheticMemberAmounts(review),
+                        detailsContent: SpendReviewBody(
+                          review: review,
+                          retainedZat: syntheticRetainedZat(review),
+                        ),
                       ),
                     ),
                   ),
@@ -390,7 +395,7 @@ void main() {
                 name: (accountName).customLabel!,
                 shortId: null,
                 child: SigningIntentReview(
-                  amountZat: review.paymentOutputZat,
+                  amountZat: review.presentation.headlineZat,
                   action: ScreenCopy.youSend,
                   accountName: accountName,
                   roundReview: review,
@@ -639,9 +644,11 @@ void main() {
                     amountZat: 14222500001,
                     action: ScreenCopy.youMove,
                     review: review,
+                    memberAmounts: syntheticMemberAmounts(review),
                     accountName: alias,
                     detailsContent: SpendReviewBody(
                       review: review,
+                      retainedZat: syntheticRetainedZat(review),
                       accountName: alias,
                     ),
                   ),
@@ -717,6 +724,7 @@ void main() {
                   amountZat: review.externalPaymentZat,
                   action: ScreenCopy.youSend,
                   review: review,
+                  memberAmounts: syntheticMemberAmounts(review),
                   accountName: AccountDisplayName.defaultAccount0,
                   detailsContent: const SizedBox.shrink(),
                 ),
@@ -770,6 +778,7 @@ void main() {
                     amountZat: review.externalPaymentZat,
                     action: ScreenCopy.youSend,
                     review: review,
+                    memberAmounts: syntheticMemberAmounts(review),
                     accountName: AccountDisplayName.defaultAccount0,
                     detailsContent: const SizedBox.shrink(),
                   ),
@@ -784,7 +793,10 @@ void main() {
           SpendOutputRole.ownedExternalPayment,
         );
         expect(review.payments.single.amountZat, zeroValue ? 0 : 10000);
-        expect(round.paymentOutputZat, zeroValue ? 0 : 10000);
+        expect(
+          round.members.single.amounts.destinationZat,
+          zeroValue ? 0 : 10000,
+        );
         expect(
           find.byWidgetPredicate(
             (widget) =>
@@ -841,6 +853,7 @@ void main() {
           (aggregate['owned_output_zat'] as int) + originalAmount;
       aggregate['net_zat'] = review['fee_zat'].toString();
       content['total_leaving_zat'] = review['fee_zat'];
+      withSyntheticRoundAmounts(source);
       final round = NativeSigningRoundReview.fromNative(
         source,
         expectedBinding: sharedSpendFixtureHandle,
@@ -1296,6 +1309,7 @@ void main() {
                       amountZat: 14222500001,
                       action: ScreenCopy.youMove,
                       review: review,
+                      memberAmounts: syntheticMemberAmounts(review),
                       accountName: AccountDisplayName.fromLocalInput(
                         'Daily spending vault',
                       ),

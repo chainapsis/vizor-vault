@@ -13,6 +13,8 @@
     "members": [
       {
         "change_index_unusual": false,
+        "change_zat": 280000,
+        "destination_zat": 280000,
         "external_debit_zat": 20000,
         "external_payment_zat": 0,
         "fee_above_standard": false,
@@ -32,13 +34,15 @@
         "orchard_to_ironwood_zat": 280000,
         "ordinal": 0,
         "recipients": [],
+        "retained_zat": 280000,
         "sapling_move": false,
-        "sapling_spends": false
+        "sapling_spends": false,
+        "unlisted_change_zat": 0
       }
     ],
-    "payment_output_zat": 0,
     "shielded_value_increase_zat": 0,
-    "total_leaving_zat": 20000
+    "total_leaving_zat": 20000,
+    "unlisted_change_zat": 0
   },
   "review": {
     "account_commitment": "7b488d4ba37b06cb91341f86e86a4025bf182a34af7f4fd476a1eb822ee6dbb2",
@@ -48,6 +52,12 @@
       "fee_zat": 20000,
       "members": [
         {
+          "amounts": {
+            "change_zat": 280000,
+            "destination_zat": 280000,
+            "retained_zat": 280000,
+            "unlisted_change_zat": 0
+          },
           "change_index_unusual": false,
           "ordinal": 0,
           "review": {
@@ -214,8 +224,10 @@
       ],
       "presentation": {
         "action": "move",
+        "external_outgoing_zat": 0,
         "headline_zat": 280000,
-        "recipient_count": 0
+        "recipient_count": 0,
+        "unlisted_change_zat": 0
       },
       "total_leaving_zat": 20000,
       "verified_intermediates": []

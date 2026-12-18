@@ -104,8 +104,12 @@ class SigningIntentReview extends StatelessWidget {
     this.connectionWarning,
     this.terminalChangeIndexUnusual,
     this.memberCoinFunding,
+    this.memberAmounts,
     this.showOwnedPaymentRecipient = false,
-  });
+  }) : assert(
+         review == null || memberAmounts != null,
+         'A member review presents its Rust member amounts.',
+       );
   final int amountZat;
   final String action;
   final AccountDisplayName accountName;
@@ -116,6 +120,9 @@ class SigningIntentReview extends StatelessWidget {
   /// The frozen native member flag excludes intermediate change outputs.
   final bool? terminalChangeIndexUnusual;
   final CoinFunding? memberCoinFunding;
+
+  /// Rust's amounts for [review]; a round review carries its own.
+  final MemberReviewAmounts? memberAmounts;
 
   /// A batch member still shows its payment destination when it is owned.
   final bool showOwnedPaymentRecipient;
@@ -146,23 +153,13 @@ class SigningIntentReview extends StatelessWidget {
             if (!round.isIntermediateOutput(member.ordinal, output)) output,
       if (review != null) ..._primaryOutputs(review!),
     ];
-    // Owned internal change outside the recipients and verified intermediates.
-    // A shielded Sapling move already shows its owned outputs as recipients.
-    final internalChange = outputs.isEmpty
-        ? 0
-        : <SpendOutput>[
-                if (round?.isPayment == true)
-                  for (final member in round!.members)
-                    ...member.review.review.internalOutputs.where(
-                      (output) =>
-                          !round.isIntermediateOutput(member.ordinal, output),
-                    ),
-                ...?review?.internalOutputs,
-              ]
-              .where(
-                (output) => !outputs.any((shown) => identical(shown, output)),
-              )
-              .fold<int>(0, (total, output) => total + output.amountZat);
+    // Rust's owned change outside the shown recipients and verified
+    // intermediates. A shielded Sapling move already shows its owned outputs.
+    final internalChange = review != null
+        ? memberAmounts!.unlistedChangeZat
+        : round?.isPayment == true
+        ? round!.presentation.unlistedChangeZat
+        : 0;
     // Exclude only intermediates identified by the frozen native round. Final
     // owned destinations stay visible; dependencies remain in the details.
     if (outputs.isEmpty && round?.isPayment == true) {
@@ -256,11 +253,11 @@ class SigningIntentReview extends StatelessWidget {
               input.authorization == SpendInputAuthorization.required &&
               input.addressSource == SpendInputAddressSource.oneTime,
         );
-    final change = singlePayment
-        ? spends.single.outputs
-              .where((output) => output.role == SpendOutputRole.ownedInternal)
-              .fold<int>(0, (total, output) => total + output.amountZat)
-        : 0;
+    final change = !singlePayment
+        ? 0
+        : review != null
+        ? memberAmounts!.changeZat
+        : round!.members.single.amounts.changeZat;
     final ownedDestinations =
         voting == null && reviewProvesOwnedDestinations(spends);
     final privacy = internalOnly && action == ScreenCopy.youMove

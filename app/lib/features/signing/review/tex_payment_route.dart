@@ -15,6 +15,7 @@ import '../../../core/review/spend_review.dart';
 class TexPaymentRoute extends StatelessWidget {
   const TexPaymentRoute._({
     required this.network,
+    required this.vaultFundsZat,
     required this.temporaryAddress,
     required this.temporaryZat,
     required this.recipientAddress,
@@ -27,6 +28,7 @@ class TexPaymentRoute extends StatelessWidget {
 
   final SpendNetwork network;
   final String temporaryAddress, recipientAddress;
+  final int vaultFundsZat;
   final int temporaryZat, recipientZat, transferFeeZat, paymentFeeZat;
   final int networkFeeZat, totalLeavingZat;
 
@@ -48,6 +50,7 @@ class TexPaymentRoute extends StatelessWidget {
     if (temporary == null || recipient == null) throw const FormatException();
     return TexPaymentRoute._(
       network: round.network,
+      vaultFundsZat: round.presentation.vaultFundsZat!,
       temporaryAddress: temporary.address,
       temporaryZat: round.intermediates.single.valueZat,
       recipientAddress: recipient.address,
@@ -187,7 +190,7 @@ class TexPaymentRoute extends StatelessWidget {
           [
             _RouteAmount(
               label: 'Vault funds',
-              amount: network.amount(temporaryZat + transferFeeZat),
+              amount: network.amount(vaultFundsZat),
             ),
           ],
           fee: (ScreenCopy.texFundingFee, transferFeeZat),

@@ -1220,6 +1220,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                             .isPassphraseWallet,
                                                         review:
                                                             singleRoundReview!,
+                                                        retainedZat: roundReview
+                                                            .members
+                                                            .single
+                                                            .amounts
+                                                            .retainedZat,
                                                         outputs:
                                                             verifiedSpendOutputs(
                                                               singleRoundReview,

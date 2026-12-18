@@ -4,18 +4,16 @@ part of 'spend_review_details.dart';
 class SpendRetainedSummary extends StatelessWidget {
   const SpendRetainedSummary({
     super.key,
-    required this.outputs,
+    required this.retainedZat,
     this.primary = false,
   });
 
-  final List<VerifiedValueOutput> outputs;
+  /// Rust's retained amount for the member.
+  final int retainedZat;
   final bool primary;
 
   @override
   Widget build(BuildContext context) {
-    final retainedZat = outputs
-        .where((output) => output.ownership == VerifiedOutputOwnership.retained)
-        .fold<int>(0, (sum, output) => sum + output.amountZat);
     if (retainedZat == 0) return const SizedBox.shrink();
     final amount = VaultAmountText(
       retainedZat,
@@ -51,6 +49,7 @@ class SpendReviewSummary extends StatelessWidget {
     super.key,
     required this.review,
     required this.outputs,
+    required this.retainedZat,
     required this.accountLabel,
     required this.isPassphraseWallet,
     required this.outputIndexOffset,
@@ -61,6 +60,9 @@ class SpendReviewSummary extends StatelessWidget {
 
   final bool showSigningAccount, showFee, showDebit;
   final SpendReview review;
+
+  /// Rust's retained amount for [review].
+  final int retainedZat;
   final List<VerifiedValueOutput> outputs;
   final String accountLabel;
   final bool isPassphraseWallet;
@@ -135,7 +137,7 @@ class SpendReviewSummary extends StatelessWidget {
               semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
             ),
           SpendRetainedSummary(
-            outputs: outputs,
+            retainedZat: retainedZat,
             primary: review.payments.isEmpty,
           ),
           for (final (index, recipient) in recipients.indexed) ...[

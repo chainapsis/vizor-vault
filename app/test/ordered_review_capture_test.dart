@@ -57,7 +57,8 @@ void main() {
                 )
               : null;
           final spend = spendReviewFixture('three-mixed-recipients');
-          final amount = round?.paymentOutputZat ?? spend.externalPaymentZat;
+          final amount =
+              round?.presentation.headlineZat ?? spend.externalPaymentZat;
           final approval = ScreenCopy.slideTo(
             ScreenCopy.sendAmountVerb(formatReviewZecAmount(amount)),
           );
@@ -88,10 +89,16 @@ void main() {
                           amountZat: amount,
                           action: ScreenCopy.youSend,
                           review: ordered ? null : spend,
+                          memberAmounts: syntheticMemberAmounts(
+                            ordered ? null : spend,
+                          ),
                           roundReview: round,
                           accountName: AccountDisplayName.defaultAccount0,
                           detailsContent: round == null
-                              ? SpendReviewBody(review: spend)
+                              ? SpendReviewBody(
+                                  review: spend,
+                                  retainedZat: syntheticRetainedZat(spend),
+                                )
                               : SigningRoundReviewBody(review: round),
                         ),
                       ),

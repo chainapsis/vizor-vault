@@ -118,8 +118,12 @@ void main() {
                           accountName: AccountDisplayName.defaultAccount0,
                           roundReview: round,
                           review: spend,
+                          memberAmounts: syntheticMemberAmounts(spend),
                           detailsContent: round == null
-                              ? SpendReviewBody(review: spend!)
+                              ? SpendReviewBody(
+                                  review: spend!,
+                                  retainedZat: syntheticRetainedZat(spend),
+                                )
                               : SigningRoundReviewBody(review: round),
                         ),
                       ),
