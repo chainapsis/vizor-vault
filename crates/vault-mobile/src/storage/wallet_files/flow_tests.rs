@@ -1,0 +1,343 @@
+use super::*;
+use crate::storage::{
+    files::{FaultStage, arm_fault, arm_fault_after},
+    with_wallet,
+};
+use std::{fs, io, os::unix::fs::PermissionsExt, path::PathBuf};
+use vault_store::multi_wallet::RootRecord;
+use zeroize::Zeroizing;
+
+struct Fixture {
+    root: PathBuf,
+    directory: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let root = std::env::temp_dir().join(format!("vault-wallet-flow-{}", hex::encode(nonce)));
+        fs::create_dir_all(&root).unwrap();
+        let directory = root.join("vault-root-v1");
+        crate::storage::reset_for_test();
+        use std::os::unix::ffi::OsStrExt;
+        let path = directory.as_os_str().as_bytes().to_vec();
+        // SAFETY: path is live and host tests use Android-like null protection.
+        let status = unsafe {
+            crate::vault_storage_install(
+                crate::storage::VAULT_STORAGE_AREA_VAULT,
+                path.as_ptr(),
+                path.len(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, crate::native_api::VaultNativeStatus::Ok);
+        Self { root, directory }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.join(name)
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        fs::read(self.path(name)).ok()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        crate::storage::reset_for_test();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+struct Reply {
+    code: u32,
+    token: Vec<u8>,
+    counter: Vec<u8>,
+    doc: Vec<u8>,
+    extra: Zeroizing<Vec<u8>>,
+}
+
+fn call(command: u32, fields: [&[u8]; 8]) -> Reply {
+    let mut input = Zeroizing::new(Vec::new());
+    for field in fields {
+        input.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        input.extend_from_slice(field);
+    }
+    // SAFETY: The owned immutable bounded input stays live until the ABI returns.
+    let result = unsafe { crate::vault_wallet_call(command, input.as_ptr(), input.len()) };
+    assert_eq!(result.status, crate::native_api::VaultNativeStatus::Ok);
+    // SAFETY: The successful ABI result owns this allocation until paired free.
+    let bytes = Zeroizing::new(unsafe {
+        std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
+    });
+    // SAFETY: This exact successful allocation is freed once.
+    unsafe { crate::vault_mobile_free(result.response) };
+    let code = u32::from_be_bytes(bytes[..4].try_into().unwrap());
+    let token = bytes[12..44].to_vec();
+    let mut cursor = 44;
+    let mut next = || {
+        let n = u32::from_be_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+        cursor += 4;
+        let value = bytes[cursor..cursor + n].to_vec();
+        cursor += n;
+        value
+    };
+    Reply {
+        code,
+        token,
+        counter: next(),
+        doc: next(),
+        extra: Zeroizing::new(next()),
+    }
+}
+
+fn clock() -> [u8; 24] {
+    let mut bytes = [0; 24];
+    bytes[..16].fill(1);
+    bytes
+}
+
+fn material() -> Zeroizing<[u8; 80]> {
+    let mut words = [0; 24];
+    words[23] = 102;
+    vault_store::native_vault::VaultDraft::restore_for_network(
+        &words,
+        vault_protocol::NetworkId::Mainnet,
+    )
+    .unwrap()
+    .complete_restore()
+    .unwrap()
+    .protected_payload()
+    .unwrap()
+}
+
+fn bootstrap(f: &Fixture) -> (Vec<u8>, Vec<u8>) {
+    assert_eq!(call(6, [&[]; 8]).code, 0);
+    let root = call(0, [&[]; 8]).extra.to_vec();
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let store_id = RootRecord::from_protected_record(&root).unwrap().store_id();
+    with_wallet(|files| files.create_document(&empty, &store_id)).unwrap();
+    assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
+    (root, empty)
+}
+
+fn commit(token: &[u8]) -> Reply {
+    call(33, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+fn ack(token: &[u8]) -> Reply {
+    call(4, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+fn cancel(token: &[u8]) -> Reply {
+    call(10, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+fn reserve(root: &[u8]) -> Reply {
+    let now = clock();
+    call(
+        2,
+        [
+            root,
+            &[],
+            &[],
+            &[],
+            &[],
+            &now,
+            &[],
+            &[crate::wallet_api::ENTRY_ADD],
+        ],
+    )
+}
+
+fn probe(root: &[u8], doc: &[u8], reserved: &Reply) -> Reply {
+    let now = clock();
+    call(
+        3,
+        [
+            root,
+            doc,
+            &reserved.counter,
+            b"012345",
+            material().as_slice(),
+            &now,
+            &reserved.token,
+            &[],
+        ],
+    )
+}
+
+fn finish_add(root: &[u8], empty: &[u8], prepared: &Reply, committed: &Reply) -> Reply {
+    call(
+        9,
+        [
+            root,
+            empty,
+            &prepared.counter,
+            &[],
+            material().as_slice(),
+            &[],
+            &committed.token,
+            &[],
+        ],
+    )
+}
+
+fn positive_token(token: &[u8]) -> bool {
+    token.len() == 32 && token.iter().any(|byte| *byte != 0)
+}
+
+fn prepare_staged(root: &[u8], empty: &[u8]) -> (Reply, Reply, Reply, Reply) {
+    let reserved = reserve(root);
+    assert_eq!(reserved.code, crate::wallet_api::OK);
+    let prepared = probe(root, empty, &reserved);
+    assert_eq!(prepared.code, crate::wallet_api::PENDING);
+    assert_eq!(commit(&prepared.token).code, crate::wallet_api::OK);
+    let committed = ack(&prepared.token);
+    assert_eq!(committed.code, crate::wallet_api::OK);
+    let staged = finish_add(root, empty, &prepared, &committed);
+    assert_eq!(staged.code, crate::wallet_api::PENDING);
+    (reserved, prepared, committed, staged)
+}
+
+#[test]
+fn reserve_commit_ack_success_persists_counter_and_document() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    // Old field contract is rejected only when document/counter are supplied.
+    let rejected = call(
+        2,
+        [
+            &root,
+            &empty,
+            &[],
+            &[],
+            &[],
+            &clock(),
+            &[],
+            &[crate::wallet_api::ENTRY_ADD],
+        ],
+    );
+    assert_eq!(rejected.code, crate::wallet_api::INVALID);
+    let reserved = reserve(&root);
+    assert_eq!(reserved.code, crate::wallet_api::OK);
+    assert!(positive_token(&reserved.token));
+    assert_eq!(reserved.counter.len(), COUNTER_BYTES);
+    assert_eq!(f.read("attempts.bin"), Some(reserved.counter.clone()));
+    let prepared = probe(&root, &empty, &reserved);
+    assert_eq!(prepared.code, crate::wallet_api::PENDING);
+    assert_eq!(prepared.doc, empty);
+    assert_eq!(commit(&prepared.token).code, crate::wallet_api::OK);
+    let committed = ack(&prepared.token);
+    assert_eq!(committed.code, crate::wallet_api::OK);
+    let staged = finish_add(&root, &empty, &prepared, &committed);
+    assert_eq!(staged.code, crate::wallet_api::PENDING);
+    assert_eq!(staged.doc.len(), DOCUMENT_BYTES);
+    assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(f.read("wallets.bin"), Some(staged.doc.clone()));
+    assert_eq!(f.read("attempts.bin"), Some(staged.counter.clone()));
+    let done = ack(&staged.token);
+    assert_eq!(done.code, crate::wallet_api::OK);
+    assert!(done.extra.is_empty());
+}
+
+#[test]
+fn reserve_write_failure_returns_storage_without_a_token() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, _) = bootstrap(&f);
+    arm_fault(FaultStage::BeforeRename, || {
+        Err(io::Error::other("injected counter write failure"))
+    });
+    let reserved = reserve(&root);
+    assert_eq!(reserved.code, crate::wallet_api::STORAGE);
+    assert!(!positive_token(&reserved.token));
+    assert_eq!(f.read("attempts.bin"), None);
+}
+
+#[test]
+fn reserve_readback_failure_returns_storage_without_a_token() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, _) = bootstrap(&f);
+    let path = f.path("attempts.bin");
+    arm_fault(FaultStage::AfterRename, move || {
+        fs::write(&path, vec![0u8; COUNTER_BYTES])
+    });
+    let reserved = reserve(&root);
+    assert_eq!(reserved.code, crate::wallet_api::STORAGE);
+    assert!(!positive_token(&reserved.token));
+}
+
+#[test]
+fn commit_document_write_failure_keeps_original_and_allows_cancel() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+    // Skip the counter rename; fail the following document rename before it happens.
+    arm_fault_after(FaultStage::BeforeRename, 1, || {
+        Err(io::Error::other("injected document write failure"))
+    });
+    let failed = commit(&staged.token);
+    assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
+    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_eq!(cancel(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(f.read("wallets.bin"), Some(empty));
+}
+
+#[test]
+fn commit_document_readback_failure_latches_uncertainty_and_refuses_cancel() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+    let path = f.path("wallets.bin");
+    arm_fault_after(FaultStage::AfterRename, 1, move || {
+        fs::write(&path, vec![0u8; DOCUMENT_BYTES])
+    });
+    let failed = commit(&staged.token);
+    assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    let _ = cancel(&staged.token);
+    assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert_ne!(f.read("wallets.bin"), Some(empty));
+}
+
+#[test]
+fn cancel_at_reserve_probe_and_before_commit_keeps_files_unchanged() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    // Cancel directly after reserve: the counter checkpoint is already durable
+    // and is not refunded.
+    let reserved = reserve(&root);
+    assert_eq!(reserved.code, crate::wallet_api::OK);
+    assert_eq!(cancel(&reserved.token).code, crate::wallet_api::OK);
+    assert_eq!(f.read("attempts.bin"), Some(reserved.counter.clone()));
+    assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
+    // Cancel after probe before commit leaves the document untouched and the
+    // prepared owner retirable without a native proof field.
+    let reserved = reserve(&root);
+    assert_eq!(reserved.code, crate::wallet_api::OK);
+    let prepared = probe(&root, &empty, &reserved);
+    assert_eq!(prepared.code, crate::wallet_api::PENDING);
+    assert_eq!(cancel(&prepared.token).code, crate::wallet_api::OK);
+    assert_eq!(f.read("wallets.bin"), Some(empty));
+}
+
+#[test]
+fn cancel_after_durable_commit_locks_instead_of_forgetting_document_change() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+    assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(f.read("wallets.bin"), Some(staged.doc.clone()));
+    assert_ne!(cancel(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(f.read("wallets.bin"), Some(staged.doc));
+}

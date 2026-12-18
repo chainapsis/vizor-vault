@@ -111,6 +111,12 @@ struct Reserved {
     budget: AttemptBudget,
     reservation: AttemptReservation,
     operation: Operation,
+    session_fence: Option<[u8; 8]>,
+}
+/// Bytes durably written and read back by the commit command for ACK.
+struct Receipt {
+    counter: Vec<u8>,
+    document: Vec<u8>,
 }
 struct Proof {
     draft: Option<Box<VaultNativeToken>>,
@@ -176,6 +182,8 @@ struct Prepared {
     document: Vec<u8>,
     counter: Vec<u8>,
     publication: Publication,
+    receipt: Option<Receipt>,
+    session_fence: Option<[u8; 8]>,
 }
 thread_local! {
     static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -492,18 +500,7 @@ fn publish(epoch: u64, token: GateToken, entry: Entry) -> Result<(), MultiWallet
             .is_some_and(|deadline| deadline <= Instant::now())
     {
         drop(gate);
-        let unpublished = match &entry {
-            Entry::Prepared(prepared)
-                if matches!(
-                    &prepared.publication,
-                    Publication::Changed(..) | Publication::Removal(_)
-                ) =>
-            {
-                Some(prepared.original_document.clone())
-            }
-            _ => None,
-        };
-        retire_claim(epoch, token, entry, unpublished.as_deref())?;
+        retire_claim(epoch, token, entry)?;
         return Err(MultiWalletError::StaleSelection);
     }
     if matches!(entry, Entry::Cancelling(_)) {
@@ -547,35 +544,28 @@ fn clear_claim(epoch: u64) {
 
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
-fn retire_claim(
-    epoch: u64,
-    handle: GateToken,
-    entry: Entry,
-    unchanged_document: Option<&[u8]>,
-) -> Result<bool, MultiWalletError> {
-    if matches!(
-        &entry,
-        Entry::Prepared(Prepared {
-            publication: Publication::Changed(..) | Publication::Removal(_),
-            ..
-        })
-    ) {
-        if let Entry::Prepared(prepared) = &entry
-            && unchanged_document.is_some_and(|document| {
-                !document.is_empty() && document == prepared.original_document
-            })
-        {
-            // Native attests exact current readback under the same single-writer
-            // and action-owner fence used for publication. A counter settlement
-            // is not refunded. Rust binds the evidence to this exact candidate.
+fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
+    if let Entry::Prepared(prepared) = &entry
+        && matches!(
+            &prepared.publication,
+            Publication::Open(..) | Publication::Changed(..) | Publication::Removal(_)
+        )
+    {
+        let unchanged = crate::storage::with_wallet(|files| files.document())
+            .ok()
+            .flatten()
+            .is_some_and(|document| !document.is_empty() && document == prepared.original_document);
+        if unchanged {
+            // Rust reads the exact current document under its writer owner. A
+            // counter settlement is not refunded. The readback is bound to this
+            // exact candidate before clearing the claim.
             drop(entry);
             clear_claim(epoch);
             return Ok(false);
         }
-        // Rust cannot distinguish pre-write cancellation from a durable native
-        // write whose ACK has not arrived. Invalidate the former selected key,
-        // and require authenticated storage reconciliation instead of claiming
-        // that no mutation happened.
+        // The document may already hold a durable mutation whose ACK has not
+        // arrived. Invalidate the selected key and require authenticated storage
+        // reconciliation instead of claiming that no mutation happened.
         drop(entry);
         let _ = selection::lock();
         return Err(MultiWalletError::InvalidDocument);
@@ -668,7 +658,7 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
             drop(entry);
             let _ = selection::lock();
         } else {
-            retire_claim(epoch, handle, entry, None)?;
+            retire_claim(epoch, handle, entry)?;
         }
     }
     Ok(())
@@ -793,6 +783,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         2 => authorization::reserve(f),
         3 => authorization::probe(f),
         4 => settlement::acknowledge(f),
+        33 => settlement::commit(f),
         5 => {
             let _worker = Worker::begin();
             let root = RootRecord::from_protected_record(f[0])?;
@@ -898,7 +889,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             fields[4] = payload.as_slice();
             addition::finish_addition(fields, Some(token))
         }
-        10 => settlement::cancel(f[6], f[1]),
+        10 => settlement::cancel(f),
         13 => Ok(response(
             OK,
             0,
@@ -989,6 +980,8 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                                 committed: None,
                             },
                         ),
+                        receipt: None,
+                        session_fence: None,
                     },
                 )
             })();

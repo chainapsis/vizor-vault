@@ -168,6 +168,8 @@ pub(super) fn finish_addition(
                         committed: None,
                     },
                 ),
+                receipt: None,
+                session_fence: None,
             },
         )
     })();

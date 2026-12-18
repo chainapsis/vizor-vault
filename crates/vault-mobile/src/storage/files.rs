@@ -348,17 +348,29 @@ impl Directory {
     }
 
     pub(crate) fn write_atomic(&self, name: &CStr, bytes: &[u8]) -> io::Result<()> {
-        self.require_directory()?;
-        self.require_replaceable(name)?;
-        fault(FaultStage::BeforeWrite)?;
+        self.write_atomic_disposition(name, bytes)
+            .map_err(|(error, _)| error)
+    }
+
+    /// Reports whether the target name may already point at the new bytes.
+    pub(crate) fn write_atomic_disposition(
+        &self,
+        name: &CStr,
+        bytes: &[u8],
+    ) -> Result<(), (io::Error, bool)> {
+        self.require_directory().map_err(|error| (error, false))?;
+        self.require_replaceable(name)
+            .map_err(|error| (error, false))?;
+        fault(FaultStage::BeforeWrite).map_err(|error| (error, false))?;
         let mut nonce = [0u8; 8];
-        getrandom::fill(&mut nonce).map_err(|_| io::Error::other("random source unavailable"))?;
-        let name_text = name.to_str().map_err(|_| invalid())?;
+        getrandom::fill(&mut nonce)
+            .map_err(|_| (io::Error::other("random source unavailable"), false))?;
+        let name_text = name.to_str().map_err(|_| (invalid(), false))?;
         if name_text.is_empty() || name_text.contains('/') || name_text.len() > 48 {
-            return Err(invalid());
+            return Err((invalid(), false));
         }
         let temporary = CString::new(format!(".{name_text}.{}.tmp", hex::encode(nonce)))
-            .map_err(|_| invalid())?;
+            .map_err(|_| (invalid(), false))?;
         // SAFETY: directory owns a live fd; temporary is a fixed bounded
         // basename; the mode creates a private regular file exactly once.
         let descriptor = unsafe {
@@ -375,7 +387,7 @@ impl Directory {
             )
         };
         if descriptor < 0 {
-            return Err(io::Error::last_os_error());
+            return Err((io::Error::last_os_error(), false));
         }
         let mut file = unsafe { File::from_raw_fd(descriptor) };
         let mut renamed = false;
@@ -423,7 +435,7 @@ impl Directory {
                 libc::unlinkat(self.fd.as_raw_fd(), temporary.as_ptr(), 0);
             }
         }
-        outcome
+        outcome.map_err(|error| (error, renamed))
     }
 
     pub(crate) fn sync_directory(&self) -> io::Result<()> {

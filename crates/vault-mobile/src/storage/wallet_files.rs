@@ -66,8 +66,54 @@ impl WalletFiles {
         self.read(DOCUMENT, DOCUMENT_BYTES)
     }
 
+    pub(crate) fn document_required(&self) -> io::Result<Vec<u8>> {
+        self.document()?.ok_or_else(invalid)
+    }
+
     pub(crate) fn counter(&self) -> io::Result<Option<Vec<u8>>> {
         self.read(COUNTER, COUNTER_BYTES)
+    }
+
+    fn read_back(&self, name: &CStr, expected: &[u8]) -> io::Result<()> {
+        match self.read(name, expected.len())? {
+            Some(bytes) if bytes == expected => Ok(()),
+            _ => Err(invalid()),
+        }
+    }
+
+    /// Writes and reads back one attempt checkpoint. Counter replacement never
+    /// latches custody uncertainty.
+    pub(crate) fn persist_counter(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() != COUNTER_BYTES {
+            return Err(invalid());
+        }
+        self.require_available()?;
+        self.directory.write_atomic(COUNTER, bytes)?;
+        self.read_back(COUNTER, bytes)
+    }
+
+    /// Writes and reads back the custody document. A failure before rename is
+    /// retryable; any replacement attempt or readback mismatch latches
+    /// uncertainty, as does an uncertain writer.
+    pub(crate) fn persist_document(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if bytes.len() != DOCUMENT_BYTES {
+            return Err(invalid());
+        }
+        self.require_available()?;
+        match self.directory.write_atomic_disposition(DOCUMENT, bytes) {
+            Ok(()) => {}
+            Err((error, replaced)) => {
+                if replaced {
+                    self.uncertain = true;
+                }
+                return Err(error);
+            }
+        }
+        if let Err(error) = self.read_back(DOCUMENT, bytes) {
+            self.uncertain = true;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn root_record(&self) -> io::Result<Option<Vec<u8>>> {
@@ -214,5 +260,7 @@ impl WalletFiles {
     }
 }
 
+#[cfg(test)]
+mod flow_tests;
 #[cfg(test)]
 mod tests;

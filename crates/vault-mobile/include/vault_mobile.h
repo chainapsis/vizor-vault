@@ -469,7 +469,12 @@ typedef struct VaultNativeFinishResult {
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
  * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
- * 22 selected credential identity.
+ * 22 selected credential identity,33 commit staged owner.
+ * Commands 2,4,10 and 33 carry no document or counter field: Rust reads the wallet
+ * files under the installed vault area. Reserve persists and reads back the counter
+ * under GATE before returning a token. Commit writes the counter, rechecks its lock
+ * and selection fences, writes the changed document, and keeps the durable receipt
+ * for ACK. Cancel derives the unchanged-document proof from Rust's own writer view.
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.

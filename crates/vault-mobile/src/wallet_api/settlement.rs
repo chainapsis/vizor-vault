@@ -1,9 +1,15 @@
 use super::*;
 
 pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if f.iter()
+        .enumerate()
+        .any(|(i, field)| i != 6 && !field.is_empty())
+    {
+        return Err(MultiWalletError::InvalidInput);
+    }
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Prepared(mut prepared) = entry else {
-        if retire_claim(epoch, handle, entry, None)? {
+        if retire_claim(epoch, handle, entry)? {
             return pending_reply(f[6]);
         }
         return Err(MultiWalletError::InvalidAttempt);
@@ -13,15 +19,23 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         &prepared.publication,
         Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
     );
-    if prepared.counter != f[2] || prepared.document != f[1] {
-        if must_lock_on_failure {
-            drop(prepared);
-            let _ = selection::lock();
-        } else {
-            retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
+    let receipt = match prepared.receipt.take() {
+        Some(receipt)
+            if receipt.counter == prepared.counter && receipt.document == prepared.document =>
+        {
+            receipt
         }
-        return Err(MultiWalletError::InvalidDocument);
-    }
+        _ => {
+            if must_lock_on_failure {
+                drop(prepared);
+                let _ = selection::lock();
+            } else {
+                retire_claim(epoch, handle, Entry::Prepared(prepared))?;
+            }
+            return Err(MultiWalletError::InvalidDocument);
+        }
+    };
+    let acknowledged = receipt.document.as_slice();
     let result = (|| {
         if let Publication::Opening(ticket, _, _) = &prepared.publication {
             let status = selection::poll_switch(ticket);
@@ -30,13 +44,13 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return pending_reply(f[6]);
             }
             if status != VaultNativeStatus::Ok {
-                retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
+                retire_claim(epoch, handle, Entry::Prepared(prepared))?;
                 return Err(MultiWalletError::StaleSelection);
             }
         }
         let status = match prepared.publication {
             Publication::Open(ticket, opened, proof) => {
-                let committed = proof.acknowledge(f[1])?;
+                let committed = proof.acknowledge(acknowledged)?;
                 let ticket = selection::commit_setup_switch(ticket)
                     .map_err(|_| MultiWalletError::StaleSelection)?;
                 let status = selection::poll_switch(&ticket);
@@ -62,9 +76,11 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 }
                 status
             }
-            Publication::Changed(action, selected, proof) => {
-                selection::commit_passcode_change(action, selected, &proof.acknowledge(f[1])?)
-            }
+            Publication::Changed(action, selected, proof) => selection::commit_passcode_change(
+                action,
+                selected,
+                &proof.acknowledge(acknowledged)?,
+            ),
             Publication::AdditionAuthorization(ticket, addition, lifetime) => {
                 if !selection::setup_is_current(&ticket) {
                     return Err(MultiWalletError::StaleSelection);
@@ -203,7 +219,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 return Ok(reply);
             }
             Publication::Removal(removal) => {
-                let mut removal = removal.acknowledge(f[1])?;
+                let mut removal = removal.acknowledge(acknowledged)?;
                 let status = selection::commit_remove(&mut removal);
                 if status == VaultNativeStatus::Pending {
                     prepared.publication = Publication::RemovalDraining(removal);
@@ -244,10 +260,81 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     result
 }
 
-pub(super) fn cancel(
-    handle: &[u8],
-    unchanged_document: &[u8],
-) -> Result<Vec<u8>, MultiWalletError> {
+pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if f.iter()
+        .enumerate()
+        .any(|(i, field)| i != 6 && !field.is_empty())
+    {
+        return Err(MultiWalletError::InvalidInput);
+    }
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
+    let Entry::Prepared(mut prepared) = entry else {
+        if retire_claim(epoch, handle, entry)? {
+            return pending_reply(f[6]);
+        }
+        return Err(MultiWalletError::InvalidAttempt);
+    };
+    if prepared.receipt.is_some() {
+        publish(epoch, handle, Entry::Prepared(prepared))?;
+        return Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]));
+    }
+    let counter = prepared.counter.clone();
+    let document = prepared.document.clone();
+    let changes_document = document != prepared.original_document;
+    if crate::storage::with_wallet(|files| files.persist_counter(&counter)).is_err() {
+        // Counter replacement is not a document mutation. Return the same
+        // staged owner so native may retry or produce the unchanged proof.
+        publish(epoch, handle, Entry::Prepared(prepared))?;
+        return Ok(response(STORAGE, 0, &EMPTY_TOKEN, &[], &[], &[]));
+    }
+    // Between the durable counter and the optional document write, recheck
+    // Rust's own lock fence and the received selected-session epoch. Storage
+    // leaf locks are never held while taking these owner locks.
+    let lock_current = gate()
+        .map(|gate| gate.epoch == epoch && gate.busy)
+        .unwrap_or(false);
+    let session_current = match prepared.session_fence {
+        Some(expected) => selection::session().ok() == Some(expected),
+        None => true,
+    };
+    if !lock_current || !session_current {
+        drop(prepared);
+        clear_claim(epoch);
+        let _ = selection::lock();
+        return Err(MultiWalletError::StaleSelection);
+    }
+    if changes_document {
+        let outcome = crate::storage::with_wallet(|files| {
+            let written = files.persist_document(&document).is_ok();
+            Ok((written, files.is_uncertain()))
+        });
+        match outcome {
+            Ok((true, _)) => {}
+            Ok((false, false)) => {
+                publish(epoch, handle, Entry::Prepared(prepared))?;
+                return Ok(response(STORAGE, 0, &EMPTY_TOKEN, &[], &[], &[]));
+            }
+            _ => {
+                drop(prepared);
+                clear_claim(epoch);
+                let _ = selection::lock();
+                return Err(MultiWalletError::InvalidDocument);
+            }
+        }
+    }
+    prepared.receipt = Some(Receipt { counter, document });
+    publish(epoch, handle, Entry::Prepared(prepared))?;
+    Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
+}
+
+pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if f.iter()
+        .enumerate()
+        .any(|(i, field)| i != 6 && !field.is_empty())
+    {
+        return Err(MultiWalletError::InvalidInput);
+    }
+    let handle = f[6];
     if handle.len() != 32 || handle == EMPTY_TOKEN {
         return Err(MultiWalletError::InvalidAttempt);
     }
@@ -295,12 +382,7 @@ pub(super) fn cancel(
         }
     };
     if let Some((_worker, epoch, claimed, entry)) = entry
-        && retire_claim(
-            epoch,
-            claimed,
-            entry,
-            (!unchanged_document.is_empty()).then_some(unchanged_document),
-        )?
+        && retire_claim(epoch, claimed, entry)?
     {
         return pending_reply(handle);
     }
