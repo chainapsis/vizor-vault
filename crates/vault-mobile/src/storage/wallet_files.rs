@@ -2,7 +2,7 @@
 //! installed vault directory. Every file operation is anchored to the held
 //! directory descriptor and serialized by the storage area lock.
 
-use std::{ffi::CStr, io, path::PathBuf};
+use std::{ffi::CStr, io};
 
 use super::files::Directory;
 use zeroize::Zeroizing;
@@ -536,7 +536,7 @@ impl WalletFiles {
     pub(crate) fn reset_test_files(&mut self) {
         use std::os::unix::ffi::OsStrExt;
         let path = self.directory.path_for_test();
-        let base = PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()));
+        let base = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()));
         for name in [DOCUMENT, COUNTER, JOURNAL, ROOT_RECORD] {
             let full = base.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
             let _ = std::fs::remove_file(full);
@@ -553,7 +553,7 @@ impl WalletFiles {
             _ => return Err(invalid()),
         };
         let path = self.directory.path_for_test();
-        let full = PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()))
+        let full = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes()))
             .join(std::ffi::OsStr::from_bytes(target.to_bytes()));
         if bytes.is_empty() {
             match std::fs::remove_file(&full) {
