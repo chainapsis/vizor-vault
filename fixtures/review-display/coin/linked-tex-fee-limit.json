@@ -25,6 +25,7 @@
       "members": [
         {
           "change_index_unusual": false,
+          "coin_funding": "quantum_safe",
           "ordinal": 0,
           "review": {
             "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
@@ -139,6 +140,7 @@
         },
         {
           "change_index_unusual": false,
+          "coin_funding": "transparent",
           "ordinal": 1,
           "review": {
             "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
@@ -266,6 +268,8 @@
       ],
       "presentation": {
         "action": "tex_payment",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "tex_payment",
         "headline_zat": 1,
         "recipient_count": 2
       },
