@@ -16,8 +16,9 @@ use crate::Error;
 
 const HEADER_LEN: usize = 8;
 const MAX_COLLECTION_ITEMS: usize = 1024;
-// Allocation ceiling only. Each validator applies its own lower semantic action policy.
-const MAX_PREFLIGHT_ACTIONS: usize = 64;
+// Allocation ceiling only, at the semantic per-pool policy: each validator
+// applies its own action limits after parsing.
+const MAX_PREFLIGHT_ACTIONS: usize = vault_protocol::signing_limits::MAX_ACTIONS_PER_POOL;
 
 #[derive(Default)]
 struct PreflightState {

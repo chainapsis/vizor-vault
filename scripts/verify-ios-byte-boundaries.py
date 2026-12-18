@@ -21,8 +21,8 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = 'd3e57fd2f461083d62ddeaf08b4d29817fe7db554351bffb103f54c31dde4f01'
-BOUNDARY_REVIEW_SHA256 = '5e3b2c44772dc7c59d6d83adc03060285533caca33a2f116447edec718019dce'
+MANIFEST_SHA256 = '246fcf7d3af4199156b4fd69eede7c00ea41d254c711cba9dd97ad60993d709e'
+BOUNDARY_REVIEW_SHA256 = '41a043d408a980f976cdeae892505648b12e5466faf2e05b0cb7cd0f70ffc1c4'
 RECOVERY_REVIEW_SHA256 = '091b635e6477ad1c7e194787e5aff869a7a97a1914d963cd349508f3224b19bc'
 REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
@@ -34,41 +34,41 @@ RECORD_KEYS = {
     "sourceParts", "sourceRelation", "urPayloadBytes", "urPayloadSha256",
 }
 CASES = ({'id': 'pczt-at-limit',
-  'sourceParts': 65,
-  'acceptedAttempts': 65,
-  'deliveredAttempts': 65,
-  'acceptedCumulativeBytes': 135925,
-  'cumulativeFrameBytes': 135925,
-  'maxFrameBytes': 2092,
-  'framesJsonBytes': 136610,
-  'framesSha256': 'edd0b6ee3e6b6bdc372098d7c19db7a28be23bd99b7041b9069824d5a67c4d2e',
-  'payloadBytes': 65690,
-  'payloadSha256': 'a7dcc324c4299ff3915a560f6349e33ed0e2842557ebc53698df54bd36534038',
-  'urPayloadBytes': 65690,
-  'urPayloadSha256': 'a7dcc324c4299ff3915a560f6349e33ed0e2842557ebc53698df54bd36534038',
-  'pcztBytes': 65536,
+  'sourceParts': 128,
+  'acceptedAttempts': 128,
+  'deliveredAttempts': 128,
+  'acceptedCumulativeBytes': 271206,
+  'cumulativeFrameBytes': 271206,
+  'maxFrameBytes': 2120,
+  'framesJsonBytes': 272396,
+  'framesSha256': '46596675e416675c14585ed0ed897c80cca9b6a7f4539796afee6736a8cbdf82',
+  'payloadBytes': 130997,
+  'payloadSha256': '192fc908aa013a02c1e984e01cf6e2fc1fe9a1e3b842b74e74933057de97f362',
+  'urPayloadBytes': 130997,
+  'urPayloadSha256': '192fc908aa013a02c1e984e01cf6e2fc1fe9a1e3b842b74e74933057de97f362',
+  'pcztBytes': 130843,
   'category': 'review',
   'terminal': 'preflightComplete',
   'protocolTerminal': None,
-  'reviewSha256': '5e3b2c44772dc7c59d6d83adc03060285533caca33a2f116447edec718019dce',
+  'reviewSha256': '41a043d408a980f976cdeae892505648b12e5466faf2e05b0cb7cd0f70ffc1c4',
   'sourceRelation': 'metadata-only mutation of test-immediate-17'},
  {'id': 'pczt-over-limit',
-  'sourceParts': 65,
-  'acceptedAttempts': 64,
-  'deliveredAttempts': 65,
-  'acceptedCumulativeBytes': 133833,
-  'cumulativeFrameBytes': 135925,
-  'maxFrameBytes': 2092,
-  'framesJsonBytes': 136612,
-  'framesSha256': 'bb2eb6128ef045746487be42e6a133e576e6b4b9bbac36aa0beb923a757ace85',
-  'payloadBytes': 65691,
-  'payloadSha256': 'b7fb0f56e2f9b2a595f1d286c75837e72018a8e12ececcf55f799d1378eb13ec',
-  'urPayloadBytes': 65691,
-  'urPayloadSha256': 'b7fb0f56e2f9b2a595f1d286c75837e72018a8e12ececcf55f799d1378eb13ec',
-  'pcztBytes': 65537,
+  'sourceParts': 128,
+  'acceptedAttempts': 127,
+  'deliveredAttempts': 128,
+  'acceptedCumulativeBytes': 269086,
+  'cumulativeFrameBytes': 271206,
+  'maxFrameBytes': 2120,
+  'framesJsonBytes': 272398,
+  'framesSha256': 'b0183a1cbcbc6f69082f0872d0dcb7eb5d77e01c0a8651cfb44ee82948c319a2',
+  'payloadBytes': 130998,
+  'payloadSha256': 'dfdde3d5141fc5e3eb2ac1d5dba20ad248d12fa8643bef484334b5fdd152777c',
+  'urPayloadBytes': 130998,
+  'urPayloadSha256': 'dfdde3d5141fc5e3eb2ac1d5dba20ad248d12fa8643bef484334b5fdd152777c',
+  'pcztBytes': 130844,
   'category': 'resource_limit',
   'terminal': 'resource_limit',
-  'protocolTerminal': 'PcztTooLarge(65537)',
+  'protocolTerminal': 'PcztTooLarge(130844)',
   'reviewSha256': None,
   'sourceRelation': 'synthetic one-byte extension of the metadata boundary '
                     'PCZT'},
@@ -200,7 +200,9 @@ def _validate_record(root, record, spec):
     review = None
     if spec["reviewSha256"]:
         review_data = regular_bytes(root / record["expectedReview"], 16 * 1024)
-        if len(review_data) != 8344 or sha256(review_data) != spec["reviewSha256"]:
+        # The boundary review prints a six-digit signer PCZT size.
+        review_bytes = 8345 if spec["id"] == "pczt-at-limit" else 8344
+        if len(review_data) != review_bytes or sha256(review_data) != spec["reviewSha256"]:
             raise RuntimeError(f"Byte-boundary review changed for {spec['id']}")
         review = json.loads(review_data)
         if (not isinstance(review, dict) or review.get("network") != "testnet"
@@ -221,7 +223,7 @@ def validate_fixture_root(root):
     if inventory != sorted(expected) or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Byte-boundary fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 16 * 1024)
-    if len(manifest_data) != 6931 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 6946 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Byte-boundary manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {"cases", "limits", "metadataMutation", "notEstablished", "recovery", "schema",
@@ -236,11 +238,11 @@ def validate_fixture_root(root):
             or manifest.get("sourceRequestSha256") != "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
             or manifest.get("sourcePcztBytes") != 20_674
             or manifest.get("sourcePcztSha256") != "382ec66b1e97706dbff095ae100fc6baf21275ea1b0d57b8990c98b7c5266bf3"
-            or manifest.get("limits") != {"pcztBytes": 65_536, "envelopeBytes": 131_072,
+            or manifest.get("limits") != {"pcztBytes": 130_843, "envelopeBytes": 131_072,
                                            "fragmentDataBytes": 1_024, "sourceParts": 256,
                                            "fragmentTextBytes": 4_096, "cumulativeUrBytes": 1_572_864}
             or manifest.get("metadataMutation") != {"scope": "global proprietary", "maxKeyBytes": 1_024,
-                "maxValueBytes": 1_024, "exactPcztBytes": 65_536, "economicInvariant": True,
+                "maxValueBytes": 1_024, "exactPcztBytes": 130_843, "economicInvariant": True,
                 "unchangedProducerRequest": False, "requestDigestChanges": True, "reviewHashChanges": True}):
         raise RuntimeError("Invalid byte-boundary manifest")
     records = manifest.get("cases")
@@ -249,9 +251,9 @@ def validate_fixture_root(root):
     reviews = [_validate_record(root, record, spec) for record, spec in zip(records, CASES)]
     recovery_review = _validate_record(root, manifest.get("recovery"), RECOVERY)
     boundary_review = reviews[0]
-    if (boundary_review.get("review_hash") != "161330e7037ff3f75f29b9b7220a6cfaf2795a42c7f8799a5e6f0cb6c792e284"
-            or boundary_review.get("request_digest") != "d542867f75f564473a71e58e6ecd20ef45c83c9eebbcc6df92f497f616974d07"
-            or boundary_review.get("resource_usage", {}).get("signer_pczt_bytes") != 65_536
+    if (boundary_review.get("review_hash") != "f2a5f63e25c9c872078ceca0b8ce3fe2407449db2901540d2099bb0b432ccc27"
+            or boundary_review.get("request_digest") != "7e4c321f918def8e49a0124cb76f77d29ae129dddd530757f72270ecc14b8569"
+            or boundary_review.get("resource_usage", {}).get("signer_pczt_bytes") != 130_843
             or recovery_review.get("review_hash") != "1f3ef94e5f9830a70040232dc2b323eff97b4824fcf269d34aa722ed0c9efda8"
             or recovery_review.get("request_digest") != "73e33bf0c0a8fea445f996e546c92663b4d9e1f1299c96d6dce530fc4409288e"
             or recovery_review.get("resource_usage", {}).get("signer_pczt_bytes") != 20_674):
@@ -568,8 +570,8 @@ def main():
         "syntheticOnly": ["metadata-padded PCZT", "raw envelope vectors", "Keychain custody",
                           "authentication", "camera sensor stop"],
         "verified": [
-            "The explicit metadata-only 65536-byte PCZT reached its exact native review",
-            "The 65537-byte PCZT and 131073-byte envelope retired as resource_limit",
+            "The explicit metadata-only 130843-byte PCZT reached its exact native review",
+            "The 130844-byte PCZT and 131073-byte envelope retired as resource_limit",
             "The 131072-byte unknown-kind envelope retired as invalid_input rather than a size failure",
             "Each rejected boundary recovered through a distinct unchanged producer owner and exact review",
         ],

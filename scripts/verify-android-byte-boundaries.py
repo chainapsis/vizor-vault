@@ -20,7 +20,7 @@ run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
 SOURCE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
-MANIFEST_SHA256 = "d3e57fd2f461083d62ddeaf08b4d29817fe7db554351bffb103f54c31dde4f01"
+MANIFEST_SHA256 = "246fcf7d3af4199156b4fd69eede7c00ea41d254c711cba9dd97ad60993d709e"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
     "envelope-at-limit-recovery", "envelope-over-limit", "envelope-over-limit-recovery"]

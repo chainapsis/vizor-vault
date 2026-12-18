@@ -277,7 +277,7 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
         .position(|output| output.address.len() < vault_core::MAX_REVIEW_ADDRESS_BYTES)
         .unwrap();
     review.outputs[expandable_index].address.push('x');
-    assert_eq!(member_len(&review, 0, hash), 131_073);
+    assert_eq!(member_len(&review, 0, hash), MAX_REVIEW_JSON_BYTES + 1);
     assert_eq!(
         encode_round_review_json(
             projection_facts(&[0x11; 32], &[0x12; 32]),
@@ -328,7 +328,7 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
 
     assert_eq!(
         encode_pair(&second, MAX_OUTPUT_BYTES).unwrap().len(),
-        262_144
+        MAX_OUTPUT_BYTES
     );
     second.outputs[0].address.push('x');
     // Measure the complete wrapper through strict readback with exactly
@@ -336,7 +336,7 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
     assert!(member_len(&second, 1, hash) < MAX_REVIEW_JSON_BYTES);
     assert_eq!(
         encode_pair(&second, MAX_OUTPUT_BYTES + 1).unwrap().len(),
-        262_145
+        MAX_OUTPUT_BYTES + 1
     );
     assert!(matches!(
         encode_pair(&second, MAX_OUTPUT_BYTES),

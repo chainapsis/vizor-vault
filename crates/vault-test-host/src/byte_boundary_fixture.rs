@@ -1,6 +1,6 @@
 //! Deterministic byte-boundary carriers derived from one real producer request.
 //!
-//! The accepted 64-KiB PCZT is a metadata-only mutation. The recovery request
+//! The accepted PCZT at the signer limit is a metadata-only mutation. The recovery request
 //! is the unchanged producer artifact; the remaining inputs are explicit
 //! synthetic boundary vectors.
 
@@ -26,7 +26,7 @@ use crate::{
     spend_review,
 };
 
-const PCZT_LIMIT: usize = 64 * 1024;
+const PCZT_LIMIT: usize = vault_protocol::MAX_PCZT_BYTES;
 const BOUNDARY_FRAGMENT_BYTES: usize = 1024;
 const RECOVERY_FRAGMENT_BYTES: usize = 200;
 const MAX_CARRIER_JSON_BYTES: usize = 288 * 1024;
@@ -238,7 +238,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
 fn exact_boundary_pczt(source: &[u8]) -> Result<Vec<u8>> {
     let parsed =
         Pczt::parse(source).map_err(|error| anyhow::anyhow!("parse source PCZT: {error:?}"))?;
-    for full_entries in 0..=64 {
+    for full_entries in 0..=PCZT_LIMIT / MAX_METADATA_ITEM_BYTES {
         for key_padding in 0..=16 {
             let mut low = 0;
             let mut high = MAX_METADATA_ITEM_BYTES;
@@ -258,7 +258,7 @@ fn exact_boundary_pczt(source: &[u8]) -> Result<Vec<u8>> {
             }
         }
     }
-    bail!("could not construct an exact 64-KiB PCZT from bounded metadata entries")
+    bail!("could not construct a PCZT at the exact signer limit from bounded metadata entries")
 }
 
 fn padded_pczt(

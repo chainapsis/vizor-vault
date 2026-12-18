@@ -36,7 +36,9 @@ pub use resource_policy::{
 };
 
 // Provisional software limits. Physical camera/device testing may lower them.
-pub const MAX_PCZT_BYTES: usize = 64 * 1024;
+/// One ordinary signer PCZT. A single child may fill a whole signing request,
+/// so a one-transaction Gift Card group of 100 cards fits one approval.
+pub const MAX_PCZT_BYTES: usize = MAX_SIGNING_TOTAL_PCZT_BYTES;
 /// Display-only recovery warning boundary for an own transparent address: an index
 /// strictly greater than this may lie beyond where an ordinary restore scans. It is no
 /// admission limit; every non-hardened index stays valid and signable. Each review
@@ -204,8 +206,11 @@ pub mod signing_limits {
     // measured the member and signature caps. Do not scale them with those counts.
     pub const FACTS: usize = 5_120;
     pub const ACCOUNTED_REVIEW_BYTES: usize = 2_787_347;
-    pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
-    pub const MEMBER_JSON_BYTES: usize = 128 * 1024;
+    // The JSON caps follow the per-pool action limit instead: a payment
+    // member grows by about 1.7 KiB per output, 219,743 bytes for 128 outputs
+    // on the host, and the round review holds one such member.
+    pub const REVIEW_JSON_BYTES: usize = 2 * MEMBER_JSON_BYTES;
+    pub const MEMBER_JSON_BYTES: usize = 256 * 1024;
 
     pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
     pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
@@ -219,10 +224,16 @@ pub mod signing_limits {
     pub const MAX_SIDE: usize = 117;
     pub const MAX_RESPONSE_METADATA_BYTES: usize = 4 * 1024;
 
-    pub const MAX_ACTIONS_PER_POOL: usize = 64;
-    pub const MAX_TOTAL_ACTIONS: usize = 128;
-    pub const MAX_REVIEW_ITEMS: usize = 128;
-    pub const MAX_REVIEW_CBOR_BYTES: usize = 64 * 1024;
+    /// A 100-card Gift Card group with four change outputs takes 104 actions in
+    /// one pool; rounded up to the next power of two. Action indexes stay below
+    /// 256, so the response bound keeps its two-byte index width.
+    pub const MAX_ACTIONS_PER_POOL: usize = 128;
+    const _: () = assert!(MAX_ACTIONS_PER_POOL <= 256);
+    pub const MAX_TOTAL_ACTIONS: usize = 2 * MAX_ACTIONS_PER_POOL;
+    /// A shielded action contributes at most one input and one output item.
+    pub const MAX_REVIEW_ITEMS: usize = 2 * MAX_TOTAL_ACTIONS;
+    /// 97,526 bytes for 128 outputs on the host, about 760 bytes per output.
+    pub const MAX_REVIEW_CBOR_BYTES: usize = 128 * 1024;
     pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
     pub const MAX_INTERMEDIATES: usize = 64;
     pub const MAX_PQ_OUTPUTS: usize = 16;
@@ -303,7 +314,7 @@ pub const MAX_SIGNING_ROUND_MEMBERS: usize = 64;
 /// response: the largest signature count measured on devices.
 pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 817;
 pub const MAX_UFVK_BYTES: usize = 1024;
-pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
+pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = 64 * 1024;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

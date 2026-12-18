@@ -11,7 +11,7 @@ use vault_core::{
     },
 };
 
-const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
+const MAX_REVIEW_JSON_BYTES: usize = vault_protocol::signing_limits::MEMBER_JSON_BYTES;
 
 pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec<u8>> {
     ensure!(

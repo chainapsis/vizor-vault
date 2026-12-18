@@ -3,6 +3,8 @@ import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:vizor_vault/core/qr/response_limits.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
@@ -382,7 +384,7 @@ void main() {
   });
 
   test('enforces the native UTF-8 JSON byte cap exactly', () {
-    const maximum = 128 * 1024;
+    const maximum = ResponseLimits.maximumMemberJsonBytes;
     final identity = _identity(_fixture());
     final atLimit = _fixtureSource.padRight(maximum, ' ');
     expect(utf8.encode(atLimit), hasLength(maximum));

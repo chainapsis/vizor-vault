@@ -377,7 +377,8 @@ fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
         )
         .unwrap();
         let encoded = round.encode().unwrap();
-        let mut encoder = UrFragmentEncoder::for_signing_round_request(&round, 400).unwrap();
+        // The 600-byte Wallet profile carries a request-filling PCZT.
+        let mut encoder = UrFragmentEncoder::for_signing_round_request(&round, 600).unwrap();
         assert!(encoder.fragment_count() > vault_protocol::MAX_FRAGMENT_COUNT as usize);
         assert!(
             encoder.fragment_count()

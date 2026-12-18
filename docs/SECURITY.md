@@ -1256,6 +1256,9 @@ at 5,120 facts and 2,787,347 accounted bytes, the values the measured runs
 used. Reserve that fixed byte budget before writing private reviews. Never
 multiply it by the member or signature ceiling. The [serialized review limits](QR_TRANSPORT.md#bounds)
 apply separately to individual payment reviews and the complete envelope.
+The PCZT pre-parse allocation ceiling equals the per-pool
+[action limit](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits), so
+parsing never admits more actions than the review policy can show.
 The [response schedule](QR_TRANSPORT.md#native-signed-response-qr-conversion)
 shares the receiver's unique-fragment and ingest-attempt budgets across
 all offered QR densities and the repair tail. A repeated primary consumes

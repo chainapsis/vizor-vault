@@ -141,8 +141,8 @@ Apply the [protocol encoding limits](../crates/vault-protocol/PROTOCOL.md#encodi
 and [transport constants](../crates/vault-protocol/src/lib.rs).
 Fixture success alone cannot establish device capacity or justify raising a cap.
 
-Native scan results and one-member review are capped at 128 KiB; round review
-at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
+Native scan results are capped at 128 KiB, one-member review at 256 KiB and
+round review at 512 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
 non-ASCII frame ends a signing scan; the unified scan shows unsupported-QR
 guidance and the receive-address scan skips the frame, and both keep
 scanning. Enforce allocation/nesting/action/metadata caps before allocation.
@@ -197,6 +197,9 @@ The Wallet uses 300-byte fragments for Mobile (76,800 bytes maximum) and
 600-byte fragments for MobileWide and Desktop (131,072 bytes maximum).
 Vault enforces the [shared signing limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
 regardless of sender profile. The profile does not establish optical capacity.
+A one-note Gift Card group of 100 cards is a 74,987- to 76,800-byte request:
+250 to 256 Mobile frames, or 125 to 128 at 600 bytes. Mobile has no room for
+a larger group or more funding notes.
 
 Exceeding the [PQ input limit](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
 requires a new proposal and review.
