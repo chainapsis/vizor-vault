@@ -1235,7 +1235,6 @@ closed_json_object! {
 struct StrictMemberAmounts {
     destination_zat: u64,
     change_zat: u64,
-    retained_zat: u64,
     unlisted_change_zat: u64,
 }
 }
@@ -1244,7 +1243,6 @@ impl StrictMemberAmounts {
     fn matches(&self, expected: &MemberAmounts) -> bool {
         self.destination_zat == expected.destination_zat
             && self.change_zat == expected.change_zat
-            && self.retained_zat == expected.retained_zat
             && self.unlisted_change_zat == expected.unlisted_change_zat
     }
 }

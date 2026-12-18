@@ -51,12 +51,7 @@ fn assert_amounts_match(path: &str, capture: &CapturedRoundReview) {
     let rows = display["members"].as_array().unwrap();
     assert_eq!(members.len(), rows.len(), "{path}");
     for (member, row) in members.iter().zip(rows) {
-        for key in [
-            "destination_zat",
-            "change_zat",
-            "retained_zat",
-            "unlisted_change_zat",
-        ] {
+        for key in ["destination_zat", "change_zat", "unlisted_change_zat"] {
             assert_eq!(member["amounts"][key], row[key], "{path} {key}");
         }
     }
@@ -309,7 +304,6 @@ pub(super) fn project<'a>(
             "orchard_to_ironwood_zat": orchard_to_ironwood(review),
             "destination_zat": destination,
             "change_zat": change,
-            "retained_zat": if sapling_move { total } else { change },
             "unlisted_change_zat": if !shown.is_empty() && !sapling_move { change } else { 0 },
             "recipients": recipients.iter().map(|output| output_row(output)).collect::<Vec<_>>(),
             "internal_outputs": internal.iter().map(|output| output_row(output)).collect::<Vec<_>>(),
@@ -448,12 +442,7 @@ fn linked_round_readback_refuses_tampered_amounts() {
         "/content/presentation/unlisted_change_zat".to_owned(),
     ];
     for member in 0..2 {
-        for key in [
-            "destination_zat",
-            "change_zat",
-            "retained_zat",
-            "unlisted_change_zat",
-        ] {
+        for key in ["destination_zat", "change_zat", "unlisted_change_zat"] {
             pointers.push(format!("/content/members/{member}/amounts/{key}"));
         }
     }

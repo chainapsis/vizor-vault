@@ -95,7 +95,6 @@ final class _Member {
           ? sum(outputs)
           : sum(destinations),
       'change_zat': change,
-      'retained_zat': saplingMove ? sum(outputs) : change,
       'unlisted_change_zat': outputs.any(primary) && !saplingMove ? change : 0,
     };
   }

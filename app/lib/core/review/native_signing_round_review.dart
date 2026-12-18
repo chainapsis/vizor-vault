@@ -50,7 +50,6 @@ final class MemberReviewAmounts {
   const MemberReviewAmounts({
     required this.destinationZat,
     required this.changeZat,
-    required this.retainedZat,
     required this.unlistedChangeZat,
   });
 
@@ -59,13 +58,11 @@ final class MemberReviewAmounts {
     _keys(value, const {
       'destination_zat',
       'change_zat',
-      'retained_zat',
       'unlisted_change_zat',
     });
     return MemberReviewAmounts(
       destinationZat: _uint(value['destination_zat'], _maximumMoney),
       changeZat: _uint(value['change_zat'], _maximumMoney),
-      retainedZat: _uint(value['retained_zat'], _maximumMoney),
       unlistedChangeZat: _uint(value['unlisted_change_zat'], _maximumMoney),
     );
   }
@@ -75,9 +72,6 @@ final class MemberReviewAmounts {
 
   /// Owned internal outputs.
   final int changeZat;
-
-  /// What returns to this vault: change, or every output of a Sapling move.
-  final int retainedZat;
 
   /// Change that is not already shown as a destination.
   final int unlistedChangeZat;

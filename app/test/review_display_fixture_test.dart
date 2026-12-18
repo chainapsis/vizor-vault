@@ -65,7 +65,6 @@ Map<String, Object?> _presented(NativeSigningRoundReview review) => {
             member.review.review.orchardToIronwoodOutput?.amountZat,
         'destination_zat': member.amounts.destinationZat,
         'change_zat': member.amounts.changeZat,
-        'retained_zat': member.amounts.retainedZat,
         'unlisted_change_zat': member.amounts.unlistedChangeZat,
         'recipients': [
           for (final output in member.review.review.paymentDestinations)

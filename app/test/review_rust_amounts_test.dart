@@ -127,13 +127,11 @@ void main() {
           [
             mirrored.destinationZat,
             mirrored.changeZat,
-            mirrored.retainedZat,
             mirrored.unlistedChangeZat,
           ],
           [
             member.amounts.destinationZat,
             member.amounts.changeZat,
-            member.amounts.retainedZat,
             member.amounts.unlistedChangeZat,
           ],
         );

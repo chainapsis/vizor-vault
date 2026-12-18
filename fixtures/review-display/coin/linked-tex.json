@@ -28,7 +28,6 @@
           "amounts": {
             "change_zat": 500000,
             "destination_zat": 950000,
-            "retained_zat": 500000,
             "unlisted_change_zat": 500000
           },
           "change_index_unusual": false,
@@ -149,7 +148,6 @@
           "amounts": {
             "change_zat": 0,
             "destination_zat": 490000,
-            "retained_zat": 0,
             "unlisted_change_zat": 0
           },
           "change_index_unusual": false,

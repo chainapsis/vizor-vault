@@ -695,10 +695,9 @@ fn amounts_case(roles: &[(OutputRole, ReviewPool, u64)], sapling: bool) -> Spend
 fn member_amounts_equal_the_member_output_facts() {
     use OutputRole::{ClaimedOwnPayment, ExternalPayment, OwnedExternalPayment, OwnedInternal};
     use ReviewPool::{Ironwood, Sapling, Transparent};
-    let amounts = |destination_zat, change_zat, retained_zat, unlisted_change_zat| MemberAmounts {
+    let amounts = |destination_zat, change_zat, unlisted_change_zat| MemberAmounts {
         destination_zat,
         change_zat,
-        retained_zat,
         unlisted_change_zat,
     };
     for (name, outputs, sapling, expected) in [
@@ -713,14 +712,14 @@ fn member_amounts_equal_the_member_output_facts() {
                 (OwnedInternal, Ironwood, 50),
             ],
             false,
-            amounts(240, 750, 750, 750),
+            amounts(240, 750, 750),
         ),
         // A zero-value external payment still makes the member a payment.
         (
             "zero payment",
             vec![(ExternalPayment, Ironwood, 0), (OwnedInternal, Ironwood, 9)],
             false,
-            amounts(0, 9, 9, 9),
+            amounts(0, 9, 9),
         ),
         // An owned self-payment is the destination of a move.
         (
@@ -730,7 +729,7 @@ fn member_amounts_equal_the_member_output_facts() {
                 (OwnedInternal, Ironwood, 60),
             ],
             false,
-            amounts(300, 60, 60, 60),
+            amounts(300, 60, 60),
         ),
         // Without destinations, every owned output is the moved value and no
         // change is listed apart from it.
@@ -738,7 +737,7 @@ fn member_amounts_equal_the_member_output_facts() {
             "internal move",
             vec![(OwnedInternal, Ironwood, 500), (OwnedInternal, Ironwood, 5)],
             false,
-            amounts(505, 505, 505, 0),
+            amounts(505, 505, 0),
         ),
         // A shielded Sapling move lists every valued output as a destination.
         (
@@ -749,7 +748,7 @@ fn member_amounts_equal_the_member_output_facts() {
                 (OwnedInternal, Sapling, 80),
             ],
             true,
-            amounts(480, 80, 480, 0),
+            amounts(480, 80, 0),
         ),
         // An owned transparent payment keeps a Sapling member a payment.
         (
@@ -760,7 +759,7 @@ fn member_amounts_equal_the_member_output_facts() {
                 (OwnedInternal, Sapling, 15),
             ],
             true,
-            amounts(120, 15, 15, 15),
+            amounts(120, 15, 15),
         ),
     ] {
         let review = amounts_case(&outputs, sapling);
@@ -794,7 +793,6 @@ fn round_amounts_equal_member_facts() {
         json!({
             "destination_zat": member.destination_zat,
             "change_zat": member.change_zat,
-            "retained_zat": member.retained_zat,
             "unlisted_change_zat": member.unlisted_change_zat,
         })
     );
@@ -842,7 +840,6 @@ fn round_projection_strict_validator_rejects_tampered_amounts() {
         "/content/presentation/unlisted_change_zat",
         "/content/members/0/amounts/destination_zat",
         "/content/members/0/amounts/change_zat",
-        "/content/members/0/amounts/retained_zat",
         "/content/members/0/amounts/unlisted_change_zat",
     ] {
         let mut changed = original.clone();

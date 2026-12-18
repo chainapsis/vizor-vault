@@ -413,10 +413,6 @@ MemberReviewAmounts? syntheticMemberAmounts(SpendReview? review) {
         ? sum(review.outputs)
         : sum(destinations),
     changeZat: change,
-    retainedZat: move ? sum(review.outputs) : change,
     unlistedChangeZat: shown && !move ? change : 0,
   );
 }
-
-int syntheticRetainedZat(SpendReview review) =>
-    syntheticMemberAmounts(review)!.retainedZat;
