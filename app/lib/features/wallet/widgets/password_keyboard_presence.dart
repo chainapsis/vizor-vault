@@ -76,16 +76,14 @@ final class PasswordKeyboardPresence extends ChangeNotifier {
 
   /// Concealment, inactivity and Reduce Motion end any travel at once.
   void settle() {
-    if (!_disposed && _position.isAnimating) _position.value = _target;
+    if (!_disposed && _position.isAnimating) _jump();
   }
 
   void _moveTo(double target, {required bool move}) {
     final retarget = target != _target;
     _target = target;
     if (!move) {
-      if (_position.isAnimating || _position.value != target) {
-        _position.value = target;
-      }
+      _jump();
     } else if (retarget) {
       _position.animateTo(
         target,
@@ -93,6 +91,20 @@ final class PasswordKeyboardPresence extends ChangeNotifier {
         curve: PasswordKeyboardMotion.curve,
       );
     }
+  }
+
+  /// Setting a position notifies its listeners at once, which a tree that is
+  /// building or disposing a form cannot accept.
+  void _jump() {
+    if (_disposed || !_position.isAnimating && _position.value == _target) {
+      return;
+    }
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _jump());
+      return;
+    }
+    _position.value = _target;
   }
 
   // A form can release the keyboard while the tree is locked for disposal.

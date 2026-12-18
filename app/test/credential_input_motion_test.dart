@@ -277,6 +277,26 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  for (final exit in ['cancel', 'PIN']) {
+    testWidgets('Reduce Motion drops the keyboard at once on $exit', (
+      tester,
+    ) async {
+      final (_, controller) = await mount(tester, reduced: true);
+      expect(_keyboard, findsOneWidget);
+      unawaited(
+        exit == 'PIN'
+            ? controller.perform(CredentialAction.switchToPin)
+            : controller.revoke(_operation),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pump();
+      expect(_keyboard, findsNothing);
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
   testWidgets('PIN digits settle only after a wrong PIN', (tester) async {
     final (native, controller) = await mount(
       tester,
