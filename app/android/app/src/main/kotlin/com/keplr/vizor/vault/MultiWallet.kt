@@ -23,7 +23,7 @@ internal class WalletReply(
 internal interface WalletNativeClient {
     fun call(command: Int, vararg supplied: ByteArray): WalletReply
     fun clock(context: Context): ByteArray
-    fun cancel(token: ByteArray, originalDocument: ByteArray? = null): Boolean
+    fun cancel(token: ByteArray): Boolean
     fun lock(): Boolean
 }
 
@@ -86,21 +86,22 @@ internal object WalletNative : WalletNativeClient {
             .putLong(SystemClock.elapsedRealtime()).array()
     }
 
-    override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
+    override fun cancel(token: ByteArray): Boolean {
         if (token.size != 32 || token.all { it == 0.toByte() }) return true
         val deadline = SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
         while (SystemClock.elapsedRealtime() < deadline) {
             call(
                 10,
                 ByteArray(0),
-                originalDocument ?: ByteArray(0),
+                ByteArray(0),
                 ByteArray(0),
                 ByteArray(0),
                 ByteArray(0),
                 ByteArray(0),
                 token
             ).use {
-                if (it.outcome != 7) return it.outcome == 0
+                if (it.outcome != 7) return it.outcome == 0 && it.extra.size == 1 &&
+                    it.extra[0] == WalletSettlementResult.UNCHANGED.toByte()
             }
             Thread.sleep(10)
         }

@@ -1479,7 +1479,6 @@ class E2EMainActivity : MainActivity() {
         if (multiWalletStoreMode) {
             return MultiWalletInventory.read(
                 AndroidVaultStorageGate.process,
-                AndroidWalletFiles(testRoot.resolve("multi-wallet")),
                 multiWalletKeys,
                 WalletNative,
             ).also { lastInventoryState = it.state }
@@ -1493,7 +1492,6 @@ class E2EMainActivity : MainActivity() {
         inventoryReads.incrementAndGet()
         return MultiWalletInventory.readForOwner(
             owner,
-            AndroidWalletFiles(testRoot.resolve("multi-wallet")),
             multiWalletKeys,
             WalletNative,
         ).also { lastInventoryState = it.state }
@@ -1652,8 +1650,8 @@ class E2EMainActivity : MainActivity() {
                 override fun clock(context: android.content.Context): ByteArray =
                     WalletNative.clock(context)
 
-                override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean =
-                    WalletNative.cancel(token, originalDocument)
+                override fun cancel(token: ByteArray): Boolean =
+                    WalletNative.cancel(token)
 
                 override fun lock(): Boolean = WalletNative.lock()
             }
@@ -1663,7 +1661,6 @@ class E2EMainActivity : MainActivity() {
                         applicationContext,
                         storageOwner,
                         multiWalletKeys,
-                        AndroidWalletFiles(testRoot.resolve("multi-wallet")),
                         native = native,
                         wallet = observedWallet,
                     )

@@ -14,7 +14,6 @@ internal sealed class MultiWalletOperations(
     private val context: Context,
     protected val owner: AndroidVaultStorageGate.Owner,
     protected val keys: MultiWalletRootKeys,
-    protected val files: AndroidWalletFiles,
     private val native: VaultNativeAccess,
     protected val wallet: WalletNativeClient,
     protected val clock: () -> ByteArray,
@@ -25,7 +24,34 @@ internal sealed class MultiWalletOperations(
     protected fun acquireUse(): AndroidVaultStorageGate.Use =
         selectionAdmission.admit({ owner.acquireUse() }, { it.close() })
 
-    private fun selectedSession(): ByteArray = wallet.call(15).use { reply ->
+    protected fun observeCustody(): Pair<Int, Int> = WalletCustody.observe(wallet, keys)
+    protected fun hasCustodyUncertainty(): Boolean = WalletCustody.uncertain(wallet, keys)
+
+    private fun validateRoot(root: ByteArray) {
+        val empty = ByteArray(0)
+        wallet.call(8, root, empty, empty, empty, empty, clock()).use { reply ->
+            if (reply.outcome != 0) throw walletRefusal(reply)
+        }
+    }
+
+    protected fun commitStaged(token: ByteArray, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): Int {
+        lifetime.requireActive(ticket)
+        if (!owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
+        val empty = ByteArray(0)
+        return wallet.call(33, empty, empty, empty, empty, empty, empty, token, empty).use { reply ->
+            if (reply.outcome != 0 || reply.extra.size != 1) throw walletRefusal(reply)
+            reply.extra[0].toInt() and 255
+        }
+    }
+
+    protected fun readRootRecord(): ByteArray = wallet.call(36).use { reply ->
+        if (reply.outcome != 0 || reply.extra.size != VaultLimits.WALLET_ROOT_RECORD_BYTES) {
+            throw walletRefusal(reply)
+        }
+        reply.extra.copyOf()
+    }
+
+    protected fun selectedSession(): ByteArray = wallet.call(15).use { reply ->
         if (reply.outcome != 0 || reply.extra.size != 8 ||
             reply.extra.all { it == 0.toByte() }) throw walletRefusal(reply)
         reply.extra.copyOf()
@@ -39,13 +65,12 @@ internal sealed class MultiWalletOperations(
         return key
     }
 
-    protected fun prepareRootRead(
-        bytes: ByteArray = files.rootRecord() ?: throw VaultFailure(VaultFailureCode.CUSTODY_MISSING),
-    ): Pair<Cipher, WalletRootEnvelope> {
+    protected fun prepareRootRead(bytes: ByteArray? = null): Pair<Cipher, WalletRootEnvelope> {
+        val owned = bytes ?: readRootRecord()
         val envelope = try {
-            WalletRootEnvelope.parse(bytes)
+            WalletRootEnvelope.parse(owned)
         } finally {
-            bytes.fill(0)
+            owned.fill(0)
         }
         try {
             return rootCipher(envelope) to envelope
@@ -75,11 +100,7 @@ internal sealed class MultiWalletOperations(
         var transferred = false
         try {
             if (root.size != 64) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-            wallet.call(8, root).use { reply ->
-                if (reply.outcome != 0) {
-                    throw walletRefusal(reply)
-                }
-            }
+            validateRoot(root)
             transferred = true
             return root
         } finally {
@@ -87,55 +108,36 @@ internal sealed class MultiWalletOperations(
         }
     }
 
-    protected fun reconcileAuthenticated(root: ByteArray, snapshot: AndroidWalletFiles.Snapshot) {
-        files.reconcileAuthenticated(snapshot) { document, counter ->
-            wallet.call(
-                8,
-                root,
-                document ?: ByteArray(0),
-                counter ?: ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                if (counter == null) ByteArray(0) else clock(),
-            ).use { reply -> reply.outcome == 0 }
-        }
-    }
+    protected fun reconcileAuthenticated(root: ByteArray) = validateRoot(root)
 
     protected fun cancelPreparedMutation(
-        token: ByteArray, originalDocument: ByteArray, onExactUnchanged: () -> Unit = {},
+        token: ByteArray,
+        @Suppress("UNUSED_PARAMETER") originalDocument: ByteArray = ByteArray(0),
+        onExactUnchanged: () -> Unit = {},
     ): Boolean {
-        val proof = files.preparedMutationCancellationProof(originalDocument)
-            ?: return wallet.cancel(token)
-        return try {
-            val cancelled = wallet.cancel(token, proof) && files.confirmPreparedMutationCancelled(proof)
-            if (cancelled) onExactUnchanged()
-            cancelled
-        } finally { proof.fill(0) }
+        val unchanged = wallet.cancel(token)
+        if (unchanged) onExactUnchanged()
+        return unchanged
     }
 
     // Transfer the original reply to the attempt only after settlement. Until
     // then this scope owns it, including while cancellation can still throw.
     private fun settleCredential(
         prepared: WalletReply,
-        checkpoint: AndroidWalletFiles.Snapshot,
+        @Suppress("UNUSED_PARAMETER") checkpoint: Any?,
         originalDocument: ByteArray,
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
-        attempt: (AndroidWalletFiles.Snapshot, WalletCredentialBinding?) -> VaultCredentialAttempt,
+        attempt: (Unit, WalletCredentialBinding?) -> VaultCredentialAttempt,
     ): VaultCredentialAttempt {
         var transferred = false
         var binding: WalletCredentialBinding? = null
         try {
-            if (prepared.outcome != 7 || prepared.counter.isEmpty() || prepared.document.isEmpty())
-                throw walletRefusal(prepared)
+            if (prepared.outcome != 7) throw walletRefusal(prepared)
             val settled = try {
-                lifetime.commit(ticket) {
-                    files.checkpoint(checkpoint, prepared.counter) {
-                        owner.isCurrent && lifetime.isActive(ticket)
-                    }
-                }
+                lifetime.commit(ticket) { Unit }
             } catch (failure: Exception) {
-                if (!cancelPreparedMutation(prepared.token, originalDocument))
+                if (!cancelPreparedMutation(prepared.token))
                     throw VaultFailure(VaultFailureCode.STORAGE)
                 throw failure
             }
@@ -152,25 +154,14 @@ internal sealed class MultiWalletOperations(
 
     protected fun acknowledge(
         handle: ByteArray,
-        stored: AndroidWalletFiles.Snapshot,
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket
     ): WalletReply {
         while (true) {
             lifetime.requireActive(ticket)
-            val reply = wallet.call(
-                4,
-                ByteArray(0),
-                stored.document ?: ByteArray(0),
-                stored.counter ?: ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                handle
-            )
+            val empty = ByteArray(0)
+            val reply = wallet.call(4, empty, empty, empty, empty, empty, empty, handle, empty)
             if (reply.outcome == 0 && reply.extra.size == 1) {
-                // A successful check reports how many wrong entries it cleared; the
-                // callers' reply checks stay unchanged once the byte is taken off.
                 var transferred = false
                 try {
                     clearedFailures(reply.extra[0].toInt() and 255)
@@ -190,7 +181,6 @@ internal sealed class MultiWalletOperations(
     private fun readOperation(body: (ByteArray) -> ByteArray): VaultProtectedRead {
         val use = acquireUse()
         try {
-            val snapshot = files.snapshot()
             val (cipher, envelope) = prepareRootRead()
             return object : VaultProtectedRead {
                 override val cipher = cipher
@@ -208,11 +198,8 @@ internal sealed class MultiWalletOperations(
                     lifetime.requireActive(ticket)
                     val root = rootAfterKeyAccess(authenticated, cipher, envelope)
                     try {
-                        if (!owner.isCurrent || !sameDocument(
-                                snapshot,
-                                files.snapshot()
-                            )
-                        ) throw VaultFailure(VaultFailureCode.CANCELLED)
+                        if (!owner.isCurrent || !lifetime.isActive(ticket))
+                            throw VaultFailure(VaultFailureCode.CANCELLED)
                         return bodyWithLifetime(root, lifetime, ticket, body)
                     } finally {
                         root.fill(0)
@@ -252,10 +239,8 @@ internal sealed class MultiWalletOperations(
         body: (ByteArray) -> ByteArray
     ): VaultProtectedRead =
         readOperation { root ->
-            val document =
-                files.snapshot().document ?: throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
-            wallet.call(5, root, document, ByteArray(0), ByteArray(0), ByteArray(0),
-                ByteArray(0), readIntent).use { selected ->
+            val empty = ByteArray(0)
+            wallet.call(5, root, empty, empty, empty, empty, empty, empty, readIntent).use { selected ->
                 if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
                 if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 body(selected.extra)
@@ -300,9 +285,9 @@ internal sealed class MultiWalletOperations(
                         finally { current.fill(0) }
                         root = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
                         lifetime.requireActive(ticket)
-                        val snapshot = files.snapshot()
-                        return wallet.call(5, root, snapshot.document ?: ByteArray(0), ByteArray(0),
-                            ByteArray(0), intent, ByteArray(0), ByteArray(0), checkNotNull(grant)).use { selected ->
+                        val empty = ByteArray(0)
+                        return wallet.call(5, root, empty, empty,
+                            empty, intent, empty, empty, checkNotNull(grant)).use { selected ->
                             grant?.fill(0); grant = null
                             if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
                             if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
@@ -357,40 +342,14 @@ internal sealed class MultiWalletOperations(
                                 throw VaultFailure(VaultFailureCode.CANCELLED)
                             }
                         } finally { currentSession.fill(0) }
-                        val initial = files.snapshot()
-                        val originalDocument = initial.document
-                            ?: throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
-                        reconcileAuthenticated(openedRoot, initial)
-                        val reserved = wallet.call(
-                            2, openedRoot, originalDocument, initial.counter ?: ByteArray(0),
-                            ByteArray(0), intent, clock(), session, byteArrayOf(if (verificationOnly) purpose else 7),
-                        )
+                        reconcileAuthenticated(openedRoot)
+                        val empty = ByteArray(0)
+                        val reserved = wallet.call(2, openedRoot, empty, empty, empty, intent, clock(), session, byteArrayOf(if (verificationOnly) purpose else 7))
                         reserved.use {
-                            if (reserved.outcome != 0) {
-                                if (reserved.counter.isNotEmpty()) lifetime.commit(ticket) {
-                                    files.checkpoint(initial, reserved.counter) {
-                                        owner.isCurrent && lifetime.isActive(ticket)
-                                    }
-                                }
-                                throw walletRefusal(reserved)
-                            }
-                            val checkpoint = try {
-                                lifetime.commit(ticket) {
-                                    if (reserved.counter.isEmpty()) throw VaultFailure(VaultFailureCode.STORAGE)
-                                    files.checkpoint(initial, reserved.counter) {
-                                        owner.isCurrent && lifetime.isActive(ticket)
-                                    }
-                                }
-                            } catch (failure: Exception) {
-                                if (!cancelPreparedMutation(reserved.token, originalDocument))
-                                    throw VaultFailure(VaultFailureCode.STORAGE)
-                                throw failure
-                            }
-                            val prepared = wallet.call(
-                                3, openedRoot, originalDocument, checkpoint.counter ?: ByteArray(0),
-                                ownedCredential, ByteArray(0), clock(), reserved.token,
-                            )
-                            return settleCredential(prepared, checkpoint, originalDocument, lifetime, ticket) {
+                            if (reserved.outcome != 0) throw walletRefusal(reserved)
+                            lifetime.requireActive(ticket)
+                            val prepared = wallet.call(3, openedRoot, empty, empty, ownedCredential, empty, clock(), reserved.token, empty)
+                            return settleCredential(prepared, Unit, empty, lifetime, ticket) {
                                 settledCheckpoint, preparedBinding ->
                                 object : VaultCredentialAttempt {
                                     private val terminal = AtomicBoolean(false)
@@ -407,12 +366,9 @@ internal sealed class MultiWalletOperations(
                                         var begun: ByteArray? = null
                                         var acknowledged = false
                                         try {
-                                            val stored = lifetime.commit(ticket) {
-                                                files.commit(settledCheckpoint, prepared.document, prepared.counter) {
-                                                    owner.isCurrent && lifetime.isActive(ticket)
-                                                }
-                                            }
-                                            val authorized = acknowledge(prepared.token, stored, lifetime, ticket)
+                                            val changes = commitStaged(prepared.token, lifetime, ticket) == WalletSettlementResult.COMMITTED_CHANGED
+                                            if (changes) closed.set(false)
+                                            val authorized = acknowledge(prepared.token, lifetime, ticket)
                                             authorized.use {
                                                 if (authorized.outcome != 0) throw walletRefusal(authorized)
                                                 acknowledged = true
@@ -435,11 +391,11 @@ internal sealed class MultiWalletOperations(
                                             }
                                             begun = begin?.invoke()
                                             lifetime.requireActive(ticket)
-                                            val snapshot = files.snapshot()
+                                            val empty = ByteArray(0)
                                             return wallet.call(
-                                                5, openedRoot, snapshot.document ?: ByteArray(0),
-                                                ByteArray(0), ByteArray(0), intent, ByteArray(0),
-                                                ByteArray(0), checkNotNull(grant),
+                                                5, openedRoot, empty,
+                                                empty, empty, intent, empty,
+                                                empty, checkNotNull(grant),
                                             ).use { selected ->
                                                 // A Quantum-Safe reveal keeps the read's token until it is
                                                 // done: releasing it below withdraws a reveal that never ran.
@@ -456,7 +412,7 @@ internal sealed class MultiWalletOperations(
                                             }
                                         } catch (failure: Exception) {
                                             if (!acknowledged &&
-                                                !cancelPreparedMutation(prepared.token, originalDocument)) {
+                                                !cancelPreparedMutation(prepared.token)) {
                                                 throw VaultFailure(VaultFailureCode.STORAGE)
                                             }
                                             throw failure
@@ -469,7 +425,7 @@ internal sealed class MultiWalletOperations(
                                     override fun close() {
                                         if (!terminal.compareAndSet(false, true)) return
                                         try {
-                                            if (!cancelPreparedMutation(prepared.token, originalDocument))
+                                            if (!cancelPreparedMutation(prepared.token))
                                                 throw VaultFailure(VaultFailureCode.STORAGE)
                                         } finally {
                                             cleanup()
@@ -520,55 +476,17 @@ internal sealed class MultiWalletOperations(
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
     ): WalletReply {
-        val initial = files.snapshot()
-        reconcileAuthenticated(root, initial)
-        wallet.call(
-            2,
-            root,
-            initial.document ?: ByteArray(0),
-            initial.counter ?: ByteArray(0),
-            ByteArray(0),
-            intent,
-            clock(),
-            session,
-            byteArrayOf(7),
-        ).use { reserved ->
-            if (reserved.outcome != 0) {
-                if (reserved.counter.isNotEmpty()) {
-                    lifetime.commit(ticket) {
-                        files.checkpoint(initial, reserved.counter) {
-                            owner.isCurrent && lifetime.isActive(ticket)
-                        }
-                    }
-                }
-                throw walletRefusal(reserved)
-            }
+        reconcileAuthenticated(root)
+        val empty = ByteArray(0)
+        wallet.call(2, root, empty, empty, empty, intent, clock(), session, byteArrayOf(7)).use { reserved ->
+            if (reserved.outcome != 0) throw walletRefusal(reserved)
             var finished = false
             try {
-                val checkpoint = lifetime.commit(ticket) {
-                    if (reserved.counter.isEmpty()) throw VaultFailure(VaultFailureCode.STORAGE)
-                    files.checkpoint(initial, reserved.counter) {
-                        owner.isCurrent && lifetime.isActive(ticket)
-                    }
-                }
                 lifetime.requireActive(ticket)
-                wallet.call(
-                    3,
-                    root,
-                    checkpoint.document ?: ByteArray(0),
-                    checkpoint.counter ?: ByteArray(0),
-                    pin,
-                    ByteArray(0),
-                    clock(),
-                    reserved.token,
-                ).use { prepared ->
+                wallet.call(3, root, empty, empty, pin, empty, clock(), reserved.token, empty).use { prepared ->
                     if (prepared.outcome != 7) throw walletRefusal(prepared)
-                    val stored = lifetime.commit(ticket) {
-                        files.commit(checkpoint, prepared.document, prepared.counter) {
-                            owner.isCurrent && lifetime.isActive(ticket)
-                        }
-                    }
-                    val result = acknowledge(prepared.token, stored, lifetime, ticket)
+                    commitStaged(prepared.token, lifetime, ticket)
+                    val result = acknowledge(prepared.token, lifetime, ticket)
                     finished = true
                     if (result.outcome != 0) {
                         val refusal = walletRefusal(result)
@@ -578,10 +496,8 @@ internal sealed class MultiWalletOperations(
                     return result
                 }
             } finally {
-                if (!finished && !cancelPreparedMutation(
-                        reserved.token,
-                        initial.document ?: ByteArray(0),
-                    )) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (!finished && !cancelPreparedMutation(reserved.token))
+                    throw VaultFailure(VaultFailureCode.STORAGE)
             }
         }
     }
@@ -692,59 +608,32 @@ internal sealed class MultiWalletOperations(
                         try {
                             if (!before.contentEquals(expectedSession)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         } finally { before.fill(0) }
-                        val snapshot = files.snapshot()
-                        reconcileAuthenticated(root, snapshot)
+                        reconcileAuthenticated(root)
+                        val empty = ByteArray(0)
                         wallet.call(
-                            12,
-                            root,
-                            snapshot.document ?: ByteArray(0),
-                            snapshot.counter ?: ByteArray(0),
-                            ByteArray(0),
-                            bytes,
-                            if (snapshot.counter == null) clock() else ByteArray(0),
-                            expectedSession,
-                            byteArrayOf(avatar.toByte())
+                            12, root, empty, empty, empty, bytes, clock(),
+                            expectedSession, byteArrayOf(avatar.toByte())
                         ).use { prepared ->
                             if (prepared.outcome != 7) throw walletRefusal(prepared)
                             try {
-                                val stored = lifetime.commit(ticket) {
-                                    files.commit(
-                                        snapshot,
-                                        prepared.document,
-                                        prepared.counter
-                                    ) {
-                                        if (!owner.isCurrent || !lifetime.isActive(ticket)) return@commit false
-                                        val currentSession = selectedSession()
-                                        try { currentSession.contentEquals(expectedSession) }
-                                        finally { currentSession.fill(0) }
-                                    }.also {
-                                        changed.set(!prepared.document.contentEquals(snapshot.document))
-                                    }
-                                }
-                                acknowledge(
-                                    prepared.token,
-                                    stored,
-                                    lifetime,
-                                    ticket
-                                ).use { if (it.outcome != 0) throw walletRefusal(it) }
+                                lifetime.requireActive(ticket)
+                                val currentSession = selectedSession()
+                                try { if (!currentSession.contentEquals(expectedSession)) throw VaultFailure(VaultFailureCode.CANCELLED) }
+                                finally { currentSession.fill(0) }
+                                commitStaged(prepared.token, lifetime, ticket)
+                                changed.set(true)
+                                acknowledge(prepared.token, lifetime, ticket)
+                                    .use { if (it.outcome != 0) throw walletRefusal(it) }
                                 return ByteArray(0)
                             } finally {
-                                if (!cancelPreparedMutation(
-                                        prepared.token,
-                                        snapshot.document ?: ByteArray(0)
-                                    )
-                                ) throw VaultFailure(
-                                    VaultFailureCode.STORAGE
-                                )
+                                if (!cancelPreparedMutation(prepared.token))
+                                    throw VaultFailure(VaultFailureCode.STORAGE)
                             }
                         }
                     } catch (error: Exception) {
-                        if (changed.get() || files.hasCustodyUncertainty()) {
-                            files.latchUncertainty()
+                        if (changed.get() || hasCustodyUncertainty()) {
                             wallet.lock()
-                            throw VaultFailure(
-                                VaultFailureCode.STORAGE
-                            )
+                            throw VaultFailure(VaultFailureCode.STORAGE)
                         }
                         throw error
                     } finally {
@@ -861,37 +750,19 @@ internal sealed class MultiWalletOperations(
         afterDocumentCommit: () -> Unit,
     ): VaultCredentialAttempt {
         lifetime.requireActive(ticket)
-        val initial = files.snapshot()
-        val originalDocument = initial.document ?: throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
-        reconcileAuthenticated(root, initial)
+        reconcileAuthenticated(root)
+        val empty = ByteArray(0)
         val reserved = wallet.call(
-            2, root, originalDocument, initial.counter ?: ByteArray(0), ByteArray(0), ByteArray(0),
-            clock(), authorization, byteArrayOf(kind.toByte()),
+            2, root, empty, empty, empty, empty, clock(), authorization, byteArrayOf(kind.toByte()),
         )
         reserved.use {
-            if (reserved.outcome != 0) {
-                if (reserved.counter.isNotEmpty()) lifetime.commit(ticket) {
-                    files.checkpoint(initial, reserved.counter) { owner.isCurrent && lifetime.isActive(ticket) }
-                }
-                throw walletRefusal(reserved)
-            }
-            val checkpoint = try {
-                lifetime.commit(ticket) {
-                    if (reserved.counter.isEmpty()) throw VaultFailure(VaultFailureCode.STORAGE)
-                    files.checkpoint(initial, reserved.counter) { owner.isCurrent && lifetime.isActive(ticket) }
-                }
-            } catch (failure: Exception) {
-                if (!cancelPreparedMutation(reserved.token, originalDocument))
-                    throw VaultFailure(VaultFailureCode.STORAGE)
-                throw failure
-            }
+            if (reserved.outcome != 0) throw walletRefusal(reserved)
             lifetime.requireActive(ticket)
             val prepared = wallet.call(
-                3, root, originalDocument, checkpoint.counter ?: ByteArray(0), credential,
-                ByteArray(0), clock(), reserved.token,
+                3, root, empty, empty, credential, empty, clock(), reserved.token, empty,
             )
-            return settleCredential(prepared, checkpoint, originalDocument, lifetime, ticket) {
-                settledCheckpoint, parsedBinding ->
+            return settleCredential(prepared, Unit, empty, lifetime, ticket) {
+                _, parsedBinding ->
                 object : VaultCredentialAttempt {
                     private val terminal = AtomicBoolean(false)
                     override val binding = parsedBinding
@@ -905,29 +776,24 @@ internal sealed class MultiWalletOperations(
                         var missingIdentity = false
                         var logRetirementStarted = false
                         try {
-                            val changesDocument = !prepared.document.contentEquals(settledCheckpoint.document)
-                            if (kind == 5 && changesDocument && binding == null)
-                                throw VaultFailure(VaultFailureCode.STORAGE)
-                            if (kind == 5 && changesDocument) {
+                            // Commit first so the settlement byte tells whether a
+                            // document was replaced.
+                            if (kind == 5 && parsedBinding == null) throw VaultFailure(VaultFailureCode.STORAGE)
+                            if (kind == 5) {
                                 lifetime.requireActive(ticket)
                                 logRetirementStarted = true
-                                WalletSecurityLog.forApp(context).retire(checkNotNull(binding).walletId)
+                                WalletSecurityLog.forApp(context).retire(checkNotNull(parsedBinding).walletId)
                             }
-                            val stored = lifetime.commit(ticket) {
-                                files.commit(settledCheckpoint, prepared.document, prepared.counter) {
-                                    owner.isCurrent && lifetime.isActive(ticket)
-                                }.also {
-                                    documentChanged = changesDocument
-                                    if (changesDocument) afterDocumentCommit()
-                                }
-                            }
+                            val change = commitStaged(prepared.token, lifetime, ticket)
+                            documentChanged = change == WalletSettlementResult.COMMITTED_CHANGED
+                            if (documentChanged) afterDocumentCommit()
                             if (kind == 5 && documentChanged) {
-                                retireBiometricEnrollment(binding ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
+                                retireBiometricEnrollment(parsedBinding ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
                             }
-                            val result = acknowledge(prepared.token, stored, lifetime, ticket)
+                            val result = acknowledge(prepared.token, lifetime, ticket)
                             result.use {
                                 if (documentChanged && result.outcome != 0) throw VaultFailure(VaultFailureCode.STORAGE)
-                                if (result.outcome == 0 && kind != 4 && binding == null) {
+                                if (result.outcome == 0 && kind != 4 && parsedBinding == null) {
                                     missingIdentity = true
                                     throw VaultFailure(VaultFailureCode.STORAGE)
                                 }
@@ -936,22 +802,17 @@ internal sealed class MultiWalletOperations(
                                 return output
                             }
                         } catch (error: Exception) {
-                            if (missingIdentity) {
-                                if (documentChanged) files.latchUncertainty()
-                                rejectMissingCredentialIdentity()
-                            }
+                            if (missingIdentity) rejectMissingCredentialIdentity()
                             if (documentChanged) {
-                                files.latchUncertainty(); wallet.lock()
+                                wallet.lock()
                                 throw VaultFailure(VaultFailureCode.STORAGE)
                             }
-                            val uncertain = files.hasCustodyUncertainty()
-                            if (cancelPreparedMutation(prepared.token, originalDocument) {
+                            val uncertain = hasCustodyUncertainty()
+                            if (cancelPreparedMutation(prepared.token) {
                                     if (logRetirementStarted && !uncertain)
-                                        WalletSecurityLog.forApp(context).releaseRetirement(checkNotNull(binding).walletId)
+                                        WalletSecurityLog.forApp(context).releaseRetirement(checkNotNull(parsedBinding).walletId)
                                 } && !uncertain) throw error
-                            if (uncertain || files.hasCustodyUncertainty()) {
-                                files.latchUncertainty(); wallet.lock()
-                            }
+                            if (uncertain || hasCustodyUncertainty()) wallet.lock()
                             throw VaultFailure(VaultFailureCode.STORAGE)
                         } finally {
                             cleanup()
@@ -961,7 +822,7 @@ internal sealed class MultiWalletOperations(
                     override fun close() {
                         if (!terminal.compareAndSet(false, true)) return
                         try {
-                            if (!cancelPreparedMutation(prepared.token, originalDocument))
+                            if (!cancelPreparedMutation(prepared.token))
                                 throw VaultFailure(VaultFailureCode.STORAGE)
                         } finally {
                             cleanup()
@@ -970,7 +831,7 @@ internal sealed class MultiWalletOperations(
 
                     private fun cleanup() {
                         prepared.close()
-                        binding?.close()
+                        parsedBinding?.close()
                     }
                 }
             }
@@ -983,9 +844,6 @@ internal sealed class MultiWalletOperations(
         catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
         throw VaultFailure(VaultFailureCode.STORAGE)
     }
-
-    private fun sameDocument(a: AndroidWalletFiles.Snapshot, b: AndroidWalletFiles.Snapshot) =
-        a.document != null && b.document != null && a.document.contentEquals(b.document)
 
     private fun <T> direct(payload: ByteArray, body: (ByteBuffer) -> T): T {
         val buffer = ByteBuffer.allocateDirect(payload.size)
