@@ -59,17 +59,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     fun createUnifiedScans() = AndroidUnifiedScanCoordinator(
         SystemVaultScheduler(),
-        object : UnifiedScanNative {
-            override fun begin() = activity.rustAdmission.transition { NativeBridge.unifiedScanBegin() }
-            override fun messageType(fragment: ByteArray) = NativeBridge.urMessageType(fragment)
-            override fun classifyAddress(address: ByteArray) = activity.rustAdmission.transition { NativeBridge.classifyAddressCandidate(address) }
-            override fun selectedNetwork() = activity.rustAdmission.transition { NativeBridge.signerNetwork() }
-            override fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray) = activity.rustAdmission.transition {
-                NativeBridge.unifiedScanAdoptAddress(neutral, host.nativeScope?.takeIf { it.id == id }?.owner?.privateWork?.ticket ?: 0, address)
-            }
-            override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = activity.rustAdmission.transition { NativeBridge.unifiedScanAdoptRound(neutral, fragment) }
-            override fun cancel(neutral: ByteArray) = activity.rustAdmission.transition { NativeBridge.cancelNativeHandle(neutral) }
-        },
+        LifecycleUnifiedFlowNative(activity.lifecycleDriver, activity.rustAdmission),
+        { host.nativeScope?.takeIf { it.kind == ScopeKind.UNIFIED }?.owner?.privateWork?.ticket },
         object : UnifiedScanTarget {
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = activity.rustAdmission.transition {
@@ -120,6 +111,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 ?: throw VaultFailure(VaultFailureCode.STORAGE)
             scope.kind = if (selection == "request") ScopeKind.SHARED_SPEND else ScopeKind.ADDRESS
         } },
+        { value -> host.accountChannel?.invokeMethod("selectedScanStateChanged", value) },
         { value -> host.accountChannel?.invokeMethod("unifiedScanEvent", value) },
         { id, userCancelled -> unifiedPrivacyId = id; revokeScan("unifiedScan", id, userCancelled) },
         { coverReviewDisplay() },
@@ -155,9 +147,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     )
 
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = activity.runOnUiThread {
-        if (value["kind"] == "selectedScanStateChanged") {
-            host.accountChannel?.invokeMethod("selectedScanStateChanged", value.filterKeys { it != "kind" })
-            return@runOnUiThread
+        if (value["kind"] == "sharedSpend") {
+            activity.rustAdmission.transition { activity.unifiedScans.observeSelectedEvent(value) }
         }
 
         val phase = value["phase"] as? String
@@ -592,8 +583,11 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         val record = currentCapture?.takeIf { it.source.id == command.id }
         val scope = host.nativeScope?.takeIf { it.id == command.id && it.captureRootGeneration == record?.source?.rootGeneration }
         val hidden = record != null && (scope != null || record.presentationReleased) && record.acknowledgeHidden(command.id, command.handle!!, command.selection!!) && releaseCaptureSlot(record)
-        if (hidden) result.success(mapOf("version" to 1, "id" to command.id, "handle" to command.handle,
-            "selection" to command.selection, "status" to "hidden"))
+        if (hidden) {
+            activity.unifiedScans.selectedRetired(command.id)
+            result.success(mapOf("version" to 1, "id" to command.id, "handle" to command.handle,
+                "selection" to command.selection, "status" to "hidden"))
+        }
         else result.error("vault_storage", "Scan presentation closure was not confirmed.", null)
         return true
     }
@@ -633,15 +627,9 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             }
             "adoptUnifiedScan" -> activity.rustAdmission.transition { activity.unifiedScans.adopt(command, ::deliver) }
             "readSelectedScanState", "consumeSelectedScanState" -> {
-                val record = currentCapture?.takeIf { it.source.id == command.id && it.selectedBinding?.handle == command.handle }
-                val binding = record?.selectedBinding
-                val mailbox = record?.selectedMailbox
-                val value = runCatching { if (call.method == "readSelectedScanState") {
-                    if (binding == null || mailbox == null) mapOf("version" to 1, "id" to command.id, "handle" to command.handle, "status" to "absent")
-                    else mailbox.read(binding)
-                } else if (binding == null || mailbox == null) mapOf("version" to 1, "id" to command.id,
-                    "handle" to command.handle, "revision" to command.revision, "status" to "changed")
-                else mailbox.consume(binding, command.revision!!)
+                val value = runCatching {
+                    if (call.method == "readSelectedScanState") activity.unifiedScans.readSelected(command)
+                    else activity.unifiedScans.consumeSelected(command)
                 }
                 value.fold(result::success, ::failed)
             }

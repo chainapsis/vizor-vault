@@ -44,6 +44,16 @@ internal object LifecycleEvent {
     const val WORK_DONE = 38
     const val HIDDEN = 39
     const val EFFECTS_DONE = 40
+    const val UNIFIED_SCAN_START = 41
+    const val UNIFIED_CAMERA_QUIET = 42
+    const val UNIFIED_CAMERA_CLOSED = 43
+    const val UNIFIED_SELECTED = 44
+    const val UNIFIED_WORK_FAILED = 45
+    const val UNIFIED_SELECTION_SEEN = 46
+    const val UNIFIED_CANCEL = 47
+    const val UNIFIED_CANCELLED_HIDDEN = 48
+    const val UNIFIED_SELECTED_RETIRED = 49
+    const val UNIFIED_EFFECTS_DONE = 50
 }
 
 internal object LifecycleEffect {
@@ -69,6 +79,12 @@ internal object LifecycleEffect {
     const val FLOW_COVER = 524288
     const val FLOW_RETIRE = 1048576
     const val FLOW_CHANGED = 2097152
+    const val UNIFIED_CAMERA_FENCE = 4194304
+    const val UNIFIED_CAMERA_CLOSE = 8388608
+    const val UNIFIED_COVER = 16777216
+    const val UNIFIED_RETIRE = 33554432
+    const val UNIFIED_CHANGED = 67108864
+    const val UNIFIED_CAMERA_REGISTER = 134217728
 }
 
 internal object FlowPhase {
@@ -79,6 +95,75 @@ internal object FlowPhase {
     const val CLOSING = 6
     const val DRAINED = 7
     const val CLOSED = 8
+}
+
+internal object UnifiedPhase {
+    const val NONE = 0
+    const val SCANNING = 1
+    const val STOPPING = 2
+    const val CANDIDATE = 3
+    const val TRANSFERRING = 4
+    const val HANDOFF = 5
+    const val PASSIVE = 6
+    const val CLOSING = 7
+    const val DRAINED = 8
+    const val CLOSED = 9
+}
+
+internal object FlowKind {
+    const val NONE = 0
+    const val ADDRESS = 1
+    const val REQUEST = 2
+}
+
+internal object FlowCode {
+    const val NONE = 0
+    const val UNSUPPORTED_QR = 1
+    const val PAYMENT_LINK = 2
+    const val ADDRESS_MALFORMED = 3
+    const val ADDRESS_TOO_LONG = 4
+    const val ADDRESS_TOO_LONG_WRONG_NETWORK = 5
+    const val ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK = 6
+    const val INACTIVE = 7
+    const val BUSY = 8
+    const val CANCELLED = 9
+    const val EXPIRED = 10
+    const val DENIED = 11
+    const val UNAVAILABLE = 12
+    const val CAMERA_PERMISSION = 13
+    const val STORAGE = 14
+    const val NATIVE = 15
+    const val SCAN_PURPOSE_REQUEST_NOT_ALLOWED = 16
+    const val CONTEXT_CHANGED = 17
+}
+
+internal object FlowFlag {
+    const val CONSUMED = 1
+    const val RETAINED = 2
+    const val REPLACEMENT = 4
+    const val REPLAY = 8
+    const val MAILBOX_SCANNING = 16
+    const val MAILBOX_READY = 32
+    const val MAILBOX_ERROR = 64
+    const val MAILBOX_REVOKED = 128
+    const val MAILBOX_RETIRED = 256
+    const val MAILBOX_FAULT = 512
+}
+
+internal object FlowConsume {
+    const val CONSUMED = 1
+    const val CHANGED = 2
+    const val BUSY = 3
+    const val ABSENT = 4
+}
+
+internal object FlowReport {
+    const val PROGRESS = 1
+    const val READY = 2
+    const val FAILURE = 3
+    const val REVOKED = 4
+    const val RETIRED = 5
+    const val FLOW_FAILURE = 6
 }
 
 internal object LifecycleReply {
@@ -175,6 +260,9 @@ internal object AdmissionFact {
     const val STALE = 2048
     const val PERMISSION_PROMPT = 4096
     const val CAMERA_RETAINED = 8192
+    const val ADDRESS_ONLY = 16384
+    const val DELIBERATE = 32768
+    const val CAPTURE_CLOSED = 65536
 }
 
 internal object AdmissionCode {

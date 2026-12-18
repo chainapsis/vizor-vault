@@ -46,6 +46,9 @@ mod prepared_tests;
 #[cfg(any(target_os = "android", test))]
 pub(super) mod prepared_packets;
 
+#[cfg(test)]
+pub(crate) use intake::adopt_unified_round_ticket;
+
 pub(super) fn closed_round_limits() -> Result<SigningRoundLimits, VaultNativeStatus> {
     SigningRoundLimits::for_signing_request().map_err(|_| VaultNativeStatus::Internal)
 }

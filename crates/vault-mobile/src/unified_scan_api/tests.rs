@@ -1,4 +1,6 @@
 use super::*;
+use crate::viewing_api::address_flow;
+use vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES;
 use vault_store::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
 
 fn install_viewing() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
@@ -30,7 +32,7 @@ fn adopt_address(neutral: VaultNativeToken, address: &[u8]) -> VaultNativeLeaseR
     assert_ne!(ticket, 0);
     // SAFETY: The borrowed address remains readable throughout adoption.
     let status = unsafe {
-        vault_unified_scan_adopt_address(neutral, ticket, address.as_ptr(), address.len())
+        crate::vault_unified_scan_adopt_address(neutral, ticket, address.as_ptr(), address.len())
     };
     let lease = address_flow::detach_for_test();
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);

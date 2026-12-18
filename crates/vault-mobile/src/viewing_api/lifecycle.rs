@@ -177,8 +177,15 @@ pub extern "C" fn vault_lifecycle_event(
         if (LIFECYCLE_SCAN_START..=LIFECYCLE_EFFECTS_DONE).contains(&event) {
             return address_flow::event(event, now_ms, facts, arg);
         }
+        if (super::unified_flow::LIFECYCLE_UNIFIED_SCAN_START
+            ..=super::unified_flow::LIFECYCLE_UNIFIED_EFFECTS_DONE)
+            .contains(&event)
+        {
+            return super::unified_flow::event(event, now_ms, facts, arg);
+        }
         let mut result = lifecycle_event(event, now_ms, facts, arg);
         address_flow::follow(now_ms, &mut result);
+        super::unified_flow::follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -559,6 +566,7 @@ pub(crate) fn lifecycle_delivery_failed() {
         owner.session_control.drain_undelivered();
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
+        super::unified_flow::undelivered(&mut owner);
     }
 }
 

@@ -1,32 +1,37 @@
 import CoreFoundation
 import Foundation
 
-// Capture, classify and hand off one neutral scan to an address or signing
-// session. The coordinator retains the shared root and retirement policy.
+// OS capture, alias and preview adaptation for one unified scan. Rust decides
+// every classification, mailbox, selection and retirement transition.
 extension IOSUnifiedScanCoordinator {
-  struct TransferAccess { fileprivate init() {} }
-  private var scan: TransferContext { transferContext(TransferAccess()) }
-
-  func ownsHandle(_ alias: String) -> Bool { scan.operation?.alias == alias }
-  func ownsSelected(_ selection: IOSUnifiedScanCommand.Selection) -> Bool {
-    scan.operation?.phase == .passive && scan.operation?.selection == selection
+  func ownsHandle(_ alias: String) -> Bool {
+    operation?.alias == alias
   }
+
+  func ownsSelected(_ selection: IOSUnifiedScanCommand.Selection) -> Bool {
+    guard let current = operation, current.selection == selection else { return false }
+    let phase = snapshot(current.ticket).phase
+    return phase == VAULT_UNIFIED_PHASE_HANDOFF || phase == VAULT_UNIFIED_PHASE_PASSIVE
+  }
+
   func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
-    guard let current = scan.operation, current.alias == alias,
+    guard let current = operation, current.alias == alias,
           current.storageOwner.isCurrent else { return nil }
     return current.storageOwner
   }
+
   func allowsCamera(_ alias: String) -> Bool {
-    guard let current = scan.operation, current.alias == alias, current.phase == .scanning,
+    guard let current = operation, current.alias == alias,
           current.storageOwner.isCurrent,
           current.storageOwner.privateWork?.live == true else { return false }
-    return true
+    return snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_SCANNING
   }
 
   func captureSource(for admission: IOSCameraAdmission) -> IOSCaptureConsumer? {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation, current.alias == admission.handle,
-          admission.purpose == .unified, current.phase == .scanning,
+    guard let current = operation, current.alias == admission.handle,
+          admission.purpose == .unified,
+          snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_SCANNING,
           current.generation > 0 else { return nil }
     return IOSCaptureConsumer(
       id: current.id,
@@ -40,40 +45,41 @@ extension IOSUnifiedScanCoordinator {
     admission: IOSCameraAdmission
   ) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation,
+    guard let current = operation,
           let source = captureSource(for: admission),
           current.captureRecord == nil,
           record.source == source,
           record.identity.token == admission.token,
           record.identity.viewId == admission.viewId,
           record.identity.generation == admission.generation,
-          scan.captureRegistry.install(record) else { return false }
+          captureRegistry.install(record) else { return false }
     current.captureRecord = record
     current.sourceConsumer = source
+    current.sourceAdmission = admission
     return true
   }
 
   func captureInstallationFailed(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation, current.phase == .scanning,
+    guard let current = operation,
+          snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_SCANNING,
           current.alias == admission.handle,
           admission.purpose == .unified,
           current.captureRecord == nil else { return false }
-    scan.keepAwake(current.id, false)
-    current.phase = .retiring
-    current.storageOwner.block()
-    scan.markCleanupFault()
-    _ = scan.cancelNeutral(current.handle)
-    current.cleanup = .failure(.storage)
-    scan.event(envelope(current, phase: "error", result: ["code": "storage"]))
+    keepAwake(current.id, false)
+    markCleanupFault(current)
+    _ = applyReport(current.ticket, VAULT_FLOW_REPORT_FLOW_FAILURE,
+                    VAULT_FLOW_CODE_STORAGE, VaultStatusCode.internalError)
     return true
   }
 
   func prepareTerminalAddressCapture(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation, current.phase == .frozen,
-          current.selection == .address,
-          current.sourceAdmission == nil,
+    let state = operation.map { snapshot($0.ticket) }
+    guard let current = operation,
+          state?.phase == VAULT_UNIFIED_PHASE_STOPPING,
+          state?.kind == VAULT_UNIFIED_KIND_ADDRESS,
+          current.sourceAdmission == admission,
           admission.purpose == .unified,
           admission.handle == current.alias,
           let record = current.captureRecord,
@@ -81,7 +87,7 @@ extension IOSUnifiedScanCoordinator {
     let terminal = IOSCaptureConsumer(
       id: source.id, handle: source.handle,
       purpose: .unifiedAddress, epoch: source.epoch)
-    guard scan.captureRegistry.promoteTerminalSource(
+    guard captureRegistry.promoteTerminalSource(
       terminal, capture: record.identity) else { return false }
     current.terminalSourceConsumer = terminal
     return true
@@ -91,8 +97,9 @@ extension IOSUnifiedScanCoordinator {
     _ selectedHandle: String,
     on current: Operation
   ) -> Bool {
-    guard scan.operation === current, current.phase == .transferring,
-          scan.selectedCaptureBinding == nil,
+    guard operation === current,
+          snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING,
+          selectedCaptureBinding == nil,
           let record = current.captureRecord,
           let source = current.sourceConsumer,
           let terminal = current.terminalSourceConsumer,
@@ -103,19 +110,19 @@ extension IOSUnifiedScanCoordinator {
     let rootReleaseUse: IOSVaultStorageGate.Use
     do { rootReleaseUse = try current.storageOwner.acquireUse() }
     catch { return false }
-    guard scan.captureRegistry.bindTerminalSelection(
+    guard captureRegistry.bindTerminalSelection(
       source: terminal, selected: selected,
       capture: record.identity) else {
       rootReleaseUse.close()
       return false
     }
     current.selectedConsumer = selected
-    scan.selectedCaptureBinding = SelectedCaptureBinding(
+    selectedCaptureBinding = SelectedCaptureBinding(
       id: current.id, selection: .address, consumer: selected,
       record: record, storageOwner: current.storageOwner,
       rootReleaseUse: rootReleaseUse,
       selectionAcknowledged: false)
-    scan.selectedCleanupFlight = nil
+    selectedCleanupFlight = nil
     return true
   }
 
@@ -124,8 +131,9 @@ extension IOSUnifiedScanCoordinator {
     ready: Bool,
     on current: Operation
   ) -> Bool {
-    guard scan.operation === current, current.phase == .transferring,
-          scan.selectedCaptureBinding == nil,
+    guard operation === current,
+          snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING,
+          selectedCaptureBinding == nil,
           let record = current.captureRecord,
           let source = current.sourceConsumer,
           source.epoch < UInt64.max else { return false }
@@ -137,12 +145,12 @@ extension IOSUnifiedScanCoordinator {
     catch { return false }
     let bound: Bool
     if ready {
-      bound = scan.captureRegistry.bindTerminalSelection(
+      bound = captureRegistry.bindTerminalSelection(
         source: source, selected: selected,
         capture: record.identity)
     } else {
       bound = record.select(selected).map {
-        scan.captureRegistry.bindSelected(selected, transfer: $0)
+        captureRegistry.bindSelected(selected, transfer: $0)
       } ?? false
     }
     guard bound else {
@@ -150,367 +158,429 @@ extension IOSUnifiedScanCoordinator {
       return false
     }
     current.selectedConsumer = selected
-    scan.selectedCaptureBinding = SelectedCaptureBinding(
+    selectedCaptureBinding = SelectedCaptureBinding(
       id: current.id, selection: .request, consumer: selected,
       record: record, storageOwner: current.storageOwner,
       rootReleaseUse: rootReleaseUse,
       selectionAcknowledged: false)
-    scan.selectedCleanupFlight = nil
+    selectedCleanupFlight = nil
     return true
   }
 
   func captureCleanupFailed(_ record: IOSCaptureCleanupRecord) -> Bool {
     precondition(Thread.isMainThread)
-    if let current = scan.operation, current.captureRecord === record {
+    if let current = operation, current.captureRecord === record {
       current.storageOwner.block()
-      scan.markCleanupFault()
+      markCleanupFault()
       return true
     }
-    if let binding = scan.selectedCaptureBinding, binding.record === record {
+    if let binding = selectedCaptureBinding, binding.record === record {
       binding.storageOwner.block()
-      scan.markCleanupFault()
+      markCleanupFault()
       return true
     }
     return false
   }
 
   func canPauseCamera(_ alias: String) -> Bool {
-    guard let current = scan.operation, current.alias == alias, current.phase == .scanning,
+    guard let current = operation, current.alias == alias,
           current.storageOwner.isCurrent,
           current.storageOwner.privateWork?.live == true else { return false }
-    return true
+    return snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_SCANNING
   }
 
   func start(id: String, purpose: IOSUnifiedScanCommand.Purpose) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard IOSUnifiedScanCommand.identity(id) != nil else { return .failure(.invalidInput) }
-    guard !hasCleanupFault, scan.operation == nil else { return .failure(.busy) }
+    guard !hasCleanupFault, operation == nil else { return .failure(.busy) }
+    guard foreground() else { return .failure(.inactive) }
+    guard let alias = IOSUnifiedScanCommand.identity(makeAlias()) else { return .failure(.native) }
     let root: IOSVaultStorageGate.Owner
-    do { root = try scan.storageGate.reserveOwner() }
+    do { root = try storageGate.reserveOwner() }
     catch { return .failure((error as? IOSVaultFailure) ?? .storage) }
-    guard scan.workEffects.bind(VAULT_WORK_UNIFIED_SCAN, root: root,
+    guard let registration = workEffects.bind(VAULT_WORK_UNIFIED_SCAN, root: root,
       protect: { [weak self, weak root] in
-        self?.scan.markCleanupFault()
-        if let root { root.block(); self?.scan.retireRoot(root) }
+        self?.markCleanupFault()
+        if let root { root.block(); self?.retireRoot(root) }
       },
-      retire: { [weak self, weak root] _ in if let root { self?.scan.retireRoot(root) } }) != nil else {
+      retire: { [weak self, weak root] _ in if let root { self?.retireRoot(root) } }) else {
       root.close(); return .failure(.busy)
     }
-    var begin = scan.beginNative()
-    defer { withUnsafeMutableBytes(of: &begin) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    let nonzero = Self.nonzero(begin.lease)
-    guard begin.status == 0, nonzero else {
-      let failure = VaultNativeStatusTable.vaultBeginRejectionFailure(begin.status)
-      if nonzero { _ = scan.cancelNeutral(begin.lease) }
-      if nonzero || failure == nil { scan.markCleanupFault(); root.block() }
+    if nextGeneration == Int64.max {
+      markCleanupFault()
       root.close()
-      return .failure(hasCleanupFault ? .storage : (failure ?? .storage))
+      return .failure(.storage)
     }
-    guard let alias = IOSUnifiedScanCommand.identity(scan.makeAlias()) else {
-      if !Self.released(scan.cancelNeutral(begin.lease)) { scan.markCleanupFault(); root.block() }
-      root.close(); return .failure(hasCleanupFault ? .storage : .native)
-    }
-    scan.nextGeneration = scan.nextGeneration == Int64.max ? 1 : scan.nextGeneration + 1
+    nextGeneration += 1
     let current = Operation(
-      id: id, handle: begin.lease, alias: alias, generation: scan.nextGeneration,
-      storageOwner: root, network: scan.selectedNetwork(), purpose: purpose)
-    scan.operation = current
-    guard scan.registerCamera(alias) else {
-      scan.retireNeutral(current, failure: .native)
-      discardUnpublished(current)
-      return .failure(hasCleanupFault ? .storage : .native)
+      id: id, alias: alias, generation: nextGeneration,
+      ticket: registration.ticket, work: registration, storageOwner: root)
+    selectedRequest = nil
+    operation = current
+    let facts: UInt32 = purpose == .address ? VAULT_FACT_ADDRESS_ONLY : 0
+    let started = sendEvent(VAULT_LIFECYCLE_UNIFIED_SCAN_START, current, extra: facts)
+    if started.status != 0 {
+      operation = nil
+      root.close()
+      return .failure(Self.startFailure(started.status))
     }
-
+    if current.cameraRegistrationFailed {
+      current.unpublished = true
+      _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current)
+      return .failure(.busy)
+    }
+    guard operation === current else { return .failure(.busy) }
     return .success([
-      "version": 1, "id": id, "handle": alias, "generation": scan.nextGeneration,
+      "version": 1, "id": id, "handle": alias, "generation": current.generation,
       "phase": "scanning",
     ])
   }
 
   func receive(handle: String, fragment: String) -> IntakeResult {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation, current.alias == handle, current.phase == .scanning,
+    guard let current = operation, current.alias == handle,
           current.storageOwner.isCurrent else { return .inactive }
-
-    let bytes = Array(fragment.utf8)
-    let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
-      bytes.allSatisfy { $0 < 128 }
-    let messageType = boundedAscii ? scan.classifyRequestType(bytes) : VaultUrMessageType.unknown.rawValue
-    if messageType == VaultUrMessageType.retiredProtocol.rawValue {
-      scan.retireNeutral(current, failure: .retiredRequest)
-      return .inactive
+    guard snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_SCANNING else { return .inactive }
+    var bytes = Array(fragment.utf8)
+    defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    let result = applyFragment(current.ticket, bytes)
+    guard result.status == 0 else { return .inactive }
+    if result.effects & (VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE
+      | VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE) != 0 {
+      return .candidate
     }
-    if messageType == VaultUrMessageType.unsupportedProtocol.rawValue {
-      scan.retireNeutral(current, failure: .unsupportedVersion)
-      return .inactive
-    }
-    let requestTypes = [VaultUrMessageType.roundRequest.rawValue]
-    let isRequest = boundedAscii && requestTypes.contains(messageType) && fragment == fragment.lowercased()
-    if isRequest && current.purpose == .address {
-      scan.retireNeutral(current, failure: .unsupportedRequest,
-        terminalCode: "scan_purpose_request_not_allowed")
-      return .inactive
-    }
-    if boundedAscii && ((!requestTypes.contains(messageType) && messageType != VaultUrMessageType.unknown.rawValue) ||
-                        (messageType == VaultUrMessageType.unknown.rawValue && fragment.hasPrefix("ur:"))) {
-      scan.retireNeutral(current, failure: .unsupportedRequest)
-      return .inactive
-    }
-    var isAddress = false
-    var classifiedInput = false
-    if !isRequest, boundedAscii {
-      classifiedInput = true
-      guard let classified = scan.classifyAddress(bytes) else {
-        scan.retireNeutral(current, failure: .storage); return .inactive
-      }
-      if classified.status != 0 {
-        if classified.terminalFailure != nil {
-          scan.retireNeutral(current, failure: VaultNativeStatusTable.unifiedFailure(classified.status))
-          return .inactive
-        }
-      } else {
-        switch classified.category {
-        case 1: isAddress = true
-        case 2:
-          guard publishGuidance(
-            sizeGuidance(detected: classified.detectedNetwork, selected: current.network),
-            on: current) else { return .inactive }
-        case 3:
-          guard publishGuidance(("address_malformed", nil), on: current) else { return .inactive }
-        case 4:
-          let prefix = Array("zcash:".utf8)
-          let paymentLink = bytes.count > prefix.count && bytes.starts(with: prefix) &&
-            bytes.allSatisfy { (0x21...0x7e).contains($0) }
-          let guidance = paymentLink ? "payment_link" : "unsupported_qr"
-          guard publishGuidance((guidance, nil), on: current) else { return .inactive }
-        default:
-          scan.retireNeutral(current, failure: .storage); return .inactive
-        }
-      }
-    }
-    guard isRequest || isAddress else {
-      if !classifiedInput && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes && bytes.contains(where: { !(0x21...0x7e).contains($0) }) {
-        guard publishGuidance(("unsupported_qr", nil), on: current) else { return .inactive }
-      }
-      return .unsupported
-    }
-    current.lastGuidance = nil
-    current.selection = isRequest ? .request : .address
-    current.requestType = isRequest ? messageType : nil
-    current.frame = IOSUnifiedFrozenFrame(bytes)
-    current.phase = .frozen
-    return .candidate
+    let state = snapshot(current.ticket)
+    return state.phase == VAULT_UNIFIED_PHASE_SCANNING ? .unsupported : .inactive
   }
 
   func cameraStopped(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation, current.phase == .frozen,
-          admission.purpose == .unified, admission.handle == current.alias,
+    guard let current = operation, admission.purpose == .unified,
+          admission.handle == current.alias,
+          current.sourceAdmission == admission else { return false }
+    let state = snapshot(current.ticket)
+    guard state.phase == VAULT_UNIFIED_PHASE_STOPPING,
+          state.kind == VAULT_UNIFIED_KIND_ADDRESS,
+          current.terminalSourceConsumer != nil,
           let record = current.captureRecord,
           record.captureClosedAppDrained else { return false }
     current.stop = IOSUnifiedCaptureStop(handle: current.alias, admission: admission)
-    current.phase = .awaitingHidden
-
-    scan.event(envelope(current, phase: "candidate", result: [:]))
-    return true
+    let result = sendEvent(VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED, current)
+    return result.status == 0 && snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_CANDIDATE
   }
 
   func candidateRequiresTerminalClose(_ admission: IOSCameraAdmission) -> Bool {
-    guard let current = scan.operation, current.phase == .frozen,
-          current.selection == .address,
-          admission.purpose == .unified,
-          admission.handle == current.alias else { return false }
-    return true
+    guard let current = operation, admission.purpose == .unified,
+          admission.handle == current.alias,
+          current.sourceAdmission == admission,
+          current.captureRecord != nil else { return false }
+    let state = snapshot(current.ticket)
+    return state.phase == VAULT_UNIFIED_PHASE_STOPPING && state.kind == VAULT_UNIFIED_KIND_ADDRESS
   }
 
   func cameraFenced(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = scan.operation, current.phase == .frozen,
-          current.selection == .request,
-          admission.purpose == .unified,
+    guard let current = operation, admission.purpose == .unified,
           admission.handle == current.alias,
+          current.sourceAdmission == admission,
           let record = current.captureRecord,
           record.sourceQuiescent else { return false }
-    current.sourceAdmission = admission
-    current.phase = .awaitingHidden
-
-    scan.event(envelope(current, phase: "candidate", result: [:]))
-    return true
+    let state = snapshot(current.ticket)
+    guard state.phase == VAULT_UNIFIED_PHASE_STOPPING,
+          state.kind == VAULT_UNIFIED_KIND_REQUEST else { return false }
+    let result = sendEvent(VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET, current)
+    return result.status == 0 && snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_CANDIDATE
   }
 
+  /// Handles Dart's `adoptUnifiedScan` command: transfers the Rust-owned
+  /// candidate into the selected address or round owner.
   func acknowledgeHidden(
     _ command: IOSUnifiedScanCommand,
     completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
-    guard let current = scan.matches(command), current.phase == .awaitingHidden,
-          let selection = current.selection, let frame = current.frame,
-          let record = current.captureRecord,
-          let sourceConsumer = current.sourceConsumer,
-          (selection == .request ? current.sourceAdmission != nil : current.stop != nil)
-    else { completion(.failure(.cancelled)); return }
-
-    guard record.consumedFirstFragment(sourceConsumer) else {
-      scan.retireNeutral(current, failure: .storage)
+    guard let current = matches(command) else { completion(.failure(.cancelled)); return }
+    guard !current.adoptRunning else { completion(.failure(.busy)); return }
+    let state = snapshot(current.ticket)
+    guard state.phase == VAULT_UNIFIED_PHASE_CANDIDATE else { completion(.failure(.cancelled)); return }
+    let selection: IOSUnifiedScanCommand.Selection
+    switch state.kind {
+    case VAULT_UNIFIED_KIND_ADDRESS: selection = .address
+    case VAULT_UNIFIED_KIND_REQUEST: selection = .request
+    default: completion(.failure(.storage)); return
+    }
+    guard let record = current.captureRecord,
+          let source = current.sourceConsumer,
+          record.consumedFirstFragment(source) else {
+      markCleanupFault(current)
+      _ = applyReport(current.ticket, VAULT_FLOW_REPORT_FLOW_FAILURE,
+                      VAULT_FLOW_CODE_STORAGE, VaultStatusCode.internalError)
       completion(.failure(.storage))
       return
     }
-    current.phase = .transferring
-    let receive: (SelectionSession) -> Void = { selected in
-      guard self.scan.operation === current, current.phase == .transferring else {
-        self.scan.cancelSelected(selected.selection, current.id, selected.selectedHandle, false) { _ in }
-        return
-      }
-      let sessionKeys: Set<String> = selected.selection == .address
-        ? ["version", "id", "handle"]
-        : ["version", "id", "handle", "phase", "replacementCandidate", "signingRound"]
-      guard Set(selected.session.keys) == sessionKeys,
-        selected.session["version"] as? Int == 1,
-        selected.session["id"] as? String == current.id,
-        selected.session["handle"] as? String == selected.selectedHandle else {
-        self.scan.cancelSelected(selected.selection, current.id, selected.selectedHandle, false) { _ in }
-        self.scan.retireNeutral(current, failure: .storage)
-        completion(.failure(.storage)); return
-      }
-      current.frame?.close(); current.frame = nil
-      current.selectedHandle = selected.selectedHandle
-      current.phase = .passive
-      if let failure = current.pendingFailure {
-        self.scan.retireSelected(current, failure: failure)
-        completion(.failure(failure)); return
-      }
-      var reply: [String: Any] = [
-        "version": 1, "id": current.id, "handle": current.alias,
-        "generation": current.generation, "selection": selection.rawValue,
-        "session": selected.session,
-      ]
-      if let state = selected.requestState { reply["requestState"] = state }
-      if let progress = selected.progress { reply["progress"] = progress }
-      if selected.selection == .request {
-        guard self.scan.selectedMailbox == nil || self.scan.selectedMailbox?.isRetired == true,
-              let progress = selected.progress,
-              let unique = progress["uniqueFragments"],
-              let expected = progress["expectedFragments"],
-              let mailbox = IOSSelectedScanMailbox(
-                id: current.id, handle: selected.selectedHandle,
-                generation: current.generation,
-                progress: .init(unique: unique, expected: expected),
-                changed: self.scan.selectedStateChanged) else {
-          self.scan.cancelSelected(selection, current.id, selected.selectedHandle, false) { _ in }
-          self.scan.retireNeutral(current, failure: .storage)
-          completion(.failure(.storage)); return
-        }
-        self.scan.selectedMailbox = mailbox
-        if selected.requestState == "scanReady",
-           !mailbox.publishReady(
-             .init(unique: unique, expected: expected), captureClosed: { current.stop != nil }) {
-          self.scan.cancelSelected(selection, current.id, selected.selectedHandle, false) { _ in }
-          self.scan.retireNeutral(current, failure: .storage)
-          completion(.failure(.storage)); return
-        }
-      }
-      completion(.success(reply))
-    }
-    let fail: (IOSVaultFailure) -> Void = { failure in
-      guard self.scan.operation === current else { completion(.failure(.cancelled)); return }
-      current.frame?.close(); current.frame = nil
-      self.scan.retireNeutral(current, failure: failure)
-      completion(.failure(failure))
-    }
+    current.selection = selection
+    current.adoptRunning = true
+    current.adoptCompletion = completion
     switch selection {
     case .address:
-      scan.adoptAddressNative(current.handle, current.storageOwner.privateWork?.ticket ?? 0, frame) { status in
-        guard self.scan.operation === current, current.phase == .transferring,
-              let status, let stop = current.stop else {
-          fail(self.scan.operation === current ? .storage : .cancelled); return
-        }
-        switch self.scan.adoptAddress(
-          current.id, status, current.storageOwner, stop, { self.bindAddressCapture($0, on: current) }) {
-        case .failure(let failure): fail(failure)
-        case .success(let session):
-          guard let selected = IOSUnifiedScanCommand.identity(session["handle"]) else {
-            fail(.storage); return
-          }
-          receive(SelectionSession(
-            selection: .address, selectedHandle: selected, session: session, requestState: nil, progress: nil))
-        }
-      }
-    case .request:
-      guard current.requestType == VaultUrMessageType.roundRequest.rawValue else {
-        fail(.unsupportedRequest)
+      guard current.stop != nil, record.captureClosedAppDrained else {
+        completeAdoptFailure(current, .storage)
         return
       }
-      scan.adoptRoundNative(current.handle, frame) { result in
-        guard self.scan.operation === current, current.phase == .transferring,
-              let result else {
-          fail(self.scan.operation === current ? .storage : .cancelled); return
-        }
-        // A canonical failure never owns a scan or selected capture. Leave
-        // nonzero tokens to the exact cancellation path in adoptUnified.
-        if !Self.nonzero(result.scan) {
-          guard VaultNativeStatusTable.unifiedPacketStatuses.contains(result.status),
-                result.status != 0, result.unique_fragments == 0,
-                result.expected_fragments == 0, result.frame_state == 0 else {
-            self.scan.markCleanupFault(); current.storageOwner.block()
-            fail(.storage)
-            return
-          }
-          let failure = VaultNativeStatusTable.unifiedFailure(result.status)
-          if failure == .storage { self.scan.markCleanupFault(); current.storageOwner.block() }
-          fail(failure)
-          return
-        }
-        let ready = result.status == 0 && result.frame_state == 3
-        guard let selectedHandle = self.scan.prepareRoundHandle(),
-              self.bindRequestCapture(selectedHandle, ready: ready, on: current) else {
-          fail(.storage)
-          return
-        }
-        let adopt: (IOSUnifiedCaptureStop?) -> Void = { stop in
-          guard self.scan.operation === current, current.phase == .transferring else {
-            fail(.cancelled)
-            return
-          }
-          switch self.scan.adoptRound(
-            current.id, result, current.storageOwner,
-            selectedHandle, stop) {
-          case .failure(let failure): fail(failure)
-          case .success(let selected):
-            guard let handle = IOSUnifiedScanCommand.identity(selected.session["handle"]) else {
-              fail(.storage); return
-            }
-            receive(SelectionSession(
-              selection: .request, selectedHandle: handle,
-              session: selected.session, requestState: selected.requestState,
-              progress: ["uniqueFragments": result.unique_fragments,
-                         "expectedFragments": result.expected_fragments]))
-          }
-        }
-        if ready {
-          guard let admission = current.sourceAdmission,
-                self.scan.closeCamera(admission, { stop in
-                  guard let stop else { fail(.storage); return }
-                  current.stop = stop
-                  adopt(stop)
-                }) else {
-            fail(.storage)
-            return
-          }
-        } else {
-          adopt(nil)
-        }
+      adoptAddressNative(current.ticket) { [weak self] status in
+        self?.onMain { self?.finishAddressAdopt(current, status) }
+      }
+    case .request:
+      adoptRoundNative(current.ticket) { [weak self] result in
+        self?.onMain { self?.finishRoundAdopt(current, result) }
       }
     }
   }
 
+  private func finishAddressAdopt(_ current: Operation, _ status: UInt32?) {
+    guard operation === current, current.adoptRunning else { return }
+    guard let status else {
+      completeAdoptFailure(current, .storage)
+      return
+    }
+    if status != 0 {
+      let failure = VaultNativeStatusTable.unifiedFailure(status)
+      reportAdoptStatusFailure(current, status: status, fault: failure == .storage)
+      completeAdoptAfterReport(current, failure)
+      return
+    }
+    guard snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
+      completeAdoptFailure(current, .cancelled)
+      return
+    }
+    guard let stop = current.stop, let record = current.captureRecord,
+          record.captureClosedAppDrained else {
+      completeAdoptFailure(current, .storage)
+      return
+    }
+    switch adoptAddress(current.id, 0, current.storageOwner, stop,
+                        { self.bindAddressCapture($0, on: current) }) {
+    case .failure(let failure):
+      completeAdoptFailure(current, failure)
+    case .success(let session):
+      guard let selected = IOSUnifiedScanCommand.identity(session["handle"]),
+            selected != current.alias else {
+        completeAdoptFailure(current, .storage)
+        return
+      }
+      finishAdoptSelection(current, selection: .address, selectedHandle: selected,
+        session: session, readyCaptureClosed: false)
+    }
+  }
+
+  private func finishRoundAdopt(_ current: Operation, _ result: VaultRoundScanResult?) {
+    guard operation === current, current.adoptRunning else { return }
+    guard let result else {
+      completeAdoptFailure(current, .storage)
+      return
+    }
+    if !Self.nonzero(result.scan) {
+      guard VaultNativeStatusTable.unifiedPacketStatuses.contains(result.status),
+            result.status != 0, result.unique_fragments == 0,
+            result.expected_fragments == 0, result.frame_state == 0 else {
+        markCleanupFault(current)
+        _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: true)
+        completeAdoptAfterReport(current, .storage)
+        return
+      }
+      let failure = VaultNativeStatusTable.unifiedFailure(result.status)
+      reportAdoptStatusFailure(current, status: result.status, fault: failure == .storage)
+      completeAdoptAfterReport(current, failure)
+      return
+    }
+    let ready = result.status == 0 && result.frame_state == 3
+    let partial = result.status == VaultStatusCode.pending
+      && (result.frame_state == 1 || result.frame_state == 2)
+    guard ready || partial,
+          snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
+      if snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING {
+        markCleanupFault(current)
+        _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: true)
+        completeAdoptAfterReport(current, .storage)
+      } else {
+        completeAdoptAfterReport(current, .cancelled)
+      }
+      return
+    }
+    guard let selectedHandle = prepareRoundHandle(),
+          let record = current.captureRecord,
+          bindRequestCapture(selectedHandle, ready: ready, on: current) else {
+      markCleanupFault(current)
+      _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: true)
+      completeAdoptAfterReport(current, .storage)
+      return
+    }
+    let adopt: (IOSUnifiedCaptureStop?) -> Void = { [weak self] stop in
+      guard let self, self.operation === current, current.adoptRunning else { return }
+      guard self.snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
+        self.completeAdoptAfterReport(current, .cancelled)
+        return
+      }
+      switch self.adoptRound(current.id, result, current.storageOwner, selectedHandle, stop) {
+      case .failure(let failure):
+        self.completeAdoptFailure(current, failure)
+      case .success(let selected):
+        guard let handle = IOSUnifiedScanCommand.identity(selected.session["handle"]),
+              handle == selectedHandle else {
+          self.completeAdoptFailure(current, .storage)
+          return
+        }
+        let closed = !ready || record.captureClosedAppDrained
+        if ready, !closed {
+          self.completeAdoptFailure(current, .storage)
+          return
+        }
+        self.finishAdoptSelection(current, selection: .request, selectedHandle: handle,
+          session: selected.session, readyCaptureClosed: ready && closed)
+      }
+    }
+    if ready {
+      guard let admission = current.sourceAdmission,
+            closeCamera(admission, { [weak self] stop in
+              self?.onMain {
+                guard let self else { return }
+                guard self.operation === current, current.adoptRunning,
+                      self.snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
+                  self.completeAdoptAfterReport(current, .cancelled)
+                  return
+                }
+                guard let stop else {
+                  self.completeAdoptFailure(current, .storage)
+                  return
+                }
+                current.stop = stop
+                adopt(stop)
+              }
+            }) else {
+        completeAdoptFailure(current, .storage)
+        return
+      }
+    } else {
+      current.stop = nil
+      adopt(nil)
+    }
+  }
+
+  private func finishAdoptSelection(
+    _ current: Operation,
+    selection: IOSUnifiedScanCommand.Selection,
+    selectedHandle: String,
+    session: [String: Any],
+    readyCaptureClosed: Bool
+  ) {
+    guard operation === current, current.adoptRunning else { return }
+    guard snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
+      completeAdoptAfterReport(current, .cancelled)
+      return
+    }
+    let sessionKeys: Set<String> = selection == .address
+      ? ["version", "id", "handle"]
+      : ["version", "id", "handle", "phase", "replacementCandidate", "signingRound"]
+    guard Set(session.keys) == sessionKeys,
+          session["version"] as? Int == 1,
+          session["id"] as? String == current.id,
+          session["handle"] as? String == selectedHandle,
+          selection == .address || (session["phase"] as? String == "scanning"
+            && session["replacementCandidate"] as? Bool == false
+            && session["signingRound"] as? Bool == true) else {
+      current.selectedHandle = selectedHandle
+      completeAdoptFailure(current, .storage)
+      return
+    }
+    current.selectedHandle = selectedHandle
+    if selection == .request,
+       let record = current.captureRecord, !record.captureClosedAppDrained {
+      if current.stop != nil || readyCaptureClosed {
+        completeAdoptFailure(current, .storage)
+        return
+      }
+    }
+    let before = snapshot(current.ticket)
+    if selection == .request {
+      selectedRequest = SelectedRequestInfo(
+        ticket: current.ticket, id: current.id, handle: selectedHandle,
+        retired: false, lastHintedRevision: before.revision,
+        unique: before.unique_fragments, expected: before.expected_fragments)
+    }
+    current.adoptRunning = false
+    let facts: UInt32 = selection == .request && readyCaptureClosed
+      ? VAULT_FACT_CAPTURE_CLOSED : 0
+    let selectedResult = sendEvent(VAULT_LIFECYCLE_UNIFIED_SELECTED, current, extra: facts)
+    let post = snapshot(current.ticket)
+    guard selectedResult.status == 0, post.phase == VAULT_UNIFIED_PHASE_HANDOFF else {
+      let failure = current.pendingFailure?.failure ?? .cancelled
+      let completion = current.adoptCompletion
+      current.adoptCompletion = nil
+      if post.phase < VAULT_UNIFIED_PHASE_CLOSING {
+        _ = applyFlowFailure(current, failure)
+      }
+      completion?(.failure(failure))
+      return
+    }
+    let completion = current.adoptCompletion
+    current.adoptCompletion = nil
+    var reply: [String: Any] = [
+      "version": 1, "id": current.id, "handle": current.alias,
+      "generation": current.generation, "selection": selection.rawValue,
+      "session": session,
+    ]
+    if selection == .request {
+      reply["requestState"] = post.flags & VAULT_FLOW_FLAG_MAILBOX_READY != 0
+        ? "scanReady" : "scanning"
+      reply["progress"] = [
+        "uniqueFragments": post.unique_fragments,
+        "expectedFragments": post.expected_fragments,
+      ]
+    }
+    completion?(.success(reply))
+  }
+
+  private func reportAdoptStatusFailure(_ current: Operation, status: UInt32, fault: Bool) {
+    guard operation === current else { return }
+    if fault { markCleanupFault(current) }
+    let state = snapshot(current.ticket)
+    if state.phase < VAULT_UNIFIED_PHASE_CLOSING {
+      _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED, current, fault: fault)
+    }
+  }
+
+  private func completeAdoptAfterReport(_ current: Operation, _ failure: IOSVaultFailure) {
+    guard operation === current else { return }
+    current.adoptRunning = false
+    let completion = current.adoptCompletion
+    current.adoptCompletion = nil
+    completion?(.failure(failure))
+  }
+
+  private func completeAdoptFailure(_ current: Operation, _ failure: IOSVaultFailure) {
+    guard operation === current else { return }
+    current.adoptRunning = false
+    let completion = current.adoptCompletion
+    current.adoptCompletion = nil
+    if failure == .storage { markCleanupFault(current) }
+    let state = snapshot(current.ticket)
+    if state.phase < VAULT_UNIFIED_PHASE_CLOSING {
+      _ = applyFlowFailure(current, failure)
+    }
+    completion?(.failure(failure))
+  }
+
   func acknowledgeSelection(_ command: IOSUnifiedScanCommand) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
-    guard let current = scan.matches(command), current.phase == .passive,
+    guard !hasCleanupFault,
+          let current = matches(command),
+          !current.adoptRunning,
+          snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_HANDOFF,
           let selectedHandle = command.selectedHandle,
           current.selection == command.selection,
           current.selectedHandle == selectedHandle,
           let selectedConsumer = current.selectedConsumer,
-          var binding = scan.selectedCaptureBinding,
+          var binding = selectedCaptureBinding,
           binding.id == current.id,
           binding.selection == command.selection,
           binding.consumer == selectedConsumer,
@@ -518,49 +588,51 @@ extension IOSUnifiedScanCoordinator {
     let acknowledged: Bool
     if command.selection == .request, current.stop == nil {
       guard let admission = current.sourceAdmission else { return .failure(.storage) }
-      acknowledged = scan.captureRegistry.acknowledgeSelection(
+      acknowledged = captureRegistry.acknowledgeSelection(
         selectedConsumer, capture: binding.record.identity) { _ in
-        self.scan.transferCamera(admission, selectedHandle)
+        self.transferCamera(admission, selectedHandle)
       }
     } else {
-      acknowledged = scan.captureRegistry.acknowledgeSelection(
+      acknowledged = captureRegistry.acknowledgeSelection(
         selectedConsumer, capture: binding.record.identity)
     }
     guard acknowledged else { return .failure(.storage) }
     binding.selectionAcknowledged = true
-    scan.selectedCaptureBinding = binding
+    selectedCaptureBinding = binding
+    let seen = sendEvent(VAULT_LIFECYCLE_UNIFIED_SELECTION_SEEN, current)
+    guard seen.status == 0 else { return .failure(.storage) }
+    let state = snapshot(current.ticket)
+    if command.selection == .address || state.flags & VAULT_FLOW_FLAG_MAILBOX_READY != 0 {
+      keepAwake(current.id, false)
+    }
+    if var request = selectedRequest, request.id == current.id {
+      request.lastHintedRevision = max(request.lastHintedRevision, state.revision)
+      request.unique = state.unique_fragments
+      request.expected = state.expected_fragments
+      selectedRequest = request
+    }
     current.stop = nil
     current.sourceAdmission = nil
-    scan.operation = nil
+    operation = nil
+    lastClosed = (current.id, current.alias, current.generation)
     return .success([
       "version": 1, "id": current.id, "handle": current.alias,
       "generation": current.generation, "status": "adopted",
     ])
   }
 
-  func readSelected(_ command: IOSSelectedScanCommand) -> [String: Any] {
-    precondition(Thread.isMainThread)
-    if let value = scan.selectedMailbox?.read(command) { return value }
-    return ["version": 1, "id": command.id, "handle": command.handle, "status": "absent"]
-  }
-
-  func consumeSelected(_ command: IOSSelectedScanCommand) -> [String: Any]? {
-    precondition(Thread.isMainThread)
-    return scan.selectedMailbox?.consume(command)
-  }
-
   func acknowledgePresentation(_ command: IOSScanPresentationCommand) -> Bool {
     precondition(Thread.isMainThread)
     guard let selection = IOSUnifiedScanCommand.Selection(rawValue: command.selection),
-          let binding = scan.selectedCaptureBinding,
+          let binding = selectedCaptureBinding,
           binding.id == command.id,
           binding.selection == selection,
           binding.consumer.handle == command.handle,
-          let record = scan.captureRegistry.selectedRecord(
+          let record = captureRegistry.selectedRecord(
             binding.consumer, capture: binding.record.identity),
           record === binding.record else { return false }
     let hiddenConsumer: IOSCaptureConsumer
-    if let flight = scan.selectedCleanupFlight,
+    if let flight = selectedCleanupFlight,
        flight.id == binding.id, flight.selection == binding.selection,
        flight.record === record, flight.result == true,
        let retainedConsumer = flight.hiddenConsumer {
@@ -570,21 +642,22 @@ extension IOSUnifiedScanCoordinator {
       hiddenConsumer = binding.consumer
     }
     guard record.acknowledgeHidden(consumer: hiddenConsumer),
-          scan.releaseCaptureRoot(record),
+          releaseCaptureRoot(record),
           record.markRootReleased(capture: record.identity),
-          scan.captureRegistry.retire(record) else {
+          captureRegistry.retire(record) else {
       _ = captureCleanupFailed(record)
       return false
     }
     binding.rootReleaseUse.close()
-    scan.selectedCaptureBinding = nil
-    scan.selectedCleanupFlight = nil
-    if let active = scan.operation, active.id == command.id, active.phase == .passive {
+    selectedCaptureBinding = nil
+    selectedCleanupFlight = nil
+    if let active = operation, active.id == command.id {
       active.stop = nil
-      self.scan.operation = nil
+      active.sourceAdmission = nil
+      operation = nil
     }
-    if selection == .request, scan.selectedMailbox?.id == command.id {
-      scan.selectedMailbox?.retire()
+    if selection == .request {
+      _ = retireSelectedMailbox(command.id)
     }
     return true
   }
@@ -592,11 +665,11 @@ extension IOSUnifiedScanCoordinator {
   func hasRetainedPresentationCleanup(_ command: IOSScanPresentationCommand) -> Bool {
     precondition(Thread.isMainThread)
     guard let selection = IOSUnifiedScanCommand.Selection(rawValue: command.selection),
-          let binding = scan.selectedCaptureBinding,
+          let binding = selectedCaptureBinding,
           binding.id == command.id,
           binding.selection == selection,
           binding.consumer.handle == command.handle,
-          let flight = scan.selectedCleanupFlight,
+          let flight = selectedCleanupFlight,
           flight.id == binding.id, flight.selection == binding.selection,
           flight.record === binding.record,
           flight.result == true, flight.hiddenConsumer != nil else { return false }
@@ -605,72 +678,32 @@ extension IOSUnifiedScanCoordinator {
 
   func selectedCaptureClosed(id: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard let binding = scan.selectedCaptureBinding, binding.id == id else { return false }
+    guard let binding = selectedCaptureBinding, binding.id == id else { return false }
     return binding.record.captureClosedAppDrained
   }
 
   func selectedCaptureClosed(handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    guard let binding = scan.selectedCaptureBinding,
+    guard let binding = selectedCaptureBinding,
           binding.consumer.handle == handle else { return false }
     return binding.record.captureClosedAppDrained
   }
 
   func ownsSelectedCapture(handle: String) -> Bool {
     precondition(Thread.isMainThread)
-    return scan.selectedCaptureBinding?.consumer.handle == handle
+    return selectedCaptureBinding?.consumer.handle == handle
   }
 
   func hasSelectedCleanup(
     _ selection: IOSUnifiedScanCommand.Selection, id: String
   ) -> Bool {
     precondition(Thread.isMainThread)
-    if let binding = scan.selectedCaptureBinding {
+    if let binding = selectedCaptureBinding {
       return binding.id == id && binding.selection == selection
     }
-    guard let current = scan.operation, current.phase == .passive else { return false }
-    return current.id == id && current.selection == selection
-  }
-
-  func observeSelectedEvent(_ value: [String: Any],
-                            readyProgress: (String, String) -> IOSSelectedScanMailbox.Progress?,
-                            captureClosed: () -> Bool) {
-    precondition(Thread.isMainThread)
-    guard value["version"] as? Int == 1, value["kind"] as? String == "sharedSpend",
-          let id = value["id"] as? String, let phase = value["phase"] as? String,
-          let result = value["result"] as? [String: Any],
-          let mailbox = scan.selectedMailbox, mailbox.id == id else { return }
-    switch phase {
-    case "scanProgress":
-      guard Set(result.keys) == ["uniqueFragments", "expectedFragments"],
-            let unique = Self.strictUInt32(result["uniqueFragments"]),
-            let expected = Self.strictUInt32(result["expectedFragments"]) else {
-        _ = mailbox.publishFailure(code: "native"); return
-      }
-      if !mailbox.publishProgress(.init(unique: unique, expected: expected)) {
-        _ = mailbox.publishFailure(code: "native")
-      }
-    case "scanReady":
-      guard result["handle"] as? String == mailbox.handle else { return }
-      guard let final = readyProgress(id, mailbox.handle),
-            mailbox.publishReady(final, captureClosed: captureClosed) else {
-        _ = mailbox.publishFailure(code: "native"); return
-      }
-    case "error":
-      if Set(result.keys) == ["nativeStatus"],
-         let status = Self.strictUInt32(result["nativeStatus"]),
-         VaultNativeStatusTable.unifiedFailure(status).nativeStatus != nil {
-        _ = mailbox.publishFailure(code: "native", nativeStatus: status)
-        return
-      }
-      let local = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
-                   "camera_permission", "storage", "native"]
-      let code = result["code"] as? String ?? "native"
-      let known = local.contains(code) || VaultNativeStatusTable.unifiedRefusalCauses.contains(code)
-      _ = mailbox.publishFailure(code: known ? code : "native")
-    case "revoked": _ = mailbox.publishFailure(code: "cancelled", revoked: true)
-    default: break
-    }
+    guard let current = operation, current.id == id, current.selection == selection else { return false }
+    let phase = snapshot(current.ticket).phase
+    return phase == VAULT_UNIFIED_PHASE_HANDOFF || phase == VAULT_UNIFIED_PHASE_PASSIVE
   }
 
   /// When no unified capture record remains, the selected controller's
@@ -683,15 +716,18 @@ extension IOSUnifiedScanCoordinator {
   ) -> Bool {
     precondition(Thread.isMainThread)
     var completed = false
-    if selection == .request, scan.selectedMailbox?.id == id {
-      scan.selectedMailbox?.retire()
-      completed = true
+    if selection == .request, selectedRequest?.id == id {
+      completed = retireSelectedMailbox(id)
     }
-    guard let current = scan.operation, current.phase == .passive,
-          current.id == id, current.selection == selection,
+    guard let current = operation, current.id == id,
+          current.selection == selection,
           current.captureRecord == nil else { return completed }
+    let phase = snapshot(current.ticket).phase
+    guard phase == VAULT_UNIFIED_PHASE_HANDOFF || phase == VAULT_UNIFIED_PHASE_PASSIVE else {
+      return completed
+    }
     current.stop = nil
-    scan.operation = nil
+    operation = nil
     return true
   }
 
@@ -699,15 +735,17 @@ extension IOSUnifiedScanCoordinator {
     _ selection: IOSUnifiedScanCommand.Selection, id: String
   ) {
     precondition(Thread.isMainThread)
-    if let binding = scan.selectedCaptureBinding,
+    if let binding = selectedCaptureBinding,
        binding.id == id, binding.selection == selection {
       binding.record.closeAndJoin(consumer: binding.consumer) { _ in }
       return
     }
-    guard let current = scan.operation, current.phase == .passive,
-          current.id == id, current.selection == selection,
-          current.stop == nil, current.sourceAdmission != nil else { return }
-    scan.clearCamera(current.alias)
+    guard let current = operation, current.id == id,
+          current.selection == selection, current.stop == nil,
+          current.sourceAdmission != nil else { return }
+    let phase = snapshot(current.ticket).phase
+    guard phase == VAULT_UNIFIED_PHASE_HANDOFF || phase == VAULT_UNIFIED_PHASE_PASSIVE else { return }
+    clearCamera(current.alias)
     current.sourceAdmission = nil
   }
 
@@ -717,13 +755,13 @@ extension IOSUnifiedScanCoordinator {
     completion: @escaping (Bool) -> Void
   ) {
     precondition(Thread.isMainThread)
-    if let flight = scan.selectedCleanupFlight,
+    if let flight = selectedCleanupFlight,
        flight.id == id, flight.selection == selection {
       if let result = flight.result { completion(result) }
       else { flight.waiters.append(completion) }
       return
     }
-    guard let binding = scan.selectedCaptureBinding,
+    guard let binding = selectedCaptureBinding,
           binding.id == id, binding.selection == selection else {
       completion(selectedCleanupCompleted(selection, id: id))
       return
@@ -731,10 +769,10 @@ extension IOSUnifiedScanCoordinator {
     let flight = SelectedCleanupFlight(
       id: id, selection: selection, record: binding.record)
     flight.waiters.append(completion)
-    scan.selectedCleanupFlight = flight
+    selectedCleanupFlight = flight
     let finish: (Bool) -> Void = { [weak self, weak flight] result in
       guard let self, let flight,
-            self.scan.selectedCleanupFlight === flight else { return }
+            self.selectedCleanupFlight === flight else { return }
       flight.result = result
       let waiters = flight.waiters
       flight.waiters.removeAll()
@@ -744,7 +782,7 @@ extension IOSUnifiedScanCoordinator {
     if binding.selectionAcknowledged {
       hiddenConsumer = binding.consumer
     } else {
-      guard let resolution = scan.captureRegistry.sourceCancellation(
+      guard let resolution = captureRegistry.sourceCancellation(
         binding.record.source, capture: binding.record.identity,
         failure: Self.errorCode(.cancelled)) else {
         _ = captureCleanupFailed(binding.record)
@@ -772,8 +810,8 @@ extension IOSUnifiedScanCoordinator {
       DispatchQueue.main.async {
         guard let self else { finish(false); return }
         guard (try? result.get()) != nil,
-              self.scan.selectedCleanupFlight === flight,
-              let current = self.scan.selectedCaptureBinding,
+              self.selectedCleanupFlight === flight,
+              let current = self.selectedCaptureBinding,
               current.id == id, current.selection == selection,
               current.record === binding.record else {
           _ = self.captureCleanupFailed(binding.record)
@@ -785,52 +823,32 @@ extension IOSUnifiedScanCoordinator {
     }
   }
 
-  /// A failed start never publishes the handle needed for the hidden-close
-  /// acknowledgement, so release the completed local record immediately.
-  private func discardUnpublished(_ current: Operation) {
-    guard scan.operation === current, current.cleanup != nil else { return }
-    current.storageOwner.close()
-    scan.operation = nil
-  }
-
-  private static func strictUInt32(_ value: Any?) -> UInt32? {
-    guard let number = value as? NSNumber,
-          CFGetTypeID(number) != CFBooleanGetTypeID(), !CFNumberIsFloatType(number),
-          number.int64Value >= 0, number.int64Value <= Int64(UInt32.max) else { return nil }
-    return UInt32(number.int64Value)
-  }
-
-
-
-  private func sizeGuidance(
-    detected: UInt32, selected: IOSVaultNetwork
-  ) -> (String, String?) {
-    if detected == 3 { return ("address_too_long_unavailable_network", "regtest") }
-    let name = detected == 1 ? "mainnet" : "testnet"
-    return detected == selected.rawValue
-      ? ("address_too_long", name)
-      : ("address_too_long_wrong_network", name)
-  }
-
-  @discardableResult
-  private func publishGuidance(
-    _ value: (String, String?), on current: Operation
-  ) -> Bool {
-    guard scan.operation === current, current.phase == .scanning,
-          current.storageOwner.isCurrent, scan.selectedNetwork() == current.network else {
-      scan.retireNeutral(current, failure: .storage)
-      return false
+  func closeCaptureForRetire(
+    _ current: Operation,
+    failure: IOSVaultFailure,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    guard let record = current.captureRecord,
+          let source = current.sourceConsumer else {
+      clearCamera(current.alias)
+      completion(.success(()))
+      return
     }
-    if current.lastGuidance?.code == value.0 && current.lastGuidance?.network == value.1 { return true }
-    current.lastGuidance = (value.0, value.1)
-    scan.event(envelope(current, phase: "unsupported", result: [
-      "code": value.0, "detectedNetwork": value.1 ?? NSNull(),
-    ]))
-    return true
+    let resolution = captureRegistry.sourceCancellation(
+      source, capture: record.identity, failure: Self.errorCode(failure))
+    switch resolution {
+    case .record(let retained):
+      guard retained === record else { completion(.failure(.storage)); return }
+      retained.closeAndJoin(consumer: source, completion: completion)
+    case .completed(let result):
+      completion(result)
+    case nil:
+      completion(.failure(.storage))
+    }
   }
 
-  private static func nonzero(_ token: VaultNativeToken) -> Bool {
-    withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
+  static func startFailure(_ status: UInt32) -> IOSVaultFailure {
+    VaultNativeStatusTable.vaultBeginRejectionFailure(status)
+      ?? VaultNativeStatusTable.unifiedFailure(status)
   }
-
 }

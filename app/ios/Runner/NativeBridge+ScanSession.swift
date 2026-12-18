@@ -98,52 +98,45 @@ extension NativeBridge {
     IOSUnifiedScanCoordinator(
       workEffects: privateWorkEffects, retireRoot: { [weak self] root in self?.retireScanRoot(root) },
       storageGate: storageGate,
-      beginNative: { [unowned self] in
-        self.rustAdmission.transition { vault_unified_scan_begin() }
+      lifecycle: vault.lifecycleDriver,
+      foreground: { [unowned self] in
+        self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
       },
-      adoptAddressNative: { [unowned self] token, work, frame, completion in
-        let ticket = self.rustAdmission.ticket()
-        self.rustQueue.async {
-          let value = self.rustAdmission.dispatch(ticket) {
-            frame.withBytes {
-              vault_unified_scan_adopt_address(token, work, $0.baseAddress, $0.count)
-            }
-          } ?? nil
-          DispatchQueue.main.async { completion(value ?? nil) }
+      snapshot: { vault_unified_flow_snapshot($0) },
+      consume: { vault_flow_consume($0, $1) },
+      report: { vault_unified_report($0, $1, $2, $3) },
+      fragment: { ticket, bytes in
+        bytes.withUnsafeBufferPointer {
+          vault_flow_fragment(ticket, $0.baseAddress, $0.count)
         }
       },
-      adoptRoundNative: { [unowned self] token, frame, completion in
-        let ticket = self.rustAdmission.ticket()
+      protect: { NotificationCenter.default.post(name: NativeBridge.accountDisplayRevoked, object: nil) },
+      adoptAddressNative: { [unowned self] ticket, completion in
+        let admissionTicket = self.rustAdmission.ticket()
         self.rustQueue.async {
-          let value = self.rustAdmission.dispatch(ticket) {
-            frame.withBytes {
-              vault_unified_scan_adopt_round(token, $0.baseAddress, $0.count)
-            }
-          } ?? nil
+          let value: UInt32? = self.rustAdmission.dispatch(admissionTicket) {
+            vault_unified_scan_adopt_address(ticket)
+          }
+          DispatchQueue.main.async { completion(value) }
+        }
+      },
+      adoptRoundNative: { [unowned self] ticket, completion in
+        let admissionTicket = self.rustAdmission.ticket()
+        self.rustQueue.async {
+          let value: VaultRoundScanResult? = self.rustAdmission.dispatch(admissionTicket) {
+            vault_unified_scan_adopt_round(ticket)
+          }
           DispatchQueue.main.async {
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-            IOSAppE2E.recordUnifiedNativeAdoptionForE2E(token: token, result: value ?? nil)
+            IOSAppE2E.recordUnifiedNativeAdoptionForE2E(ticket: ticket, result: value)
             #endif
-            completion(value ?? nil)
+            completion(value)
           }
         }
       },
       prepareRoundHandle: { [unowned self] in
         self.signingRounds.prepareUnifiedHandle()
       },
-      cancelNeutral: { [unowned self] token in
-        self.rustAdmission.transition { vault_native_cancel_handle(token) }
-      },
-      classifyAddress: { [unowned self] bytes in
-        var owned = bytes
-        defer { owned.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-        return self.rustAdmission.transition {
-          owned.withUnsafeBufferPointer {
-            IOSAddressClassification.classify($0)
-          }
-        } ?? nil
-      },
-      selectedNetwork: { IOSVaultNetwork.selected },
       registerCamera: { [unowned self] handle in
         self.rustAdmission.transition {
           self.cameraAdmissions.beginScan(handle, purpose: .unified)
@@ -231,9 +224,7 @@ extension NativeBridge {
     }
     #endif
     let id = event["id"] as? String
-    unifiedScans.observeSelectedEvent(event, readyProgress: signingRounds.readyProgress) {
-      id.map(self.unifiedScans.selectedCaptureClosed(id:)) == true
-    }
+    unifiedScans.observeSelectedEvent(event)
     sendScanEvent(.sharedSpendEvent, arguments: event)
   }
 
@@ -393,13 +384,18 @@ extension NativeBridge {
         IOSFirstScanProbe.recordSelectedReply("selectedScanRead", value)
         #endif
         result(value)
-      } else if let value = unifiedScans.consumeSelected(request) {
-        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        IOSFirstScanProbe.recordSelectedReply("selectedScanConsumed", value)
-        #endif
-        result(value)
       } else {
-        result(Self.flutterError(code: "vault_cancelled", message: "Selected scan is no longer current."))
+        switch unifiedScans.consumeSelected(request) {
+        case .success(let value?):
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          IOSFirstScanProbe.recordSelectedReply("selectedScanConsumed", value)
+          #endif
+          result(value)
+        case .success(nil):
+          result(Self.flutterError(code: "vault_cancelled", message: "Selected scan is no longer current."))
+        case .failure(let failure):
+          result(Self.flutterError(failure: failure, message: "Selected scan is no longer current."))
+        }
       }
     case "acknowledgeUnifiedScanSelection":
       guard let request = IOSUnifiedScanCommand.parse(

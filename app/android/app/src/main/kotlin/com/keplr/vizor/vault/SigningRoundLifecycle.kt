@@ -438,30 +438,6 @@ internal sealed class SigningRoundLifecycle(
 
     private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>) {
         val capture = scan.capture
-        val key = scan.captureBinding
-        if (capture != null && key != null) {
-            val mailbox = capture.selectedMailbox ?: fail(VaultFailureCode.STORAGE)
-            val accepted = when (phase) {
-                "scanProgress" -> mailbox.progress(key, scan.unique, scan.expected)
-                "scanReady" -> mailbox.ready(key, scan.unique, scan.expected)
-                else -> mailbox.failureIfPending(key, phase, VaultFailureCode.entries.firstOrNull {
-                    it.name.lowercase(java.util.Locale.ROOT) == result["code"]
-                } ?: VaultFailureCode.NATIVE, result["nativeStatus"] as? Long)
-            }
-            if (!accepted) {
-                if (mailbox.hasContractFault) capture.failCleanup()
-                return
-            }
-            if (phase == "error") {
-                capture.close {}
-                close(current, LifecycleEvent.ROUND_CANCEL)
-            }
-            // Hints are optional: a closed capture retains terminal state for the passive reader.
-            val debt = capture.admit(ScanCaptureDebt.MAIN, key.consumerEpoch) ?: return
-            val delivery = SelectedScanHintDelivery(event, mailbox.hint(key), debt)
-            scheduler.main(delivery::run)
-            return
-        }
         val recipient = WeakReference(this)
         val original = WeakReference(scan)
         val value = envelope(current.id, phase, result)
@@ -477,16 +453,5 @@ internal sealed class SigningRoundLifecycle(
     @Synchronized private fun deliverScanEvent(original: WeakReference<Scan>, value: Map<String, Any?>) {
         val scan = original.get() ?: return
         if (operation?.scan === scan && (!scan.closing || value["phase"] == "error")) event(value)
-    }
-}
-
-/** The queued hint cannot strongly retain the callback's Activity or custody root. */
-internal class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
-    private val hint: Map<String, Any?>, private val debt: ScanCaptureRecord.Debt) : Runnable {
-    private val recipient = WeakReference(callback)
-    override fun run() {
-        try { debt.promoteActor(recipient)?.invoke(hint + ("kind" to "selectedScanStateChanged")) }
-        catch (_: Throwable) { debt.failCapture() }
-        finally { debt.close() }
     }
 }

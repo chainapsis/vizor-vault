@@ -435,24 +435,26 @@ fn scan_begin_admission(
     })
 }
 
-pub(crate) fn adopt_unified_supported_locked(
+pub(crate) fn adopt_unified_ticket_supported_locked(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-    neutral: VaultNativeToken,
+    ticket: u64,
     limits: SigningRoundLimits,
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
-    unified_scan_api::validate_transfer_locked(viewing, session, &neutral)?;
+    unified_scan_api::validate_ticket_transfer_locked(viewing, session, ticket)?;
     if !flow::admits(viewing) {
         return Err(VaultNativeStatus::Pending);
     }
     if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
+    let neutral =
+        unified_scan_api::ticket_token(session, ticket).ok_or(VaultNativeStatus::InvalidHandle)?;
     let scan = unified_scan_api::fresh_handle_distinct_from(&[&neutral])?;
     let request_retire = unified_scan_api::fresh_handle_distinct_from(&[&neutral, &scan])?;
     let terminal_cancel =
         unified_scan_api::fresh_handle_distinct_from(&[&neutral, &scan, &request_retire])?;
-    let unified = unified_scan_api::take_transfer_locked(session, neutral);
+    let unified = unified_scan_api::take_ticket_transfer_locked(session, ticket);
     viewing.round.commit_receipt = None;
     viewing.round.abort_receipt = None;
     let reassembler = RoundReassembler::new();

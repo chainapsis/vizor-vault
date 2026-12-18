@@ -115,6 +115,24 @@ brightness: the current account display or the published response, one at a
 time, and full brightness only for the response. Native keeps the lease and the
 brightness to restore.
 
+## Unified scan classification and selection mailbox
+
+Rust classifies each bounded decoded QR fragment for a unified scan. The
+classification keeps a request candidate, an exact receive-address candidate, or
+a guidance code; the first accepted candidate bytes live in Rust and are
+zeroized on every close or transfer, and native keeps no candidate copy after
+`vault_flow_fragment`. Guidance is deduplicated and never selects.
+
+A request selection publishes a Rust mailbox with its revision, progress counts,
+phase (`scanning|scanReady|error|revoked`) and first terminal cause. Native
+relays progress, ready, failure, revocation and retirement facts and copies the
+Rust snapshot into the existing `readSelectedScanState` / `consumeSelectedScanState`
+and `selectedScanStateChanged` channel shapes. Only an exact revision consumes;
+consuming a scanning mailbox answers busy. Selection acknowledgement, alias
+binding and selected-owner cleanup stay exact to the operation, selected handle
+and capture record. Native capture records and presentation handoff remain until
+camera/capture consolidation.
+
 ## Plain receive-address scan
 
 Bind the native preview purpose separately from UR accumulation. Recognition

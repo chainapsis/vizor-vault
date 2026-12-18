@@ -73,42 +73,34 @@ fn scan_frame_result(scan: RoundScanHandle, value: RoundScanFrameResult) -> Vaul
     }
 }
 
-/// Transfers a neutral scan into round-zero intake and replays the frozen
-/// first frame exactly once. Coarse invalid UR input preserves the neutral
-/// owner; failures after transfer synchronously retire the fresh round owner.
-/// # Safety
-/// `fragment` must identify a readable, immutable `len`-byte region for this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_unified_scan_adopt_round(
-    neutral: VaultNativeToken,
-    fragment: *const u8,
-    len: usize,
-) -> VaultRoundScanResult {
+/// Transfers the unified flow's stored request candidate into round-zero intake
+/// and replays that first frame exactly once. Native keeps no candidate bytes.
+pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
-                return VaultRoundScanResult::error(if len > MAX_UR_FRAGMENT_BYTES {
-                    VaultNativeStatus::ResourceLimit
-                } else {
-                    VaultNativeStatus::InvalidInput
-                });
-            }
-            // SAFETY: The caller contract and bounds above keep this region valid.
-            let bytes =
-                Zeroizing::new(unsafe { std::slice::from_raw_parts(fragment, len).to_vec() });
-            let Ok(fragment) = std::str::from_utf8(bytes.as_slice()) else {
+            let limits = match closed_round_limits() {
+                Ok(limits) => limits,
+                Err(status) => return VaultRoundScanResult::error(status),
+            };
+            let candidate = match viewing_api::unified_flow::begin_round_adopt(ticket) {
+                Ok(candidate) => candidate,
+                Err(status) => return VaultRoundScanResult::error(status),
+            };
+            let Ok(fragment) = std::str::from_utf8(candidate.as_slice()) else {
+                viewing_api::unified_flow::round_adopt_failed(
+                    ticket,
+                    VaultNativeStatus::InvalidInput,
+                );
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
             };
             if !vault_protocol::ur_message_type(fragment).is_request()
                 || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
             {
-                return VaultRoundScanResult::error(crate::unsupported_request_status(fragment));
+                let status = crate::unsupported_request_status(fragment);
+                viewing_api::unified_flow::round_adopt_failed(ticket, status);
+                return VaultRoundScanResult::error(status);
             }
-            let limits = match closed_round_limits() {
-                Ok(limits) => limits,
-                Err(status) => return VaultRoundScanResult::error(status),
-            };
             let adopted = {
                 let mut viewing = match viewing_api::healthy_lock() {
                     Ok(value) => value,
@@ -121,24 +113,56 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
                     Ok(value) => value,
                     Err(_) => return VaultRoundScanResult::error(VaultNativeStatus::Internal),
                 };
-                round_api::adopt_unified_supported_locked(
+                round_api::adopt_unified_ticket_supported_locked(
                     &mut viewing,
                     &mut session,
-                    neutral,
+                    ticket,
                     limits,
                 )
             };
             let begun = match adopted {
                 Ok(value) => value,
-                Err(status) => return VaultRoundScanResult::error(status),
+                Err(status) => {
+                    viewing_api::unified_flow::round_adopt_failed(ticket, status);
+                    return VaultRoundScanResult::error(status);
+                }
             };
             match round_api::replay_unified_first_fragment(&begun.scan, fragment) {
-                Ok(value) => scan_frame_result(begun.scan, value),
-                Err(status) => VaultRoundScanResult::error(status),
+                Ok(value) => {
+                    let (ready, unique, expected) = match value.status {
+                        RoundScanFrameStatus::RequestReady {
+                            unique_fragments,
+                            expected_fragments,
+                        } => (true, unique_fragments, expected_fragments),
+                        RoundScanFrameStatus::Incomplete {
+                            unique_fragments,
+                            expected_fragments,
+                        }
+                        | RoundScanFrameStatus::Duplicate {
+                            unique_fragments,
+                            expected_fragments,
+                        } => (false, unique_fragments, expected_fragments),
+                    };
+                    viewing_api::unified_flow::round_adopt_succeeded(
+                        ticket, ready, unique, expected,
+                    );
+                    scan_frame_result(begun.scan, value)
+                }
+                Err(status) => {
+                    viewing_api::unified_flow::round_adopt_failed(ticket, status);
+                    VaultRoundScanResult::error(status)
+                }
             }
         },
         || VaultRoundScanResult::error(VaultNativeStatus::Internal),
     )
+}
+
+/// Transfers the unified flow's stored request candidate into round-zero intake.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_unified_scan_adopt_round(ticket: u64) -> VaultRoundScanResult {
+    let _network_entry = crate::network_api::entry();
+    adopt_unified_round_ticket(ticket)
 }
 
 /// # Safety

@@ -37,9 +37,11 @@ internal object NativeBridge {
 
     // Closed signing-round custody. All capabilities remain in Kotlin/native
     // memory and must never be serialized over a Flutter channel.
-    external fun unifiedScanBegin(): ByteArray?
-    external fun unifiedScanAdoptAddress(neutral: ByteArray, ticket: Long, address: ByteArray): Int
-    external fun unifiedScanAdoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
+    external fun unifiedScanAdoptAddress(ticket: Long): Int
+    external fun unifiedScanAdoptRound(ticket: Long): ByteArray?
+    external fun unifiedFlowSnapshot(ticket: Long): ByteArray?
+    external fun flowConsume(ticket: Long, revision: Int): Int
+    external fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): ByteArray?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
     external fun roundCameraStopped(scan: ByteArray): ByteArray

@@ -135,7 +135,13 @@ class LifecycleResult(ctypes.Structure):
 
 
 class FlowSnapshot(ctypes.Structure):
-    _fields_ = [("phase", ctypes.c_uint32), ("refusal", ctypes.c_uint32)]
+    _fields_ = [
+        ("status", ctypes.c_uint32), ("kind", ctypes.c_uint32),
+        ("phase", ctypes.c_uint32), ("revision", ctypes.c_uint32),
+        ("unique_fragments", ctypes.c_uint32), ("expected_fragments", ctypes.c_uint32),
+        ("guidance", ctypes.c_uint32), ("detected_network", ctypes.c_uint32),
+        ("refusal", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+    ]
 
 
 class AddressFlow:
@@ -147,7 +153,7 @@ class AddressFlow:
     SCANNING, CANDIDATE, VERIFYING, PRESENTING, CLOSING, CLOSED = 1, 3, 4, 5, 6, 8
 
     def __init__(self, library, kind=1):
-        assert ctypes.sizeof(LifecycleResult) == 32 and ctypes.sizeof(FlowSnapshot) == 8
+        assert ctypes.sizeof(LifecycleResult) == 32 and ctypes.sizeof(FlowSnapshot) == 40
         pointer = ctypes.POINTER(ctypes.c_uint8)
         for name, arguments, result in (
             ("vault_work_begin", [ctypes.c_uint32], ctypes.c_uint64),
@@ -445,16 +451,20 @@ def main():
     assert ctypes.sizeof(RoundLeaseResult) == 36
     assert ctypes.sizeof(RoundScanResult) == 48
     assert RoundScanResult.frame_state.offset == 44
-    library.vault_unified_scan_begin.argtypes = []
-    library.vault_unified_scan_begin.restype = LeaseResult
-    library.vault_unified_scan_adopt_address.argtypes = [
-        Token, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
-    ]
+    library.vault_unified_scan_adopt_address.argtypes = [ctypes.c_uint64]
     library.vault_unified_scan_adopt_address.restype = ctypes.c_uint32
-    library.vault_unified_scan_adopt_round.argtypes = [
-        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
-    ]
+    library.vault_unified_scan_adopt_round.argtypes = [ctypes.c_uint64]
     library.vault_unified_scan_adopt_round.restype = RoundScanResult
+    library.vault_work_begin.argtypes = [ctypes.c_uint32]
+    library.vault_work_begin.restype = ctypes.c_uint64
+    library.vault_work_end.argtypes = [ctypes.c_uint64]
+    library.vault_work_end.restype = ctypes.c_uint32
+    library.vault_lifecycle_event.argtypes = [
+        ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
+    ]
+    library.vault_lifecycle_event.restype = LifecycleResult
+    library.vault_unified_flow_snapshot.argtypes = [ctypes.c_uint64]
+    library.vault_unified_flow_snapshot.restype = FlowSnapshot
     library.vault_custody_export_finish.argtypes = [Token]
     library.vault_custody_export_finish.restype = FinishResult
     library.vault_custody_export_cancel.argtypes = [Token]
@@ -797,13 +807,16 @@ def main():
 
     assert prepared_address_export("testnet") == prepared_address_export("testnet")
 
-    neutral = library.vault_unified_scan_begin()
-    assert neutral.status == 0 and any(neutral.lease.bytes)
-    rejected_round = library.vault_unified_scan_adopt_round(neutral.lease, None, 1)
-    assert rejected_round.status == 1 and not any(rejected_round.scan.bytes)
+    ticket = library.vault_work_begin(4)
+    assert ticket != 0
+    started = library.vault_lifecycle_event(41, 0, 1, ticket)
+    assert started.status == 0 and started.effects == 1 << 27
+    rejected_round = library.vault_unified_scan_adopt_round(ticket)
+    assert rejected_round.status == 2 and not any(rejected_round.scan.bytes)
     assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
     assert rejected_round.frame_state == 0
-    assert library.vault_native_cancel_handle(neutral.lease) == 0
+    assert library.vault_work_end(ticket) == 0
+    assert library.vault_unified_flow_snapshot(ticket).phase == 0
 
     assert call({"op": "reset", "unexpected": True}) == {"ok": False, "error": "invalid_json"}
     for operation in ("review", "scanframe", "cancel", "sign", "authorize", "seed", "recover"):

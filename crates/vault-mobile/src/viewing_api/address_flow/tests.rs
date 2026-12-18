@@ -533,8 +533,16 @@ fn a_poisoned_owner_still_conceals_and_answers() {
     assert_eq!(
         vault_flow_snapshot(ticket),
         VaultFlowSnapshot {
+            status: 0,
+            kind: 0,
             phase: FLOW_DRAINED,
-            refusal: VaultNativeStatus::Internal as u32
+            revision: 0,
+            unique_fragments: 0,
+            expected_fragments: 0,
+            guidance: 0,
+            detected_network: 0,
+            refusal: VaultNativeStatus::Internal as u32,
+            flags: 0,
         }
     );
     assert_eq!(

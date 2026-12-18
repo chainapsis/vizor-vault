@@ -4410,13 +4410,17 @@ enum IOSAppE2E {
     sourcePartBoundary.recordNativeResponse(present: display || acknowledgement)
   }
 
-  static func recordUnifiedNativeAdoptionForE2E(token: VaultNativeToken, result: VaultRoundScanResult?) {
+  static func recordUnifiedNativeAdoptionForE2E(ticket: UInt64, result: VaultRoundScanResult?) {
     IOSFirstScanProbe.record("roundAdoptReturned", [
       "status": result.map { Int($0.status) } ?? -1,
       "frameState": result.map { Int($0.frame_state) } ?? -1,
     ])
     IOSCanonicalPairedE2E.recordAdoptionStatus(result?.status)
     guard let sourcePartBoundary else { return }
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { bytes in
+      bytes.copyBytes(from: withUnsafeBytes(of: ticket) { Array($0) }.suffix(32))
+    }
     sourcePartBoundary.recordNativeAdoption(token: token, result: result)
     writeEvidence()
   }

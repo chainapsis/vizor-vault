@@ -3,16 +3,6 @@ package com.keplr.vizor.vault
 import java.security.SecureRandom
 import java.util.Locale
 
-internal interface UnifiedScanNative {
-    fun begin(): ByteArray?
-    fun messageType(fragment: ByteArray): Int
-    fun classifyAddress(address: ByteArray): ByteArray
-    fun selectedNetwork(): Int
-    fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray): Int
-    fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
-    fun cancel(neutral: ByteArray): Int
-}
-
 internal interface UnifiedScanTarget {
     fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>>
     fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
@@ -22,16 +12,23 @@ internal interface UnifiedScanTarget {
     fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit)
 }
 
-/** One neutral intake transfers its consumer, never its physical capture or custody owner. */
+/**
+ * Relays one unified scan to Rust. Rust owns classification, candidate bytes,
+ * the selection mailbox, selection decisions and retirement; this object keeps
+ * the capture record, aliases, OS effects and channel replies and runs what
+ * Rust returns.
+ */
 internal class AndroidUnifiedScanCoordinator(
     private val scheduler: VaultScheduler,
-    private val native: UnifiedScanNative,
+    private val native: UnifiedFlowNative,
+    private val ticket: () -> Long?,
     private val target: UnifiedScanTarget,
     private val foreground: () -> Boolean,
     private val registerCamera: (String) -> Boolean,
     private val stopCamera: (String, (Result<UnifiedCaptureStop>) -> Unit) -> Unit,
     private val retireCamera: (UnifiedCaptureStop) -> Boolean,
     private val selected: (String, String) -> Unit,
+    private val selectedStateChanged: (Map<String, Any?>) -> Unit,
     private val event: (Map<String, Any?>) -> Unit,
     private val revoke: (String, Boolean) -> Unit,
     private val protect: () -> Unit,
@@ -45,51 +42,77 @@ internal class AndroidUnifiedScanCoordinator(
     private val beginKeepAwake: (String) -> Boolean = { true },
     private val endKeepAwake: (String) -> Unit = {},
 ) {
-    private enum class Phase { SCANNING, STOPPING, CANDIDATE, TRANSFERRING, HANDOFF, CLOSING }
     private data class Key(val id: String, val handle: String, val generation: Long) {
         fun base(): Map<String, Any?> = mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation)
     }
-    private class Operation(val key: Key, val token: ByteArray, val network: Int,
-        val purpose: UnifiedScanPurpose) {
-        var phase = Phase.SCANNING
+
+    private class Operation(val key: Key, val ticket: Long, val purpose: UnifiedScanPurpose) {
         var capture: ScanCaptureRecord? = null
-        var frame: ByteArray? = null
         var frameAdmission: CameraAdmission? = null
-        var inputSelection: String? = null
-        var requestType: VaultUrMessageType? = null
         var stopped: Result<UnifiedCaptureStop>? = null
         var stopping = false
-        var lastGuidance: Pair<String, String?>? = null
-        var transferRunning = false
+        var stopCallbacks = mutableListOf<(Result<UnifiedCaptureStop>) -> Unit>()
+        var candidatePublished = false
+        var errorPublished = false
+        var lastGuidance: Pair<Int, Int>? = null
         var selection: String? = null
-        var selectedRequestReady = false
         var selectedHandle: String? = null
+        var selectedRequestReady = false
+        var selectionAcknowledged = false
+        var adoptRunning = false
+        var adoptCompletion: ((Result<Map<String, Any?>>) -> Unit)? = null
+        var userCancelled = false
+        var cleanupStarted = false
+        var cleanupResult: Result<Unit>? = null
         var cleanupRunning = false
-        var wakeReleased = false
-        var cleanup: Result<Unit>? = null
+        var cleanupReported = false
+        var cleanupFault = false
         var hidden = false
-        var unpublished = false
-        var userCancellation = false
         var hiddenRunning = false
-        val cancels = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
-        val hiddenWaiters = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
+        var unpublished = false
+        var cameraRegistrationFailed = false
+        var cancelRequested = false
+        var hiddenWaiters = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
     }
+
+    private data class Selected(
+        val ticket: Long,
+        val id: String,
+        val handle: String,
+        var kind: String,
+        var retired: Boolean = false,
+        var lastHintedRevision: Int = 0,
+        var unique: Int = 0,
+        var expected: Int = 0,
+    )
+
     private var generation = 0L
     private var operation: Operation? = null
+    private var selectedInfo: Selected? = null
     private var lastClosed: Key? = null
     private var fault = false
     val hasCleanupFault get() = fault
     val hasOwner get() = operation != null
+
     fun owns(id: String) = operation?.key?.id == id
-    fun passiveSelection(id: String) = operation?.let { it.key.id == id && it.selection != null } == true
-    fun allowsCamera(handle: String) = operation?.let {
-        (it.key.handle == handle && it.phase == Phase.SCANNING || it.selectedHandle == handle && it.phase == Phase.HANDOFF) &&
-            foreground() && !fault
+    fun passiveSelection(id: String) = operation?.let {
+        it.key.id == id && it.selection != null && !it.selectionAcknowledged
     } == true
     fun ownsCamera(handle: String) = operation?.key?.handle == handle
+    fun allowsCamera(handle: String): Boolean {
+        val current = operation ?: return false
+        if (fault || !foreground()) return false
+        if (current.key.handle == handle) return phase(current) == UnifiedPhase.SCANNING
+        if (current.selectedHandle == handle && current.selection == "request") {
+            return phase(current) == UnifiedPhase.HANDOFF && !current.selectionAcknowledged
+        }
+        return false
+    }
     fun captureSourceGeneration(handle: String): Long? = operation?.takeIf {
-        it.key.handle == handle && it.phase == Phase.SCANNING && !fault
+        it.key.handle == handle && !fault && phase(it) == UnifiedPhase.SCANNING
     }?.key?.generation
+
+    private fun phase(current: Operation): Int = native.snapshot(current.ticket).phase
 
     fun start(id: String, purpose: UnifiedScanPurpose): Result<Map<String, Any?>> = runCatching {
         scheduler.requireMain()
@@ -99,119 +122,55 @@ internal class AndroidUnifiedScanCoordinator(
         if (unifiedIdentity(id) == null) fail(VaultFailureCode.NATIVE)
         val alias = unifiedIdentity(identity()) ?: fail(VaultFailureCode.STORAGE)
         if (generation == Long.MAX_VALUE) { fault = true; fail(VaultFailureCode.STORAGE) }
+        val work = ticket() ?: fail(VaultFailureCode.STORAGE)
         val key = Key(id, alias, ++generation)
-        val begun = try { consumeUnifiedLease(native.begin()) }
-        catch (failure: Exception) { if (failure !is VaultBeginRejection) fault = true; throw failure }
-        val network = native.selectedNetwork()
-        if (network !in 1..2) { native.cancel(begun.lease); fail(VaultFailureCode.NATIVE) }
-        val current = Operation(key, begun.lease, network, purpose).also { operation = it }
+        selectedInfo = null
+        val current = Operation(key, work, purpose).also { operation = it }
         try {
-            if (!registerCamera(alias) || !beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
+            val facts = AdmissionFact.ADDRESS_ONLY.takeIf { purpose == UnifiedScanPurpose.ADDRESS } ?: 0
+            val started = send(current, LifecycleEvent.UNIFIED_SCAN_START, extra = facts)
+            if (started.status != 0) {
+                operation = null
+                fail(statusFailure(started.status).code)
+            }
+            if (current.cameraRegistrationFailed) {
+                current.unpublished = true
+                send(current, LifecycleEvent.UNIFIED_WORK_FAILED)
+                fail(VaultFailureCode.BUSY)
+            }
             live(current)
             current.key.base() + mapOf("phase" to "scanning")
-        } catch (failure: Exception) { current.unpublished = true; retire(current, code(failure)); throw failure }
+        } catch (failure: Exception) {
+            current.unpublished = true
+            if (operation === current && phase(current) != UnifiedPhase.CLOSING &&
+                phase(current) != UnifiedPhase.DRAINED && phase(current) != UnifiedPhase.CLOSED) {
+                send(current, LifecycleEvent.UNIFIED_CANCEL)
+            }
+            throw failure
+        }
     }
 
-    /** Takes ownership of the first native-only decoder buffer exactly once. */
+    /** Feeds one decoded frame to Rust; Rust copies any accepted candidate. */
     fun frame(admission: CameraAdmission, bytes: ByteArray): Boolean {
         scheduler.requireMain()
-        var retained = false
+        if (operation?.key?.handle != admission.handle) return false
+        var handled = false
         try {
-            val current = operation?.takeIf { it.key.handle == admission.handle && it.phase == Phase.SCANNING } ?: return false
+            val current = operation?.takeIf { it.key.handle == admission.handle } ?: return false
             live(current)
-            if (bytes.size > CameraFramePolicy.MAX_FRAGMENT_BYTES) { retire(current, VaultFailureCode.RESOURCE_LIMIT); return true }
-            val ascii = bytes.size >= 4 && bytes.all { it.toInt() in 0..127 }
-            val text = if (ascii) bytes.toString(Charsets.US_ASCII) else null
-            val ur = text?.startsWith("ur:") == true
-            val messageType = if (text?.startsWith("ur:", ignoreCase = true) == true) native.messageType(bytes).let { type ->
-                VaultUrMessageType.entries.singleOrNull { it.nativeValue == type }
-            } else null
-            if (messageType == VaultUrMessageType.RETIRED_PROTOCOL) {
-                retire(current, VaultFailureCode.RETIRED_REQUEST)
-                return true
-            }
-            if (messageType == VaultUrMessageType.UNSUPPORTED_PROTOCOL) {
-                retire(current, VaultFailureCode.UNSUPPORTED_VERSION)
-                return true
-            }
-            val request = messageType == VaultUrMessageType.ROUND_REQUEST
-            if (request && current.purpose == UnifiedScanPurpose.ADDRESS) {
-                retire(current, VaultFailureCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED)
-                return true
-            }
-            if (ur && !request) {
-                retire(current, VaultFailureCode.UNSUPPORTED_REQUEST)
-                return true
-            }
-            var classifiedInput = false
-            val address = if (!request && bytes.all { it.toInt() in 0..127 }) {
-                classifiedInput = true
-                val value = VaultAddressClassification.parse(native.classifyAddress(bytes))
-                if (value.status != 0) {
-                    if (addressCandidateFailure(value.status) != null) {
-                        retire(current, unifiedFailure(value.status))
-                        return true
-                    }
-                    false
-                } else when (value.category) {
-                    1 -> true
-                    2 -> { guidance(current, sizeGuidance(value.detectedNetwork, current.network)); false }
-                    3 -> { guidance(current, "address_malformed" to null); false }
-                    4 -> {
-                        val prefix = "zcash:".toByteArray(Charsets.US_ASCII)
-                        val paymentLink = bytes.size > prefix.size &&
-                            prefix.indices.all { bytes[it] == prefix[it] } &&
-                            bytes.all { it.toInt() in 0x21..0x7e }
-                        guidance(current, (if (paymentLink) "payment_link" else "unsupported_qr") to null)
-                        false
-                    }
-                    else -> fail(VaultFailureCode.STORAGE)
-                }
-            } else false
-            if (!request && !address) {
-                if (!classifiedInput && bytes.any { it.toInt() !in 0x21..0x7e }) guidance(current, "unsupported_qr" to null)
-                return false
-            }
-            val capture = captureForSource(current.key.id, current.key.handle, current.key.generation) ?: fail(VaultFailureCode.STORAGE)
+            val capture = captureForSource(current.key.id, current.key.handle, current.key.generation)
+                ?: fail(VaultFailureCode.STORAGE)
             if (capture.source.admission != admission) fail(VaultFailureCode.STORAGE)
-            current.capture = capture; current.lastGuidance = null
-            current.frame = bytes; retained = true; current.frameAdmission = admission
-            current.inputSelection = if (request) "request" else "address"
-            current.requestType = messageType
-            current.phase = Phase.STOPPING
-            if (request) capture.fence { scheduler.main {
-                if (operation === current && current.phase == Phase.STOPPING) try {
-                    live(current); capture.failure?.let(::fail)
-                    current.phase = Phase.CANDIDATE
-                    emit(current, "candidate", emptyMap())
-                } catch (failure: Exception) { retire(current, code(failure)) }
-            } } else stop(current)
-            return true
-        } catch (failure: Exception) { operation?.let { retire(it, code(failure)) }; return true }
-        finally { if (!retained) bytes.fill(0) }
-    }
-
-    private fun stop(current: Operation) {
-        if (current.stopping) return
-        current.stopping = true
-        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)?.also { current.capture = it }
-        val callback: (Result<UnifiedCaptureStop>) -> Unit = { result -> scheduler.main {
-            if (operation === current && current.stopped == null) {
-                current.stopped = result
-                if (result.isFailure) { fault = true; retire(current, VaultFailureCode.STORAGE) }
-                else if (current.phase == Phase.STOPPING && current.inputSelection == "address") try {
-                    live(current)
-                    if (capture?.closedAndDrained != true || result.getOrThrow().admission != current.frameAdmission) fail(VaultFailureCode.STORAGE)
-                    current.phase = Phase.CANDIDATE
-                    emit(current, "candidate", emptyMap())
-                } catch (failure: Exception) { retire(current, code(failure)) }
-                if (current.phase == Phase.CLOSING) drain(current)
-            }
-        } }
-        try {
-            if (capture != null) capture.close { closed -> callback(closed.map { UnifiedCaptureStop(current.key.handle, capture.source.admission) }) }
-            else stopCamera(current.key.handle, callback)
-        } catch (_: Exception) { callback(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+            current.capture = capture
+            current.frameAdmission = admission
+            val result = native.fragment(current.ticket, bytes)
+            handled = result.status == 0
+            return handled
+        } catch (_: Exception) {
+            return handled || operation != null
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     fun adopt(command: UnifiedScanCommand, completion: (Result<Map<String, Any?>>) -> Unit) {
@@ -219,70 +178,109 @@ internal class AndroidUnifiedScanCoordinator(
         var current: Operation? = null
         try {
             val active = exact(command); current = active; live(active)
-            if (active.phase != Phase.CANDIDATE) fail(VaultFailureCode.BUSY)
+            if (active.adoptCompletion != null || active.adoptRunning) fail(VaultFailureCode.BUSY)
+            val snapshot = native.snapshot(active.ticket)
+            if (snapshot.phase != UnifiedPhase.CANDIDATE) fail(VaultFailureCode.BUSY)
+            val selection = when (snapshot.kind) {
+                FlowKind.ADDRESS -> "address"
+                FlowKind.REQUEST -> "request"
+                else -> fail(VaultFailureCode.STORAGE)
+            }
             val capture = active.capture ?: fail(VaultFailureCode.STORAGE)
-            val bytes = active.frame ?: fail(VaultFailureCode.STORAGE)
-            active.phase = Phase.TRANSFERRING; active.transferRunning = true
-            var ready = false
-            var progress: Map<String, Int>? = null
-            val selection = checkNotNull(active.inputSelection)
-            val session = try {
-                if (selection == "request") when (active.requestType) {
-                    VaultUrMessageType.ROUND_REQUEST -> UnifiedRoundAdoption.consume(
-                        native.adoptRound(active.token, bytes),
-                    ).use { round ->
-                        if (round.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
-                        active.selection = selection; ready = round.ready
-                        active.selectedRequestReady = ready
-                        progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
-                        try { target.round(active.key.id, round, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
-                        finally { active.selectedHandle = capture.selectedBinding?.handle }
-                    }
-                    else -> fail(VaultFailureCode.UNSUPPORTED_REQUEST)
-                } else {
-                    if (!capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
-                    val status = native.adoptAddress(active.token, active.key.id, bytes)
-                    if (status != 0) fail(vaultBeginRejectionFailure(status) ?: VaultFailureCode.STORAGE)
-                    active.selection = selection
-                    val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
-                    try { target.address(active.key.id, stopped).getOrThrow() }
-                    finally { active.selectedHandle = stopped.selectedHandle }
+            active.selection = selection
+            active.adoptCompletion = completion
+            active.adoptRunning = true
+            if (selection == "address") {
+                if (!capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
+                val status = native.adoptAddress(active.ticket)
+                if (status != 0) {
+                    val failure = statusFailure(status)
+                    reportWorkFailed(active, failure.code == VaultFailureCode.STORAGE)
+                    fail(failure.code)
                 }
-            } finally { bytes.fill(0); active.frame = null }
-            val handle = unifiedIdentity(session["handle"])?.takeIf { it != active.key.handle } ?: fail(VaultFailureCode.STORAGE)
-            if (active.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
-            active.selectedHandle = handle
-            validateSession(active, session, selection)
+                val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
+                val session = try { target.address(active.key.id, stopped).getOrThrow() }
+                finally { active.selectedHandle = stopped.selectedHandle }
+                finishAdopt(active, selection, capture, session, Result.success(Unit))
+            } else {
+                val packet = native.adoptRound(active.ticket) ?: run {
+                    reportWorkFailed(active, true); fail(VaultFailureCode.STORAGE)
+                }
+                val round = UnifiedRoundAdoption.consume(packet)
+                round.use {
+                    if (round.scan.contentEquals(active.key.handle.encodeToByteArray())) fail(VaultFailureCode.STORAGE)
+                    active.selection = selection
+                    active.selectedRequestReady = round.ready
+                    val session = try {
+                        target.round(active.key.id, round, capture, foreground()).getOrThrow()
+                    } finally { active.selectedHandle = capture.selectedBinding?.handle }
+                    active.selectedHandle = active.selectedHandle ?: session["handle"] as? String
+                    val ready = round.ready
+                    if (ready) {
+                        capture.close { result -> scheduler.main { finishAdopt(active, selection, capture, session, result) } }
+                    } else finishAdopt(active, selection, capture, session, Result.success(Unit))
+                }
+            }
+        } catch (failure: Exception) {
+            val active = current
+            if (active != null && operation === active) {
+                active.adoptRunning = false
+                active.adoptCompletion = null
+                reportFailure(active, failure)
+                completion(Result.failure(failure))
+            } else completion(Result.failure(failure))
+        }
+    }
+
+    private fun finishAdopt(current: Operation, selection: String, capture: ScanCaptureRecord,
+        session: Map<String, Any?>?, outcome: Result<Unit>) {
+        try {
+            outcome.getOrThrow()
+            if (operation !== current) fail(VaultFailureCode.CANCELLED)
+            val handle = unifiedIdentity(session?.get("handle"))?.takeIf { it != current.key.handle }
+                ?: current.selectedHandle ?: fail(VaultFailureCode.STORAGE)
+            if (current.selectedHandle != handle) fail(VaultFailureCode.STORAGE)
+            current.selectedHandle = handle
+            validateSession(current, session ?: fail(VaultFailureCode.STORAGE), selection)
             if (selection == "request") {
                 val binding = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
                 if (binding.handle != handle || !installConsumer(capture, binding)) fail(VaultFailureCode.STORAGE)
             } else if (!capture.selectAddress(capture.source, handle)) fail(VaultFailureCode.STORAGE)
-            fun finishReady(outcome: Result<Unit>) {
-                try {
-                    outcome.getOrThrow(); live(active)
-                    if (active.phase != Phase.TRANSFERRING || !target.current(active.key.id, selection, handle)) fail(VaultFailureCode.CANCELLED)
-                    if (ready && (!capture.closedAndDrained || !target.cameraStopped(active.key.id, handle))) fail(VaultFailureCode.STORAGE)
-                    if (selection == "request") {
-                        val key = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
-                        val snapshot = capture.selectedMailbox?.read(key) ?: fail(VaultFailureCode.STORAGE)
-                        if (snapshot["phase"] != if (ready) "scanReady" else "scanning") {
-                            fail(VaultFailureCode.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == snapshot["code"] } ?: VaultFailureCode.STORAGE)
-                        }
-                    }
-                    selected(active.key.id, selection)
-                    active.phase = Phase.HANDOFF
-                    val reply = active.key.base().toMutableMap()
-                    reply["selection"] = selection; reply["session"] = session
-                    if (selection == "request") { reply["requestState"] = if (ready) "scanReady" else "scanning"; reply["progress"] = progress }
-                    completion(Result.success(reply))
-                } catch (failure: Exception) { retire(active, code(failure)); completion(Result.failure(failure)) }
-                finally { active.transferRunning = false; if (active.phase == Phase.CLOSING) drain(active) }
+            if (!target.current(current.key.id, selection, handle)) fail(VaultFailureCode.CANCELLED)
+            if (current.selectedRequestReady && (!capture.closedAndDrained || !target.cameraStopped(current.key.id, handle))) {
+                fail(VaultFailureCode.STORAGE)
             }
-            if (ready) capture.close { result -> scheduler.main { finishReady(result) } }
-            else finishReady(Result.success(Unit))
+            val before = native.snapshot(current.ticket)
+            selectedInfo = Selected(current.ticket, current.key.id, handle, selection,
+                lastHintedRevision = before.revision, unique = before.uniqueFragments,
+                expected = before.expectedFragments)
+            current.adoptRunning = false
+            val captureClosed = if (selection == "request" && current.selectedRequestReady) AdmissionFact.CAPTURE_CLOSED else 0
+            val facts = if (current.selectedRequestReady && capture.closedAndDrained) captureClosed else 0
+            val selectedResult = send(current, LifecycleEvent.UNIFIED_SELECTED, extra = facts)
+            val post = native.snapshot(current.ticket)
+            if (selectedResult.status != 0 || post.phase != UnifiedPhase.HANDOFF) {
+                fail(VaultFailureCode.CANCELLED)
+            }
+            selected(current.key.id, selection)
+            val reply = current.key.base().toMutableMap()
+            reply["selection"] = selection
+            reply["session"] = session
+            if (selection == "request") {
+                val ready = post.flags and FlowFlag.MAILBOX_READY != 0
+                reply["requestState"] = if (ready) "scanReady" else "scanning"
+                reply["progress"] = mapOf("uniqueFragments" to post.uniqueFragments,
+                    "expectedFragments" to post.expectedFragments)
+            }
+            val completion = current.adoptCompletion
+            current.adoptCompletion = null
+            completion?.invoke(Result.success(reply))
         } catch (failure: Exception) {
-            current?.let { it.transferRunning = false; retire(it, code(failure)); drain(it) }
-            completion(Result.failure(failure))
+            current.adoptRunning = false
+            val completion = current.adoptCompletion
+            current.adoptCompletion = null
+            reportFailure(current, failure)
+            completion?.invoke(Result.failure(failure))
         }
     }
 
@@ -292,22 +290,36 @@ internal class AndroidUnifiedScanCoordinator(
         val capture = current.capture ?: fail(VaultFailureCode.STORAGE)
         val handle = current.selectedHandle ?: fail(VaultFailureCode.CANCELLED)
         val kind = current.selection ?: fail(VaultFailureCode.CANCELLED)
-        if (current.phase != Phase.HANDOFF || command.selection != kind || command.selectedHandle != handle ||
-            !target.current(current.key.id, kind, handle) || !capture.acknowledgeSelection(capture.source, handle, kind)) fail(VaultFailureCode.CANCELLED)
-        current.token.fill(0)
-        // A partial request transfers the same grant to its selected scanner.
-        // Ready requests and addresses have already left the scan surface.
-        if (kind == "address" || current.selectedRequestReady) endKeepAwake(current.key.id)
+        val snapshot = native.snapshot(current.ticket)
+        if (snapshot.phase != UnifiedPhase.HANDOFF || command.selection != kind ||
+            command.selectedHandle != handle || !target.current(current.key.id, kind, handle) ||
+            !capture.acknowledgeSelection(capture.source, handle, kind)) fail(VaultFailureCode.CANCELLED)
+        val selectedResult = send(current, LifecycleEvent.UNIFIED_SELECTION_SEEN)
+        if (selectedResult.status != 0) fail(VaultFailureCode.CANCELLED)
+        val ready = snapshot.flags and FlowFlag.MAILBOX_READY != 0
+        if (kind == "address" || ready) endKeepAwake(current.key.id)
+        current.selectionAcknowledged = true
+        selectedInfo?.let { info ->
+            info.lastHintedRevision = maxOf(info.lastHintedRevision, snapshot.revision)
+            info.unique = snapshot.uniqueFragments
+            info.expected = snapshot.expectedFragments
+        }
+        lastClosed = current.key
         operation = null
         current.key.base() + mapOf("status" to "adopted")
     }
 
     fun selectedClosed(id: String, selection: String, verified: Boolean): Boolean {
-        val current = operation?.takeIf { it.key.id == id && it.selection == selection && it.phase == Phase.HANDOFF } ?: return false
+        val current = operation?.takeIf {
+            it.key.id == id && it.selection == selection && !it.selectionAcknowledged && !it.adoptRunning
+        } ?: return false
         val capture = current.capture ?: return false
-        if (!verified || !capture.presentationReleased || current.transferRunning || target.current(id, selection, current.selectedHandle ?: return false)) return false
-        current.cleanup = Result.success(Unit); current.hidden = true; current.phase = Phase.CLOSING
-        finish(current)
+        val handle = current.selectedHandle ?: return false
+        if (!verified || !capture.presentationReleased || target.current(id, selection, handle)) return false
+        current.cleanupResult = Result.success(Unit)
+        current.cleanupRunning = false
+        current.hidden = true
+        finalizeClosed(current)
         return true
     }
 
@@ -315,129 +327,525 @@ internal class AndroidUnifiedScanCoordinator(
         scheduler.requireMain()
         val current = matching(command)
         if (current == null) { completion(Result.success(base(command) + mapOf("status" to "absent"))); return }
-        if (current.cancels.size >= 16) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        current.cancels.add(completion); retire(current, VaultFailureCode.CANCELLED, userCancelled = true); finish(current)
+        current.userCancelled = true
+        current.cancelRequested = true
+        send(current, LifecycleEvent.UNIFIED_CANCEL, deliberate = true)
+        completion(Result.success(current.key.base() + mapOf("status" to "revoked")))
     }
+
     fun cancelledHidden(command: UnifiedScanCommand, completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
         val current = matching(command)
         if (current == null) {
             completion(if (lastClosed == Key(command.id, command.handle.orEmpty(), command.generation ?: 0))
-                Result.success(base(command) + mapOf("status" to "closed")) else Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                Result.success(base(command) + mapOf("status" to "closed"))
+            else Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
             return
         }
-        if (current.phase != Phase.CLOSING || current.hiddenWaiters.size >= 16) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        current.hidden = true; current.hiddenWaiters.add(completion); finish(current)
+        if (current.hiddenWaiters.size >= 16) {
+            completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return
+        }
+        current.hidden = true
+        current.hiddenWaiters.add(completion)
+        send(current, LifecycleEvent.UNIFIED_CANCELLED_HIDDEN)
+        maybeFinalizeClosed(current)
     }
-    fun presentationFailure(id: String) { operation?.takeIf { it.key.id == id }?.let { retire(it, VaultFailureCode.UNAVAILABLE) } }
-    fun interrupt() { scheduler.requireMain(); operation?.let { retire(it, VaultFailureCode.CANCELLED) } }
-    /** Reacquire keep-awake after transient inactivity for a still-live scanning operation only. */
+
+    fun presentationFailure(id: String) {
+        scheduler.main {
+            operation?.takeIf { it.key.id == id }?.let { reportFlowFailure(it, FlowCode.UNAVAILABLE) }
+        }
+    }
+    fun interrupt() {
+        scheduler.requireMain()
+        operation?.let { current ->
+            current.cancelRequested = true
+            send(current, LifecycleEvent.UNIFIED_CANCEL)
+        }
+    }
     fun restoreKeepAwake() {
         scheduler.requireMain()
         val current = operation ?: return
-        if (!fault && current.phase == Phase.SCANNING && !current.wakeReleased && foreground()) beginKeepAwake(current.key.id)
+        if (!fault && phase(current) == UnifiedPhase.SCANNING && foreground()) beginKeepAwake(current.key.id)
     }
-    fun cameraFailure(handle: String, code: VaultFailureCode) { operation?.takeIf { it.key.handle == handle }?.let { retire(it, code) } }
-    fun unsupported(handle: String) { operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING }?.let { guidance(it, "unsupported_qr" to null) } }
-    fun unpublished(id: String) { operation?.takeIf { it.key.id == id }?.let { it.unpublished = true; retire(it, VaultFailureCode.CANCELLED) } }
-
-    private fun retire(current: Operation, reason: VaultFailureCode, terminalCode: String? = null, userCancelled: Boolean = false) {
-        if (operation !== current) return
-        if (reason == VaultFailureCode.STORAGE) fault = true
-        val userCancellation = userCancelled && !fault
-        if (current.phase == Phase.CLOSING) { if (!userCancellation) { current.userCancellation = false; protect() }; return }
-        current.userCancellation = userCancellation
-        current.phase = Phase.CLOSING
+    fun cameraFailure(handle: String, code: VaultFailureCode) {
         scheduler.main {
-            if (operation !== current) return@main
-            endKeepAwake(current.key.id); current.wakeReleased = true
-            if (!current.transferRunning) { current.frame?.fill(0); current.frame = null }
-            runCatching { revoke(current.key.id, userCancellation) }.onFailure { fault = true; protect() }
-            if (reason != VaultFailureCode.CANCELLED) runCatching { emit(current, "error", mapOf("code" to (terminalCode ?: reason.name.lowercase(Locale.ROOT)))) }
-            current.capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
-            current.capture?.let { capture ->
-                capture.noteFailure(reason)
-                capture.cancelSource(capture.source) {}
-            }
-            stop(current); drain(current)
+            operation?.takeIf { it.key.handle == handle }?.let { reportFailure(it, VaultFailure(code)) }
         }
     }
-    private fun drain(current: Operation) {
-        if (operation !== current || current.phase != Phase.CLOSING || !current.wakeReleased || current.transferRunning || current.stopped == null || current.cleanupRunning || current.cleanup != null) return
+    fun unsupported(handle: String) {
+        scheduler.main {
+            val current = operation?.takeIf { it.key.handle == handle && !fault } ?: return@main
+            if (phase(current) == UnifiedPhase.SCANNING) {
+                // A byte outside printable ASCII asks Rust to publish unsupported guidance.
+                val marker = byteArrayOf(0xFF.toByte())
+                try { native.fragment(current.ticket, marker) } finally { marker.fill(0) }
+            }
+        }
+    }
+    fun unpublished(id: String) {
+        scheduler.main {
+            operation?.takeIf { it.key.id == id }?.let { current ->
+                current.unpublished = true
+                if (phase(current) == UnifiedPhase.SCANNING || phase(current) == UnifiedPhase.STOPPING ||
+                    phase(current) == UnifiedPhase.CANDIDATE || phase(current) == UnifiedPhase.TRANSFERRING ||
+                    phase(current) == UnifiedPhase.HANDOFF || phase(current) == UnifiedPhase.PASSIVE) {
+                    send(current, LifecycleEvent.UNIFIED_CANCEL)
+                }
+            }
+        }
+    }
+    fun selectedCaptureFailed(id: String, handle: String, reason: VaultFailureCode) {
+        scheduler.main {
+            val info = selectedInfo?.takeIf { it.id == id && it.handle == handle && !it.retired } ?: return@main
+            native.report(info.ticket, FlowReport.FAILURE, flowCode(reason), 0)
+        }
+    }
+
+    fun readSelected(command: UnifiedScanCommand): Map<String, Any?> {
+        scheduler.requireMain()
+        val info = selectedInfo
+        if (info == null || info.id != command.id || info.handle != command.handle) return absent(command)
+        val snapshot = native.snapshot(info.ticket)
+        if ((snapshot.flags and FlowFlag.MAILBOX_RETIRED) != 0 || info.retired) {
+            return mapOf("version" to 1, "id" to info.id, "handle" to info.handle, "status" to "retired")
+        }
+        val phase = mailboxPhase(snapshot.flags) ?: return absent(command)
+        val result = mutableMapOf<String, Any?>(
+            "version" to 1, "id" to info.id, "handle" to info.handle, "status" to "snapshot",
+            "revision" to snapshot.revision, "phase" to phase,
+            "consumed" to ((snapshot.flags and FlowFlag.CONSUMED) != 0),
+        )
+        if (phase == "scanning" || phase == "scanReady") {
+            result["progress"] = mapOf(
+                "uniqueFragments" to snapshot.uniqueFragments,
+                "expectedFragments" to snapshot.expectedFragments,
+            )
+        } else {
+            result["code"] = errorCode(snapshot)
+        }
+        return result
+    }
+
+    fun consumeSelected(command: UnifiedScanCommand): Map<String, Any?> {
+        scheduler.requireMain()
+        val info = selectedInfo
+        val revision = command.revision ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (info == null || info.id != command.id || info.handle != command.handle) {
+            return mapOf("version" to 1, "id" to command.id, "handle" to command.handle.orEmpty(),
+                "revision" to revision, "status" to "changed")
+        }
+        val base = mapOf("version" to 1, "id" to info.id, "handle" to info.handle, "revision" to revision)
+        return when (native.consume(info.ticket, revision)) {
+            FlowConsume.CONSUMED -> base + mapOf("status" to "consumed")
+            FlowConsume.CHANGED -> base + mapOf("status" to "changed")
+            FlowConsume.BUSY -> throw VaultFailure(VaultFailureCode.BUSY)
+            else -> throw VaultFailure(VaultFailureCode.CANCELLED)
+        }
+    }
+
+    /** Relays selected request facts emitted by the signing round. */
+    fun observeSelectedEvent(value: Map<String, Any?>) {
+        scheduler.requireMain()
+        val info = selectedInfo?.takeIf { !it.retired } ?: return
+        val id = value["id"] as? String
+        val phase = value["phase"] as? String
+        val result = value["result"] as? Map<*, *>
+        if (id != info.id) return
+        when (phase) {
+            "scanProgress" -> {
+                val unique = strictInt(result?.get("uniqueFragments")) ?: return
+                val expected = strictInt(result?.get("expectedFragments")) ?: return
+                info.unique = unique; info.expected = expected
+                native.report(info.ticket, FlowReport.PROGRESS, unique, expected)
+            }
+            "scanReady" -> {
+                if (result?.get("handle") as? String != info.handle) return
+                native.report(info.ticket, FlowReport.READY, info.unique, info.expected)
+            }
+            "error" -> {
+                val status = (result?.get("nativeStatus") as? Number)?.toLong()
+                val code = result?.get("code") as? String
+                val extra = status?.takeIf { it in 1..0xffff_ffffL && it.toInt() in unifiedRefusalStatuses }?.toInt() ?: 0
+                val flowCode = if (extra != 0) FlowCode.NATIVE else flowCodeForName(code)
+                native.report(info.ticket, FlowReport.FAILURE, flowCode, extra)
+            }
+            "revoked" -> native.report(info.ticket, FlowReport.REVOKED, FlowCode.CANCELLED, 0)
+        }
+    }
+
+    fun selectedRetired(id: String) {
+        scheduler.requireMain()
+        val info = selectedInfo ?: return
+        if (info.id != id || info.retired) return
+        info.retired = true
+        var facts = 0
+        if (foreground()) facts = facts or AdmissionFact.FOREGROUND
+        if (fault) facts = facts or AdmissionFact.CLEANUP_FAULT
+        native.event(LifecycleEvent.UNIFIED_SELECTED_RETIRED, info.ticket, facts)
+    }
+
+    /** Runs one unified flow effect from the lifecycle driver. */
+    fun effect(effect: Int) {
+        scheduler.requireMain()
+        when (effect) {
+            LifecycleEffect.UNIFIED_CAMERA_REGISTER -> cameraRegisterEffect()
+            LifecycleEffect.UNIFIED_CAMERA_FENCE -> cameraFenceEffect()
+            LifecycleEffect.UNIFIED_CAMERA_CLOSE -> cameraCloseEffect()
+            LifecycleEffect.UNIFIED_COVER -> protect()
+            LifecycleEffect.UNIFIED_RETIRE -> if (operation != null) retireEffect()
+            LifecycleEffect.UNIFIED_CHANGED -> changedEffect()
+        }
+    }
+
+    private fun cameraRegisterEffect() {
+        val current = operation ?: return
+        if (!registerCamera(current.key.handle) || !beginKeepAwake(current.key.id)) {
+            current.cameraRegistrationFailed = true
+        }
+    }
+
+    private fun cameraFenceEffect() {
+        val current = operation ?: return
+        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
+            ?: run { send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true); return }
+        current.capture = capture
+        try {
+            capture.fence { scheduler.main {
+                if (operation !== current) return@main
+                val failed = capture.failure != null
+                send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = failed)
+            } }
+        } catch (_: Exception) {
+            send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true)
+        }
+    }
+
+    private fun cameraCloseEffect() {
+        val current = operation ?: return
+        if (current.stopping || current.stopped != null) {
+            stop(current) { result -> scheduler.main { reportCameraClosed(current, result) } }
+            return
+        }
+        stop(current) { result -> scheduler.main { reportCameraClosed(current, result) } }
+    }
+
+    private fun reportCameraClosed(current: Operation, result: Result<UnifiedCaptureStop>) {
+        if (operation !== current) return
+        send(current, LifecycleEvent.UNIFIED_CAMERA_CLOSED, fault = result.isFailure)
+    }
+
+    private fun stop(current: Operation, onStopped: ((Result<UnifiedCaptureStop>) -> Unit)? = null) {
+        if (onStopped != null) current.stopCallbacks.add(onStopped)
+        if (current.stopped != null) {
+            if (current.cleanupStarted) continueRetire(current)
+            return
+        }
+        if (current.stopping) return
+        current.stopping = true
+        val callback: (Result<UnifiedCaptureStop>) -> Unit = { result -> scheduler.main {
+            if (operation !== current || current.stopped != null) return@main
+            current.stopped = result
+            if (result.isFailure) { fault = true; protect() }
+            val callbacks = current.stopCallbacks.toList()
+            current.stopCallbacks.clear()
+            callbacks.forEach { it(result) }
+            if (current.cleanupStarted) continueRetire(current)
+        } }
+        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)?.also { current.capture = it }
+        try {
+            if (capture != null) capture.close { closed ->
+                callback(closed.map { UnifiedCaptureStop(current.key.handle, capture.source.admission) })
+            } else stopCamera(current.key.handle, callback)
+        } catch (_: Exception) { callback(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+    }
+
+    private fun retireEffect() {
+        val current = operation ?: return
+        if (current.cleanupStarted) return
+        current.cleanupStarted = true
+        val userCancellation = current.userCancelled && !fault
+        endKeepAwake(current.key.id)
+        runCatching { revoke(current.key.id, userCancellation) }.onFailure { fault = true; protect() }
+        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)?.also { current.capture = it }
+        capture?.let {
+            it.noteFailure(if (fault) VaultFailureCode.STORAGE else VaultFailureCode.CANCELLED)
+            it.cancelSource(it.source) {}
+        }
+        stop(current)
+        if (current.stopped != null) continueRetire(current)
+    }
+
+    private fun continueRetire(current: Operation) {
+        if (operation !== current || !current.cleanupStarted || current.cleanupRunning || current.cleanupResult != null) return
+        if (current.stopped == null) return
         current.cleanupRunning = true
         fun done(result: Result<Unit>) {
-            if (operation !== current || current.cleanup != null) return
+            if (operation !== current) return
+            current.cleanupRunning = false
             if (result.isFailure || current.stopped?.isFailure == true) { fault = true; protect() }
-            current.cleanup = if (fault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
-            current.token.fill(0)
+            current.cleanupResult = if (fault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             if (current.unpublished && current.capture == null && current.stopped?.getOrNull()?.admission == null) current.hidden = true
-            finish(current)
+            reportEffectsDone(current)
         }
         try {
             val kind = current.selection
-            if (kind != null) target.cancel(current.key.id, kind, current.selectedHandle, current.userCancellation && !fault, ::done)
-            else done(runCatching { if (native.cancel(current.token) !in releasedStatuses) fail(VaultFailureCode.STORAGE) })
+            if (kind != null) {
+                target.cancel(current.key.id, kind, current.selectedHandle,
+                    current.userCancelled && !fault, ::done)
+            } else done(Result.success(Unit))
         } catch (_: Exception) { done(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
-    private fun finish(current: Operation) {
+
+    private fun reportEffectsDone(current: Operation) {
+        if (current.cleanupReported) return
+        current.cleanupReported = true
+        send(current, LifecycleEvent.UNIFIED_EFFECTS_DONE, fault = current.cleanupResult?.isFailure == true)
+        if (current.unpublished && current.hidden) {
+            val snap = native.snapshot(current.ticket)
+            if (snap.phase == UnifiedPhase.DRAINED) {
+                send(current, LifecycleEvent.UNIFIED_CANCELLED_HIDDEN)
+            }
+        }
+        maybeFinalizeClosed(current)
+    }
+
+    private fun maybeFinalizeClosed(current: Operation) {
         if (operation !== current) return
-        val cleanup = current.cleanup ?: return
-        current.cancels.toList().also { current.cancels.clear() }.forEach { it(cleanup.map { current.key.base() + mapOf("status" to "revoked") }) }
+        if (current.cleanupResult == null) return
+        val snapshot = native.snapshot(current.ticket)
+        if (snapshot.phase != UnifiedPhase.CLOSED) return
+        if (current.unpublished && current.capture == null && current.stopped?.getOrNull()?.admission == null) current.hidden = true
         if (!current.hidden || current.hiddenRunning) return
         current.hiddenRunning = true
         val capture = current.capture
         if (capture != null) {
-            if (!capture.acknowledgeCancelledHidden(capture.source) || !releaseCapture(capture)) { completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
-        } else if (current.stopped?.getOrNull()?.let(retireCamera) != true) { completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return }
-        try { current.selection?.let { target.hidden(current.key.id, it) { result -> completeRootClosure(current, result) } }
-            ?: completeRootClosure(current, cleanup) }
-        catch (_: Exception) { completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+            if (!capture.acknowledgeCancelledHidden(capture.source) || !releaseCapture(capture)) {
+                completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
+            }
+        } else if (current.stopped?.getOrNull()?.let(retireCamera) != true) {
+            completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
+        }
+        try {
+            current.selection?.let { target.hidden(current.key.id, it) { result -> completeRootClosure(current, result) } }
+                ?: completeRootClosure(current, current.cleanupResult ?: Result.success(Unit))
+        } catch (_: Exception) { completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
+
+    private fun finalizeClosed(current: Operation) {
+        if (current.hiddenRunning) return
+        current.hiddenRunning = true
+        val capture = current.capture
+        if (capture != null) {
+            if (!capture.acknowledgeCancelledHidden(capture.source) || !releaseCapture(capture)) {
+                completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
+            }
+        } else if (current.stopped?.getOrNull()?.let(retireCamera) != true) {
+            completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
+        }
+        try {
+            current.selection?.let { target.hidden(current.key.id, it) { result -> completeRootClosure(current, result) } }
+                ?: completeRootClosure(current, current.cleanupResult ?: Result.success(Unit))
+        } catch (_: Exception) { completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+    }
+
     private fun completeRootClosure(current: Operation, result: Result<Unit>) = scheduler.main {
         if (operation !== current) return@main
         if (result.isFailure || current.capture?.presentationReleased == false) { fault = true; protect() }
         if (fault) {
-            current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }.forEach { it(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+            current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }
+                .forEach { it(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
             releaseRoot(current.key.id, false)
             return@main
         }
-        current.frame?.fill(0); current.token.fill(0)
         endKeepAwake(current.key.id)
-        lastClosed = current.key; operation = null
-        releaseRoot(current.key.id, !fault)
-        val reply = if (fault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(current.key.base() + mapOf("status" to "closed"))
+        lastClosed = current.key
+        operation = null
+        releaseRoot(current.key.id, true)
+        val reply = Result.success(current.key.base() + mapOf("status" to "closed"))
         current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }.forEach { it(reply) }
     }
-    private fun matching(command: UnifiedScanCommand) = operation?.takeIf { it.key.id == command.id && it.key.handle == command.handle && it.key.generation == command.generation }
+
+    private fun changedEffect() {
+        val current = operation
+        val ticket = current?.ticket ?: selectedInfo?.ticket ?: return
+        val snapshot = native.snapshot(ticket)
+        if (current != null && current.ticket == ticket) {
+            if (snapshot.phase == UnifiedPhase.SCANNING) {
+                val guidance = snapshot.guidance
+                if (guidance in FlowCode.UNSUPPORTED_QR..FlowCode.ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK) {
+                    val key = guidance to snapshot.detectedNetwork
+                    if (current.lastGuidance != key) {
+                        current.lastGuidance = key
+                        emit(current, "unsupported", mapOf(
+                            "code" to guidanceName(guidance),
+                            "detectedNetwork" to networkName(snapshot.detectedNetwork),
+                        ))
+                    }
+                }
+            }
+            if (snapshot.phase == UnifiedPhase.CANDIDATE && !current.candidatePublished) {
+                current.candidatePublished = true
+                emit(current, "candidate", emptyMap())
+            }
+            if (snapshot.phase == UnifiedPhase.CLOSING && !current.errorPublished && isFlowFailure(snapshot)) {
+                current.errorPublished = true
+                emit(current, "error", mapOf("code" to errorCode(snapshot)))
+            }
+            if (snapshot.phase == UnifiedPhase.CLOSED && current.cleanupResult != null) {
+                maybeFinalizeClosed(current)
+            }
+        }
+        val info = selectedInfo
+        if (info != null && info.ticket == ticket && !info.retired) {
+            val hasMailbox = (snapshot.flags and (FlowFlag.MAILBOX_SCANNING or FlowFlag.MAILBOX_READY or
+                FlowFlag.MAILBOX_ERROR or FlowFlag.MAILBOX_REVOKED)) != 0
+            if (hasMailbox && snapshot.revision > info.lastHintedRevision) {
+                info.lastHintedRevision = snapshot.revision
+                info.unique = snapshot.uniqueFragments
+                info.expected = snapshot.expectedFragments
+                selectedStateChanged(mapOf(
+                    "version" to 1, "id" to info.id, "handle" to info.handle,
+                    "revision" to snapshot.revision,
+                ))
+            }
+        }
+    }
+
+    private fun reportWorkFailed(current: Operation, cleanupFault: Boolean) {
+        if (operation !== current) return
+        send(current, LifecycleEvent.UNIFIED_WORK_FAILED, fault = cleanupFault)
+    }
+
+    private fun reportFailure(current: Operation, failure: Exception) {
+        val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+        if (code == VaultFailureCode.STORAGE) fault = true
+        val snapshot = native.snapshot(current.ticket)
+        if (snapshot.phase == UnifiedPhase.CLOSING || snapshot.phase == UnifiedPhase.DRAINED ||
+            snapshot.phase == UnifiedPhase.CLOSED || current.cleanupStarted) return
+        reportFlowFailure(current, flowCode(code))
+    }
+
+    private fun reportFlowFailure(current: Operation, code: Int) {
+        native.report(current.ticket, FlowReport.FLOW_FAILURE, code,
+            if (code == FlowCode.STORAGE) VaultStatusCode.INTERNAL else 0)
+    }
+
+    private fun send(current: Operation, event: Int, deliberate: Boolean = false,
+        fault: Boolean? = null, extra: Int = 0): LifecycleResult {
+        var facts = extra
+        if (foreground()) facts = facts or AdmissionFact.FOREGROUND
+        if (deliberate) facts = facts or AdmissionFact.DELIBERATE
+        if (fault ?: this.fault) facts = facts or AdmissionFact.CLEANUP_FAULT
+        return native.event(event, current.ticket, facts)
+    }
+
+    private fun matching(command: UnifiedScanCommand) = operation?.takeIf {
+        it.key.id == command.id && it.key.handle == command.handle && it.key.generation == command.generation
+    }
     private fun exact(command: UnifiedScanCommand) = matching(command) ?: fail(VaultFailureCode.CANCELLED)
     private fun base(command: UnifiedScanCommand) = Key(command.id, command.handle.orEmpty(), command.generation ?: 0).base()
-    private fun emit(current: Operation, phase: String, result: Map<String, Any?>) = event(current.key.base() + mapOf("phase" to phase, "result" to result))
+    private fun absent(command: UnifiedScanCommand) = mapOf(
+        "version" to 1, "id" to command.id, "handle" to command.handle.orEmpty(), "status" to "absent",
+    )
+    private fun emit(current: Operation, phase: String, result: Map<String, Any?>) =
+        event(current.key.base() + mapOf("phase" to phase, "result" to result))
     private fun live(current: Operation) {
         if (operation !== current || !foreground()) fail(VaultFailureCode.CANCELLED)
         if (fault) fail(VaultFailureCode.STORAGE)
     }
-    private fun sizeGuidance(detected: Int, selected: Int): Pair<String, String?> = when {
-        detected == 3 -> "address_too_long_unavailable_network" to "regtest"
-        detected == selected -> "address_too_long" to if (detected == 1) "mainnet" else "testnet"
-        detected in 1..2 -> "address_too_long_wrong_network" to if (detected == 1) "mainnet" else "testnet"
-        else -> fail(VaultFailureCode.STORAGE)
-    }
-
-    private fun guidance(current: Operation, value: Pair<String, String?>) {
-        live(current)
-        if (native.selectedNetwork() != current.network) fail(VaultFailureCode.STORAGE)
-        if (current.lastGuidance == value) return
-        current.lastGuidance = value
-        emit(current, "unsupported", mapOf("code" to value.first, "detectedNetwork" to value.second))
-    }
-    private fun code(failure: Exception) = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+    private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
     private fun validateSession(current: Operation, session: Map<String, Any?>, selection: String) {
         val fields = setOf("version", "id", "handle") +
             if (selection == "request") setOf("phase", "replacementCandidate", "signingRound") else emptySet()
-        if (session.keys != fields || session["version"] !is Int || session["version"] != 1 || session["id"] != current.key.id ||
-            selection == "request" && (session["phase"] != "scanning" || session["replacementCandidate"] != false ||
-                session["signingRound"] != (current.requestType == VaultUrMessageType.ROUND_REQUEST))) fail(VaultFailureCode.STORAGE)
-
+        if (session.keys != fields || session["version"] !is Int || session["version"] != 1 ||
+            session["id"] != current.key.id ||
+            selection == "request" && (session["phase"] != "scanning" ||
+                session["replacementCandidate"] != false || session["signingRound"] != true)) {
+            fail(VaultFailureCode.STORAGE)
+        }
     }
-    private fun fail(code: VaultFailureCode): Nothing = throw VaultFailure(code)
+
+    private fun statusFailure(status: Int): VaultFailure =
+        VaultFailure(vaultBeginRejectionFailure(status) ?: unifiedFailure(status))
+
+    private fun mailboxPhase(flags: Int): String? = when {
+        flags and FlowFlag.MAILBOX_SCANNING != 0 -> "scanning"
+        flags and FlowFlag.MAILBOX_READY != 0 -> "scanReady"
+        flags and FlowFlag.MAILBOX_ERROR != 0 -> "error"
+        flags and FlowFlag.MAILBOX_REVOKED != 0 -> "revoked"
+        else -> null
+    }
+
+    private fun isFlowFailure(snapshot: UnifiedFlowSnapshot): Boolean {
+        if (snapshot.phase != UnifiedPhase.CLOSING) return false
+        if (snapshot.refusal != 0) return true
+        return snapshot.guidance != FlowCode.NONE
+    }
+
+    private fun errorCode(snapshot: UnifiedFlowSnapshot): String {
+        if (snapshot.refusal != 24 && snapshot.refusal != 0) {
+            return unifiedFailure(snapshot.refusal).name.lowercase(Locale.ROOT)
+        }
+        return flowCodeName(snapshot.guidance)
+    }
+
+    private fun flowCode(code: VaultFailureCode): Int = when (code) {
+        VaultFailureCode.INACTIVE -> FlowCode.INACTIVE
+        VaultFailureCode.BUSY -> FlowCode.BUSY
+        VaultFailureCode.CANCELLED -> FlowCode.CANCELLED
+        VaultFailureCode.EXPIRED -> FlowCode.EXPIRED
+        VaultFailureCode.DENIED -> FlowCode.DENIED
+        VaultFailureCode.UNAVAILABLE -> FlowCode.UNAVAILABLE
+        VaultFailureCode.STORAGE -> FlowCode.STORAGE
+        VaultFailureCode.RESOURCE_LIMIT -> FlowCode.STORAGE
+        VaultFailureCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED -> FlowCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED
+        VaultFailureCode.RETIRED_REQUEST, VaultFailureCode.UNSUPPORTED_REQUEST,
+        VaultFailureCode.UNSUPPORTED_VERSION, VaultFailureCode.NATIVE -> FlowCode.NATIVE
+        else -> FlowCode.NATIVE
+    }
+
+    private fun flowCodeForName(name: String?): Int = when (name) {
+        "inactive" -> FlowCode.INACTIVE
+        "busy" -> FlowCode.BUSY
+        "cancelled" -> FlowCode.CANCELLED
+        "expired" -> FlowCode.EXPIRED
+        "denied" -> FlowCode.DENIED
+        "unavailable" -> FlowCode.UNAVAILABLE
+        "camera_permission" -> FlowCode.CAMERA_PERMISSION
+        "unsupported_qr" -> FlowCode.UNSUPPORTED_QR
+        "storage" -> FlowCode.STORAGE
+        "scan_purpose_request_not_allowed" -> FlowCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED
+        else -> FlowCode.NATIVE
+    }
+
+    private fun flowCodeName(code: Int): String = when (code) {
+        FlowCode.UNSUPPORTED_QR -> "unsupported_qr"
+        FlowCode.PAYMENT_LINK -> "payment_link"
+        FlowCode.ADDRESS_MALFORMED -> "address_malformed"
+        FlowCode.ADDRESS_TOO_LONG -> "address_too_long"
+        FlowCode.ADDRESS_TOO_LONG_WRONG_NETWORK -> "address_too_long_wrong_network"
+        FlowCode.ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK -> "address_too_long_unavailable_network"
+        FlowCode.INACTIVE -> "inactive"
+        FlowCode.BUSY -> "busy"
+        FlowCode.CANCELLED -> "cancelled"
+        FlowCode.EXPIRED -> "expired"
+        FlowCode.DENIED -> "denied"
+        FlowCode.UNAVAILABLE -> "unavailable"
+        FlowCode.CAMERA_PERMISSION -> "camera_permission"
+        FlowCode.STORAGE -> "storage"
+        FlowCode.SCAN_PURPOSE_REQUEST_NOT_ALLOWED -> "scan_purpose_request_not_allowed"
+        else -> "native"
+    }
+
+    private fun guidanceName(code: Int) = flowCodeName(code)
+
+    private fun networkName(value: Int): String? = when (value) {
+        1 -> "mainnet"
+        2 -> "testnet"
+        3 -> "regtest"
+        else -> null
+    }
+
+    private fun strictInt(value: Any?): Int? = value as? Int
 }

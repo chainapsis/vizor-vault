@@ -97,77 +97,89 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanBegin<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanBegin<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        owned_lease_packet(&env, vault_unified_scan_begin(), |neutral| {
-            vault_native_cancel_handle(neutral)
-        })
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptAddress<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    neutral: JByteArray<'local>,
     ticket: jlong,
-    address: JByteArray<'local>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
-        let neutral = native_token(&env, &neutral)?;
-        let address = address_bytes(
-            &env,
-            &address,
-            vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES,
-        )?;
-        // SAFETY: The bounded zeroizing copy remains immutable through return.
-        Ok(unsafe {
-            vault_unified_scan_adopt_address(
-                neutral,
-                ticket as u64,
-                address.as_ptr(),
-                address.len(),
-            )
-        })
+        let _ = &env;
+        let _ = &_object;
+        vault_unified_scan_adopt_address(ticket as u64) as jint
     }))
-    .unwrap_or(Err(VaultNativeStatus::Internal))
-    .unwrap_or_else(|status| status) as jint
+    .unwrap_or(VaultNativeStatus::Internal as jint)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptRound<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    neutral: JByteArray<'local>,
-    fragment: JByteArray<'local>,
+    ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let neutral = match native_token(&env, &neutral) {
-            Ok(value) => value,
-            Err(status) => {
-                return round_scan_packet(&env, VaultRoundScanResult::error(status));
-            }
-        };
-        let Ok(length) = env.get_array_length(&fragment) else {
-            return ptr::null_mut();
-        };
-        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-            // SAFETY: Invalid bounds are rejected before the null region is read.
-            return round_scan_packet(&env, unsafe {
-                vault_unified_scan_adopt_round(neutral, ptr::null(), length.max(0) as usize)
-            });
+        let _ = &_object;
+        round_scan_packet(&env, vault_unified_scan_adopt_round(ticket as u64))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedFlowSnapshot<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let flow = vault_unified_flow_snapshot(ticket as u64);
+        let mut packet = [0u8; 40];
+        for (index, value) in [
+            flow.status,
+            flow.kind,
+            flow.phase,
+            flow.revision,
+            flow.unique_fragments,
+            flow.expected_fragments,
+            flow.guidance,
+            flow.detected_network,
+            flow.refusal,
+            flow.flags,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_be_bytes());
         }
-        let Ok(fragment) = env.convert_byte_array(&fragment).map(Zeroizing::new) else {
+        let Ok(output) = env.byte_array_from_slice(&packet) else {
             return ptr::null_mut();
         };
-        // SAFETY: The bounded zeroizing copy remains immutable through return.
-        round_scan_packet(&env, unsafe {
-            vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len())
-        })
+        output.into_raw()
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowConsume<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+    revision: jint,
+) -> jint {
+    catch_unwind(|| vault_flow_consume(ticket as u64, revision as u32) as jint)
+        .unwrap_or(crate::viewing_api::unified_flow::FLOW_CONSUME_ABSENT as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedReport<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+    report: jint,
+    value: jint,
+    extra: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = vault_unified_report(ticket as u64, report as u32, value as u32, extra as u32);
+        session::lifecycle_packet(&env, &result)
     }))
     .unwrap_or(ptr::null_mut())
 }

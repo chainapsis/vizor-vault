@@ -54,8 +54,7 @@ def main():
     functions = {
         "vault_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
         "vault_mobile_free": ([Buffer], None),
-        "vault_unified_scan_begin": ([], LeaseResult),
-        "vault_unified_scan_adopt_address": ([Token, ctypes.c_uint64, pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "vault_unified_scan_adopt_address": ([ctypes.c_uint64], ctypes.c_uint32),
         "vault_address_classify_candidate": ([pointer, ctypes.c_size_t], AddressClassification),
         "vault_address_verify": ([ctypes.c_uint64], AddressResult),
         "vault_viewing_install_begin": ([], ViewingInstallResult),
@@ -229,19 +228,16 @@ def main():
             ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
             results.append({"name":case["name"],"ownership":case["ownership"]})
         address = vectors["cases"][0]["address"].encode()
-        unified = library.vault_unified_scan_begin()
-        assert unified.status == 0 and any(unified.lease.bytes)
-        uri = b"zcash:" + address
-        source = bytes_array(uri)
         flow = AddressFlow(library, kind=4)
-        rejected = library.vault_unified_scan_adopt_address(unified.lease, flow.ticket, source, len(source))
-        ctypes.memset(source, 0, len(source))
-        assert rejected == 1 and flow.state() == (0, 0)
-        source = bytes_array(address)
-        adopted = library.vault_unified_scan_adopt_address(unified.lease, flow.ticket, source, len(source))
-        ctypes.memset(source, 0, len(source))
+        started = flow.event(41)
+        assert started.status == 0 and started.effects == 1 << 27
+        uri = b"zcash:" + address
+        assert flow.scan(uri) == 1 << 26
+        assert flow.state() == (1, 0)
+        assert flow.scan(address) == 1 << 23
+        assert flow.event(43).status == 0
+        adopted = library.vault_unified_scan_adopt_address(flow.ticket)
         assert adopted == 0
-        assert library.vault_native_cancel_handle(unified.lease) == 2
         result = check(flow)
         assert result.status == 0 and result.verdict == 1
         flow.close()

@@ -197,9 +197,8 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);",
         "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
         "uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);",
-        "VaultNativeLeaseResult vault_unified_scan_begin(void);",
-        "uint32_t vault_unified_scan_adopt_address(VaultNativeToken neutral, uint64_t ticket, const uint8_t *address, size_t len);",
-        "VaultRoundScanResult vault_unified_scan_adopt_round( VaultNativeToken neutral, const uint8_t *fragment, size_t len);",
+        "uint32_t vault_unified_scan_adopt_address(uint64_t ticket);",
+        "VaultRoundScanResult vault_unified_scan_adopt_round(uint64_t ticket);",
     ] {
         assert!(
             compact.contains(declaration),
@@ -214,7 +213,7 @@ fn token_from_scan(scan: round_api::RoundScanHandle) -> VaultNativeToken {
 
 fn adopt_first(neutral: VaultNativeToken, fragment: &str) -> VaultRoundScanResult {
     // SAFETY: The owned string remains readable for this call.
-    unsafe { vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len()) }
+    unsafe { crate::vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len()) }
 }
 
 #[test]
@@ -366,11 +365,12 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
         assert_eq!(result.scan.bytes, [0; 32]);
     }
     // SAFETY: Pointer validation rejects these shapes before reading bytes.
-    let null =
-        unsafe { vault_unified_scan_adopt_round(neutral.lease.clone(), std::ptr::null(), 1) };
+    let null = unsafe {
+        crate::vault_unified_scan_adopt_round(neutral.lease.clone(), std::ptr::null(), 1)
+    };
     assert_eq!(null.status, VaultNativeStatus::InvalidInput);
     let oversized = unsafe {
-        vault_unified_scan_adopt_round(
+        crate::vault_unified_scan_adopt_round(
             neutral.lease.clone(),
             valid[0].as_ptr(),
             MAX_UR_FRAGMENT_BYTES + 1,
