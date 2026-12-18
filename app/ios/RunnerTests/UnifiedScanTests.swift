@@ -433,6 +433,13 @@ final class UnifiedScanTests: XCTestCase {
     let fixture = try makeUnifiedBridgeFixture()
     defer { tearDownUnifiedBridgeFixture(fixture) }
     let started = try startOpenUnifiedScan(fixture, scanId: id, releaseCaptureRoot: { _ in false })
+    let ticket = try XCTUnwrap(onMain { fixture.bridge.unifiedScans.operation?.ticket })
+    defer {
+      // The blocked owner deliberately never closes, so its normal private-work
+      // end cannot run. End only this exact test ticket after the assertions so
+      // the closed Rust flow cannot block the next independent fixture.
+      XCTAssertEqual(vault_work_end(ticket), 0)
+    }
     onMain { XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled) }
     let command = unifiedCommand(id: id, handle: started.handle, generation: started.generation)
     XCTAssertEqual((channelCall(fixture.messenger, "cancelUnifiedScan", command) as? [String: Any])?["status"] as? String, "revoked")
