@@ -11,7 +11,6 @@ class ReviewApprovalDock extends StatelessWidget {
     this.supportDetails,
     this.progressLabel,
     this.progressDescription,
-    this.onProgressChanged,
     this.label = ScreenCopy.slideToSign,
     this.tone = ApprovalTone.signing,
     this.presentationLabel,
@@ -27,7 +26,6 @@ class ReviewApprovalDock extends StatelessWidget {
   final String label;
   final String? presentationLabel;
   final ApprovalTone tone;
-  final ValueChanged<double>? onProgressChanged;
   final String? approvalSemanticsIdentifier;
 
   @override
@@ -40,7 +38,6 @@ class ReviewApprovalDock extends StatelessWidget {
             label: label,
             presentationLabel: presentationLabel,
             tone: tone,
-            onProgressChanged: onProgressChanged,
             semanticsIdentifier: approvalSemanticsIdentifier,
           )
         : Container(

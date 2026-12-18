@@ -11,7 +11,6 @@ import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
 import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 
-import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 
@@ -51,7 +50,8 @@ import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
+import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
@@ -1020,96 +1020,20 @@ Future<void> _captureRouteGuidance(
   await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
   await tester.pumpAndSettle();
   final page = find.byType(PaymentDetailsScreen);
-  if (page.evaluate().isNotEmpty) {
-    expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
-    await tester.ensureVisible(find.text(ScreenCopy.signingWith));
-    await _pumpFrames(tester);
-    expect(find.byType(AddressBlock), findsWidgets);
-    expect(
-      find.descendant(of: page, matching: find.text(ScreenCopy.intentTotal)),
-      findsNothing,
-    );
-    await captureDesignSurface(
-      tester,
-      boundaryKey: rig.boundaryKey,
-      scenario: scenario,
-      viewport: viewport,
-      primaryControls: ['Back to review'],
-      evidence: {'singleSendDetails': true, 'routeSummaryRemoved': true},
-    );
-    await tester.tap(find.text('Back to review'));
-    await tester.pumpAndSettle();
-    return;
-  }
-  final route = find.byType(ReviewRoute);
-  if (route.evaluate().isEmpty) {
-    await tester.ensureVisible(find.text(ScreenCopy.signingWith));
-    await _pumpFrames(tester);
-    expect(find.text(ScreenCopy.toRecipient), findsWidgets);
-    expect(
-      find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.text(ScreenCopy.intentTotal),
-      ),
-      findsOneWidget,
-    );
-    await captureDesignSurface(
-      tester,
-      boundaryKey: rig.boundaryKey,
-      scenario: scenario,
-      viewport: viewport,
-      primaryControls: [ScreenCopy.close],
-      evidence: {'singleSendDetails': true, 'routeSummaryRemoved': true},
-    );
-    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-    await tester.pumpAndSettle();
-    return;
-  }
-  await tester.ensureVisible(route);
+  expect(page, findsOneWidget);
+  expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+  await tester.ensureVisible(find.text(ScreenCopy.signingWith));
   await _pumpFrames(tester);
-  final routeRect = tester.getRect(route);
-  final bodyRect = tester.getRect(
-    find
-        .descendant(
-          of: find.byType(BottomSheet),
-          matching: find.byType(Scrollable),
-        )
-        .last,
-  );
-  expect(routeRect.top, greaterThanOrEqualTo(bodyRect.top));
-  expect(routeRect.bottom, lessThanOrEqualTo(bodyRect.bottom));
-  for (final element
-      in find.descendant(of: route, matching: find.byType(Text)).evaluate()) {
-    final widget = element.widget as Text;
-    final text = widget.data!;
-    final paragraph = tester.renderObject<RenderParagraph>(
-      find.byWidget(widget),
-    );
-    expect(
-      paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: 0, extentOffset: text.length),
-      ),
-      hasLength(1),
-      reason: 'The full route fact "$text" is readable without splitting',
-    );
-  }
-  expect(
-    vaultControl(VaultSemanticIds.actionClose).last.hitTestable(),
-    findsOneWidget,
-  );
+  expect(find.byType(AddressBlock), findsWidgets);
   await captureDesignSurface(
     tester,
     boundaryKey: rig.boundaryKey,
     scenario: scenario,
     viewport: viewport,
-    primaryControls: const ['Close'],
-    evidence: const {
-      'sourceAndDestinationFullyVisible': true,
-      'routeFactsRemainWhole': true,
-      'existingDetailsCloseReachable': true,
-    },
+    primaryControls: ['Back to review'],
+    evidence: {'singleSendDetails': true, 'routeSummaryRemoved': true},
   );
-  await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+  await tester.tap(find.text('Back to review'));
   await tester.pumpAndSettle();
 }
 
@@ -2785,8 +2709,6 @@ void main() {
             findsNothing,
           );
 
-          expect(find.byType(CurrentAddressBlock), findsNothing);
-          expect(find.byType(CurrentReviewActionAmount), findsNothing);
           expect(
             tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
             output.address,
@@ -2845,8 +2767,6 @@ void main() {
             findsOneWidget,
           );
           expect(find.text(heading), findsOneWidget);
-          expect(find.byType(CurrentAmountHero), findsNothing);
-          expect(find.byType(CurrentDetailsLink), findsNothing);
           expect(find.byType(DetailsLink), findsOneWidget);
           expect(find.byType(KindChip), findsNothing);
           expect(find.text('Type'), findsNothing);
@@ -3210,7 +3130,6 @@ void main() {
               await tester.tap(row);
               await tester.pumpAndSettle();
               expect(find.byType(SlideToApprove), findsNothing);
-              expect(find.byType(CurrentAmountHero), findsNothing);
               expect(
                 tester.widget<AmountHero>(find.byType(AmountHero)).amount,
                 formatReviewZecAmount(output.amountZat),
@@ -3410,7 +3329,6 @@ void main() {
               tester.widget<AmountHero>(find.byType(AmountHero)).amount,
               amount,
             );
-            expect(find.byType(CurrentDetailsLink), findsNothing);
             expect(find.byType(DetailsLink), findsOneWidget);
             expect(
               find.byKey(const ValueKey('review-pool-direction')),
@@ -6029,7 +5947,6 @@ void main() {
           (controller.review as SharedRoundReviewReady).review.memberCount,
           more ? 2 : 1,
         );
-        expect(find.byType(CurrentDetailsLink), findsNothing);
         expect(find.byType(DetailsLink), findsOneWidget);
         final frozen = controller.review;
         await controller.approve();
@@ -6999,7 +6916,6 @@ void main() {
     expect(find.text(ScreenCopy.signingWith), findsOneWidget);
     expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
     expect(find.text(ScreenCopy.requestDigest), findsNothing);
-    expect(find.text(ScreenCopy.technicalDetails), findsNothing);
     expect(find.text(ScreenCopy.inputs), findsOneWidget);
     expect(find.text(ScreenCopy.outputs), findsOneWidget);
     for (final output in review.outputs.where(

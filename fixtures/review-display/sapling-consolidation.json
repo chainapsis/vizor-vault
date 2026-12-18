@@ -34,7 +34,6 @@
             "role": "owned_external_payment"
           }
         ],
-        "retained_zat": 1990000,
         "sapling_move": true,
         "sapling_spends": true,
         "unlisted_change_zat": 0

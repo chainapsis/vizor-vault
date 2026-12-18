@@ -403,10 +403,9 @@ radius and a 3-point stroke.
   testnet). On separate details routes and sheets, restore the scope for
   inherited amounts or format directly with `network.amount` on that same
   frozen network. Only the display unit is inherited.
-  `VaultAmountText` and `vaultAmountSpans` read the nearest scope. Pass a
-  descendant context when building spans. The default spoken amount keeps
-  the unit even when the visible text omits it. Use the same frozen network
-  for custom accessibility labels and approval text built outside the scope.
+  `ReviewActionAmount` reads the nearest scope, and its spoken amount keeps
+  the unit. Use the same frozen network for custom accessibility labels and
+  approval text built outside the scope.
   Without a scope, `ReviewCurrency.of` falls back to `reviewAmountUnit` from
   the app's current signer network. Reserve that default for non-review
   amounts. It cannot establish the network of a verified request.
@@ -596,7 +595,6 @@ radius and a 3-point stroke.
   Transparent batch-member pages retain their full native facts and exact
   address-prefix grouping. Human-readable block heights use grouped decimal
   formatting; displayed memo bytes retain their exact source values.
-  Approval appearance variants share the same binding and lifecycle logic.
   On approval timeout show the retry message above a reset slider on the
   same review. Conceal review and response QR on inactivity and clear all
   matrices. Restore only [eligible displays](docs/SECURITY.md#auto-lock-and-background-privacy)

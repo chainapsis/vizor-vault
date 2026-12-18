@@ -34,7 +34,6 @@
         "orchard_to_ironwood_zat": null,
         "ordinal": 0,
         "recipients": [],
-        "retained_zat": 235000,
         "sapling_move": false,
         "sapling_spends": false,
         "unlisted_change_zat": 0
@@ -55,7 +54,6 @@
           "amounts": {
             "change_zat": 235000,
             "destination_zat": 235000,
-            "retained_zat": 235000,
             "unlisted_change_zat": 0
           },
           "change_index_unusual": false,

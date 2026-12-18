@@ -6,6 +6,17 @@ import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
 
+/// How far the knob has travelled, from 0 to 1.
+double _progress(WidgetTester tester) {
+  final track = tester.getRect(
+    find.byKey(const ValueKey('slide-to-approve-control')),
+  );
+  final knob = tester.getRect(
+    find.byKey(const ValueKey('slide-to-approve-knob')),
+  );
+  return (knob.left - track.left) / (track.width - knob.width);
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -17,7 +28,6 @@ void main() {
       addTearDown(() => SlideToApprove.debugDisableShimmer = previous);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       var approvals = 0;
-      var progress = 0.0;
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -29,7 +39,6 @@ void main() {
                   width: 342,
                   child: SlideToApprove(
                     binding: 'shimmer-facts',
-                    onProgressChanged: (value) => progress = value,
                     onCompleted: () => approvals++,
                   ),
                 ),
@@ -47,12 +56,12 @@ void main() {
       expect(tester.hasRunningAnimations, isTrue);
       await tester.pump(const Duration(milliseconds: 2200));
       expect(tester.hasRunningAnimations, isTrue);
-      expect(progress, 0);
+      expect(_progress(tester), 0);
       expect(approvals, 0);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump(const Duration(seconds: 3));
       expect(tester.hasRunningAnimations, isFalse);
-      expect(progress, 0);
+      expect(_progress(tester), 0);
       expect(approvals, 0);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
@@ -85,7 +94,6 @@ void main() {
             const FakeAccessibilityFeatures(disableAnimations: false);
         final boundary = GlobalKey();
         var approvals = 0;
-        var progress = 0.0;
         final label = variant.tone == ApprovalTone.destructive
             ? 'Slide to remove'
             : 'Slide to send 0.0001 ZEC';
@@ -103,7 +111,6 @@ void main() {
                         binding: 'public-feedback',
                         label: label,
                         tone: variant.tone,
-                        onProgressChanged: (value) => progress = value,
                         onCompleted: () => approvals++,
                       ),
                     ),
@@ -122,7 +129,7 @@ void main() {
         final gesture = await tester.startGesture(tester.getCenter(knob));
         await gesture.moveBy(Offset(travel * .4, 0));
         await tester.pump();
-        expect(progress, closeTo(.4, .0001));
+        expect(_progress(tester), closeTo(.4, .0001));
         final bounds = tester.getRect(trail);
         expect(bounds.left, tester.getRect(track).left);
         expect(bounds.right, closeTo(tester.getRect(knob).right, .001));
@@ -153,7 +160,7 @@ void main() {
             primaryControls: [label],
             evidence: {
               'componentOnly': true,
-              'progress': progress,
+              'progress': _progress(tester),
               'knobRightEqualsTrailRight': true,
               'hostOnly': true,
               'gestureHeld': true,

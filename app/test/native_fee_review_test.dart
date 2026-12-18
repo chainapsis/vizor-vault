@@ -3,20 +3,15 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart' show SpendNetwork;
 
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
+import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
 
-import 'support/spend_review_fixtures.dart';
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
@@ -249,103 +244,6 @@ void main() {
     }
   });
 
-  testWidgets('round details omit terminal unusual-change warnings', (
-    tester,
-  ) async {
-    final source = _feeRound('nu7-standard');
-    final content = source['content'] as Map;
-    final envelope = (content['members'] as List).single as Map;
-    final member = envelope['review'] as Map;
-    member['change_index_unusual'] = true;
-    envelope['change_index_unusual'] = false;
-    content['change_index_unusual'] = false;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SigningRoundReviewBody(review: _round(source)),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-
-    envelope['change_index_unusual'] = true;
-    content['change_index_unusual'] = true;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SigningRoundReviewBody(review: _round(source)),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-  });
-
-  if (_canvasFinalCapture) {
-    for (final viewport in _feeCaptureViewports) {
-      testWidgets('captures native unusual-change warning ${viewport.name}', (
-        tester,
-      ) async {
-        configureCaptureViewport(tester, viewport, safeArea: true);
-        final source = _source('nu7-standard', 'spend-review.json');
-        source['change_index_unusual'] = true;
-        final review = _spend(source).review;
-        expect(review.changeIndexUnusual, isTrue);
-        final boundary = GlobalKey();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(viewport.brightness),
-            home: RepaintBoundary(
-              key: boundary,
-              child: Scaffold(
-                body: SafeArea(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: SpendReviewDetails(
-                      review: review,
-                      retainedZat: syntheticRetainedZat(review),
-                      outputs: verifiedSpendOutputs(
-                        review,
-                        AccountDisplayName.defaultAccount0,
-                      ),
-                      singleSendAccountLabel:
-                          AccountDisplayName.defaultAccount0.signingLabel,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: 'unusual-change-address-warning',
-          viewport: viewport,
-          primaryControls: const [],
-          evidence: const {
-            'producer_case': 'nu7-standard',
-            'native_review_flag': 'change_index_unusual=true',
-            'rendering_dart_file':
-                'app/lib/features/signing/review/spend_review_details.dart',
-            'native_request_admission': 'not_run',
-            'native_signing': 'not_run',
-          },
-        );
-      });
-    }
-  }
-
   for (final viewport in _feeCaptureViewports) {
     {
       testWidgets('native high-fee warning once below fee ${viewport.name}', (
@@ -395,38 +293,6 @@ void main() {
     });
   }
 
-  for (final surface in ['spend', 'spend-no-summary-fee', 'round']) {
-    testWidgets('$surface details omit fee warnings on every surface', (
-      tester,
-    ) async {
-      configureCaptureViewport(tester, captureViewports[1], safeArea: true);
-      final spend = _spend(_source('nu7-high', 'spend-review.json')).review;
-      final round = _round(
-        repeatIndependentRoundMembers(_feeRound('nu7-high'), count: 2),
-      );
-      final Widget body = switch (surface) {
-        'spend' => SpendReviewBody(
-          review: spend,
-          retainedZat: syntheticRetainedZat(spend),
-        ),
-        'spend-no-summary-fee' => SpendReviewBody(
-          review: spend,
-          retainedZat: syntheticRetainedZat(spend),
-          showFee: false,
-        ),
-        _ => SigningRoundReviewBody(review: round),
-      };
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(body: SingleChildScrollView(child: body)),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(NetworkFeeWarning), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
-  }
   for (final (size, textScale, brightness) in [
     (const Size(390, 844), 1.0, Brightness.light),
     (const Size(390, 844), 1.0, Brightness.dark),

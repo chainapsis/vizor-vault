@@ -76,8 +76,6 @@ pub(super) struct MemberAmounts {
     pub(super) destination_zat: u64,
     /// Owned internal outputs.
     pub(super) change_zat: u64,
-    /// What returns to this vault: change, or every output of a Sapling move.
-    pub(super) retained_zat: u64,
     /// Change that is not already shown as a destination.
     pub(super) unlisted_change_zat: u64,
 }
@@ -183,11 +181,6 @@ pub(super) fn member_amounts(review: &SpendReview) -> Result<MemberAmounts, Vaul
     Ok(MemberAmounts {
         destination_zat,
         change_zat,
-        retained_zat: if member.sapling_move {
-            sum(review.outputs.iter())?
-        } else {
-            change_zat
-        },
         unlisted_change_zat: if has_primary && !member.sapling_move {
             change_zat
         } else {

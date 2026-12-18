@@ -1,21 +1,18 @@
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 
 import 'support/spend_review_fixtures.dart';
 
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
+import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
 
 import 'support/product_review_harness.dart';
 
@@ -469,133 +466,21 @@ void main() {
   testWidgets('shows one bounded opaque zero-output block per pool fact', (
     tester,
   ) async {
-    final review = SpendReview.fromVerifiedFacts(_reviewWithOpaqueZero());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SpendReviewBody(
-              review: review,
-              retainedZat: syntheticRetainedZat(review),
-            ),
-          ),
-        ),
-      ),
+    tester.view
+      ..physicalSize = const Size(390, 4000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpProductReview(
+      tester,
+      productRoundFromFields(_reviewWithOpaqueZero()),
     );
-    await tester.pump();
+    await openProductReviewDetails(tester);
 
     expect(find.text(ScreenCopy.zeroValueShieldedOutput), findsOneWidget);
     expect(find.text(ScreenCopy.opaqueZeroOutputDetail), findsOneWidget);
     expect(find.text('1 · Orchard'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('opaque-zero-output-orchard')),
-      findsOneWidget,
-    );
     expect(find.textContaining('No memo'), findsNothing);
   });
-
-  testWidgets(
-    'details retain values without the native unusual-change warning',
-    (tester) async {
-      final review = SpendReview.fromVerifiedFacts(
-        _review()..['change_index_unusual'] = true,
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: SpendReviewBody(
-                review: review,
-                retainedZat: syntheticRetainedZat(review),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(review.changeIndexUnusual, isTrue);
-      expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-      expect(find.text(ScreenCopy.changeIndexUnusualWarning), findsNothing);
-      expect(
-        find.byKey(const ValueKey('review-legend-swatch-Back to you')),
-        findsOneWidget,
-      );
-    },
-  );
-
-  testWidgets('details suppress the native candidate warning', (tester) async {
-    final review = SpendReview.fromVerifiedFacts(
-      _review()..['change_index_unusual'] = true,
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SpendReviewBody(
-              review: review,
-              retainedZat: syntheticRetainedZat(review),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-  });
-
-  testWidgets(
-    'member details retain the total and omit change-index warnings',
-    (tester) async {
-      final value = _review()..['change_index_unusual'] = true;
-      ((value['outputs'] as List)[2] as Map)['role'] = 'owned_internal';
-      value['external_payment_zat'] = 400;
-      value['external_debit_zat'] = 500;
-      final review = SpendReview.fromVerifiedFacts(value);
-      final outputs = verifiedSpendOutputs(
-        review,
-        AccountDisplayName.defaultAccount0,
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: Column(
-                children: [
-                  SpendRetainedSummary(
-                    retainedZat: syntheticRetainedZat(review),
-                  ),
-                  SpendReviewDetails(
-                    review: review,
-                    retainedZat: syntheticRetainedZat(review),
-                    outputs: outputs,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.byType(ChangeIndexUnusualWarning), findsNothing);
-      expect(find.text(ScreenCopy.change), findsNWidgets(2));
-      for (final index in [1, 2]) {
-        expect(
-          find.descendant(
-            of: find.byKey(ValueKey('verified-value-output-detail-$index')),
-            matching: find.byType(ChangeIndexUnusualWarning),
-          ),
-          findsNothing,
-        );
-      }
-    },
-  );
 
   testWidgets('zero external output stays in the first review and details', (
     tester,
@@ -611,10 +496,6 @@ void main() {
     value['external_payment_zat'] = 700;
     value['external_debit_zat'] = 500;
     final review = SpendReview.fromVerifiedFacts(value);
-    final outputs = verifiedSpendOutputs(
-      review,
-      AccountDisplayName.defaultAccount0,
-    );
 
     expect(review.payments, hasLength(2));
     final zeroPayment = review.payments.singleWhere(
@@ -629,7 +510,6 @@ void main() {
       review.outputs.where((output) => output.amountZat == 0),
       hasLength(1),
     );
-    expect(outputs.where((output) => output.amountZat == 0), hasLength(1));
     expect(review.orchardToIronwoodOutput, isNull);
 
     await pumpProductReview(tester, productRoundFromFields(value));
@@ -660,35 +540,21 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: SpendReviewDetails(
-              review: review,
-              retainedZat: syntheticRetainedZat(review),
-              outputs: outputs,
-              singleSendAccountLabel:
-                  AccountDisplayName.defaultAccount0.signingLabel,
-            ),
-          ),
-        ),
-      ),
+    await openProductReviewDetails(tester);
+    final block = find.byWidgetPredicate(
+      (widget) =>
+          widget is AddressBlock && widget.address == zeroPayment.address,
     );
-    await tester.pump();
-    expect(find.byType(SpendRecipientSummary), findsOneWidget);
+    expect(block, findsOneWidget);
     expect(
-      find.byKey(const ValueKey('zero-value-output-memo-0')),
-      findsOneWidget,
+      tester
+          .widget<DetailRow>(
+            find.ancestor(of: block, matching: find.byType(DetailRow)),
+          )
+          .value,
+      SpendNetwork.testnet.amount(0),
     );
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is VaultChunkedValue && widget.value == zero['address'],
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('hello'), findsOneWidget);
   });
 
   test('keeps self payment in Amount but out of external debit', () {
@@ -740,13 +606,6 @@ void main() {
     expect(completeZero.role, SpendOutputRole.ownedInternal);
     expect(completeZero.address, isNotEmpty);
     expect(completeZero.memo, isNotNull);
-    expect(
-      verifiedSpendOutputs(
-        parsedZero,
-        AccountDisplayName.defaultAccount0,
-      ).where((output) => output.amountZat == 0),
-      hasLength(1),
-    );
 
     final multiple = _review();
     ((multiple['outputs'] as List)[2] as Map)['role'] = 'owned_internal';

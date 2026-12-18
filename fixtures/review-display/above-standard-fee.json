@@ -44,7 +44,6 @@
             "role": "external_payment"
           }
         ],
-        "retained_zat": 750000,
         "sapling_move": false,
         "sapling_spends": false,
         "unlisted_change_zat": 750000
@@ -65,7 +64,6 @@
           "amounts": {
             "change_zat": 750000,
             "destination_zat": 200000,
-            "retained_zat": 750000,
             "unlisted_change_zat": 750000
           },
           "change_index_unusual": false,

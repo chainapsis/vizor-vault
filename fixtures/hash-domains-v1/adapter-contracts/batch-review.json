@@ -35,7 +35,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -163,7 +162,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -351,7 +349,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -479,7 +476,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -667,7 +663,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -795,7 +790,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -983,7 +977,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -1171,7 +1164,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -1299,7 +1291,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -1487,7 +1478,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -1615,7 +1605,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -1803,7 +1792,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -1931,7 +1919,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -2119,7 +2106,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -2247,7 +2233,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -2435,7 +2420,6 @@
               "amounts": {
                 "change_zat": 640000,
                 "destination_zat": 350000,
-                "retained_zat": 640000,
                 "unlisted_change_zat": 640000
               },
               "change_index_unusual": false,
@@ -2563,7 +2547,6 @@
               "amounts": {
                 "change_zat": 890000,
                 "destination_zat": 100000,
-                "retained_zat": 890000,
                 "unlisted_change_zat": 890000
               },
               "change_index_unusual": false,
@@ -2757,7 +2740,6 @@
           "amounts": {
             "change_zat": 790000,
             "destination_zat": 200000,
-            "retained_zat": 790000,
             "unlisted_change_zat": 790000
           },
           "change_index_unusual": false,

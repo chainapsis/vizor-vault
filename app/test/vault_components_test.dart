@@ -109,56 +109,14 @@ void main() {
     2100000000000000: '21000000',
   };
 
-  test('amount splitting keeps exact semantics and eight visual digits', () {
+  test('amounts keep every digit without trailing zeros', () {
     for (final MapEntry(key: amount, value: expected) in vectors.entries) {
       expect(formatZat(amount), '$expected TAZ', reason: '$amount zat');
-      final split = splitZat(amount);
-      expect(split.significant, expected, reason: '$amount zat');
-      expect(
-        '${split.significant}${split.trailing}',
-        '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')}',
-        reason: '$amount zat',
-      );
     }
     expect(() => formatZat(-1), throwsFormatException);
-    expect(() => splitZat(-1), throwsFormatException);
   });
 
-  testWidgets('amount spans omit insignificant trailing zeros', (tester) async {
-    const displayed = <int, String>{
-      0: '0',
-      20000: '0.0002',
-      1250000: '0.0125',
-      100000000: '1',
-    };
-    for (final MapEntry(key: amount, value: expected) in displayed.entries) {
-      late List<InlineSpan> spans;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) {
-              spans = vaultAmountSpans(context, amount);
-              return Text.rich(TextSpan(children: spans));
-            },
-          ),
-        ),
-      );
-
-      expect(spans, hasLength(2), reason: '$amount zat');
-      expect(
-        spans.map((span) => span.toPlainText()).join(),
-        '$expected\u00a0TAZ',
-        reason: '$amount zat',
-      );
-      expect(spans[0].toPlainText(), expected, reason: '$amount zat');
-      expect(spans[1].toPlainText(), '\u00a0TAZ', reason: '$amount zat');
-      expect(find.text('$expected\u00a0TAZ'), findsOneWidget);
-    }
-  });
-
-  testWidgets('network amounts use TAZ or ZEC in visible and semantic copy', (
-    tester,
-  ) async {
+  testWidgets('network amounts use TAZ or ZEC', (tester) async {
     const channel = MethodChannel('com.keplr.vizor.vault/native');
     var network = 1;
     var epoch = signerNetworkState.epoch + 1;
@@ -182,16 +140,9 @@ void main() {
     expect(ScreenCopy.zecSuffix, ' TAZ');
     expect(ScreenCopy.sendAmountVerb('0.0002'), 'send 0.0002 TAZ');
 
-    await tester.pumpWidget(const MaterialApp(home: VaultAmountText(20000)));
-    expect(find.text('0.0002\u00a0TAZ'), findsOneWidget);
-    expect(find.bySemanticsLabel('0.0002 TAZ'), findsOneWidget);
-
     await verifyNativeSignerNetwork();
     expect(formatZat(20000), '0.0002 ZEC');
     expect(ScreenCopy.zecSuffix, ' ZEC');
     expect(ScreenCopy.sendAmountVerb('0.0002'), 'send 0.0002 ZEC');
-    await tester.pumpWidget(const MaterialApp(home: VaultAmountText(20000)));
-    expect(find.text('0.0002\u00a0ZEC'), findsOneWidget);
-    expect(find.bySemanticsLabel('0.0002 ZEC'), findsOneWidget);
   });
 }

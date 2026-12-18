@@ -35,7 +35,6 @@ class SlideToApprove extends StatefulWidget {
     required this.binding,
     required this.onCompleted,
     this.enabled = true,
-    this.onProgressChanged,
     this.label = ScreenCopy.slideToSign,
     this.presentationLabel,
     this.tone = ApprovalTone.signing,
@@ -49,7 +48,6 @@ class SlideToApprove extends StatefulWidget {
 
   final String? presentationLabel;
   final ApprovalTone tone;
-  final ValueChanged<double>? onProgressChanged;
   final String? semanticsIdentifier;
 
   @override
@@ -81,14 +79,12 @@ class _SlideToApproveState extends State<SlideToApprove>
       vsync: this,
       duration: VaultMotion.feedback,
       animationBehavior: AnimationBehavior.preserve,
-    )..addListener(_reportProgress);
+    );
     _settlement = AnimationController(
       vsync: this,
       animationBehavior: AnimationBehavior.preserve,
     );
   }
-
-  void _reportProgress() => widget.onProgressChanged?.call(_position.value);
 
   void _resetForFreshIntent() {
     _settlement.stop();
@@ -96,13 +92,8 @@ class _SlideToApproveState extends State<SlideToApprove>
     _dragging = false;
     _completed = false;
     _position
-      ..removeListener(_reportProgress)
       ..stop()
-      ..value = 0
-      ..addListener(_reportProgress);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onProgressChanged?.call(0);
-    });
+      ..value = 0;
   }
 
   @override

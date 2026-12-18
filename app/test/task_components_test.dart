@@ -672,11 +672,6 @@ void main() {
           'decision' => const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              VaultScopeLine(
-                labels: ['Account 0', 'Zcash testnet', 'Viewing access'],
-                cautionLabels: {'Zcash testnet'},
-              ),
-              SizedBox(height: 24),
               Text('Share viewing access', style: TextStyle(fontSize: 22)),
               SizedBox(height: 12),
               Text(
@@ -717,11 +712,6 @@ void main() {
           _ => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const VaultScopeLine(
-                labels: ['Account 0', 'Zcash testnet'],
-                cautionLabels: {'Zcash testnet'},
-              ),
-              const SizedBox(height: 24),
               VaultListRow(label: 'Name', value: 'Account 0', onTap: () {}),
               const VaultListRow(label: 'Network', value: 'Zcash testnet'),
               const VaultDetailsRow(

@@ -9,14 +9,11 @@ import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 
 import 'support/address_layout_expectations.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/independent_adapter_fixtures.dart';
-import 'support/spend_review_fixtures.dart';
 import 'support/product_review_harness.dart';
 
 Map<String, dynamic> _ordinaryCapture() {
@@ -125,7 +122,7 @@ void main() {
   for (final width in [272.0, 342.0]) {
     for (final scale in [1.0, 2.0]) {
       for (final direction in TextDirection.values) {
-        for (final kind in ['shared', 'current', 'ordinary']) {
+        for (final kind in ['shared', 'ordinary']) {
           testWidgets(
             'address groups preserve columns boundaries and one reading order $kind/$width/$scale/$direction',
             (tester) async {
@@ -133,7 +130,6 @@ void main() {
               try {
                 final widget = switch (kind) {
                   'shared' => const AddressBlock(publicAddress),
-                  'current' => const CurrentAddressBlock(publicAddress),
                   _ => VaultChunkedValue(
                     publicAddress,
                     semanticsLabel: ScreenCopy.fullAddress(publicAddress),
@@ -215,74 +211,6 @@ void main() {
                 address,
                 groups: reviewAddressGroups(value),
               );
-              expect(tester.takeException(), isNull);
-            } finally {
-              semantics.dispose();
-            }
-          },
-        );
-      }
-    }
-  }
-
-  for (final width in [272.0, 342.0]) {
-    for (final scale in [1.0, 2.0]) {
-      for (final direction in TextDirection.values) {
-        testWidgets(
-          'actual payment details retain ordinary address groups $width/$scale/$direction',
-          (tester) async {
-            final semantics = tester.ensureSemantics();
-            try {
-              final review = spendReviewFixture('ordinary');
-              await tester.pumpWidget(
-                MaterialApp(
-                  theme: buildAppTheme(Brightness.light),
-                  home: Directionality(
-                    textDirection: direction,
-                    child: MediaQuery(
-                      data: MediaQueryData(
-                        textScaler: TextScaler.linear(scale),
-                      ),
-                      child: Scaffold(
-                        body: Align(
-                          alignment: Alignment.topLeft,
-                          child: SizedBox(
-                            width: width,
-                            child: SingleChildScrollView(
-                              child: SpendReviewBody(
-                                review: review,
-                                retainedZat: syntheticRetainedZat(review),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-              await tester.pumpAndSettle();
-              final outputAddresses = review.outputs
-                  .map((output) => output.address)
-                  .toSet();
-              final addresses = find.byWidgetPredicate(
-                (widget) =>
-                    widget is VaultChunkedValue &&
-                    outputAddresses.contains(widget.value),
-              );
-              expect(addresses, findsWidgets);
-              for (final element in addresses.evaluate().toList()) {
-                final finder = find.byWidget(element.widget);
-                final value = tester.widget<VaultChunkedValue>(finder).value;
-                await tester.ensureVisible(finder);
-                await tester.pumpAndSettle();
-                expectAddressLayout(
-                  tester,
-                  finder,
-                  groups: currentReviewAddressGroups(value),
-                  aligned: false,
-                );
-              }
               expect(tester.takeException(), isNull);
             } finally {
               semantics.dispose();

@@ -14,7 +14,7 @@ import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
+import 'package:vizor_vault/features/signing/review/review_inline_warnings.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';

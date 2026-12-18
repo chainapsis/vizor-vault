@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'review_currency.dart';
 import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
@@ -216,59 +215,4 @@ class VaultBrandMark extends StatelessWidget {
       ),
     ),
   );
-}
-
-enum VaultLockupSize { header, welcome }
-
-/// The external product lockup: ronin mark and Vizor Vault. A logo, so it
-/// keeps a fixed size and exposes its name through semantics.
-class VaultLockup extends StatelessWidget {
-  const VaultLockup({this.size = VaultLockupSize.header, super.key});
-  final VaultLockupSize size;
-
-  static const productName = ScreenCopy.productName;
-
-  @override
-  Widget build(BuildContext context) {
-    final header = size == VaultLockupSize.header;
-    final heading = Theme.of(context).colorScheme.onSurface;
-    final base = TextStyle(
-      fontFamily: VaultType.uiFamily,
-      fontSize: header ? 21 : 34,
-      height: 1.1,
-      letterSpacing: header ? -0.3 : -1.0,
-      color: heading,
-    );
-    return Semantics(
-      label: productName,
-      excludeSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          VaultBrandMark(size: header ? 26 : 46),
-          SizedBox(width: header ? 8 : 12),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: ScreenCopy.productNameFirst,
-                  style: base.copyWith(fontWeight: FontWeight.w500),
-                ),
-                TextSpan(
-                  text: ScreenCopy.productNameSecond,
-                  style: base.copyWith(
-                    fontWeight: FontWeight.w400,
-                    color: Theme.of(context).textTheme.bodyMedium?.color,
-                  ),
-                ),
-              ],
-            ),
-            textScaler: TextScaler.noScaling,
-            maxLines: 1,
-            softWrap: false,
-          ),
-        ],
-      ),
-    );
-  }
 }

@@ -7,9 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
-import 'package:vizor_vault/core/review/review_format.dart' show formatZat;
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -34,12 +32,6 @@ const captions = {
   'migration': 'Move funds',
   'delegate': 'Delegate',
 };
-const amounts = {
-  'payment-small': 75000,
-  'payment': 200000,
-  'payment-long': 7999999912345678,
-};
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -116,36 +108,6 @@ void main() {
       },
     );
   }
-  testWidgets(
-    'shared amount digits stay exact and caller typography survives',
-    (tester) async {
-      for (final amount in [1, 100000, 123456789, 2100000000000000]) {
-        for (final family in [null, 'Geist Mono']) {
-          await tester.pumpWidget(
-            MaterialApp(
-              home: Scaffold(
-                body: VaultAmountText(
-                  amount,
-                  style: family == null ? null : TextStyle(fontFamily: family),
-                ),
-              ),
-            ),
-          );
-          final text = tester.widget<Text>(find.byType(Text).first);
-          expect(
-            text.textSpan!.toPlainText(),
-            '${splitZat(amount).significant}\u00a0TAZ',
-          );
-          expect(text.semanticsLabel, formatZat(amount));
-          expect(
-            text.textSpan!.style!.fontFeatures,
-            contains(const ui.FontFeature.tabularFigures()),
-          );
-          expect(text.textSpan!.style!.fontFamily, family);
-        }
-      }
-    },
-  );
   for (final dense in [false, true]) {
     for (final dark in [false, true]) {
       for (final bottom in [34.0, 48.0]) {
@@ -188,13 +150,7 @@ void main() {
                           padding: EdgeInsets.all(
                             VaultSpacing.pageInset(size.width),
                           ),
-                          children: [
-                            const Text('Review payment'),
-                            if (amounts[entry.key] case final amount?) ...[
-                              const Text('Recipient receives'),
-                              VaultAmountText(amount, style: VaultType.value),
-                            ],
-                          ],
+                          children: [const Text('Review payment')],
                         ),
                       ),
                       bottomNavigationBar: Dock(
@@ -241,10 +197,6 @@ void main() {
                 'safeTop': 47,
                 'safeBottom': bottom,
                 'label': entry.value,
-                'bodyAmountZat': amounts[entry.key],
-                'bodyCanonicalAmount': amounts[entry.key] == null
-                    ? null
-                    : formatZat(amounts[entry.key]!),
                 'compactCaptionProvided': useCompactCaptions,
                 'visibleCaption': visibleApprovalCaption(
                   tester.widget<Text>(label),
@@ -271,35 +223,6 @@ void main() {
                 tester.getSemantics(find.byType(SlideToApprove)).label,
                 entry.value,
               );
-              if (amounts[entry.key] case final amount?) {
-                final body = find.descendant(
-                  of: find.byType(VaultAmountText),
-                  matching: find.byType(Text),
-                );
-                expect(
-                  tester.widget<Text>(body).semanticsLabel,
-                  formatZat(amount),
-                );
-                final valueParagraph = tester.renderObject<RenderParagraph>(
-                  find.descendant(
-                    of: find.byType(VaultAmountText),
-                    matching: find.byType(RichText),
-                  ),
-                );
-                final value = valueParagraph.text.toPlainText();
-                expect(value, '${splitZat(amount).significant}\u00a0TAZ');
-                final numberBoxes = valueParagraph.getBoxesForSelection(
-                  TextSelection(
-                    baseOffset: 0,
-                    extentOffset: value.indexOf('\u00a0TAZ'),
-                  ),
-                );
-                expect(
-                  numberBoxes.map((box) => box.top).toSet(),
-                  hasLength(1),
-                  reason: 'Body number remains whole',
-                );
-              }
               if (output.isNotEmpty) {
                 final name =
                     '${entry.key}-${dense ? 'dense' : 'normal'}-${dark ? 'dark' : 'light'}-${bottom.toInt()}';

@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/design_tokens.dart';
 import 'reveal.dart';
-import '../widgets/vault_icon.dart';
 
 const double _iosBackEdgeWidth = 20;
 const double _iosBackDistance = 64;
@@ -392,50 +389,4 @@ class _VaultBodyRevealState extends State<VaultBodyReveal>
     alwaysIncludeSemantics: true,
     child: widget.child,
   );
-}
-
-/// Indicator-only delay: callers reserve geometry and start work immediately.
-class VaultDelayedIndicator extends StatefulWidget {
-  const VaultDelayedIndicator({
-    super.key,
-    required this.child,
-    this.reducedChild,
-  });
-  final Widget child;
-  final Widget? reducedChild;
-  @override
-  State<VaultDelayedIndicator> createState() => _VaultDelayedIndicatorState();
-}
-
-class _VaultDelayedIndicatorState extends State<VaultDelayedIndicator>
-    with WidgetsBindingObserver {
-  Timer? _timer;
-  bool _visible = false;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _timer = Timer(VaultMotion.loadingDelay, () {
-      if (mounted) setState(() => _visible = true);
-    });
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  void didChangeAccessibilityFeatures() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) => !_visible
-      ? const SizedBox.expand()
-      : VaultMotion.reduced(context)
-      ? widget.reducedChild ?? const VaultIcon(VaultGlyph.hourglass)
-      : widget.child;
 }

@@ -119,7 +119,7 @@ fn product_begin() -> RoundScanHandle {
     RoundScanHandle(result.scan)
 }
 
-/// Feeds the request as the Wallet's Desktop and MobileWide profiles send it.
+/// Feeds the request as the Wallet's Desktop profile sends it.
 pub(super) fn feed(scan: &RoundScanHandle, request: &SigningRoundRequest) {
     let mut encoder = UrFragmentEncoder::for_signing_round_request(request, 600).unwrap();
     let count = encoder.fragment_count();

@@ -186,12 +186,7 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "resource_usage",
         ],
         &["ordinal", "change_index_unusual", "amounts", "review"],
-        &[
-            "destination_zat",
-            "change_zat",
-            "retained_zat",
-            "unlisted_change_zat",
-        ],
+        &["destination_zat", "change_zat", "unlisted_change_zat"],
         &[
             "canonical_bytes",
             "fragment_count",

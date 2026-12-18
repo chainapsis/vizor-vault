@@ -1,4 +1,10 @@
-part of 'review_route.dart';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/app_theme.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 
 /// Presents the native fee warning without interpreting fee policy in Dart.
 class NetworkFeeWarning extends StatelessWidget {

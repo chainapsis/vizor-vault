@@ -46,7 +46,6 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -1812,7 +1811,6 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
-      expect(find.byType(VaultLockup), findsNothing);
       expect(vaultControl(VaultSemanticIds.settingsEntry), findsOneWidget);
       final account = vaultControl(VaultSemanticIds.homeWalletName);
       expect(
