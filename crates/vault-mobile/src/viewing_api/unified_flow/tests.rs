@@ -335,6 +335,51 @@ fn selection_ready_request_publishes_ready_with_capture_closed_fact() {
 }
 
 #[test]
+fn selected_ready_event_uses_final_fragment_count() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    let _first = request_candidate(ticket);
+    assert_eq!(
+        crate::round_abi::adopt_unified_round_ticket(ticket).status,
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let state = snapshot(ticket);
+    let expected = state.expected_fragments;
+    let handle = "aa".repeat(32);
+    let event_json = format!(
+        "{{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanReady\",\"result\":{{\"handle\":\"{handle}\",\"uniqueFragments\":{expected},\"expectedFragments\":{expected}}}}}"
+    );
+    // SAFETY: The owned string and handle remain readable for this call.
+    let applied = unsafe {
+        crate::vault_flow_selected_event(
+            ticket,
+            event_json.as_ptr(),
+            event_json.len(),
+            handle.as_ptr(),
+            handle.len(),
+        )
+    };
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+    let ready = snapshot(ticket);
+    assert_eq!(ready.revision, 2);
+    assert_eq!(
+        ready.flags & FLOW_FLAG_MAILBOX_READY,
+        FLOW_FLAG_MAILBOX_READY
+    );
+    assert_eq!(
+        (ready.unique_fragments, ready.expected_fragments),
+        (expected, expected)
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn mailbox_failure_is_stable_and_contract_faults_are_flag_reported() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

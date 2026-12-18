@@ -38,6 +38,7 @@ internal sealed class SigningRoundLifecycle(
         var captureBinding: SelectedScanBinding? = null
         var unique = 0
         var expected = 0
+        var finalProgress: Pair<Int, Int>? = null
         var ownerCurrent: () -> Boolean = { true }
         var closing = false
         var prepared: PreparedReview? = null
@@ -217,6 +218,7 @@ internal sealed class SigningRoundLifecycle(
             // must not discard its result; the original ownership still applies.
             if (!retained(current)) fail(VaultFailureCode.CANCELLED)
             scan.unique = unique; scan.expected = expected
+            if (state == 3) scan.finalProgress = unique to expected
             if (state != 3) publishScanEvent(current, scan, "scanProgress", mapOf(
                 "uniqueFragments" to unique, "expectedFragments" to expected,
             ))
@@ -232,6 +234,9 @@ internal sealed class SigningRoundLifecycle(
             }
         }
     }
+
+    @Synchronized fun readyProgress(id: String, handle: String): Pair<Int, Int>? =
+        if (operation?.id == id) scan(handle)?.finalProgress else null
 
     @Synchronized fun cameraStopped(alias: String): Boolean {
         val scan = scan(alias)?.takeIf { !it.closing && native.phase() == RoundPhase.STOPPING } ?: return false

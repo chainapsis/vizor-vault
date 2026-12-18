@@ -1695,7 +1695,11 @@ pub unsafe extern "C" fn vault_flow_selected_event(
                 return result;
             };
             let state = flow.snapshot();
-            (FLOW_REPORT_READY, state.unique_fragments, state.expected_fragments)
+            let unique =
+                event_u32(result_object.get("uniqueFragments")).unwrap_or(state.unique_fragments);
+            let expected =
+                event_u32(result_object.get("expectedFragments")).unwrap_or(state.expected_fragments);
+            (FLOW_REPORT_READY, unique, expected)
         }
         "error" => {
             let (code, status) = mailbox_error_report(result_object);

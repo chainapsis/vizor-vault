@@ -214,7 +214,11 @@ extension NativeBridge {
     }
     #endif
     let id = event["id"] as? String
-    unifiedScans.observeSelectedEvent(event)
+    let handle = (event["result"] as? [String: Any])?["handle"] as? String
+    let progress = event["phase"] as? String == "scanReady"
+      ? id.flatMap { id in handle.flatMap { signingRounds.readyProgress(id: id, handle: $0) } }
+      : nil
+    unifiedScans.observeSelectedEvent(event, progress: progress)
     sendScanEvent(.sharedSpendEvent, arguments: event)
   }
 

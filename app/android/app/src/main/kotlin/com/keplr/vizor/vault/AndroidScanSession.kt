@@ -148,7 +148,11 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = activity.runOnUiThread {
         if (value["kind"] == "sharedSpend") {
-            activity.rustAdmission.transition { activity.unifiedScans.observeSelectedEvent(value) }
+            val selectedId = value["id"] as? String
+            val selectedHandle = (value["result"] as? Map<*, *>)?.get("handle") as? String
+            val progress = if (value["phase"] == "scanReady" && selectedId != null && selectedHandle != null)
+                activity.sharedSpends.readyProgress(selectedId, selectedHandle) else null
+            activity.rustAdmission.transition { activity.unifiedScans.observeSelectedEvent(value, progress) }
         }
 
         val phase = value["phase"] as? String

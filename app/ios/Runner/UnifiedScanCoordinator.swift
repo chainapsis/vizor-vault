@@ -491,11 +491,18 @@ final class IOSUnifiedScanCoordinator {
     }
   }
 
-  func observeSelectedEvent(_ value: [String: Any]) {
+  func observeSelectedEvent(_ value: [String: Any], progress: IOSSelectedScanProgress? = nil) {
     precondition(Thread.isMainThread)
+    var payload = value
+    if let progress, value["phase"] as? String == "scanReady" {
+      var result = (payload["result"] as? [String: Any]) ?? [:]
+      result["uniqueFragments"] = Int(progress.unique)
+      result["expectedFragments"] = Int(progress.expected)
+      payload["result"] = result
+    }
     guard let id = value["id"] as? String, let request = selectedRequest,
-          request.id == id, JSONSerialization.isValidJSONObject(value),
-          let data = try? JSONSerialization.data(withJSONObject: value) else { return }
+          request.id == id, JSONSerialization.isValidJSONObject(payload),
+          let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
     let handle = Array(request.handle.utf8)
     let result = data.withUnsafeBytes { raw in
       handle.withUnsafeBufferPointer { handleBytes in
