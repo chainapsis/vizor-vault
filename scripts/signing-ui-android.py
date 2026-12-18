@@ -306,6 +306,63 @@ def pull_error_context(stderr: bytes) -> str:
     return "unclassified"
 
 
+def adb_failure_context(stdout: str, stderr: str) -> str:
+    # Prefer the package manager's structured INSTALL_* refusal over adb's
+    # generic wrapper line so callers can see the actual install failure.
+    combined = "\n".join(part for part in (stderr, stdout) if part)
+    for pattern in (r"Failure \[[^\]\r\n]{1,300}\]", r"\bINSTALL_[A-Z0-9_]+\b"):
+        match = re.search(pattern, combined, re.IGNORECASE)
+        if match:
+            return match.group(0)
+    for line in reversed(combined.splitlines()):
+        line = line.strip()
+        if line and any(token in line.lower() for token in ("failed", "error", "failure")):
+            return line[:200]
+    return "no install error text"
+
+
+def wait_for_package_manager(target: list[object], *, attempts: int = 120) -> None:
+    for attempt in range(attempts):
+        try:
+            paths = command(target + ["shell", "pm", "path", "android"], timeout=15).splitlines()
+        except AdapterError:
+            paths = []
+        if any(line.startswith("package:") for line in paths):
+            return
+        if attempt + 1 < attempts:
+            time.sleep(1)
+    raise AdapterError("Android package manager did not answer pm path before the first case")
+
+
+def install_e2e_package(target: list[object], package: str, apk: Path) -> None:
+    result = subprocess.run(
+        [str(item) for item in target + ["install", "-r", apk]],
+        cwd=ROOT, capture_output=True, text=True, timeout=180,
+    )
+    if result.returncode:
+        raise AdapterError(
+            f"failed to install {package} "
+            f"(adb install exit {result.returncode}, {adb_failure_context(result.stdout, result.stderr)})"
+        )
+
+
+def remove_existing_e2e_package(target: list[object], package: str) -> bool:
+    if not command(target + ["shell", "pm", "path", package]).splitlines():
+        return False
+    result = subprocess.run(
+        [str(item) for item in target + ["uninstall", package]],
+        cwd=ROOT, capture_output=True, text=True, timeout=180,
+    )
+    if result.returncode or result.stdout.strip() != "Success":
+        raise AdapterError(
+            f"failed to remove existing E2E package {package} "
+            f"(adb uninstall exit {result.returncode}, {adb_failure_context(result.stdout, result.stderr)})"
+        )
+    if command(target + ["shell", "pm", "path", package]).splitlines():
+        raise AdapterError(f"existing E2E package {package} remains installed after removal")
+    return True
+
+
 def installed_apk(target: list[object], package: str, destination: Path,
                   expected_sha: str) -> dict:
     paths = command(target + ["shell", "pm", "path", package]).splitlines()
@@ -332,11 +389,14 @@ def install_build(target: list[object], aapt: Path, app: Path, test: Path,
                   output: Path) -> tuple[dict, dict]:
     selected = ((app, PACKAGE, "installed-app.apk"),
                 (test, TEST_PACKAGE, "installed-test.apk"))
-    records = []
     for apk, package, name in selected:
         verify_apk_package(aapt, apk, package)
+    for package in (TEST_PACKAGE, PACKAGE):
+        remove_existing_e2e_package(target, package)
+    records = []
+    for apk, package, name in selected:
         sha = digest(apk)
-        command(target + ["install", "-r", apk], timeout=180)
+        install_e2e_package(target, package, apk)
         records.append(installed_apk(target, package, output / name, sha))
     return ({"appSha256": records[0]["sha256"],
              "testArtifactSha256": records[1]["sha256"]},
@@ -940,6 +1000,7 @@ def run_case(args: argparse.Namespace) -> Path:
         return output / "build-receipt.json"
     adb, aapt = find_android_tools()
     target, device = validate_owned_emulator(adb, args.serial, args.avd)
+    wait_for_package_manager(target)
     output.mkdir(parents=True)
     CAPTURE_PREFLIGHT["preflight"](
         "android", device=args.serial, appearance="light",
