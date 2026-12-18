@@ -1011,6 +1011,19 @@ final class VaultTests: XCTestCase {
       testSessionSnapshot: syntheticSessionSnapshot())
   }
 
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator,
+                                   storageGate: IOSVaultStorageGate,
+                                   lifecycle: @escaping IOSLifecycleDriver.Report) -> NativeBridge {
+    let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    sessions.lifecycleEventOverride = lifecycle
+    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
+      testPresentationSafe: { true }, testSigningRounds: rounds,
+      testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
   /// A bridge with its own production signing coordinator and synthetic custody.
   static func signingBridgeFixture(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate) -> NativeBridge {
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
@@ -2728,6 +2741,8 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
+    let previousDelay = bridge.testAutoLockDelay()
+    defer { bridge.testSetAutoLockDelay(previousDelay) }
     let messenger = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
@@ -12775,9 +12790,18 @@ final class VaultTests: XCTestCase {
   }
 
   func testWordReadBackgroundDrainsWithoutWordGraceAtEveryAutoLockDelay() throws {
+    var previousDelay: Int?
+    var restoreBridge: NativeBridge?
+    defer {
+      if let previousDelay, let restoreBridge { restoreBridge.testSetAutoLockDelay(previousDelay) }
+    }
     for delay in [0, 30, 60] {
       let context = try preparedBridgePhrase()
       defer { closeBridgePhrase(context) }
+      if previousDelay == nil {
+        previousDelay = context.bridge.testAutoLockDelay()
+        restoreBridge = context.bridge
+      }
       onMain {
         context.bridge.testSetAutoLockDelay(delay)
         context.bridge.testAllScenesBackground = { true }

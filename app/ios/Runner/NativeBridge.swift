@@ -831,16 +831,32 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testPasscodeChangeSchedule: IOSWalletPasscodeChangeFlow.Schedule?
   var testBeginBackgroundTask: ((@escaping () -> Void) -> UIBackgroundTaskIdentifier)?
   var testEndBackgroundTask: ((UIBackgroundTaskIdentifier) -> Void)?
-  func testSetAutoLockDelay(_ seconds: Int) {
+  private func testAutoLockPolicy(_ op: UInt32, _ value: UInt32) -> (UInt32, UInt32)? {
     let ready = DispatchSemaphore(value: 0)
+    var answer: (UInt32, UInt32)?
     rustQueue.async {
       if IOSPolicySettings.shared.ensureInstalled() {
-        _ = IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_SET,
-                                          UInt32(seconds), facts: VAULT_FACT_FOREGROUND)
+        answer = IOSPolicySettings.shared.call(
+          VAULT_POLICY_SETTING_AUTO_LOCK, op, value,
+          facts: op == VAULT_POLICY_OP_SET ? VAULT_FACT_FOREGROUND : 0)
       }
       ready.signal()
     }
     ready.wait()
+    return answer
+  }
+  func testSetAutoLockDelay(_ seconds: Int) {
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_SET, UInt32(seconds)) else {
+      preconditionFailure("Test auto-lock delay must be stored")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be stored")
+  }
+  func testAutoLockDelay() -> Int {
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_READ, 0) else {
+      preconditionFailure("Test auto-lock delay must be readable")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be readable")
+    return Int(answer.1)
   }
   init(testPrivateWorkEffects: IOSPrivateWorkEffects? = nil, testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,

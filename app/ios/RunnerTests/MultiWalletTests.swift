@@ -3475,7 +3475,9 @@ final class MultiWalletTests: XCTestCase {
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(admission: admission), admission: admission)
     let path = FileManager.default.temporaryDirectory
       .appendingPathComponent("background-task-\(label)-\(UUID().uuidString)", isDirectory: true)
+    let previousDelay = bridge.testAutoLockDelay()
     bridge.testSetAutoLockDelay(0)
+    addTeardownBlock { bridge.testSetAutoLockDelay(previousDelay) }
     bridge.testProtectedDataAvailable = { true }
     bridge.testAllScenesBackground = { true }
     return (bridge, path)

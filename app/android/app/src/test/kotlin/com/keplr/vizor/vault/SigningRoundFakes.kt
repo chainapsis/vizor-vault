@@ -114,6 +114,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var beginState: Int? = null
     var outcome = 1
     var hiddenStatus = 0
+    var stoppedStatus = 0
     var nativeId = "11".repeat(32)
     var reviewProjectionOverride: Map<String, Any?>? = null
     var cancellations = 0
@@ -167,7 +168,11 @@ internal class RoundNativeFake : SigningRoundNative {
             intakeFrames++; returnedScanPacket = it; frameDelay()
         }
     }
-    override fun stopped(scan: ByteArray) = packet(this.scan).also { stoppedArguments.add(scan.copyOf()); physicalStops++; current = RoundPhase.STOPPED }
+    override fun stopped(scan: ByteArray): ByteArray {
+        stoppedArguments.add(scan.copyOf())
+        if (stoppedStatus != 0) return ByteBuffer.allocate(36).putInt(stoppedStatus).array()
+        return packet(this.scan).also { physicalStops++; current = RoundPhase.STOPPED }
+    }
     private fun hidden(hidden: ByteArray): ByteArray {
         hiddenArguments.add(hidden.copyOf())
         if (hiddenStatus != 0) return ByteBuffer.allocate(168).putInt(hiddenStatus).array()
