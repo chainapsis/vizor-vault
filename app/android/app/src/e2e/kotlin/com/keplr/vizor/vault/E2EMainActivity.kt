@@ -1196,13 +1196,13 @@ class E2EMainActivity : MainActivity() {
             (ScanCaptureRecord::class.java.getDeclaredField("debts")
                 .apply { isAccessible = true }.get(record) as IntArray).copyOf()
         }
-        val mailbox = record.selectedMailbox
-        val mailboxStatus = if (binding == null) org.json.JSONObject.NULL else
-            mailbox?.read(binding)?.get("status")
-                ?: org.json.JSONObject.NULL
-        fun mailboxField(name: String): Any? = mailbox?.let { current -> synchronized(current) {
-            current.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(current)
-        } }
+        val mailbox = binding?.let { selected ->
+            unifiedTicketForObservation(selected.id, selected.handle)?.let { ticket ->
+                E2ESelectedMailbox.read(ticket, selected.id, selected.handle)
+            }
+        }
+        val mailboxStatus = mailbox?.get("status") ?: org.json.JSONObject.NULL
+        fun mailboxField(name: String): Any? = mailbox?.get(name)
         return org.json.JSONObject()
             .put("schema", "vizor.sm25.production-camera-x-transfer.v1")
             .put("provenance", "production-camera-x")
@@ -1446,6 +1446,23 @@ class E2EMainActivity : MainActivity() {
             .apply { isAccessible = true }.get(this) as Lazy<*>
         val coordinator = checkNotNull(lazy.value)
         return coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }.get(coordinator)
+    }
+
+    internal fun unifiedTicketForObservation(id: String, handle: String): Long? {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
+            .apply { isAccessible = true }.get(instance)
+        val lazy = MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
+            .apply { isAccessible = true }.get(this) as Lazy<*>
+        val coordinator = checkNotNull(lazy.value)
+        val selected = field(coordinator, "selectedInfo")
+        if (selected != null && field(selected, "id") == id && field(selected, "handle") == handle) {
+            return field(selected, "ticket") as? Long
+        }
+        val operation = field(coordinator, "operation") ?: return null
+        val key = field(operation, "key") ?: return null
+        if (field(key, "id") != id) return null
+        return field(operation, "ticket") as? Long
     }
 
     internal fun previewHandoffRuntimeDiagnostic(): org.json.JSONObject {

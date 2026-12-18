@@ -151,7 +151,7 @@ fn flow_code_for_name(name: &str) -> Option<u32> {
     })
 }
 
-fn flow_code_name_text(code: u32) -> &'static str {
+pub(crate) fn flow_code_name_text(code: u32) -> &'static str {
     flow_code_name(code).to_str().unwrap_or("native")
 }
 
