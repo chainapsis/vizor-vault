@@ -35,7 +35,7 @@ internal class AndroidLifecycleDriver(
     private val deviceSafe: () -> Boolean,
     private val scheduler: VaultScheduler,
     private val rust: (event: Int, nowMs: Long, facts: Int, arg: Long) -> LifecycleResult,
-) : AddressFlowNative {
+) : AddressFlowNative, UnifiedFlowNative {
     interface Host { fun lifecycleFacts(): Int; fun lifecycleEffect(effect: Int) }
     private val hosts = linkedSetOf<Host>()
     private val started = mutableSetOf<Host>()
@@ -80,10 +80,24 @@ internal class AndroidLifecycleDriver(
         LifecycleResult.decode(NativeBridge.flowFragment(ticket, text)).also { apply(it, 0) }
     override fun snapshot(ticket: Long) = NativeBridge.flowSnapshot(ticket)
     override fun verify(ticket: Long) = NativeBridge.addressVerify(ticket)
-    fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult =
+    var unifiedAdmission: () -> AndroidRustAdmission? = { null }
+    override fun state(ticket: Long): Int = NativeBridge.flowState(ticket)
+    override fun progress(ticket: Long): Long = NativeBridge.flowProgress(ticket)
+    override fun adoptAddress(ticket: Long): Int = (unifiedAdmission() ?: AndroidRustAdmission()).transition {
+        NativeBridge.unifiedScanAdoptAddress(ticket)
+    }
+    override fun adoptRound(ticket: Long): ByteArray? = (unifiedAdmission() ?: AndroidRustAdmission()).transition {
+        NativeBridge.unifiedScanAdoptRound(ticket)
+    }
+    override fun consume(ticket: Long, revision: Int): Int = NativeBridge.flowConsume(ticket, revision)
+    override fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult =
         LifecycleResult.decode(NativeBridge.unifiedReport(ticket, report, value, extra)).also { apply(it, 0) }
-    fun unifiedSelectedEvent(ticket: Long, event: ByteArray, handle: String): LifecycleResult =
+    override fun flowCodeNamed(name: String): Int = NativeBridge.flowCodeNamed(name)
+    override fun selectedRead(ticket: Long, id: String, handle: String): String? =
+        NativeBridge.flowSelectedRead(ticket, id, handle)
+    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String): LifecycleResult =
         LifecycleResult.decode(NativeBridge.flowSelectedEvent(ticket, event, handle)).also { apply(it, 0) }
+    override fun notice(ticket: Long): String? = NativeBridge.flowNotice(ticket)
 
     private fun admitted(result: LifecycleResult) = result.flags and LifecycleFlag.ADMITTED != 0
 

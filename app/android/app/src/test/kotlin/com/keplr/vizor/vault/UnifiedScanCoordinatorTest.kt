@@ -4,6 +4,9 @@ import java.io.File
 import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 internal class UnifiedScheduler(private val queuedMain: Boolean = false) : VaultScheduler {
     private val mainThread = Thread.currentThread()
@@ -265,6 +268,8 @@ private class ScriptedUnifiedNative(
 
 }
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
 class UnifiedScanCoordinatorTest {
     private class Fixture(var ready: Boolean = false, val withCapture: Boolean = true,
         val registrationElapsed: Long = 0, queuedMain: Boolean = false, val rootGeneration: Long = 1) {

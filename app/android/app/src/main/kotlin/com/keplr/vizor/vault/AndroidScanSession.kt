@@ -59,7 +59,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     fun createUnifiedScans() = AndroidUnifiedScanCoordinator(
         SystemVaultScheduler(),
-        LifecycleUnifiedFlowNative(activity.lifecycleDriver, activity.rustAdmission),
+        activity.lifecycleDriver.also { it.unifiedAdmission = { activity.rustAdmission } },
         { host.nativeScope?.takeIf { it.kind == ScopeKind.UNIFIED }?.owner?.privateWork?.ticket },
         object : UnifiedScanTarget {
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
