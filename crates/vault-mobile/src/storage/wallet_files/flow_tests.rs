@@ -339,3 +339,69 @@ fn cancel_after_durable_commit_locks_instead_of_forgetting_document_change() {
     assert_ne!(cancel(&staged.token).code, crate::wallet_api::OK);
     assert_eq!(f.read("wallets.bin"), Some(staged.doc));
 }
+
+#[test]
+fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
+    for stage in [
+        FaultStage::BeforeWrite,
+        FaultStage::BeforeRename,
+        FaultStage::AfterRename,
+        FaultStage::BeforeDirectorySync,
+    ] {
+        let _guard = crate::global_c_abi_test_guard();
+        let f = Fixture::new();
+        let (root, empty) = bootstrap(&f);
+        let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+        arm_fault_after(stage, 1, || {
+            Err(io::Error::other("injected document failure"))
+        });
+        let failed = commit(&staged.token);
+        assert_eq!(failed.code, crate::wallet_api::STORAGE, "{stage:?}");
+        // The counter is written before the document and never moves back.
+        assert_eq!(
+            f.read("attempts.bin"),
+            Some(staged.counter.clone()),
+            "{stage:?}"
+        );
+        let classified = with_wallet(|files| files.classify(false)).unwrap();
+        assert_eq!(classified, OrphanState::DocumentOnly, "{stage:?}");
+        let doc = f.read("wallets.bin");
+        let replaced = matches!(
+            stage,
+            FaultStage::AfterRename | FaultStage::BeforeDirectorySync
+        );
+        if replaced {
+            assert_eq!(doc, Some(staged.doc.clone()), "{stage:?}");
+            assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+        } else {
+            assert_eq!(doc, Some(empty.clone()), "{stage:?}");
+            assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+        }
+    }
+}
+
+#[test]
+fn reserve_and_probe_complete_beside_storage_writes_under_timeout() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, _) = bootstrap(&f);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let reserved = reserve(&root);
+        let probe_code = if reserved.code == crate::wallet_api::OK {
+            probe(&root, &reserved).code
+        } else {
+            reserved.code
+        };
+        let _ = sender.send((reserved.code, probe_code));
+    });
+    for round in 0..32u8 {
+        let _ = with_wallet(|files| files.test_write_marker(&[round; 64]));
+    }
+    let answer = receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("reserve/probe completed beside storage writes");
+    assert_eq!(answer, (crate::wallet_api::OK, crate::wallet_api::PENDING));
+    worker.join().unwrap();
+    assert!(f.read("wallet-test-marker").is_some());
+}

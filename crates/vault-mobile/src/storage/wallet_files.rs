@@ -268,6 +268,11 @@ impl WalletFiles {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_write_marker(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.directory.write_atomic(c"wallet-test-marker", bytes)
+    }
+
+    #[cfg(test)]
     pub(crate) fn reset_test_files(&mut self) {
         use std::os::unix::ffi::OsStrExt;
         let path = self.directory.path_for_test();
