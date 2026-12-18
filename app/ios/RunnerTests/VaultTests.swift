@@ -1011,6 +1011,19 @@ final class VaultTests: XCTestCase {
       testSessionSnapshot: syntheticSessionSnapshot())
   }
 
+  static func signingBridgeFixture(_ rounds: IOSSigningRoundCoordinator,
+                                   storageGate: IOSVaultStorageGate,
+                                   lifecycle: @escaping IOSLifecycleDriver.Report) -> NativeBridge {
+    let admission = IOSRustAdmission()
+    let sessions = FaultVaultSessions()
+    sessions.lifecycleEventOverride = lifecycle
+    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
+      testPresentationSafe: { true }, testSigningRounds: rounds,
+      testSessionSnapshot: syntheticSessionSnapshot())
+  }
+
   /// A bridge with its own production signing coordinator and synthetic custody.
   static func signingBridgeFixture(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate) -> NativeBridge {
     let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),

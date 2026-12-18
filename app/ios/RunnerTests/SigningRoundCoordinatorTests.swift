@@ -395,6 +395,21 @@ extension SharedSpendTests {
     }
   }
 
+  func testCleanupDelayedLifecycleEffectReachesTheSigningRound() {
+    onMain {
+      let f = IOSSigningRoundFake(self)
+      XCTAssertNotNil(f.review(f.scanned()))
+      let bridge = VaultTests.signingBridgeFixture(f.rounds, storageGate: f.gate) { _, _, _, _ in
+        VaultLifecycleResult(status: 0, effects: VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED, reply: 0, flags: 0,
+          ticket: 0, wake_ms: 0)
+      }
+      withExtendedLifetime(bridge) { _ = bridge.vault.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }
+      XCTAssertEqual(f.events.last?["phase"] as? String, "cleanupDelayed")
+      XCTAssertEqual(f.events.last?["id"] as? String, f.id)
+      XCTAssertEqual((f.events.last?["result"] as? [String: Any])?.count, 0)
+    }
+  }
+
   func testPrivacyRevocationRetiresTheVisibleReviewAndNotifiesItsExactOwnerOnce() {
     onMain {
       for screenshot in [false, true] {
@@ -462,6 +477,18 @@ extension SharedSpendTests {
           verify()
         }
       }
+    }
+  }
+
+  func testStorageFailureReportsOneErrorEventPerClose() {
+    onMain {
+      let f = IOSSigningRoundFake(self); f.prepareStatus = 9
+      XCTAssertNil(f.review(f.scanned()))
+      XCTAssertTrue(f.rounds.hasCleanupFault)
+      XCTAssertFalse(f.rounds.hasOwner)
+      let errors = f.events.filter { $0["phase"] as? String == "error" }
+      XCTAssertEqual(errors.count, 1)
+      XCTAssertEqual(errors.first?["result"] as? [String: String], ["code": "storage"])
     }
   }
 

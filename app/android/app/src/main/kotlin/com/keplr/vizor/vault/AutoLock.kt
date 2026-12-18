@@ -101,7 +101,7 @@ internal class AndroidLifecycleDriver(
         if (result.wakeMs > 0) {
             timer?.close()
             timer = scheduler.timeout(result.wakeMs) {
-                replies.keys.toList().ifEmpty { listOf(0L) }.forEach { send(LifecycleEvent.WAKE, it) }
+                replies.keys.sorted().ifEmpty { listOf(0L) }.forEach { send(LifecycleEvent.WAKE, it) }
             }
         }
         for (bit in 0 until Int.SIZE_BITS) if (result.effects and (1 shl bit) != 0)

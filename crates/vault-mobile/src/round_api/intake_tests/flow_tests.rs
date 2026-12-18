@@ -495,3 +495,160 @@ fn a_round_step_never_postpones_an_earlier_wake() {
     assert!((1..=30_000).contains(&step.wake_ms), "{}", step.wake_ms);
     send(LIFECYCLE_ROUND_SETTLED);
 }
+
+#[test]
+fn a_failure_after_the_cleanup_notice_answers_storage_without_another_notice() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    feed(&begun.scan, &request);
+    let hidden = camera_stopped(&begun.scan).unwrap().hidden;
+    arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let worker = std::thread::spawn(move || prepare_hidden(&hidden).is_ok());
+    wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let delayed =
+        |result: &VaultLifecycleResult| result.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED != 0;
+    let end = send(LIFECYCLE_ROUND_END);
+    at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    let notice = at(LIFECYCLE_WAKE, NOTICE, end.ticket);
+    assert!(delayed(&notice) && notice.reply == 0);
+    viewing_api::owner()
+        .lock()
+        .unwrap()
+        .round
+        .set_worker_fault_for_test(true);
+    release_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    assert!(!worker.join().unwrap());
+    at(LIFECYCLE_DRAIN, NOTICE + 1, 0);
+    let failed = at(LIFECYCLE_WAKE, NOTICE + 1, end.ticket);
+    assert_eq!(failed.reply, LIFECYCLE_REPLY_STORAGE);
+    assert!(!delayed(&failed));
+    assert!(!delayed(&at(LIFECYCLE_WAKE, NOTICE + 2, end.ticket)));
+    assert!(!delayed(&at(LIFECYCLE_WAKE, NOTICE + 3, 0)));
+}
+
+#[test]
+fn cleanup_settled_before_the_notice_never_notifies_later() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    feed(&begun.scan, &request);
+    let hidden = camera_stopped(&begun.scan).unwrap().hidden;
+    arm_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let worker = std::thread::spawn(move || prepare_hidden(&hidden).is_ok());
+    wait_for_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let end = send(LIFECYCLE_ROUND_END);
+    release_pause(&PREPARE_FINAL_FENCE_PAUSE);
+    let _ = worker.join().unwrap();
+    at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    assert_eq!(
+        at(LIFECYCLE_WAKE, NOW_MS, end.ticket).reply,
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    );
+    assert_gone();
+    for now_ms in [NOTICE - 1, NOTICE, NOTICE + 120_000] {
+        let later = at(LIFECYCLE_WAKE, now_ms, 0);
+        assert_eq!(later.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED, 0);
+    }
+}
+
+#[test]
+fn a_pending_scan_only_cancel_gets_the_single_notice_and_then_closes() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    let frames = fragments(&request);
+    scan_frame(&begun.scan, &frames[0]).unwrap();
+    arm_pause(&INTAKE_RECEIVE_PAUSE);
+    let scan = begun.scan.clone();
+    let frame = frames[1].clone();
+    let worker = std::thread::spawn(move || scan_frame(&scan, &frame));
+    wait_for_pause(&INTAKE_RECEIVE_PAUSE);
+    let cancel = send(LIFECYCLE_ROUND_CANCEL);
+    assert_ne!(cancel.ticket, 0);
+    at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    let early = at(LIFECYCLE_WAKE, NOTICE - 1, cancel.ticket);
+    assert_eq!(early.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED, 0);
+    assert_eq!(early.reply, 0);
+    let late = at(LIFECYCLE_WAKE, NOTICE, cancel.ticket);
+    assert_ne!(late.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED, 0);
+    assert_eq!(late.reply, 0);
+    release_pause(&INTAKE_RECEIVE_PAUSE);
+    let _ = worker.join().unwrap();
+    at(LIFECYCLE_DRAIN, NOTICE + 1, 0);
+    assert_eq!(
+        at(LIFECYCLE_WAKE, NOTICE + 1, cancel.ticket).reply,
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    );
+    assert_gone();
+}
+
+#[test]
+fn a_round_close_waits_behind_a_running_response_frame() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, response, _first, _later) = with_predecessor();
+    drop(redisplay(&response, NOW_MS).unwrap());
+    abi_arm_redisplay_pause();
+    let shown = response.clone();
+    let worker = std::thread::spawn(move || response_frame(&shown, 0).is_ok());
+    abi_wait_redisplay_pause();
+    let end = send(LIFECYCLE_ROUND_END);
+    assert_eq!((end.reply, end.effects), (0, 0));
+    assert_eq!(end.ticket, send(LIFECYCLE_ROUND_END).ticket);
+    assert_eq!(at(LIFECYCLE_WAKE, NOW_MS, end.ticket).reply, 0);
+    abi_release_redisplay_pause();
+    assert!(worker.join().unwrap());
+    at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    assert_eq!(
+        at(LIFECYCLE_WAKE, NOW_MS, end.ticket).reply,
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    );
+    assert_gone();
+}
+
+#[test]
+fn a_retained_cancel_arms_a_fresh_notice_budget_for_the_next_close() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, response, _first, later) = with_predecessor();
+    let staged = begin();
+    let frames = fragments(&later);
+    scan_frame(&staged.scan, &frames[0]).unwrap();
+    arm_pause(&INTAKE_RECEIVE_PAUSE);
+    let scan = staged.scan.clone();
+    let frame = frames[1].clone();
+    let worker = std::thread::spawn(move || scan_frame(&scan, &frame));
+    wait_for_pause(&INTAKE_RECEIVE_PAUSE);
+    let cancel = send(LIFECYCLE_ROUND_CANCEL);
+    at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    assert_ne!(
+        at(LIFECYCLE_WAKE, NOTICE, cancel.ticket).effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED,
+        0
+    );
+    release_pause(&INTAKE_RECEIVE_PAUSE);
+    let _ = worker.join().unwrap();
+    at(LIFECYCLE_DRAIN, NOTICE + 1, 0);
+    assert_eq!(
+        at(LIFECYCLE_WAKE, NOTICE + 1, cancel.ticket).reply,
+        LIFECYCLE_REPLY_ROUND_RETAINED
+    );
+    assert_eq!(phase(), ROUND_PHASE_RESPONSE);
+    drop(redisplay(&response, NOTICE + 1).unwrap());
+    abi_arm_redisplay_pause();
+    let shown = response.clone();
+    let frame_worker = std::thread::spawn(move || response_frame(&shown, 0).is_ok());
+    abi_wait_redisplay_pause();
+    let base = NOTICE + 100_000;
+    let end = at(LIFECYCLE_ROUND_END, base, 0);
+    assert_eq!(end.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED, 0);
+    let early = at(LIFECYCLE_WAKE, base + 119_999, end.ticket);
+    assert_eq!(early.reply, 0);
+    assert_eq!(early.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED, 0);
+    let late = at(LIFECYCLE_WAKE, base + NOTICE, end.ticket);
+    assert_ne!(late.effects & LIFECYCLE_EFFECT_CLEANUP_DELAYED, 0);
+    assert_eq!(late.reply, 0);
+    abi_release_redisplay_pause();
+    assert!(frame_worker.join().unwrap());
+    at(LIFECYCLE_DRAIN, base + NOTICE + 1, 0);
+    assert_eq!(
+        at(LIFECYCLE_WAKE, base + NOTICE + 1, end.ticket).reply,
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    );
+    assert_gone();
+}
