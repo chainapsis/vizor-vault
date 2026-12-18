@@ -20,7 +20,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         val requestKeepAwake: AndroidRequestKeepAwakeController
         val qrPresentation: QrPresentationController
         val appPrivacyCover: AppPrivacyCover
-        val cameraPermission: AndroidCameraPermissionGate
         fun screenIsInteractive(): Boolean
         fun reserveScope(kind: ScopeKind, id: String): NativeScope
         fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}): Unit

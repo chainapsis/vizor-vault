@@ -112,6 +112,31 @@ pub(super) fn lifecycle_packet(env: &JNIEnv<'_>, result: &VaultLifecycleResult) 
     })
 }
 
+/// Twenty big-endian bytes: ticket, phase, request code, outcome.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_permissionSnapshot<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let value = crate::vault_permission_snapshot(ticket as u64);
+        let mut packet = [0u8; 20];
+        packet[..8].copy_from_slice(&value.ticket.to_be_bytes());
+        packet[8..12].copy_from_slice(&value.phase.to_be_bytes());
+        packet[12..16].copy_from_slice(&value.request_code.to_be_bytes());
+        packet[16..].copy_from_slice(&value.outcome.to_be_bytes());
+        let Ok(output) = env.new_byte_array(20) else {
+            return ptr::null_mut();
+        };
+        match env.set_byte_array_region(&output, 0, &packet.map(|byte| byte as i8)) {
+            Ok(()) => output.into_raw(),
+            Err(_) => ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 /// Packet: status, effects, reply, flags, ticket, wake milliseconds. A null
 /// packet fails closed in Kotlin.
 #[unsafe(no_mangle)]

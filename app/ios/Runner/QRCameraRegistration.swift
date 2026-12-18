@@ -23,10 +23,16 @@ final class IOSQrCameraRegistration {
         result(FlutterError(code: "invalid_argument", message: "Invalid camera permission request.", details: nil))
         return
       }
-      bridge.requestCameraPermission { outcome in
-        switch outcome {
-        case .success(let granted): result(granted)
-        case .failure(let failure): result(FlutterError(code: failure.channelCode, message: "Camera access could not be checked.", details: nil))
+      bridge.requestCameraPermission { code in
+        switch code {
+        case VAULT_LIFECYCLE_REPLY_PERMISSION_GRANTED: result(true)
+        case VAULT_LIFECYCLE_REPLY_PERMISSION_DENIED: result(false)
+        case VAULT_LIFECYCLE_REPLY_BUSY:
+          result(FlutterError(code: "vault_busy", message: "Camera access could not be checked.", details: nil))
+        case VAULT_LIFECYCLE_REPLY_INTERRUPTED:
+          result(FlutterError(code: "camera_inactive", message: "Camera access could not be checked.", details: nil))
+        default:
+          result(FlutterError(code: "vault_unavailable", message: "Camera access could not be checked.", details: nil))
         }
       }
     }
