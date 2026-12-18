@@ -1,0 +1,183 @@
+use super::*;
+use crate::storage::{VAULT_STORAGE_AREA_VAULT, files::FaultStage};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+struct Fixture {
+    root: PathBuf,
+    directory: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let root = std::env::temp_dir().join(format!("vault-wallet-{}", hex::encode(nonce)));
+        fs::create_dir_all(&root).unwrap();
+        let directory = root.join("vault-root-v1");
+        crate::storage::reset_for_test();
+        use std::os::unix::ffi::OsStrExt;
+        let path = directory.as_os_str().as_bytes().to_vec();
+        // SAFETY: path is live for this call and Android-style null protection is
+        // valid on the host test target.
+        let status = unsafe {
+            crate::vault_storage_install(
+                VAULT_STORAGE_AREA_VAULT,
+                path.as_ptr(),
+                path.len(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, crate::native_api::VaultNativeStatus::Ok);
+        Self { root, directory }
+    }
+
+    fn store(&self, name: &str, bytes: &[u8]) {
+        let path = self.directory.join(name);
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        fs::read(self.directory.join(name)).ok()
+    }
+
+    fn document(store_id: &[u8; 16]) -> Vec<u8> {
+        let mut bytes = vec![7u8; DOCUMENT_BYTES];
+        bytes[12..28].copy_from_slice(store_id);
+        bytes
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        crate::storage::reset_for_test();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn id(byte: u8) -> [u8; 16] {
+    [byte; 16]
+}
+
+#[test]
+fn prepare_finish_and_create_document_keep_the_exact_journal() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let store_id = id(9);
+    crate::storage::with_wallet(|files| files.prepare_root(&store_id)).unwrap();
+    assert_eq!(
+        f.read("root.prepare"),
+        Some(b"VVMINIT1\x00".iter().copied().chain(store_id).collect())
+    );
+    crate::storage::with_wallet(|files| {
+        assert_eq!(files.classify(false)?, OrphanState::PrepareOnly);
+        assert_eq!(files.classify(true)?, OrphanState::RootOnly);
+        files.finish_root(&store_id)
+    })
+    .unwrap();
+    let document = Fixture::document(&store_id);
+    crate::storage::with_wallet(|files| files.create_document(&document, &store_id)).unwrap();
+    assert_eq!(f.read("root.prepare"), None);
+    assert_eq!(f.read("wallets.bin"), Some(document));
+    crate::storage::with_wallet(|files| {
+        assert_eq!(files.classify(false)?, OrphanState::DocumentOnly);
+        assert_eq!(files.classify(true)?, OrphanState::Both);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn finish_root_if_present_and_clear_prepare_only_require_exact_store_id() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let store_id = id(3);
+    crate::storage::with_wallet(|files| files.finish_root_if_present(&store_id)).unwrap();
+    crate::storage::with_wallet(|files| files.prepare_root(&store_id)).unwrap();
+    crate::storage::with_wallet(|files| {
+        assert!(files.finish_root_if_present(&id(4)).is_err());
+        assert!(files.clear_prepare_only(true).is_err());
+        Ok(())
+    })
+    .unwrap();
+    crate::storage::with_wallet(|files| files.finish_root_if_present(&store_id)).unwrap();
+    assert_eq!(f.read("root.prepare").unwrap()[8], 1);
+    crate::storage::with_wallet(|files| files.clear_prepare_only(false)).unwrap();
+    assert_eq!(f.read("root.prepare"), None);
+    crate::storage::with_wallet(|files| files.prepare_root(&id(5))).unwrap();
+    crate::storage::with_wallet(|files| files.finish_root_if_present(&id(5))).unwrap();
+    crate::storage::with_wallet(|files| files.create_document(&Fixture::document(&id(5)), &id(5)))
+        .unwrap();
+}
+
+#[test]
+fn invalid_journal_shape_and_document_store_id_are_refused() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let mut bad = vec![0u8; JOURNAL_BYTES];
+    bad[..8].copy_from_slice(b"BADMAGIC");
+    f.store("root.prepare", &bad);
+    crate::storage::with_wallet(|files| {
+        assert_eq!(
+            files.classify(false).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        Ok(())
+    })
+    .unwrap();
+    f.store("root.prepare", &vec![0u8; JOURNAL_BYTES]);
+    crate::storage::with_wallet(|files| {
+        assert!(files.finish_root(&id(1)).is_err());
+        Ok(())
+    })
+    .unwrap();
+    let _ = fs::remove_file(f.directory.join("root.prepare")).unwrap();
+    crate::storage::with_wallet(|files| {
+        assert!(
+            files
+                .create_document(&Fixture::document(&id(2)), &id(3))
+                .is_err()
+        );
+        assert!(files.create_document(&vec![0u8; 10], &id(2)).is_err());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn uncertain_writer_refuses_mutation_until_an_empty_store_is_reconciled() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    crate::storage::with_wallet(|files| {
+        files.latch_uncertainty();
+        assert!(files.prepare_root(&id(1)).is_err());
+        files.reconcile_empty()?;
+        assert!(!files.is_uncertain());
+        files.latch_uncertainty();
+        Ok(())
+    })
+    .unwrap();
+    f.store("root.bin", &[1u8; ROOT_RECORD_BYTES]);
+    crate::storage::with_wallet(|files| {
+        assert!(files.reconcile_empty().is_err());
+        assert!(files.is_uncertain());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn journal_write_fault_before_rename_leaves_no_journal() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    crate::storage::files::arm_fault(FaultStage::BeforeRename, || {
+        Err(io::Error::other("injected"))
+    });
+    crate::storage::with_wallet(|files| {
+        assert!(files.prepare_root(&id(1)).is_err());
+        assert_eq!(files.classify(false)?, OrphanState::Absent);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.read("root.prepare"), None);
+}

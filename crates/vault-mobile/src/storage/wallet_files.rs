@@ -1,0 +1,218 @@
+//! Ciphertext-only wallet files and the root preparation journal under the
+//! installed vault directory. Every file operation is anchored to the held
+//! directory descriptor and serialized by the storage area lock.
+
+use std::{ffi::CStr, io};
+
+use super::files::Directory;
+
+pub(crate) const DOCUMENT_BYTES: usize = vault_store::multi_wallet::DOCUMENT_BYTES;
+pub(crate) const COUNTER_BYTES: usize = vault_store::multi_wallet::COUNTER_BYTES;
+pub(crate) const JOURNAL_BYTES: usize = 25;
+pub(crate) const ROOT_RECORD_BYTES: usize = 103;
+
+const DOCUMENT: &CStr = c"wallets.bin";
+const COUNTER: &CStr = c"attempts.bin";
+const JOURNAL: &CStr = c"root.prepare";
+const ROOT_RECORD: &CStr = c"root.bin";
+const JOURNAL_PREFIX: &[u8; 8] = b"VVMINIT1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OrphanState {
+    Absent,
+    RootOnly,
+    DocumentOnly,
+    Both,
+    PrepareOnly,
+}
+
+fn invalid() -> io::Error {
+    io::Error::from(io::ErrorKind::InvalidData)
+}
+
+fn storage() -> io::Error {
+    io::Error::from(io::ErrorKind::Other)
+}
+
+pub(crate) struct WalletFiles {
+    directory: Directory,
+    uncertain: bool,
+}
+
+impl WalletFiles {
+    pub(crate) fn new(directory: Directory) -> Self {
+        Self {
+            directory,
+            uncertain: false,
+        }
+    }
+
+    pub(crate) fn is_uncertain(&self) -> bool {
+        self.uncertain
+    }
+
+    fn require_available(&self) -> io::Result<()> {
+        if self.uncertain {
+            return Err(storage());
+        }
+        Ok(())
+    }
+
+    fn read(&self, name: &CStr, len: usize) -> io::Result<Option<Vec<u8>>> {
+        self.directory.read_exact(name, len)
+    }
+
+    pub(crate) fn document(&self) -> io::Result<Option<Vec<u8>>> {
+        self.read(DOCUMENT, DOCUMENT_BYTES)
+    }
+
+    pub(crate) fn counter(&self) -> io::Result<Option<Vec<u8>>> {
+        self.read(COUNTER, COUNTER_BYTES)
+    }
+
+    pub(crate) fn root_record(&self) -> io::Result<Option<Vec<u8>>> {
+        self.read(ROOT_RECORD, ROOT_RECORD_BYTES)
+    }
+
+    fn validated_journal(&self) -> io::Result<Option<Vec<u8>>> {
+        let Some(bytes) = self.read(JOURNAL, JOURNAL_BYTES)? else {
+            return Ok(None);
+        };
+        if &bytes[..8] != JOURNAL_PREFIX
+            || bytes[8] > 1
+            || !bytes[9..].iter().any(|byte| *byte != 0)
+        {
+            return Err(invalid());
+        }
+        Ok(Some(bytes))
+    }
+
+    fn journal_bytes(store_id: &[u8; 16], finished: bool) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(JOURNAL_BYTES);
+        bytes.extend_from_slice(JOURNAL_PREFIX);
+        bytes.push(u8::from(finished));
+        bytes.extend_from_slice(store_id);
+        bytes
+    }
+
+    fn require_store_id(store_id: &[u8; 16]) -> io::Result<()> {
+        if store_id.iter().all(|byte| *byte == 0) {
+            return Err(storage());
+        }
+        Ok(())
+    }
+
+    /// Starts root creation: records the pending journal before native stores
+    /// the root. Existing custody or an uncertain writer refuses the write.
+    pub(crate) fn prepare_root(&mut self, store_id: &[u8; 16]) -> io::Result<()> {
+        self.require_available()?;
+        Self::require_store_id(store_id)?;
+        if self.document()?.is_some() {
+            return Err(storage());
+        }
+        self.directory
+            .write_atomic(JOURNAL, &Self::journal_bytes(store_id, false))
+    }
+
+    /// Marks the journal finished after native durably stored the root.
+    pub(crate) fn finish_root(&mut self, store_id: &[u8; 16]) -> io::Result<()> {
+        self.require_available()?;
+        let previous = self.validated_journal()?.ok_or_else(storage)?;
+        if &previous[9..] != store_id {
+            return Err(storage());
+        }
+        self.directory
+            .write_atomic(JOURNAL, &Self::journal_bytes(store_id, true))
+    }
+
+    /// Finishes a journal left pending by an interrupted root addition.
+    pub(crate) fn finish_root_if_present(&mut self, store_id: &[u8; 16]) -> io::Result<()> {
+        self.require_available()?;
+        Self::require_store_id(store_id)?;
+        if self.document()?.is_some() {
+            return Err(storage());
+        }
+        let Some(journal) = self.validated_journal()? else {
+            return Ok(());
+        };
+        if &journal[9..] != store_id {
+            return Err(storage());
+        }
+        if journal[8] == 0 {
+            self.directory
+                .write_atomic(JOURNAL, &Self::journal_bytes(store_id, true))?;
+        }
+        Ok(())
+    }
+
+    /// Removes a journal for an empty store with no root.
+    pub(crate) fn clear_prepare_only(&mut self, root_present: bool) -> io::Result<()> {
+        if root_present || self.document()?.is_some() {
+            return Err(storage());
+        }
+        if self.validated_journal()?.is_some() && !self.directory.remove_and_sync(JOURNAL)? {
+            self.uncertain = true;
+            return Err(storage());
+        }
+        Ok(())
+    }
+
+    /// Creates the first authenticated empty document and clears its journal.
+    pub(crate) fn create_document(&mut self, bytes: &[u8], store_id: &[u8; 16]) -> io::Result<()> {
+        self.require_available()?;
+        if bytes.len() != DOCUMENT_BYTES || &bytes[12..28] != store_id {
+            return Err(storage());
+        }
+        let pending = self.validated_journal()?;
+        if let Some(journal) = pending.as_ref()
+            && (journal[8] != 1 || &journal[9..] != store_id)
+        {
+            return Err(storage());
+        }
+        self.directory.write_atomic(DOCUMENT, bytes)?;
+        if pending.is_some() {
+            match self.directory.remove_and_sync(JOURNAL) {
+                Ok(true) => {}
+                Ok(false) | Err(_) => {
+                    self.uncertain = true;
+                    return Err(storage());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Reports which custody artifacts survive for the native root fact.
+    pub(crate) fn classify(&mut self, root_present: bool) -> io::Result<OrphanState> {
+        let document = self.document()?.is_some();
+        let journal = self.validated_journal()?.is_some();
+        Ok(match (root_present, document, journal) {
+            (true, true, _) => OrphanState::Both,
+            (true, false, _) => OrphanState::RootOnly,
+            (false, true, _) => OrphanState::DocumentOnly,
+            (false, false, true) => OrphanState::PrepareOnly,
+            (false, false, false) => OrphanState::Absent,
+        })
+    }
+
+    /// Clears the uncertainty latch only when an authenticated read proves the
+    /// empty store carries no document, counter, journal or root record.
+    pub(crate) fn reconcile_empty(&mut self) -> io::Result<()> {
+        if self.root_record()?.is_some()
+            || self.document()?.is_some()
+            || self.counter()?.is_some()
+            || self.validated_journal()?.is_some()
+        {
+            return Err(storage());
+        }
+        self.uncertain = false;
+        Ok(())
+    }
+
+    pub(crate) fn latch_uncertainty(&mut self) {
+        self.uncertain = true;
+    }
+}
+
+#[cfg(test)]
+mod tests;

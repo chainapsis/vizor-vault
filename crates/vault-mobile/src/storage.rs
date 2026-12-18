@@ -12,9 +12,11 @@ use crate::native_api::VaultNativeStatus;
 
 pub(crate) mod files;
 mod policy;
+pub(crate) mod wallet_files;
 
 use files::{Directory, Protection};
 use policy::policy_setting;
+use wallet_files::WalletFiles;
 
 pub const VAULT_STORAGE_AREA_VAULT: u32 = 1;
 pub const VAULT_STORAGE_AREA_SECURITY_LOG: u32 = 2;
@@ -39,7 +41,7 @@ pub struct VaultStorageProtection {
 }
 
 struct Areas {
-    vault: Option<Directory>,
+    vault: Option<WalletFiles>,
     security_log: Option<Directory>,
     policy: Option<Directory>,
 }
@@ -66,6 +68,16 @@ pub(crate) fn with_policy<R>(body: impl FnOnce(&Directory) -> io::Result<R>) -> 
         .map_err(|_| io::Error::other("storage lock poisoned"))?;
     let directory = areas.policy.as_ref().ok_or_else(storage_error)?;
     body(directory)
+}
+
+pub(crate) fn with_wallet<R>(
+    body: impl FnOnce(&mut WalletFiles) -> io::Result<R>,
+) -> io::Result<R> {
+    let mut areas = AREAS
+        .lock()
+        .map_err(|_| io::Error::other("storage lock poisoned"))?;
+    let wallet = areas.vault.as_mut().ok_or_else(storage_error)?;
+    body(wallet)
 }
 
 /// Installs one fixed storage area once per process. `area` is
@@ -127,7 +139,7 @@ pub unsafe extern "C" fn vault_storage_install(
                 Err(_) => return VaultNativeStatus::Unavailable,
             };
             match area {
-                VAULT_STORAGE_AREA_VAULT => areas.vault = Some(directory),
+                VAULT_STORAGE_AREA_VAULT => areas.vault = Some(WalletFiles::new(directory)),
                 VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log = Some(directory),
                 VAULT_STORAGE_AREA_POLICY => areas.policy = Some(directory),
                 _ => return VaultNativeStatus::InvalidInput,
