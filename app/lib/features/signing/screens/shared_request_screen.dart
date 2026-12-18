@@ -14,8 +14,6 @@ import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../native/signing_round_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/review/spend_review.dart';
-import '../../../core/review/review_memo.dart';
 import '../../../core/design/widgets/action_dock.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/controller_copy.dart';
@@ -49,9 +47,7 @@ import '../../../core/native/widgets/scan_presentation_commit.dart';
 import '../../scanning/widgets/scan_completion_motion.dart';
 import '../state/shared_request_controller.dart';
 import '../../../core/design/widgets/slide_to_approve.dart';
-import '../review/spend_review_body.dart';
 import '../review/special_request_review.dart';
-import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
 import '../review/owned_move_presentation.dart';
 import '../../../core/design/widgets/task_components.dart';
@@ -688,15 +684,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           value.members.single.review.review,
         _ => null,
       };
-      final singleSendRoundDetails =
-          roundReview != null && isSingleSendRoundDetailsReview(roundReview);
-      final fidelitySinglePayment =
-          singleSendRoundDetails &&
-          singleRoundReview!.paymentDestinations.length == 1 &&
-          (singleRoundReview.paymentDestinations.single.role.paysRecipient ||
-              (singleRoundReview.hasSaplingSpends &&
-                  singleRoundReview.paymentDestinations.single.pool ==
-                      SpendPool.transparent));
       final collection =
           (coinPayment && singleRoundReview != null) ||
               roundReview?.isPayment == true &&
@@ -708,15 +695,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final specialReview = coinPayment
           ? null
           : SpecialRequestKind.fromRound(roundReview);
-      final fidelityReview =
-          fidelitySinglePayment || collection != null || specialReview != null;
-      final designedReview =
-          specialReview != null ||
-          (fidelitySinglePayment &&
-              !singleRoundReview.paymentDestinations.any(
-                (output) => output.memo?.kind == ReviewMemoKind.arbitrary,
-              )) ||
-          collection != null;
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
@@ -725,13 +703,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       if (!showingResponse) {
         _responseHelpDisplayId = null;
       }
-      final addedReviewDesign =
-          !showingResponse &&
-          specialReview == null &&
-          roundReview?.isPayment == true;
-      final familyReview = fidelityReview || addedReviewDesign;
-      final currentPresentation =
-          !showingResponse && !(designedReview || addedReviewDesign);
       final responseHelpOpen =
           response != null && _responseHelpDisplayId == response.displayId;
       void openResponseHelp() {
@@ -868,16 +839,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             child: Scaffold(
               appBar: vaultAppBar(
                 context,
-                leadingWidth: currentPresentation ? 68 : 58,
-                leadingPadding: currentPresentation
-                    ? const EdgeInsets.symmetric(horizontal: 10)
-                    : const EdgeInsets.only(left: 10),
-                title: currentPresentation && (showingResponse || familyReview)
-                    ? const SizedBox.shrink()
-                    : Text(
-                        showingResponse ? ScreenCopy.scanResponse : pageTitle,
-                      ),
-                leading: showingReview && familyReview
+                leadingWidth: 58,
+                leadingPadding: const EdgeInsets.only(left: 10),
+                title: Text(
+                  showingResponse ? ScreenCopy.scanResponse : pageTitle,
+                ),
+                leading: showingReview
                     ? VaultCloseButton(
                         padding: EdgeInsets.zero,
                         label: ScreenCopy.cancelRequest,
@@ -885,16 +852,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                         onPressed: () => unawaited(widget.onExit()),
                       )
                     : null,
-                trailing: showingResponse || familyReview
-                    ? null
-                    : VaultCloseButton(
-                        padding: EdgeInsets.only(
-                          right: currentPresentation ? 16 : 10,
-                        ),
-                        label: ScreenCopy.cancelRequest,
-                        identifier: VaultSemanticIds.requestCancel,
-                        onPressed: () => unawaited(widget.onExit()),
-                      ),
               ),
               body: AnimatedOpacity(
                 duration: showingReview && !VaultMotion.reduced(context)
@@ -910,26 +867,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                         builder: (context, bounds) {
                           final inset = showingResponse
                               ? 24.0
-                              : currentPresentation
-                              ? 16.0
                               : VaultSpacing.pageInset(
                                   MediaQuery.sizeOf(context).width,
                                 );
                           final contentPadding = EdgeInsets.fromLTRB(
                             inset,
-                            showingResponse
-                                ? 8
-                                : showingReview && familyReview
-                                ? currentPresentation
-                                      ? 6
-                                      : 16
-                                : 20,
+                            showingResponse ? 8 : 16,
                             inset,
-                            showingResponse
-                                ? 8
-                                : showingReview
-                                ? 40
-                                : 20,
+                            showingResponse ? 8 : 40,
                           );
                           const responseMaxSide = 327.0;
                           Widget? responseHeading;
@@ -968,296 +913,228 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                             );
                           }
                           return Center(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth:
-                                    !currentPresentation &&
-                                        (familyReview || showingResponse)
-                                    ? double.infinity
-                                    : VaultSizing.contentWidth,
-                              ),
-                              child: ScrollAffordance(
-                                controller: _scroll,
-                                fadeEnabled: showingReview,
-                                builder: (scroll) => SingleChildScrollView(
-                                  key: const ValueKey('shared-request-scroll'),
-                                  controller: scroll,
-                                  padding: contentPadding,
-                                  child: Container(
-                                    alignment: showingResponse
-                                        ? Alignment.topCenter
-                                        : null,
-                                    constraints: BoxConstraints(
-                                      minHeight:
-                                          (bounds.maxHeight -
-                                                  contentPadding.vertical)
-                                              .clamp(0.0, double.infinity),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.start,
-                                      children: [
-                                        if (showingResponse)
-                                          _ResponseQrContent(
-                                            availableHeight:
-                                                bounds.maxHeight -
-                                                contentPadding.vertical,
-                                            controlsHeight:
-                                                QrHelpPlayback.extentFor(
-                                                  context,
-                                                  bounds.maxWidth - inset * 2,
+                            child: ScrollAffordance(
+                              controller: _scroll,
+                              fadeEnabled: showingReview,
+                              builder: (scroll) => SingleChildScrollView(
+                                key: const ValueKey('shared-request-scroll'),
+                                controller: scroll,
+                                padding: contentPadding,
+                                child: Container(
+                                  alignment: showingResponse
+                                      ? Alignment.topCenter
+                                      : null,
+                                  constraints: BoxConstraints(
+                                    minHeight:
+                                        (bounds.maxHeight -
+                                                contentPadding.vertical)
+                                            .clamp(0.0, double.infinity),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    mainAxisAlignment: MainAxisAlignment.start,
+                                    children: [
+                                      if (showingResponse)
+                                        _ResponseQrContent(
+                                          availableHeight:
+                                              bounds.maxHeight -
+                                              contentPadding.vertical,
+                                          controlsHeight:
+                                              QrHelpPlayback.extentFor(
+                                                context,
+                                                bounds.maxWidth - inset * 2,
+                                              ),
+                                          heading: responseHeading!,
+                                          qr: QrPresentationSurface(
+                                            boostBrightness: true,
+                                            key: ValueKey(response.displayId),
+                                            service:
+                                                widget.presentationService ??
+                                                _platformPresentation,
+                                            id: response.displayId,
+                                            onUnavailable: (failure) =>
+                                                _qrUnavailable(
+                                                  response.id,
+                                                  response.displayId,
+                                                  ResponseFailureBoundary
+                                                      .presentationLease,
+                                                  failure,
                                                 ),
-                                            heading: responseHeading!,
-                                            qr: QrPresentationSurface(
-                                              boostBrightness: true,
-                                              key: ValueKey(response.displayId),
-                                              service:
-                                                  widget.presentationService ??
-                                                  _platformPresentation,
-                                              id: response.displayId,
-                                              onUnavailable: (failure) =>
-                                                  _qrUnavailable(
-                                                    response.id,
-                                                    response.displayId,
-                                                    ResponseFailureBoundary
-                                                        .presentationLease,
-                                                    failure,
-                                                  ),
-                                              preparing: _responsePlayer(
-                                                response,
-                                                source,
-                                                maxSide: responseMaxSide,
-                                                helpOpen: responseHelpOpen,
-                                                onHelp: openResponseHelp,
-                                                preparing: true,
-                                              ),
-                                              child: _responsePlayer(
-                                                response,
-                                                source,
-                                                maxSide: responseMaxSide,
-                                                helpOpen: responseHelpOpen,
-                                                onHelp: openResponseHelp,
-                                                plateKey:
-                                                    widget.responsePlateKey,
-                                              ),
+                                            preparing: _responsePlayer(
+                                              response,
+                                              source,
+                                              maxSide: responseMaxSide,
+                                              helpOpen: responseHelpOpen,
+                                              onHelp: openResponseHelp,
+                                              preparing: true,
                                             ),
-                                            details: Padding(
-                                              padding: const EdgeInsets.only(
-                                                top: 8,
+                                            child: _responsePlayer(
+                                              response,
+                                              source,
+                                              maxSide: responseMaxSide,
+                                              helpOpen: responseHelpOpen,
+                                              onHelp: openResponseHelp,
+                                              plateKey: widget.responsePlateKey,
+                                            ),
+                                          ),
+                                          details: Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: 8,
+                                            ),
+                                            child: responseInstructionLabel(),
+                                          ),
+                                        )
+                                      else if (showingReview) ...[
+                                        if (votingRound != null &&
+                                            roundReview != null) ...[
+                                          BalancedText(
+                                            ScreenCopy.votingPower,
+                                            textAlign: TextAlign.center,
+                                            style: context.type.footnote
+                                                .copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                        ],
+                                        if (specialReview != null)
+                                          SpecialRequestReview(
+                                            isPassphraseWallet:
+                                                widget.isPassphraseWallet,
+                                            connectionWarning:
+                                                widget.connectionWarning,
+                                            kind: specialReview,
+                                            round: roundReview!,
+                                            walletName: _reviewWalletName,
+                                            accountAvatar: widget.accountAvatar,
+                                            openDetails: () => unawaited(
+                                              _openSpecialReviewDetails(
+                                                frozen,
+                                                roundReview,
+                                                specialReview,
                                               ),
-                                              child: responseInstructionLabel(),
                                             ),
                                           )
-                                        else if (showingReview) ...[
-                                          if (currentPresentation &&
-                                              familyReview) ...[
-                                            Semantics(
-                                              header: true,
-                                              child: Text(
-                                                pageTitle,
-                                                textAlign: TextAlign.center,
-                                                style: context.type.title,
+                                        else if (collection != null)
+                                          PaymentCollectionReview(
+                                            accountName: widget.accountName,
+                                            walletName: _reviewWalletName,
+                                            isPassphraseWallet:
+                                                widget.isPassphraseWallet,
+                                            connectionWarning:
+                                                widget.connectionWarning,
+                                            round: roundReview!,
+                                            kind: collection,
+                                            openPage: (page) => unawaited(
+                                              _openBoundReviewPage(
+                                                frozen,
+                                                page,
                                               ),
                                             ),
-                                            const SizedBox(height: 12),
-                                          ],
-                                          if (votingRound != null &&
-                                              roundReview != null) ...[
-                                            BalancedText(
-                                              ScreenCopy.votingPower,
-                                              textAlign: TextAlign.center,
-                                              style: context.type.footnote
-                                                  .copyWith(
-                                                    fontWeight: FontWeight.w600,
+                                            openDetails: () {
+                                              if (collection ==
+                                                  CollectionReviewKind
+                                                      .payments) {
+                                                unawaited(
+                                                  _openPaymentDetails(
+                                                    frozen,
+                                                    roundReview.members.single,
                                                   ),
+                                                );
+                                              } else {
+                                                unawaited(
+                                                  _openBoundReviewPage(
+                                                    frozen,
+                                                    (
+                                                      back,
+                                                    ) => RoundDetailsScreen(
+                                                      round: roundReview,
+                                                      walletName:
+                                                          _reviewWalletName,
+                                                      isPassphraseWallet: widget
+                                                          .isPassphraseWallet,
+                                                      fromBatchSummary: true,
+                                                      onBack: back,
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                          )
+                                        else
+                                          KeyedSubtree(
+                                            key: const ValueKey(
+                                              'shared-bound-review',
                                             ),
-                                            const SizedBox(height: 8),
-                                          ],
-                                          if (specialReview != null)
-                                            SpecialRequestReview(
-                                              isPassphraseWallet:
-                                                  widget.isPassphraseWallet,
+                                            child: SigningIntentReview(
                                               connectionWarning:
                                                   widget.connectionWarning,
-                                              kind: specialReview,
-                                              round: roundReview!,
-                                              walletName: _reviewWalletName,
-                                              accountAvatar:
-                                                  widget.accountAvatar,
-                                              openDetails: () => unawaited(
-                                                _openSpecialReviewDetails(
-                                                  frozen,
-                                                  roundReview,
-                                                  specialReview,
-                                                ),
-                                              ),
-                                            )
-                                          else if (collection != null)
-                                            PaymentCollectionReview(
+                                              key: ValueKey(contentIdentity),
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
+                                              amountZat: responseAmount,
+                                              action: votingRound != null
+                                                  ? ScreenCopy.youDelegate
+                                                  : shielding
+                                                  ? ScreenCopy.youShield
+                                                  : (internalMove ||
+                                                        migrationOutput !=
+                                                            null ||
+                                                        (batchRound &&
+                                                            !roundReview
+                                                                .hasPaymentRecipient))
+                                                  ? ScreenCopy.youMove
+                                                  : ScreenCopy.youSend,
                                               accountName: widget.accountName,
-                                              walletName: _reviewWalletName,
-                                              isPassphraseWallet:
-                                                  widget.isPassphraseWallet,
-                                              connectionWarning:
-                                                  widget.connectionWarning,
-                                              round: roundReview!,
-                                              kind: collection,
-                                              openPage: (page) => unawaited(
-                                                _openBoundReviewPage(
-                                                  frozen,
-                                                  page,
-                                                ),
-                                              ),
-                                              openDetails: () {
-                                                if (collection ==
-                                                    CollectionReviewKind
-                                                        .payments) {
-                                                  unawaited(
-                                                    _openPaymentDetails(
-                                                      frozen,
-                                                      roundReview
-                                                          .members
-                                                          .single,
-                                                    ),
-                                                  );
-                                                } else {
-                                                  unawaited(
-                                                    _openBoundReviewPage(
-                                                      frozen,
-                                                      (
-                                                        back,
-                                                      ) => RoundDetailsScreen(
-                                                        round: roundReview,
-                                                        walletName:
-                                                            _reviewWalletName,
-                                                        isPassphraseWallet: widget
-                                                            .isPassphraseWallet,
-                                                        fromBatchSummary: true,
-                                                        onBack: back,
-                                                      ),
-                                                    ),
-                                                  );
-                                                }
-                                              },
-                                            )
-                                          else
-                                            KeyedSubtree(
-                                              key: const ValueKey(
-                                                'shared-bound-review',
-                                              ),
-                                              child: SigningIntentReview(
-                                                connectionWarning:
-                                                    widget.connectionWarning,
-                                                key: ValueKey(contentIdentity),
-                                                isPassphraseWallet:
-                                                    widget.isPassphraseWallet,
-                                                amountZat: responseAmount,
-                                                action: votingRound != null
-                                                    ? ScreenCopy.youDelegate
-                                                    : shielding
-                                                    ? ScreenCopy.youShield
-                                                    : (internalMove ||
-                                                          migrationOutput !=
-                                                              null ||
-                                                          (batchRound &&
-                                                              !roundReview
-                                                                  .hasPaymentRecipient))
-                                                    ? ScreenCopy.youMove
-                                                    : ScreenCopy.youSend,
-                                                accountName: widget.accountName,
-                                                roundReview: roundReview,
-                                                detailsIncludeAccount: false,
-                                                walletName:
-                                                    widget.walletName ??
-                                                    widget
-                                                        .accountName
-                                                        .signingLabel,
-                                                onOpenDetails: (contents) => unawaited(
-                                                  roundReview.members.length ==
-                                                              1 &&
-                                                          roundReview
-                                                              .intermediates
-                                                              .isEmpty
-                                                      ? _openPaymentDetails(
-                                                          frozen,
-                                                          roundReview
-                                                              .members
-                                                              .single,
-                                                          moveZat:
-                                                              roundReview
-                                                                  .allMembersInternalMove
-                                                              ? roundReview
-                                                                    .presentation
-                                                                    .headlineZat
-                                                              : null,
-                                                          kindLabel:
-                                                              roundReview
-                                                                  .allMembersInternalMove
-                                                              ? ScreenCopy.move
-                                                              : null,
-                                                        )
-                                                      : _openBoundReviewPage(
-                                                          frozen,
-                                                          (
-                                                            back,
-                                                          ) => RoundDetailsScreen(
-                                                            round: roundReview,
-                                                            walletName:
-                                                                _reviewWalletName,
-                                                            isPassphraseWallet:
-                                                                widget
-                                                                    .isPassphraseWallet,
-                                                            onBack: back,
-                                                          ),
-                                                        ),
-                                                ),
-                                                detailsContent:
-                                                    singleSendRoundDetails
-                                                    ? SpendReviewDetails(
-                                                        isPassphraseWallet: widget
-                                                            .isPassphraseWallet,
-                                                        review:
-                                                            singleRoundReview!,
-                                                        retainedZat: roundReview
+                                              roundReview: roundReview!,
+                                              walletName:
+                                                  widget.walletName ??
+                                                  widget
+                                                      .accountName
+                                                      .signingLabel,
+                                              onOpenDetails: () => unawaited(
+                                                roundReview.members.length ==
+                                                            1 &&
+                                                        roundReview
+                                                            .intermediates
+                                                            .isEmpty
+                                                    ? _openPaymentDetails(
+                                                        frozen,
+                                                        roundReview
                                                             .members
-                                                            .single
-                                                            .amounts
-                                                            .retainedZat,
-                                                        outputs:
-                                                            verifiedSpendOutputs(
-                                                              singleRoundReview,
-                                                              widget
-                                                                  .accountName,
-                                                              walletName:
-                                                                  _reviewWalletName,
-                                                            ),
-                                                        walletName:
-                                                            _reviewWalletName,
+                                                            .single,
+                                                        moveZat:
+                                                            roundReview
+                                                                .allMembersInternalMove
+                                                            ? roundReview
+                                                                  .presentation
+                                                                  .headlineZat
+                                                            : null,
+                                                        kindLabel:
+                                                            roundReview
+                                                                .allMembersInternalMove
+                                                            ? ScreenCopy.move
+                                                            : null,
                                                       )
-                                                    : SigningRoundReviewBody(
-                                                        isPassphraseWallet: widget
-                                                            .isPassphraseWallet,
-                                                        review: roundReview!,
-                                                        accountName:
-                                                            widget.accountName,
-                                                        walletName:
-                                                            _reviewWalletName,
-                                                        showSigningAccount:
-                                                            true,
-                                                        detailsSemanticsIdentifier:
-                                                            votingRound == null
-                                                            ? VaultSemanticIds
-                                                                  .reviewTransactionDetails
-                                                            : VaultSemanticIds
-                                                                  .reviewDelegationDetails,
+                                                    : _openBoundReviewPage(
+                                                        frozen,
+                                                        (
+                                                          back,
+                                                        ) => RoundDetailsScreen(
+                                                          round: roundReview,
+                                                          walletName:
+                                                              _reviewWalletName,
+                                                          isPassphraseWallet: widget
+                                                              .isPassphraseWallet,
+                                                          onBack: back,
+                                                        ),
                                                       ),
                                               ),
                                             ),
-                                        ],
+                                          ),
                                       ],
-                                    ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -1281,7 +1158,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     )
                   : showingReview && id != null
                   ? ReviewApprovalDock(
-                      showCancel: false,
                       summary:
                           controller.message ==
                               SharedRequestController.approvalTimedOutMessage
@@ -1306,24 +1182,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           ? pendingDescription
                           : null,
                       label: ScreenCopy.slideTo(approvalAction),
-                      presentationLabel: familyReview
-                          ? ScreenCopy.slideToSign
-                          : null,
-                      foundationAppearance: familyReview,
-                      currentReviewAppearance:
-                          familyReview && currentPresentation,
-                      compactLabel:
-                          approvalAction.startsWith(ScreenCopy.sendVerbPrefix)
-                          ? ScreenCopy.slideTo(approvalAction)
-                          : ScreenCopy.capitalizedAction(approvalAction),
+                      presentationLabel: ScreenCopy.slideToSign,
                       onProgressChanged: (value) {
                         if (mounted) _approvalProgress.value = value;
                       },
                       onCompleted: () => _approve(id, frozen),
-                      onCancel: () => unawaited(widget.onExit()),
                       approvalSemanticsIdentifier:
                           VaultSemanticIds.reviewApprove,
-                      cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
                     )
                   : null,
             ),

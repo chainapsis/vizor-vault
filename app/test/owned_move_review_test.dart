@@ -11,15 +11,13 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/features/signing/review/owned_move_presentation.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
-import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/independent_native_review_fixtures.dart';
+import 'support/product_review_harness.dart';
 
 NativeSigningRoundReview decode(Map<String, dynamic> source) =>
     NativeSigningRoundReview.fromNative(
@@ -218,33 +216,17 @@ void main() {
     (tester) async {
       final service = RecordingSharedSpendService(canonicalRound: true);
       addTearDown(service.dispose);
-      final round = decode(
-        internalMoveRoundMembersForDisplay(
-          service.defaultRoundReview('ab' * 32),
-          count: 1,
-        ),
+      final source = internalMoveRoundMembersForDisplay(
+        service.defaultRoundReview('ab' * 32),
+        count: 1,
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: VaultIdentityScope(
-            name: 'Selected vault',
-            shortId: 'A3B6 9B12',
-            child: Scaffold(
-              body: SingleChildScrollView(
-                child: SigningIntentReview(
-                  amountZat: round.internalOutputZat,
-                  action: ScreenCopy.youMove,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  walletName: 'Wrong fallback',
-                  detailsContent: const Text('Details'),
-                  onOpenDetails: (_) {},
-                ),
-              ),
-            ),
-          ),
-        ),
+      final round = decode(source);
+      await pumpProductReview(
+        tester,
+        source,
+        vaultName: 'Selected vault',
+        shortId: 'A3B6 9B12',
+        walletName: 'Wrong fallback',
       );
       final name = tester.widget<Text>(find.text('Selected vault'));
       final sibling = tester.widget<Text>(find.text(ScreenCopy.zcashTestnet));
@@ -274,28 +256,11 @@ void main() {
   testWidgets('payment hero omits account caption and ID', (tester) async {
     final service = RecordingSharedSpendService(canonicalRound: true);
     addTearDown(service.dispose);
-    final round = decode(service.defaultRoundReview('ab' * 32));
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: VaultIdentityScope(
-          name: 'Selected vault',
-          shortId: 'A3B6 9B12',
-          child: Scaffold(
-            body: SingleChildScrollView(
-              child: SigningIntentReview(
-                amountZat: round.presentation.headlineZat,
-                action: ScreenCopy.youSend,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                walletName: 'Selected vault',
-                detailsContent: const Text('Details'),
-                onOpenDetails: (_) {},
-              ),
-            ),
-          ),
-        ),
-      ),
+    await pumpProductReview(
+      tester,
+      service.defaultRoundReview('ab' * 32),
+      vaultName: 'Selected vault',
+      shortId: 'A3B6 9B12',
     );
     final hero = find.bySemanticsIdentifier(VaultSemanticIds.reviewSource);
     expect(hero, findsOneWidget);
@@ -326,54 +291,12 @@ void main() {
             brightness: Brightness.light,
           );
           configureCaptureViewport(tester, viewport, safeArea: true);
-          await tester.pumpWidget(
-            RepaintBoundary(
-              key: boundary,
-              child: MaterialApp(
-                theme: buildAppTheme(Brightness.light),
-                home: Builder(
-                  builder: (context) => Scaffold(
-                    body: SingleChildScrollView(
-                      child: VaultIdentityScope(
-                        name: 'Public vault',
-                        shortId: null,
-                        child: SigningIntentReview(
-                          amountZat: round.internalOutputZat,
-                          action: ScreenCopy.youMove,
-                          roundReview: round,
-                          accountName: AccountDisplayName.defaultAccount0,
-                          walletName: 'Public vault',
-                          isPassphraseWallet: hidden,
-                          detailsContent: const Text('Complete native facts'),
-                          onOpenDetails: (facts) => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (context) => count == 1
-                                  ? PaymentDetailsScreen(
-                                      review:
-                                          round.members.single.review.review,
-                                      account: 'Public vault',
-                                      isPassphraseWallet: hidden,
-
-                                      moveZat: round.internalOutputZat,
-                                      kindLabel: ScreenCopy.move,
-                                      onBack: () => Navigator.of(context).pop(),
-                                    )
-                                  : RoundDetailsScreen(
-                                      round: round,
-                                      walletName: 'Public vault',
-                                      isPassphraseWallet: hidden,
-
-                                      onBack: () => Navigator.of(context).pop(),
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          await pumpProductReview(
+            tester,
+            source,
+            vaultName: 'Public vault',
+            isPassphraseWallet: hidden,
+            boundary: boundary,
           );
           await tester.pumpAndSettle();
           expect(find.byType(PayeeCard), findsNothing);
@@ -418,29 +341,11 @@ void main() {
     testWidgets('public transparent recipient owned=$owned keeps its warning', (
       tester,
     ) async {
-      final round = _currentSaplingTransparentReview(owned: owned);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Public vault',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: round.presentation.headlineZat,
-                  action: ScreenCopy.youSend,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  walletName: 'Public vault',
-                  detailsContent: const Text('Details'),
-                  onOpenDetails: (_) {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      _currentSaplingTransparentReview(owned: owned);
+      final source = independentNativeReview(
+        owned ? 'payments/owned-transparent.json' : 'payments/transparent.json',
+      ).review;
+      await pumpProductReview(tester, source, vaultName: 'Public vault');
       expect(find.text('Stays in'), owned ? findsOneWidget : findsNothing);
       expect(find.byType(PayeeCard), owned ? findsNothing : findsOneWidget);
       expect(
@@ -527,27 +432,7 @@ void main() {
       expect(round.memberCount, 2);
       expect(round.members.map((member) => member.ordinal), [0, 1]);
       capture.verifyUnchanged();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: round.internalOutputZat,
-                  action: ScreenCopy.youMove,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const Text('Full details'),
-                  onOpenDetails: (_) {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      await pumpProductReview(tester, source);
       expect(find.text('Stays in'), findsOneWidget);
       expect(
         find.text('Amounts moving between pools are public.'),
@@ -575,29 +460,10 @@ void main() {
     expect(member['opaque_zero_outputs'], isEmpty);
     addTearDown(() => expect(jsonEncode(source), originalSource));
     // Synthetic presentation only; the historical envelope remains refused.
-    final round = decode(signingRoundReviewFixture('ab' * 32, member));
+    final synthetic = signingRoundReviewFixture('ab' * 32, member);
+    final round = decode(synthetic);
     expect(round.network.name, 'mainnet');
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: VaultIdentityScope(
-              name: 'Vault 1',
-              shortId: null,
-              child: SigningIntentReview(
-                amountZat: round.presentation.headlineZat,
-                action: ScreenCopy.youSend,
-                roundReview: round,
-                accountName: AccountDisplayName.defaultAccount0,
-                detailsContent: const Text('Full details'),
-                onOpenDetails: (_) {},
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    await pumpProductReview(tester, synthetic);
     expect(find.text('Stays in'), findsOneWidget);
     expect(find.text(ScreenCopy.networkLabel), findsNothing);
     expect(find.text(ScreenCopy.zcashMainnet), findsNothing);

@@ -54,15 +54,15 @@ void main() {
       brightness: Brightness.light,
     ),
   ]) {
-    for (final (scenario, label, compactLabel) in const [
-      ('account', 'Show QR', null),
-      ('phrase-failure', 'Close', null),
-      ('address', 'Close', null),
-      ('request', 'Cancel scan', null),
-      ('preparation', 'Check this phone', null),
-      ('protection', 'Continue', null),
-      ('removal', 'Slide to remove', 'Remove vault'),
-      ('storage', 'Check again', null),
+    for (final (scenario, label) in const [
+      ('account', 'Show QR'),
+      ('phrase-failure', 'Close'),
+      ('address', 'Close'),
+      ('request', 'Cancel scan'),
+      ('preparation', 'Check this phone'),
+      ('protection', 'Continue'),
+      ('removal', 'Slide to remove'),
+      ('storage', 'Check again'),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
         tester,
@@ -206,8 +206,6 @@ void main() {
           expect(
             tester.getRect(dock).center.dy,
             greaterThan(viewport.size.height * .75),
-            reason:
-                'The full dock includes the separate dense-layout cancel row.',
           );
           expect(
             viewport.size.height - before.bottom,
@@ -218,7 +216,7 @@ void main() {
               VaultSemanticIds.accountExportShieldedOnly,
             ),
             'storage' => vaultControl(VaultSemanticIds.recoverySteps),
-            _ => find.byKey(const ValueKey('review-cancel-request')),
+            _ => primary,
           };
           if (scenario == 'account') {
             // Reveal only what is needed for the whole action to be tappable.
@@ -302,10 +300,9 @@ void main() {
           );
           expect(accounts.reveals, isEmpty);
         }
-        if (compactLabel != null) {
+        if (scenario == 'removal') {
           final slide = tester.widget<SlideToApprove>(primary);
           expect(slide.label, label);
-          expect(slide.compactLabel, compactLabel);
           expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
           expect(find.text(label).hitTestable(), findsOneWidget);
         }

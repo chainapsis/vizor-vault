@@ -1,15 +1,7 @@
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
-
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
-import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 
 import 'support/design_capture.dart';
@@ -17,6 +9,11 @@ import 'support/independent_native_review_fixtures.dart';
 
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+
+import 'support/product_review_harness.dart';
+
+import 'package:vizor_vault/features/signing/review/review_presentation.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 
 IndependentNativeReviewFixture fixture() =>
     independentNativeReview('sapling-self.json');
@@ -52,46 +49,21 @@ void main() {
           .where((o) => o.amountZat == 0)
           .map((o) => o.address)
           .toSet();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: VaultIdentityScope(
-                name: 'Vault 1',
-                shortId: null,
-                child: SigningIntentReview(
-                  amountZat: round.internalOutputZat,
-                  action: ScreenCopy.youMove,
-                  roundReview: round,
-                  accountName: AccountDisplayName.defaultAccount0,
-                  detailsContent: const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ),
-        ),
+      await pumpProductReview(tester, capture.review);
+      Finder address(String value) => find.byWidgetPredicate(
+        (w) =>
+            (w is VaultChunkedValue && w.value == value) ||
+            (w is AddressBlock && w.address == value),
       );
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is VaultChunkedValue && w.value == destination.address,
-        ),
-        findsOneWidget,
-      );
-      for (final address in padding.difference({destination.address})) {
-        expect(
-          find.byWidgetPredicate(
-            (w) => w is VaultChunkedValue && w.value == address,
-          ),
-          findsNothing,
-        );
+      for (final value in {...padding, destination.address}) {
+        expect(address(value), findsNothing);
       }
       expect(
-        find.byWidgetPredicate(
-          (w) => w is CurrentReviewActionAmount && w.amountZat == 1980000,
-        ),
-        findsOneWidget,
+        tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+        formatReviewZecAmount(1980000),
       );
+      await openProductReviewDetails(tester);
+      expect(address(destination.address), findsWidgets);
       expect(review.outputs.where((o) => o.amountZat == 0), isNotEmpty);
       expect(tester.takeException(), isNull);
     },

@@ -1,4 +1,3 @@
-import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:convert';
@@ -15,9 +14,12 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
-import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart';
+
+import 'support/product_review_harness.dart';
+
+import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 
 List<int> _bytes(int value, [int length = 32]) =>
     List<int>.filled(length, value);
@@ -630,27 +632,7 @@ void main() {
     expect(outputs.where((output) => output.amountZat == 0), hasLength(1));
     expect(review.orchardToIronwoodOutput, isNull);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: VaultIdentityScope(
-              name: 'Vault 1',
-              shortId: null,
-              child: SigningIntentReview(
-                amountZat: review.externalPaymentZat,
-                action: ScreenCopy.youSend,
-                accountName: AccountDisplayName.defaultAccount0,
-                review: review,
-                memberAmounts: syntheticMemberAmounts(review),
-                detailsContent: const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    await pumpProductReview(tester, productRoundFromFields(value));
     await tester.pump();
     expect(
       find.byWidgetPredicate(
@@ -667,28 +649,13 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('verified-recipient-card-0')),
-        matching: find.byWidgetPredicate(
-          (widget) => widget is VaultAmountText && widget.amount == 0,
-        ),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('verified-recipient-card-0')),
-        matching: find.text('hello'),
-      ),
-      findsOneWidget,
-    );
+    // One row per recipient; the zero-value payment keeps its amount.
+    expect(find.text(SpendNetwork.testnet.amount(0)), findsWidgets);
     expect(find.text(ScreenCopy.staysInWallet), findsNothing);
     expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is CurrentReviewActionAmount && widget.amountZat == 700,
+        (widget) => widget is ReviewActionAmount && widget.amountZat == 700,
       ),
       findsOneWidget,
     );

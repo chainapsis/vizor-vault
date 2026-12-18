@@ -144,8 +144,7 @@ class PaymentCollectionReview extends StatelessWidget {
               accountName: accountName,
               walletName: walletName,
               isPassphraseWallet: isPassphraseWallet,
-              detailsContent: const SizedBox.shrink(),
-              onOpenDetails: (_) => openPage(
+              onOpenDetails: () => openPage(
                 (back) => PaymentDetailsScreen(
                   review: spend,
                   coinFunding: member.coinFunding,

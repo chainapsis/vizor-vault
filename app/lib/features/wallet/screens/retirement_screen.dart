@@ -304,23 +304,15 @@ class _RetirementScreenState extends State<RetirementScreen> {
             child: ReviewApprovalDock(
               key: const ValueKey('retirement-primary-action-dock'),
               supportDetails: support,
-              showCancel: false,
               binding:
                   'wallet-removal-$_attempt-${controller.retirementBusy ? 'pending' : 'ready'}',
               enabled: !controller.retirementBusy,
               label: controller.retirementBusy
                   ? ScreenCopy.removingWallet
                   : ScreenCopy.slideToRemove,
-              compactLabel: controller.retirementBusy
-                  ? ScreenCopy.removingWallet
-                  : ScreenCopy.removeWallet,
-              cancelLabel: ScreenCopy.keepWallet,
               tone: ApprovalTone.destructive,
-              foundationAppearance: true,
               onCompleted: _approve,
-              onCancel: controller.closeRetirement,
               approvalSemanticsIdentifier: VaultSemanticIds.retirementApprove,
-              cancelSemanticsIdentifier: VaultSemanticIds.retirementKeep,
             ),
           )
         : null,

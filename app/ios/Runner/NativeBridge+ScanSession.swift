@@ -188,6 +188,11 @@ extension NativeBridge {
       terminalCancel: { [unowned self] token in
         self.rustAdmission.transition { vault_round_terminal_cancel(token) }
       },
+      cancelProtected: { [unowned self] completion in
+        self.vault.cancel { cleanup in
+          if case .success = cleanup { completion(true) } else { completion(false) }
+        }
+      },
       clearCamera: { [unowned self] alias in
         self.clearSigningRoundCamera(alias)
       },
@@ -797,18 +802,20 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid shared spend review cancellation.")); return
       }
       let alias = signingRounds.reviewScanAlias(id: request.id, reviewId: request.reviewId)
-      switch signingRounds.cancelReview(id: request.id, reviewId: request.reviewId) {
-      case .success(let value):
-        if let alias, unifiedScans.ownsSelectedCapture(handle: alias),
-           unifiedScans.hasSelectedCleanup(.request, id: request.id) {
-          completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
-            if closed { result(value) }
-            else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
-          }
-        } else if let alias {
-          scanPreviewPresentation.clearAndDrain(id: request.id, handle: alias) { result(value) }
-        } else { result(value) }
-      case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+      signingRounds.cancelReview(id: request.id, reviewId: request.reviewId) { cancelled in
+        switch cancelled {
+        case .success(let value):
+          if let alias, self.unifiedScans.ownsSelectedCapture(handle: alias),
+             self.unifiedScans.hasSelectedCleanup(.request, id: request.id) {
+            self.completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
+              if closed { result(value) }
+              else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
+            }
+          } else if let alias {
+            self.scanPreviewPresentation.clearAndDrain(id: request.id, handle: alias) { result(value) }
+          } else { result(value) }
+        case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+        }
       }
     case "concealSharedSpendResponse":
       guard let request = IOSSigningRoundRequest.conceal(call.arguments) else {

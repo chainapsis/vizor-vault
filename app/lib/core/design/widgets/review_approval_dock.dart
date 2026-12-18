@@ -6,77 +6,39 @@ class ReviewApprovalDock extends StatelessWidget {
     super.key,
     required this.binding,
     required this.onCompleted,
-    required this.onCancel,
     this.enabled = true,
-    this.showCancel = true,
     this.summary,
     this.supportDetails,
     this.progressLabel,
     this.progressDescription,
     this.onProgressChanged,
     this.label = ScreenCopy.slideToSign,
-    this.compactLabel,
-    this.cancelLabel = ScreenCopy.cancelRequest,
     this.tone = ApprovalTone.signing,
     this.presentationLabel,
-    this.foundationAppearance = false,
-    this.currentReviewAppearance = false,
     this.approvalSemanticsIdentifier,
-    this.cancelSemanticsIdentifier,
   });
 
   final String binding;
   final VoidCallback onCompleted;
-  final VoidCallback onCancel;
   final bool enabled;
-  final bool showCancel;
   final Widget? summary;
   final Widget? supportDetails;
   final String? progressLabel, progressDescription;
   final String label;
-  final String? compactLabel;
   final String? presentationLabel;
-  final bool foundationAppearance;
-  final bool currentReviewAppearance;
-  final String cancelLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
   final String? approvalSemanticsIdentifier;
-  final String? cancelSemanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
-    final cancel = Semantics(
-      identifier: cancelSemanticsIdentifier,
-      button: true,
-      label: cancelLabel,
-      onTap: onCancel,
-      child: ExcludeSemantics(
-        child: Material(
-          key: const ValueKey('review-cancel-request'),
-          color: context.raisedSurface,
-          borderRadius: BorderRadius.circular(VaultRadii.pill),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(VaultRadii.pill),
-            onTap: onCancel,
-            child: SizedBox.square(
-              dimension: VaultSizing.iconTarget,
-              child: const VaultIcon(VaultGlyph.close),
-            ),
-          ),
-        ),
-      ),
-    );
     final approval = progressLabel == null
         ? SlideToApprove(
             binding: binding,
             onCompleted: onCompleted,
             enabled: enabled,
             label: label,
-            compactLabel: compactLabel,
             presentationLabel: presentationLabel,
-            foundationAppearance: foundationAppearance,
-            currentReviewAppearance: currentReviewAppearance,
             tone: tone,
             onProgressChanged: onProgressChanged,
             semanticsIdentifier: approvalSemanticsIdentifier,
@@ -115,19 +77,7 @@ class ReviewApprovalDock extends StatelessWidget {
           summary,
           const SizedBox(height: VaultSpacing.sm),
         ],
-        Row(
-          children: [
-            if (showCancel) ...[
-              cancel,
-              SizedBox(
-                width: usesCompactConsentLayout(context)
-                    ? VaultSpacing.xs
-                    : VaultSpacing.sm,
-              ),
-            ],
-            Expanded(child: approval),
-          ],
-        ),
+        approval,
         if (progressLabel != null && progressDescription != null) ...[
           const SizedBox(height: 10),
           Text(
@@ -142,8 +92,6 @@ class ReviewApprovalDock extends StatelessWidget {
     final actions = supportDetails == null
         ? content
         : VaultSupportActions(details: supportDetails, actions: [content]);
-    return foundationAppearance && !currentReviewAppearance
-        ? Dock(children: [actions])
-        : VaultActionDock(child: actions);
+    return Dock(children: [actions]);
   }
 }

@@ -1,14 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
@@ -18,6 +15,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/approval_caption_visibility.dart';
+
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
 
 const output = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
 const source = String.fromEnvironment(
@@ -46,72 +45,6 @@ void main() {
   setUpAll(loadCaptureFonts);
   for (final dense in [false, true]) {
     testWidgets(
-      'short compact approval preserves the pending control footprint $dense',
-      (tester) async {
-        final size = dense ? const Size(320, 568) : const Size(375, 812);
-        tester.view
-          ..devicePixelRatio = 3
-          ..physicalSize = size * 3;
-        tester.platformDispatcher.textScaleFactorTestValue = dense ? 2 : 1;
-        addTearDown(tester.view.reset);
-        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        Widget subject(String? progress) => MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            bottomNavigationBar: ReviewApprovalDock(
-              binding: 'delegate',
-              showCancel: false,
-              label: 'Slide to delegate',
-              compactLabel: 'Delegate',
-              progressLabel: progress,
-              onCompleted: () {},
-              onCancel: () {},
-            ),
-          ),
-        );
-        await tester.pumpWidget(subject(null));
-        final dock = tester.getRect(find.byType(ReviewApprovalDock));
-        final readyPill = tester.getRect(find.byType(SlideToApprove));
-        await tester.pumpWidget(subject(ScreenCopy.enterWalletPasscode));
-        await tester.pump();
-        final pendingDock = tester.getRect(find.byType(ReviewApprovalDock));
-        expect(pendingDock.left, dock.left);
-        expect(pendingDock.right, dock.right);
-        expect(pendingDock.bottom, dock.bottom);
-        final caption = find.text(ScreenCopy.enterWalletPasscode);
-        final captionRect = tester.getRect(caption);
-        final pill = tester.getRect(
-          find.byKey(const ValueKey('review-approval-progress')),
-        );
-        final paragraph = tester.renderObject<RenderParagraph>(
-          find.descendant(of: caption, matching: find.byType(RichText)),
-        );
-        if (dense) {
-          expect(
-            pill.height,
-            moreOrLessEquals(
-              math.max(56, math.max(20, captionRect.height) + 28),
-            ),
-          );
-          expect(
-            pendingDock.height - dock.height,
-            moreOrLessEquals(pill.height - readyPill.height),
-          );
-        } else {
-          expect(pendingDock, dock);
-        }
-        expect(paragraph.text.style!.fontSize, 16);
-        expect(paragraph.textScaler.scale(16), dense ? 32 : 16);
-        expect(paragraph.didExceedMaxLines, isFalse);
-        expect(pill.contains(captionRect.topLeft), isTrue);
-        expect(pill.contains(captionRect.bottomRight), isTrue);
-        expect(pendingDock.top, greaterThanOrEqualTo(0));
-        expect(pendingDock.bottom, lessThanOrEqualTo(size.height));
-        expect(caption.hitTestable(), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
-    );
-    testWidgets(
       'compact caption keeps complete intent through pointer and assistive approval $dense',
       (tester) async {
         final semantics = tester.ensureSemantics();
@@ -123,19 +56,19 @@ void main() {
         addTearDown(tester.view.reset);
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         var completions = 0;
-        var cancellations = 0;
         const full = 'Slide to send 0.00075 ZEC';
         Widget subject(String binding) => MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
-            bottomNavigationBar: ReviewApprovalDock(
-              binding: binding,
-              label: full,
-              compactLabel: 'Send',
-              onCompleted: () => completions++,
-              onCancel: () => cancellations++,
-              approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
-              cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
+            bottomNavigationBar: Dock(
+              children: [
+                SlideToApprove(
+                  binding: binding,
+                  label: full,
+                  onCompleted: () => completions++,
+                  semanticsIdentifier: VaultSemanticIds.reviewApprove,
+                ),
+              ],
             ),
           ),
         );
@@ -143,8 +76,8 @@ void main() {
         final control = find.byKey(const ValueKey('slide-to-approve-control'));
         final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
         final text = find.byKey(const ValueKey('slide-to-approve-label'));
-        void checkIntent() {
-          expect(visibleApprovalCaption(tester.widget<Text>(text)), full);
+        void checkIntent({String visible = full}) {
+          expect(visibleApprovalCaption(tester.widget<Text>(text)), visible);
           expect(tester.getSemantics(find.byType(SlideToApprove)).label, full);
         }
 
@@ -159,27 +92,25 @@ void main() {
         checkIntent();
         final track = tester.getRect(control);
         final end = Offset(
-          track.right - tester.getSize(knob).width / 2 - 4,
+          track.right - tester.getSize(knob).width / 2,
           track.center.dy,
         );
         gesture = await tester.startGesture(tester.getCenter(knob));
         await gesture.moveTo(end);
-        await tester.pump();
+        await tester.pumpAndSettle();
         expect(completions, 0);
-        checkIntent();
+        checkIntent(visible: 'Release to confirm');
         await gesture.up();
         await tester.pumpAndSettle();
         expect(completions, 1);
         await tester.pumpWidget(subject('assistive'));
-        await tester.pump();
+        await tester.pumpAndSettle();
         checkIntent();
         tester.semantics.tap(
           vaultSemanticsControl(VaultSemanticIds.reviewApprove),
         );
         await tester.pumpAndSettle();
         expect(completions, 2);
-        await tester.tap(find.byKey(const ValueKey('review-cancel-request')));
-        expect(cancellations, 1);
         expect(tester.takeException(), isNull);
         semantics.dispose();
       },
@@ -266,26 +197,23 @@ void main() {
                           ],
                         ),
                       ),
-                      bottomNavigationBar: ReviewApprovalDock(
-                        binding: entry.key,
-                        label: entry.value,
-                        compactLabel: useCompactCaptions
-                            ? captions[entry.key]
-                            : null,
-                        onCompleted: () {},
-                        onCancel: () {},
+                      bottomNavigationBar: Dock(
+                        children: [
+                          SlideToApprove(
+                            binding: entry.key,
+                            label: entry.value,
+                            onCompleted: () {},
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
               );
               await tester.pumpAndSettle();
-              final dock = tester.getRect(find.byType(VaultActionDock));
+              final dock = tester.getRect(find.byType(Dock));
               final slider = tester.getRect(
                 find.byKey(const ValueKey('slide-to-approve-control')),
-              );
-              final cancel = tester.getRect(
-                find.byKey(const ValueKey('review-cancel-request')),
               );
               final label = find.byKey(
                 const ValueKey('slide-to-approve-label'),
@@ -325,18 +253,13 @@ void main() {
                 'dockFraction': dock.height / size.height,
                 'sliderHeight': slider.height,
                 'sliderWidth': slider.width,
-                'cancelSize': [cancel.width, cancel.height],
-                'sameRow': (slider.center.dy - cancel.center.dy).abs() < 1,
                 'labelLines': boxes.map((box) => box.top).toSet().length,
                 'labelFontSize': paragraph.text.style!.fontSize,
                 'labelScale': paragraph.textScaler.scale(16) / 16,
               };
               metrics.add(data);
               expect(tester.takeException(), isNull);
-              expect(cancel.width, greaterThanOrEqualTo(48));
-              expect(cancel.height, greaterThanOrEqualTo(48));
               expect(slider.height, greaterThanOrEqualTo(48));
-              expect(cancel.bottom, lessThanOrEqualTo(size.height - bottom));
               expect(slider.bottom, lessThanOrEqualTo(size.height - bottom));
               expect(paragraph.didExceedMaxLines, isFalse);
               expect(slider.contains(tester.getRect(label).topLeft), isTrue);

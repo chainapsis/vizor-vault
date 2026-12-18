@@ -35,7 +35,11 @@ extension SharedSpendTests {
     lazy var owner = try! gate.reserveOwner()
     var events: [[String: Any]] = []
     var aliases = 0
-    var cancelStatus: UInt32 = 0
+    var cancelStatus: UInt32 = 0, terminalStatus: UInt32 = 0, concealStatus: UInt32 = 0
+    var holdFinish = false
+    var signed: (() -> Void)?
+    var protectedCancels = 0, holdProtected = false
+    var protectedReleased: ((Bool) -> Void)?
     var holdPrepare = false, holdFrame = false, loseReceipt = false
     var receiptQuery: ((VaultRoundCommitResult) -> Void)?
     var receiptDeadline: TimeInterval?
@@ -51,13 +55,21 @@ extension SharedSpendTests {
       now: { 100 }, foreground: { true },
       acknowledge: { _, _ in XCTFail("Use the prepared handoff") },
       review: { _, _, _, _ in XCTFail("Use the prepared handoff") },
-      finish: { _, _, _, _, admit, done in admit(); done(.success(self.test.roundReplay(12).response)) },
+      finish: { _, _, _, _, admit, done in
+        admit()
+        let signed = { done(.success(self.test.roundReplay(12).response)) }
+        if self.holdFinish { self.signed = signed } else { signed() }
+      },
       redisplay: { _, _, _, _, done in done(.success(self.test.roundFrames())) },
       frame: { _, _, _, _, _, _, done in
         if self.holdFrame { self.frame = done } else { done(.failure(.unavailable)) }
       },
       cancelIntake: { _ in self.cancelStatus }, drainIntake: { _, done in self.drain = done },
-      concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+      concealRequest: { _ in self.concealStatus }, terminalCancel: { _ in self.terminalStatus },
+      cancelProtected: { done in
+        self.protectedCancels += 1
+        if self.holdProtected { self.protectedReleased = done } else { done(true) }
+      }, clearCamera: { _ in },
       makeAlias: { self.aliases += 1; return String(format: "%064llx", UInt64(self.aliases)) },
       event: { self.events.append($0) },
       preparedHandoff: .init(
@@ -107,10 +119,16 @@ extension SharedSpendTests {
       return alias
     }
 
-    func response() -> String {
+    func reviewed() -> [String: Any]? {
       let alias = capture()
       var ready: [String: Any]?
       rounds.acknowledgeHidden(id: id, handle: alias) { ready = try? $0.get() }
+      XCTAssertNotNil(ready)
+      return ready
+    }
+
+    func response() -> String {
+      let ready = reviewed()
       var response: [String: Any]?
       rounds.finish(id: id, reviewId: ready?["reviewId"] as? String ?? "",
                     binding: ready?["binding"] as? String ?? "") { response = try? $0.get() }
@@ -300,6 +318,217 @@ extension SharedSpendTests {
       XCTAssertEqual(Self.status(closed), "closed")
       f.assertRecovered()
       f.assertNotices(1)
+    }
+  }
+
+  func testClosingAnApprovedReviewWaitsForItsSigningWorker() {
+    onMain {
+      for late: UInt32 in [0, 9] {
+        let f = CleanupFixture(self)
+        let ready = f.reviewed()
+        let reviewId = ready?["reviewId"] as? String ?? ""
+        f.holdFinish = true
+        var finished: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.finish(id: f.id, reviewId: reviewId, binding: ready?["binding"] as? String ?? "") { finished = $0 }
+        // Rust keeps the closing round while the signature is produced.
+        f.terminalStatus = 4
+        var closed: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.terminate(id: f.id) { closed = $0 }
+        XCTAssertNil(closed)
+        XCTAssertNotNil(f.retire)
+        f.assertStillBlocking()
+        // A signature that arrives during the close is never shown.
+        f.signed?()
+        XCTAssertEqual(Self.failure(finished), .cancelled)
+        f.assertStillBlocking()
+
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        var joined: Result<[String: Any], IOSVaultFailure>?, cancelled: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.terminate(id: f.id) { joined = $0 }
+        f.assertNotices(2)
+        f.rounds.cancelReview(id: f.id, reviewId: reviewId) { cancelled = $0 }
+        f.assertNotices(3)
+        f.rounds.interrupt()
+        f.assertNotices(3)
+        XCTAssertNil(closed); XCTAssertNil(joined); XCTAssertNil(cancelled)
+        f.assertStillBlocking()
+
+        f.retire?(late)
+        if late == 0 {
+          XCTAssertEqual(Self.status(closed), "closed"); XCTAssertEqual(Self.status(joined), "closed")
+          XCTAssertEqual(Self.status(cancelled), "cancelled")
+          f.assertRecovered()
+        } else {
+          for result in [closed, joined, cancelled] { XCTAssertEqual(Self.failure(result), .storage) }
+          f.assertFaulted()
+        }
+      }
+    }
+  }
+
+  /// Android: cancelReview drains the request, cancels protected work, and
+  /// only then answers cancelled.
+  func testCancellingAReviewWhileSigningWaitsForNativeAndProtectedWork() {
+    onMain {
+      for concealed: UInt32 in [0, 4] { for released in [true, false] {
+        let f = CleanupFixture(self)
+        let ready = f.reviewed()
+        let reviewId = ready?["reviewId"] as? String ?? ""
+        f.holdFinish = true; f.holdProtected = true
+        var finished: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.finish(id: f.id, reviewId: reviewId, binding: ready?["binding"] as? String ?? "") { finished = $0 }
+        f.concealStatus = concealed; f.terminalStatus = concealed
+        var cancelled: Result<[String: Any], IOSVaultFailure>?, closed: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.cancelReview(id: f.id, reviewId: reviewId) { cancelled = $0 }
+        if concealed == 4 {
+          XCTAssertEqual(f.protectedCancels, 0, "Native retirement settles first")
+          f.retire?(0)
+        }
+        XCTAssertEqual(f.protectedCancels, 1)
+        XCTAssertNil(cancelled, "Protected work has not been released")
+        f.rounds.terminate(id: f.id) { closed = $0 }
+        XCTAssertEqual(f.protectedCancels, 1, "A joining close starts no second cancellation")
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        f.assertStillBlocking()
+        f.signed?()
+        XCTAssertEqual(Self.failure(finished), .cancelled)
+        XCTAssertNil(cancelled)
+
+        f.protectedReleased?(released)
+        if released {
+          XCTAssertEqual(Self.status(cancelled), "cancelled")
+          XCTAssertEqual((try? cancelled?.get())?["retained"] as? Bool, false)
+          XCTAssertEqual(Self.status(closed), "closed")
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(Self.failure(cancelled), .storage); XCTAssertEqual(Self.failure(closed), .storage)
+          f.assertFaulted()
+        }
+      }}
+    }
+  }
+
+  func testClosingWhileSigningCancelsProtectedWorkBeforeReporting() {
+    onMain {
+      let f = CleanupFixture(self)
+      let ready = f.reviewed()
+      f.holdFinish = true; f.holdProtected = true
+      f.rounds.finish(id: f.id, reviewId: ready?["reviewId"] as? String ?? "",
+                      binding: ready?["binding"] as? String ?? "") { _ in }
+      var closed: Result<[String: Any], IOSVaultFailure>?
+      f.rounds.terminate(id: f.id) { closed = $0 }
+      XCTAssertEqual(f.protectedCancels, 1)
+      XCTAssertNil(closed)
+      f.assertStillBlocking()
+      f.protectedReleased?(true)
+      XCTAssertEqual(Self.status(closed), "closed")
+      f.assertRecovered()
+    }
+  }
+
+  func testACloseThatSettlesFirstStillAnswersTheSigningCall() {
+    onMain {
+      let f = CleanupFixture(self)
+      let ready = f.reviewed()
+      f.holdFinish = true
+      var replies: [Result<[String: Any], IOSVaultFailure>] = []
+      f.rounds.finish(id: f.id, reviewId: ready?["reviewId"] as? String ?? "",
+                      binding: ready?["binding"] as? String ?? "") { replies.append($0) }
+      f.terminalStatus = 4
+      f.rounds.terminate(id: f.id) { _ in }
+      f.retire?(0)
+      XCTAssertFalse(f.rounds.hasOwner)
+      f.signed?(); f.signed?()
+      XCTAssertEqual(replies.map { Self.failure($0) }, [.cancelled])
+      f.assertRecovered()
+    }
+  }
+
+  func testBackgroundExitOfAResponseWaitsForAPendingNativeClose() {
+    onMain {
+      for late: UInt32 in [0, 9] {
+        let f = CleanupFixture(self)
+        _ = f.response()
+        f.terminalStatus = 4
+        f.rounds.interrupt()
+        XCTAssertFalse(f.rounds.hasPrivatePresentation, "The response is hidden at once")
+        f.assertStillBlocking()
+        var closed: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.terminate(id: f.id) { closed = $0 }
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        XCTAssertNil(closed)
+        f.retire?(late)
+        if late == 0 {
+          XCTAssertEqual(Self.status(closed), "closed")
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(Self.failure(closed), .storage)
+          f.assertFaulted()
+        }
+      }
+    }
+  }
+
+  func testClosesDuringAPendingScanCancellationJoinItsRelease() {
+    onMain {
+      for late: UInt32 in [0, 9] {
+        let f = CleanupFixture(self)
+        let scan = try! f.rounds.adopt(id: f.id, begin: roundScan(10), storageOwner: f.owner).get()
+        // The interrupted scan keeps its scanning phase while Rust is pending.
+        f.cancelStatus = 4
+        f.rounds.interrupt()
+        XCTAssertNotNil(f.drain)
+        f.assertStillBlocking()
+        var replies: [Result<[String: Any], IOSVaultFailure>] = []
+        f.rounds.terminate(id: f.id) { replies.append($0) }
+        f.rounds.terminate(id: f.id) { replies.append($0) }
+        f.rounds.cancelScan(id: f.id, handle: scan.handle) { replies.append($0) }
+        XCTAssertTrue(replies.isEmpty)
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        f.rounds.terminate(id: f.id) { replies.append($0) }
+        f.assertNotices(2)
+        XCTAssertTrue(replies.isEmpty)
+        f.assertStillBlocking()
+
+        f.drain?(late)
+        XCTAssertEqual(replies.count, 4)
+        if late == 0 {
+          XCTAssertEqual(replies.compactMap { Self.status($0) }, ["closed", "closed", "revoked", "closed"])
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(replies.compactMap { Self.failure($0) }, Array(repeating: .storage, count: 4))
+          f.assertFaulted()
+        }
+      }
+    }
+  }
+
+  func testCancellingAReviewWaitsForAPendingNativeRetirement() {
+    onMain {
+      for late: UInt32 in [0, 9] {
+        let f = CleanupFixture(self)
+        let reviewId = f.reviewed()?["reviewId"] as? String ?? ""
+        f.concealStatus = 4; f.terminalStatus = 4
+        var cancelled: Result<[String: Any], IOSVaultFailure>?
+        f.rounds.cancelReview(id: f.id, reviewId: reviewId) { cancelled = $0 }
+        XCTAssertNil(cancelled)
+        f.assertStillBlocking()
+        f.schedule.advance(IOSProtectedAction.seconds)
+        f.assertNotices(1)
+        f.retire?(late)
+        if late == 0 {
+          XCTAssertEqual(Self.status(cancelled), "cancelled")
+          XCTAssertEqual((try? cancelled?.get())?["retained"] as? Bool, false)
+          f.assertRecovered()
+        } else {
+          XCTAssertEqual(Self.failure(cancelled), .storage)
+          f.assertFaulted()
+        }
+      }
     }
   }
 

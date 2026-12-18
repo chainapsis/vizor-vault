@@ -5,7 +5,6 @@ import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'action_dock.dart';
 import 'task_components.dart' show VaultSupportActions;
 import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
@@ -13,10 +12,8 @@ import '../theme/design_tokens.dart';
 import '../haptics.dart';
 import '../motion/swap.dart';
 import '../theme/theme.dart';
-import 'vault_icon.dart';
 import 'metal_knob.dart';
 import 'step_scaffold.dart' show Dock;
-import '../theme/tokens.dart';
 
 part 'approval_track_paint.dart';
 part 'review_approval_dock.dart';
@@ -40,12 +37,9 @@ class SlideToApprove extends StatefulWidget {
     this.enabled = true,
     this.onProgressChanged,
     this.label = ScreenCopy.slideToSign,
-    this.compactLabel,
     this.presentationLabel,
     this.tone = ApprovalTone.signing,
     this.semanticsIdentifier,
-    this.foundationAppearance = false,
-    this.currentReviewAppearance = false,
   });
 
   final String binding;
@@ -53,18 +47,10 @@ class SlideToApprove extends StatefulWidget {
   final bool enabled;
   final String label;
 
-  /// Optional compact visual caption; [label] always remains the semantic intent.
-  final String? compactLabel;
   final String? presentationLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
   final String? semanticsIdentifier;
-
-  /// Uses the shared review palette with the same approval admission.
-  final bool foundationAppearance;
-
-  /// Retains the current native-review paint within the shared review palette.
-  final bool currentReviewAppearance;
 
   @override
   State<SlideToApprove> createState() => _SlideToApproveState();
@@ -73,14 +59,7 @@ class SlideToApprove extends StatefulWidget {
 class _SlideToApproveState extends State<SlideToApprove>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _completionThreshold = 0.95;
-  bool get _designedFoundation =>
-      widget.foundationAppearance && !widget.currentReviewAppearance;
-  double get _knobDiameter => _designedFoundation
-      ? 64
-      : widget.foundationAppearance
-      ? 56
-      : VaultSizing.slider - 8;
-  double get _knobInset => _designedFoundation ? 0 : 4;
+  static const _knobDiameter = 64.0;
   static const _knobHitSlop = 8.0;
   static const _verticalToleranceInTrackHeights = 1.5;
 
@@ -184,78 +163,66 @@ class _SlideToApproveState extends State<SlideToApprove>
         : null;
   }
 
-  String _visibleLabel(BuildContext context) => _approvalVisibleLabel(
-    context,
-    widget.presentationLabel ?? widget.label,
-    widget.compactLabel,
-  );
+  String _visibleLabel(BuildContext context) =>
+      widget.presentationLabel ?? widget.label;
 
   double _trackHeight(BuildContext context, double availableWidth) {
-    if (_designedFoundation) {
-      double measure(String label) {
-        final width = math.max(1.0, availableWidth - 136);
-        final caption = _approvalCaption(
-          context,
-          width,
-          label,
-          textStyle: context.type.headline,
-        );
-        final painter = TextPainter(
-          text: caption.span,
-          textDirection: Directionality.of(context),
-          textAlign: TextAlign.center,
-          textScaler: MediaQuery.textScalerOf(context),
-        )..setPlaceholderDimensions(caption.dimensions);
-        painter.layout(maxWidth: width);
-        final textHeight = painter.height;
-        final boxes = painter.getBoxesForSelection(
-          TextSelection(baseOffset: 0, extentOffset: painter.plainText.length),
-        );
-        final textLeft = 68 + (width - painter.width) / 2;
-        painter.dispose();
-        bool fits(double height) {
-          final clip = RRect.fromRectAndRadius(
-            Rect.fromLTWH(0, 0, availableWidth, height),
-            Radius.circular(height / 2),
-          ).scaleRadii();
-          final offset = Offset(textLeft, (height - textHeight) / 2);
-          return boxes.every((box) {
-            final rect = box.toRect().shift(offset);
-            return [
-              rect.topLeft,
-              rect.topRight,
-              rect.bottomLeft,
-              rect.bottomRight,
-            ].every(clip.contains);
-          });
-        }
-
-        var low = math.max(64.0, textHeight + 16);
-        if (fits(low)) return low;
-        var high = math.max(low, textHeight + availableWidth);
-        for (var step = 0; step < 12; step++) {
-          final middle = (low + high) / 2;
-          if (fits(middle)) {
-            high = middle;
-          } else {
-            low = middle;
-          }
-        }
-        return high.ceilToDouble();
+    double measure(String label) {
+      final width = math.max(1.0, availableWidth - 136);
+      final caption = _approvalCaption(
+        context,
+        width,
+        label,
+        textStyle: context.type.headline,
+      );
+      final painter = TextPainter(
+        text: caption.span,
+        textDirection: Directionality.of(context),
+        textAlign: TextAlign.center,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..setPlaceholderDimensions(caption.dimensions);
+      painter.layout(maxWidth: width);
+      final textHeight = painter.height;
+      final boxes = painter.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: painter.plainText.length),
+      );
+      final textLeft = 68 + (width - painter.width) / 2;
+      painter.dispose();
+      bool fits(double height) {
+        final clip = RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, 0, availableWidth, height),
+          Radius.circular(height / 2),
+        ).scaleRadii();
+        final offset = Offset(textLeft, (height - textHeight) / 2);
+        return boxes.every((box) {
+          final rect = box.toRect().shift(offset);
+          return [
+            rect.topLeft,
+            rect.topRight,
+            rect.bottomLeft,
+            rect.bottomRight,
+          ].every(clip.contains);
+        });
       }
 
-      return math.max(
-        measure(_visibleLabel(context)),
-        measure('Release to confirm'),
-      );
+      var low = math.max(64.0, textHeight + 16);
+      if (fits(low)) return low;
+      var high = math.max(low, textHeight + availableWidth);
+      for (var step = 0; step < 12; step++) {
+        final middle = (low + high) / 2;
+        if (fits(middle)) {
+          high = middle;
+        } else {
+          low = middle;
+        }
+      }
+      return high.ceilToDouble();
     }
-    final fitted = _approvalTrackHeight(
-      context,
-      availableWidth,
-      _visibleLabel(context),
-      _knobDiameter,
+
+    return math.max(
+      measure(_visibleLabel(context)),
+      measure('Release to confirm'),
     );
-    return widget.foundationAppearance ? math.max(64.0, fitted) : fitted;
   }
 
   void _completeIntent() {
@@ -271,10 +238,8 @@ class _SlideToApproveState extends State<SlideToApprove>
     _position
       ..stop()
       ..value = 1;
-    if (_designedFoundation) {
-      _settlement.value = visualStart;
-      _settleFoundation(_settlement, 1, response: .22);
-    }
+    _settlement.value = visualStart;
+    _settle(_settlement, 1, response: .22);
     setState(() {});
     widget.onCompleted();
     Haptics.success();
@@ -293,20 +258,14 @@ class _SlideToApproveState extends State<SlideToApprove>
     if (resetPosition && _position.value != 0) {
       if (!animate || VaultMotion.reduced(context)) {
         _position.value = 0;
-      } else if (_designedFoundation) {
-        _settleFoundation(_position, 0, response: .34);
       } else {
-        _position.animateBack(
-          0,
-          duration: VaultMotion.feedback,
-          curve: VaultMotion.exit,
-        );
+        _settle(_position, 0, response: .34);
       }
     }
     if (notify && hadIntent) setState(() {});
   }
 
-  void _settleFoundation(
+  void _settle(
     AnimationController controller,
     double target, {
     required double response,
@@ -358,7 +317,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     final local = box.globalToLocal(event.position);
     // A canceled slide must finish returning before another can begin.
     if (_position.value != 0) return false;
-    final center = Offset(_knobInset + _knobDiameter / 2, box.size.height / 2);
+    final center = Offset(_knobDiameter / 2, box.size.height / 2);
     return Rect.fromCenter(
       center: center,
       width: _knobDiameter,
@@ -408,7 +367,7 @@ class _SlideToApproveState extends State<SlideToApprove>
             box.size.height * _verticalToleranceInTrackHeights) {
       return null;
     }
-    final travel = box.size.width - _knobDiameter - _knobInset * 2;
+    final travel = box.size.width - _knobDiameter;
     if (travel <= 0) return null;
     if (local.dx >= box.size.width) return 1;
     return ((local.dx - _dragStartX) / travel).clamp(0.0, 1.0);
@@ -436,44 +395,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     if (_activePointer == event.pointer) _cancelIntent();
   }
 
-  Widget _label(
-    BuildContext context,
-    Color color,
-    double knobDiameter, {
-    Key? key,
-  }) => Opacity(
-    // Fade before the handle reaches the lettering; the control owns semantics.
-    opacity: _completed ? 0 : (1 - _position.value / .6).clamp(0.0, 1.0),
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
-      child: Center(
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final label = _visibleLabel(context);
-            final caption = _approvalCaption(
-              context,
-              bounds.maxWidth,
-              label,
-              color: color,
-            );
-            return Text.rich(
-              caption.span,
-              key: key,
-              textAlign: TextAlign.center,
-              semanticsLabel: label,
-              style: caption.span.style,
-            );
-          },
-        ),
-      ),
-    ),
-  );
-
-  Widget _foundationLabel(
-    BuildContext context,
-    Color color, {
-    bool shimmer = false,
-  }) {
+  Widget _label(BuildContext context, Color color, {bool shimmer = false}) {
     final c = context.colors;
     final destructive = widget.tone == ApprovalTone.destructive;
     final armed = _dragging && _position.value >= _completionThreshold;
@@ -533,7 +455,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     );
   }
 
-  Widget _foundationTrack(BuildContext context, double height, double travel) {
+  Widget _track(BuildContext context, double height, double travel) {
     final c = context.colors;
     final destructive = widget.tone == ApprovalTone.destructive;
     final x = travel * (_completed ? _settlement.value : _position.value);
@@ -544,13 +466,11 @@ class _SlideToApproveState extends State<SlideToApprove>
     // actual painted stadium, including the area above/below the knob.
     final barWidth = expanded && x == 0 ? 0.0 : _knobDiameter + x;
     final onBar = Stack(
-      children: [
-        _foundationLabel(context, destructive ? c.canvas : c.onPrimary),
-      ],
+      children: [_label(context, destructive ? c.canvas : c.onPrimary)],
     );
     return Stack(
       children: [
-        _foundationLabel(context, c.inkSecondary, shimmer: true),
+        _label(context, c.inkSecondary, shimmer: true),
         Positioned(
           left: 0,
           top: 0,
@@ -591,44 +511,10 @@ class _SlideToApproveState extends State<SlideToApprove>
   @override
   Widget build(BuildContext context) {
     final interactive = widget.enabled && !_completed;
-    final scheme = Theme.of(context).colorScheme;
-    final fill = switch (widget.tone) {
-      ApprovalTone.signing => scheme.primary,
-      ApprovalTone.neutral => scheme.primary,
-      ApprovalTone.destructive => VaultColors.light.dangerInk,
-    };
-    final foundation = widget.foundationAppearance ? context.colors : null;
-    final destructive = widget.tone == ApprovalTone.destructive;
-    final held = _completed || _dragging;
-    final trackColor = foundation == null
-        ? fill
-        : _designedFoundation && destructive
-        ? Color.alphaBlend(foundation.dangerWash, foundation.surfaceSunken)
-        : foundation.surfaceSunken;
-    final knobColor = foundation == null
-        ? (destructive ? VaultColors.light.dangerSoft : scheme.onPrimary)
-        : destructive
-        ? foundation.danger
-        : held
-        ? foundation.primaryPressed
-        : foundation.primary;
-    final glyphColor = foundation == null
-        ? (destructive ? fill : scheme.primary)
-        : destructive
-        ? foundation.canvas
-        : held
-        ? const Color(0xfff7f7f7)
-        : foundation.onPrimary;
-    final labelColor =
-        foundation?.inkSecondary ??
-        (destructive ? Colors.white : scheme.onPrimary);
-    final trailOpacity = foundation != null
-        ? .14
-        : Theme.of(context).brightness == Brightness.dark
-        ? .12
-        : widget.tone == ApprovalTone.destructive
-        ? .20
-        : .16;
+    final c = context.colors;
+    final trackColor = widget.tone == ApprovalTone.destructive
+        ? Color.alphaBlend(c.dangerWash, c.surfaceSunken)
+        : c.surfaceSunken;
     return Semantics(
       identifier: widget.semanticsIdentifier,
       button: true,
@@ -650,14 +536,9 @@ class _SlideToApproveState extends State<SlideToApprove>
               if (!_dragging) _cancelIntent();
             },
             child: AnimatedOpacity(
-              duration: _designedFoundation ? VaultMotion.quick : Duration.zero,
+              duration: VaultMotion.quick,
               curve: VaultMotion.easeOut,
-              opacity:
-                  widget.enabled || (foundation != null && !_designedFoundation)
-                  ? 1
-                  : foundation != null
-                  ? .4
-                  : .5,
+              opacity: widget.enabled ? 1 : .4,
               child: Listener(
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: _handlePointerDown,
@@ -679,11 +560,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                           key: const ValueKey('slide-to-approve-control'),
                           decoration: BoxDecoration(
                             color: trackColor,
-                            borderRadius: BorderRadius.circular(
-                              _designedFoundation
-                                  ? height / 2
-                                  : VaultRadii.approval,
-                            ),
+                            borderRadius: BorderRadius.circular(height / 2),
                             boxShadow:
                                 _focusNode.hasFocus &&
                                     FocusManager.instance.highlightMode ==
@@ -704,104 +581,16 @@ class _SlideToApproveState extends State<SlideToApprove>
                                 : const [],
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              _designedFoundation
-                                  ? height / 2
-                                  : VaultRadii.approval,
-                            ),
+                            borderRadius: BorderRadius.circular(height / 2),
                             child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                final travel = math.max(
+                              builder: (context, constraints) => _track(
+                                context,
+                                height,
+                                math.max(
                                   0.0,
-                                  constraints.maxWidth -
-                                      _knobDiameter -
-                                      _knobInset * 2,
-                                );
-                                if (_designedFoundation) {
-                                  return _foundationTrack(
-                                    context,
-                                    height,
-                                    travel,
-                                  );
-                                }
-                                final fillWidth =
-                                    _position.value == 0 ||
-                                        _completed ||
-                                        VaultMotion.reduced(context)
-                                    ? 0.0
-                                    : math.min(
-                                        constraints.maxWidth,
-                                        4 +
-                                            _knobDiameter +
-                                            travel * _position.value,
-                                      );
-                                return Stack(
-                                  children: [
-                                    Positioned.fill(
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: SizedBox(
-                                          key: const ValueKey(
-                                            'slide-to-approve-progress',
-                                          ),
-                                          width: fillWidth,
-                                          height: double.infinity,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              color: knobColor.withValues(
-                                                alpha: trailOpacity,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    VaultRadii.approval,
-                                                  ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    _label(
-                                      context,
-                                      labelColor,
-                                      _knobDiameter,
-                                      key: const ValueKey(
-                                        'slide-to-approve-label',
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: 4 + travel * _position.value,
-                                      top: (height - _knobDiameter) / 2,
-                                      child: foundation != null
-                                          ? MetalKnob(
-                                              key: const ValueKey(
-                                                'slide-to-approve-knob',
-                                              ),
-                                              size: _knobDiameter,
-                                              done: _completed,
-                                              destructive:
-                                                  widget.tone ==
-                                                  ApprovalTone.destructive,
-                                            )
-                                          : DecoratedBox(
-                                              key: const ValueKey(
-                                                'slide-to-approve-knob',
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: knobColor,
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: SizedBox.square(
-                                                dimension: _knobDiameter,
-                                                child: VaultIcon(
-                                                  VaultGlyph.arrowRight,
-                                                  color: glyphColor,
-                                                ),
-                                              ),
-                                            ),
-                                    ),
-                                  ],
-                                );
-                              },
+                                  constraints.maxWidth - _knobDiameter,
+                                ),
+                              ),
                             ),
                           ),
                         ),

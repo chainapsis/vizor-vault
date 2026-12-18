@@ -177,9 +177,9 @@ void main() {
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
     });
 
-    for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
-      ('account-consent', 'Show QR', null, 'Back'),
-      ('removal-consent', 'Slide to remove', 'Remove vault', 'Keep vault'),
+    for (final (scene, fullLabel, cancelLabel) in const [
+      ('account-consent', 'Show QR', 'Back'),
+      ('removal-consent', 'Slide to remove', 'Keep vault'),
     ]) {
       testWidgets('$scene approval ${viewport.name}', (tester) async {
         configureCaptureViewport(
@@ -227,12 +227,7 @@ void main() {
             isNotNull,
           );
         } else {
-          expect(
-            tester
-                .widget<SlideToApprove>(find.byType(SlideToApprove))
-                .compactLabel,
-            compactLabel,
-          );
+          expect(find.byType(SlideToApprove), findsOneWidget);
         }
         expect(find.text(expectedVisualLabel).hitTestable(), findsOneWidget);
         expect(find.bySemanticsLabel(fullLabel).hitTestable(), findsOneWidget);

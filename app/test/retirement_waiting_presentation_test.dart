@@ -144,7 +144,6 @@ void main() {
           );
           expect(slide.enabled, isFalse);
           expect(slide.label, ScreenCopy.removingWallet);
-          expect(slide.compactLabel, ScreenCopy.removingWallet);
           expect(
             tester
                 .getSemantics(approval())
