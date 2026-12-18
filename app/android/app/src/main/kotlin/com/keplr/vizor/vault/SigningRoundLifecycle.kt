@@ -458,7 +458,10 @@ internal sealed class SigningRoundLifecycle(
         val capture = scan.capture
         val key = scan.captureBinding
         if (capture != null && key != null) {
-            val mailbox = capture.selectedMailbox ?: return false
+            val mailbox = capture.selectedMailbox ?: when (phase) {
+                "error" -> return false
+                else -> fail(VaultFailureCode.STORAGE)
+            }
             val accepted = when (phase) {
                 "scanProgress" -> mailbox.progress(key, scan.unique, scan.expected)
                 "scanReady" -> mailbox.ready(key, scan.unique, scan.expected)
