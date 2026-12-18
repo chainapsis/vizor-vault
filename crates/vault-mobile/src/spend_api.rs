@@ -1335,6 +1335,8 @@ struct StrictPresentation {
     recipient_count: usize,
     external_outgoing_zat: u64,
     unlisted_change_zat: u64,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    vault_funds_zat: Option<u64>,
 }
 }
 
@@ -1414,6 +1416,7 @@ fn strict_round_review_json(
         || content.presentation.recipient_count != expected_presentation.recipient_count
         || content.presentation.external_outgoing_zat != expected_presentation.external_outgoing_zat
         || content.presentation.unlisted_change_zat != expected_presentation.unlisted_change_zat
+        || content.presentation.vault_funds_zat != expected_presentation.vault_funds_zat
         || content.members.len() != expected_members.len()
         || content.members.len() != value.member_count as usize
         || content.pools.len() != facts.pools.len()

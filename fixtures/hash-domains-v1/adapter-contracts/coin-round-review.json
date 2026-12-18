@@ -122,7 +122,8 @@
         "external_outgoing_zat": 1440000,
         "headline_zat": 490000,
         "recipient_count": 2,
-        "unlisted_change_zat": 0
+        "unlisted_change_zat": 0,
+        "vault_funds_zat": 550000
       }
     },
     {

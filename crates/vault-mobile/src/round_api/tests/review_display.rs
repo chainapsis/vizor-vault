@@ -646,6 +646,7 @@ fn linked_tex_display_matches_live_owner() {
             "temporary_zat": intermediate,
             "recipient_address": destination["address"],
             "recipient_zat": destination["amount_zat"],
+            "vault_funds_zat": intermediate + a["fee_zat"].as_u64().unwrap(),
             "transfer_fee_zat": a["fee_zat"],
             "payment_fee_zat": b["fee_zat"],
             "network_fee_zat": typed["fee_zat"],
@@ -653,9 +654,27 @@ fn linked_tex_display_matches_live_owner() {
             "total_leaving_zat": typed["total_leaving_zat"],
             "own_payments": [{"address":a["recipients"][0]["address"], "amount_zat":a["recipients"][0]["amount_zat"]}],
         });
+        assert_eq!(
+            shown["content"]["presentation"]["vault_funds_zat"],
+            display["vault_funds_zat"]
+        );
         write(path, json!({"review": shown, "display": display}));
         drop(snapshot);
         terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+    // The strict read-back refuses tampered, missing or unexpected funds.
+    for value in [Some(json!(1)), None] {
+        crate::spend_api::mutate_next_round_projection(Box::new(move |actual| {
+            let shown = actual["content"]["presentation"].as_object_mut().unwrap();
+            shown.remove("vault_funds_zat").unwrap();
+            if let Some(value) = value {
+                shown.insert("vault_funds_zat".into(), value);
+            }
+        }));
+        assert!(matches!(
+            prepare_request(request(&pair.child.pczt), policy(), limits()),
+            Err(VaultNativeStatus::BindingMismatch)
+        ));
     }
     let over = wallet
         .tex_child(&pair.payment, pair.recipient, intermediate)

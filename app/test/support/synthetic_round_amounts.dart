@@ -37,6 +37,13 @@ Map<String, dynamic> withSyntheticRoundAmounts(Map<String, dynamic> round) {
       (pool as Map)['external_output_zat'] as int,
   ].fold<int>(0, (sum, value) => sum + value);
   presentation['unlisted_change_zat'] = shown ? unlisted : 0;
+  presentation.remove('vault_funds_zat');
+  if (presentation['action'] == 'tex_payment') {
+    final transfer = (content['members'] as List).first as Map;
+    presentation['vault_funds_zat'] =
+        (edges.single['value_zat'] as int) +
+        ((transfer['review'] as Map)['fee_zat'] as int);
+  }
   return round;
 }
 

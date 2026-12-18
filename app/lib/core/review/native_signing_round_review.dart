@@ -422,6 +422,7 @@ final class PaymentPresentation {
     this.publicRecipientCount,
     this.externalOutgoingZat,
     this.unlistedChangeZat,
+    this.vaultFundsZat,
   );
 
   final PaymentAction action;
@@ -436,6 +437,9 @@ final class PaymentPresentation {
 
   /// Round change outside the shown destinations and verified intermediates.
   final int unlistedChangeZat;
+
+  /// The temporary-address transfer and its fee, only for a TEX payment.
+  final int? vaultFundsZat;
 
   factory PaymentPresentation._decode(Object? raw, {required bool coinFunded}) {
     final value = _object(raw);
@@ -458,12 +462,14 @@ final class PaymentPresentation {
     final batch =
         warning == CoinWarning.batchPayment ||
         warning == CoinWarning.batchPaymentCrossPool;
+    final tex = value['action'] == 'tex_payment';
     _keys(value, {
       'action',
       'headline_zat',
       'recipient_count',
       'external_outgoing_zat',
       'unlisted_change_zat',
+      if (tex) 'vault_funds_zat',
       if (coinFunded) ...{'coin_funding', 'coin_warning'},
       if (batch) 'public_recipient_count',
     });
@@ -485,6 +491,7 @@ final class PaymentPresentation {
       batch ? _uint(value['public_recipient_count'], recipients) : null,
       _uint(value['external_outgoing_zat'], _maximumMoney),
       _uint(value['unlisted_change_zat'], _maximumMoney),
+      tex ? _uint(value['vault_funds_zat'], _maximumMoney) : null,
     );
   }
 }

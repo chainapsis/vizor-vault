@@ -62,6 +62,10 @@ pub(super) struct Presentation {
     pub(super) external_outgoing_zat: u64,
     /// Owned change outside the shown destinations and verified intermediates.
     pub(super) unlisted_change_zat: u64,
+    /// What a linked TEX payment takes from the vault to fund its temporary
+    /// address: that transfer and its fee.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) vault_funds_zat: Option<u64>,
 }
 
 /// Display-only amounts of one verified member. They are derived from that
@@ -379,6 +383,13 @@ pub(super) fn presentation(
     } else {
         (Action::Move, owned)
     };
+    let vault_funds_zat = if action == Action::TexPayment {
+        let mut funds = edges[0].value_zat();
+        add(&mut funds, members[0].review.source.fee_zat)?;
+        Some(funds)
+    } else {
+        None
+    };
     let transfers = edges
         .iter()
         .filter(|e| e.pool() == vault_protocol::PoolId::Transparent)
@@ -420,5 +431,6 @@ pub(super) fn presentation(
         recipient_count: recipients,
         external_outgoing_zat,
         unlisted_change_zat: unlisted_round_change(members, edges)?,
+        vault_funds_zat,
     })
 }

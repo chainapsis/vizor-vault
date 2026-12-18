@@ -18,6 +18,7 @@ import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_details.dart'
     show SpendRetainedSummary;
+import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/independent_adapter_fixtures.dart';
@@ -246,6 +247,22 @@ void main() {
       }
     });
   }
+
+  testWidgets('a TEX route presents Rust vault funds', (tester) async {
+    final source = coinRoundCapture('linked_tex');
+    final round = _decode(source);
+    final funds = _presentation(source, 'vault_funds_zat');
+    await _pump(tester, TexPaymentRoute.forRound(round)!);
+    expect(find.text(round.network.amount(funds)), findsOneWidget);
+    for (final edit in [
+      (Map<String, dynamic> shown) => shown.remove('vault_funds_zat'),
+      (Map<String, dynamic> shown) => shown['action'] = 'send',
+    ]) {
+      final changed = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+      edit(changed['content']['presentation'] as Map<String, dynamic>);
+      expect(() => _decode(changed), throwsFormatException);
+    }
+  });
 
   testWidgets('a payment collection presents Rust member change', (
     tester,

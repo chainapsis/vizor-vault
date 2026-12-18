@@ -88,6 +88,7 @@ Map<String, Object?> _linkedTex(NativeSigningRoundReview review) {
     'temporary_zat': route.temporaryZat,
     'recipient_address': route.recipientAddress,
     'recipient_zat': route.recipientZat,
+    'vault_funds_zat': route.vaultFundsZat,
     'transfer_fee_zat': route.transferFeeZat,
     'payment_fee_zat': route.paymentFeeZat,
     'network_fee_zat': route.networkFeeZat,

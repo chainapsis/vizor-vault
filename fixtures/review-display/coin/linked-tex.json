@@ -14,7 +14,8 @@
     "temporary_address": "tmGAaNKMwAogzVwNiFQNZeTEqAScF87GprC",
     "temporary_zat": 500000,
     "total_leaving_zat": 1500000,
-    "transfer_fee_zat": 50000
+    "transfer_fee_zat": 50000,
+    "vault_funds_zat": 550000
   },
   "review": {
     "account_commitment": "f0e139367488a3f0bf8c5ba753634da6abfa01d028ae565834aada07c84510af",
@@ -285,7 +286,8 @@
         "external_outgoing_zat": 1440000,
         "headline_zat": 490000,
         "recipient_count": 2,
-        "unlisted_change_zat": 0
+        "unlisted_change_zat": 0,
+        "vault_funds_zat": 550000
       },
       "total_leaving_zat": 1500000,
       "verified_intermediates": [
