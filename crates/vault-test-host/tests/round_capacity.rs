@@ -548,17 +548,72 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
             ));
         }
     }
-    // Every coin to the wallet's own shielded address. Eight coins are the
-    // most whose bound fits the coin-funded PCZT limit; Vault accepts sixteen.
-    for coins in [1, 8, 9, 16] {
+    // Coins shielded to the wallet, alone or beside one other output. The wide
+    // coins take the longest amounts and output indices.
+    let shielded = || wallet.shield().unwrap().outputs.remove(0);
+    let own_quantum_safe = Output {
+        to: Receiver::PqTransparent(wallet.commitment(0).unwrap()),
+        value: Some(300_000),
+        origin: Some(wallet.origin(0).unwrap()),
+    };
+    let p2pkh = Output {
+        to: Receiver::P2pkh,
+        value: Some(300_000),
+        origin: None,
+    };
+    let external = Output {
+        to: Receiver::Ironwood,
+        value: None,
+        origin: None,
+    };
+    let coin = wallet.input(0).unwrap();
+    let wide: Vec<_> = (0..16u8)
+        .map(|index| {
+            let mut coin = coin.clone();
+            coin.claimed_outpoint = Some(([index + 1; 32], (1 << 21) - 1));
+            coin.claimed_value = Some(if index < 3 { 1 << 49 } else { 1 << 44 });
+            coin
+        })
+        .collect();
+    for (name, inputs, outputs) in [
+        ("shield 1 coin", vec![coin.clone(); 1], vec![shielded()]),
+        ("shield 16 coins", vec![coin.clone(); 16], vec![shielded()]),
+        ("shield 16 wide coins", wide.clone(), vec![shielded()]),
+        (
+            "16 coins to Ironwood, Quantum-Safe change",
+            vec![coin.clone(); 16],
+            vec![own_quantum_safe.clone(), external.clone()],
+        ),
+        (
+            "16 wide coins to Ironwood, Quantum-Safe change",
+            wide,
+            vec![own_quantum_safe, external],
+        ),
+        (
+            "16 coins to P2PKH, Ironwood change",
+            vec![coin; 16],
+            vec![p2pkh, shielded()],
+        ),
+    ] {
+        let coins = inputs.len();
+        let of = |quantum_safe: bool| {
+            outputs[..outputs.len() - 1]
+                .iter()
+                .filter(|output| matches!(output.to, Receiver::PqTransparent(_)) == quantum_safe)
+                .count()
+        };
+        let (quantum_safe_outputs, transparent_outputs) = (of(true), of(false));
         let mut payment = wallet.shield().unwrap();
-        payment.inputs = vec![wallet.input(0).unwrap(); coins];
+        payment.inputs = inputs;
+        payment.outputs = outputs;
         planned.push(v7(
-            format!("shield {coins} Quantum-Safe coins"),
+            name.into(),
             wallet.build(&payment).unwrap().pczt,
             SpendShape {
                 ironwood_actions: 2,
                 quantum_safe_inputs: coins,
+                quantum_safe_outputs,
+                transparent_outputs,
                 transparent_actions: coins,
                 required_signatures: coins,
                 review_items: ReviewItemRule::Version7 {
@@ -569,6 +624,7 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
             CompactSignerView {
                 version_7_actions: 2,
                 quantum_safe_inputs: coins,
+                transparent_outputs: quantum_safe_outputs + transparent_outputs,
                 ..CompactSignerView::default()
             },
         ));
@@ -696,19 +752,16 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
                 "{network:?} {name}: {kept} > {planned_facts}"
             );
             // The request planner refuses no kind Vault accepts, except where
-            // the conservative view bound passes the member's PCZT limit.
+            // the conservative view bound passes the PCZT limit. No
+            // coin-funded kind has that exception.
             let bound = view.upper_bound_bytes().unwrap();
             let coin_funded = shape.review_items != ReviewItemRule::Ordinary
                 && shape.transparent_inputs + shape.quantum_safe_inputs > 0;
-            let limit = if coin_funded {
-                signing_limits::MAX_PQ_PCZT_BYTES
-            } else {
-                policy.max_signer_pczt_bytes
-            };
             assert_eq!(
                 CompactSignerView::fit_one_request(&policy, &[(shape, view)]),
-                bound <= limit,
-                "{network:?} {name}"
+                coin_funded || bound <= policy.max_signer_pczt_bytes,
+                "{network:?} {name}: bound {bound}, PCZT {}",
+                pczt.len()
             );
             let actual = pczt.len();
             println!(

@@ -150,6 +150,8 @@ pub struct CompactSignerView {
     /// Actions whose output pays an address: recipients and change.
     pub paying_outputs: usize,
     /// UTF-8 bytes of the user addresses attached to outputs of every pool.
+    /// A coin-funded member attaches none to its Quantum-Safe and Ironwood
+    /// outputs.
     pub user_address_bytes: usize,
     /// Paying outputs whose memo is not the empty memo.
     pub memos: usize,
@@ -165,6 +167,9 @@ pub struct CompactSignerView {
     pub transparent_outputs: usize,
 }
 
+// A key index of an account export takes one byte of a key path.
+const _: () = assert!(vault_protocol::pq_keys::MAX_PQ_KEYS <= 128);
+
 impl CompactSignerView {
     /// Fixed fields and the bundle headers.
     const BASE_BYTES: usize = 1_024;
@@ -174,9 +179,10 @@ impl CompactSignerView {
     /// An action whose output keeps its ciphertext, with a real or dummy
     /// spend. The fixtures measure 1,129 bytes at most.
     const OTHER_ACTION_BYTES: usize = 1_160;
-    /// A version 7 Ironwood action keeps its whole spend, with the witness
-    /// and viewing key, and its ciphertexts. The fields Vault's preflight
-    /// reads take 2,482 bytes at most, without a user address.
+    /// An Ironwood action of an Ironwood-funded version 7 member keeps its
+    /// whole spend, with the witness and viewing key, and its ciphertexts.
+    /// The fields Vault's preflight reads take 2,482 bytes at most, without a
+    /// user address.
     const VERSION_7_ACTION_BYTES: usize = 2_496;
     /// A full memo plaintext and its length.
     const MEMO_BYTES: usize = 512 + 3;
@@ -187,9 +193,23 @@ impl CompactSignerView {
     /// A transparent input, its previous output and key derivation. The
     /// fixtures measure 159 bytes at most.
     const TRANSPARENT_INPUT_BYTES: usize = 192;
-    /// A Quantum-Safe coin and its key origin. The fixtures measure 204
-    /// bytes at most.
-    const QUANTUM_SAFE_INPUT_BYTES: usize = 256;
+    // The limit of a PCZT that spends Quantum-Safe coins leaves no room for
+    // rounded sizes, so these three add the widest form of each field that
+    // Vault's preflight reads, as the pinned SDK writes it. An amount takes
+    // up to 8 bytes, the SDK omits a final sequence, and the account and the
+    // key index take a byte each: an account export has at most
+    // `MAX_PQ_KEYS` keys.
+    /// The global fields (39), the bundle and collection heads (8), the
+    /// Ironwood bundle's own fields (79), and the eighth amount byte of the
+    /// three coins that can need one within the money supply.
+    const COIN_BASE_BYTES: usize = 39 + 8 + 79 + 3;
+    /// A Quantum-Safe coin and its key origin: 193 fixed bytes, 5 of key
+    /// path, 1 for the omitted sequence, 3 of output index and 7 of amount.
+    /// An index of 2^21 or more needs a transaction over 18 MB.
+    const QUANTUM_SAFE_INPUT_BYTES: usize = 193 + 5 + 1 + 3 + 7;
+    /// An Ironwood action that shields Quantum-Safe coins: 2,273 fixed bytes
+    /// with its dummy spend, 5 of witness position and 8 of amount.
+    const SHIELDING_ACTION_BYTES: usize = 2_273 + 5 + 8;
     /// A transparent or Quantum-Safe output and its key derivation or
     /// origin, without its user address. The fixtures measure 117 bytes at
     /// most.
@@ -203,10 +223,17 @@ impl CompactSignerView {
         if self.memos > self.paying_outputs {
             return None;
         }
+        // Only a version 7 member spends Quantum-Safe coins, and its
+        // Ironwood actions shield them.
+        let (base, version_7_action) = if self.quantum_safe_inputs > 0 {
+            (Self::COIN_BASE_BYTES, Self::SHIELDING_ACTION_BYTES)
+        } else {
+            (Self::BASE_BYTES, Self::VERSION_7_ACTION_BYTES)
+        };
         [
             (self.paying_outputs, Self::PAYING_ACTION_BYTES),
             (other, Self::OTHER_ACTION_BYTES),
-            (self.version_7_actions, Self::VERSION_7_ACTION_BYTES),
+            (self.version_7_actions, version_7_action),
             (self.memos, Self::MEMO_BYTES),
             (self.sapling_spends, Self::SAPLING_SPEND_BYTES),
             (self.sapling_outputs, Self::SAPLING_OUTPUT_BYTES),
@@ -216,7 +243,7 @@ impl CompactSignerView {
             (self.user_address_bytes, 1),
         ]
         .into_iter()
-        .try_fold(Self::BASE_BYTES, |total, (count, bytes)| {
+        .try_fold(base, |total, (count, bytes)| {
             total.checked_add(count.checked_mul(bytes)?)
         })
     }
@@ -302,11 +329,13 @@ fn fits_version_7(shape: &SpendShape, view: &CompactSignerView, bound: usize) ->
     let ReviewItemRule::Version7 { .. } = shape.review_items else {
         return true;
     };
-    // A view without the version 7 actions would bound the PCZT too low.
+    // A view without the version 7 actions or the coins would bound the PCZT
+    // too low.
     if shape.orchard_actions > 0
         || shape.sapling_spends > 0
         || shape.sapling_outputs > 0
         || view.version_7_actions != shape.ironwood_actions
+        || view.quantum_safe_inputs != shape.quantum_safe_inputs
     {
         return false;
     }
@@ -572,13 +601,6 @@ mod tests {
             ),
             (
                 CompactSignerView {
-                    quantum_safe_inputs: 1,
-                    ..CompactSignerView::default()
-                },
-                CompactSignerView::QUANTUM_SAFE_INPUT_BYTES,
-            ),
-            (
-                CompactSignerView {
                     transparent_outputs: 1,
                     user_address_bytes: 35,
                     ..CompactSignerView::default()
@@ -588,6 +610,20 @@ mod tests {
         ] {
             assert_eq!(view.upper_bound_bytes(), Some(base + part));
         }
+        // A member that spends Quantum-Safe coins has its own sizes.
+        let coins = CompactSignerView {
+            quantum_safe_inputs: 16,
+            ..CompactSignerView::default()
+        };
+        assert_eq!(coins.upper_bound_bytes(), Some(129 + 16 * 209));
+        let shielded = CompactSignerView {
+            version_7_actions: 2,
+            ..coins
+        };
+        assert_eq!(
+            shielded.upper_bound_bytes(),
+            Some(129 + 16 * 209 + 2 * 2_286)
+        );
         // Sixty-four shielded coins fit one PCZT and several fit one request.
         let shielding = CompactSignerView {
             actions: 2,
@@ -803,9 +839,11 @@ mod tests {
             review_items: version_7,
             ..SpendShape::default()
         };
-        // The smallest view that lists a member's Ironwood actions.
+        // The smallest view that lists a member's Ironwood actions and
+        // Quantum-Safe coins.
         let view = |shape: &SpendShape| CompactSignerView {
             version_7_actions: shape.ironwood_actions,
+            quantum_safe_inputs: shape.quantum_safe_inputs,
             ..CompactSignerView::default()
         };
         let coin_limit = signing_limits::MAX_PQ_PCZT_BYTES;
@@ -903,7 +941,7 @@ mod tests {
             assert!(plans(fits, view(&fits)), "{fits:?}");
             assert!(!plans(over, view(&over)), "{over:?}");
         }
-        // A view that leaves out the version 7 actions is refused.
+        // A view that leaves out the version 7 actions or coins is refused.
         let shield = SpendShape {
             ironwood_actions: 2,
             transparent_outputs: 0,
@@ -918,10 +956,15 @@ mod tests {
             };
             assert!(!plans(shape, compact));
         }
+        assert!(!plans(coins(1), CompactSignerView::default()));
         // A coin-funded PCZT has its own byte limit; an Ironwood-funded one
         // has the ordinary limit.
-        assert!(plans(coins(1), bounded(coin_limit)));
-        assert!(!plans(coins(1), bounded(coin_limit + 1)));
+        let filled = |bytes: usize| CompactSignerView {
+            user_address_bytes: bytes - view(&coins(1)).upper_bound_bytes().unwrap(),
+            ..view(&coins(1))
+        };
+        assert!(plans(coins(1), filled(coin_limit)));
+        assert!(!plans(coins(1), filled(coin_limit + 1)));
         assert!(!plans(move_in(1), bounded(coin_limit + 1)));
         let larger = CompactSignerView {
             user_address_bytes: coin_limit,
