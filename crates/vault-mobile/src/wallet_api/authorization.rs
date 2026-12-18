@@ -51,10 +51,13 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     {
         return Err(MultiWalletError::AttemptInProgress);
     }
-    let (document_bytes, stored_counter) =
-        crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
-            .map_err(|_| MultiWalletError::InvalidDocument)?;
+    let document_bytes = crate::storage::with_wallet(|files| files.document_required())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
     let document = VaultDocument::open(&root, &document_bytes)?;
+    // Only after authenticating the document, an unusable counter is treated
+    // as lost. Re-read once inside the storage lock before unlinking it.
+    let stored_counter = crate::storage::with_wallet(|files| files.counter_or_lost())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
     let mut budget = AttemptBudget::restore(
         &root,
         stored_counter.as_deref(),

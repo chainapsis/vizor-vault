@@ -3,7 +3,11 @@ use crate::storage::{
     files::{FaultStage, arm_fault, arm_fault_after},
     with_wallet,
 };
-use std::{fs, io, path::PathBuf};
+use std::{
+    fs, io,
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    path::PathBuf,
+};
 use zeroize::Zeroizing;
 
 struct Fixture {
@@ -13,6 +17,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_protection(std::ptr::null())
+    }
+
+    fn with_protection(protection: *const crate::storage::VaultStorageProtection) -> Self {
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).unwrap();
         let root = std::env::temp_dir().join(format!("vault-wallet-flow-{}", hex::encode(nonce)));
@@ -21,13 +29,13 @@ impl Fixture {
         crate::storage::reset_for_test();
         use std::os::unix::ffi::OsStrExt;
         let path = directory.as_os_str().as_bytes().to_vec();
-        // SAFETY: path is live and host tests use Android-like null protection.
+        // SAFETY: path is live; a supplied protection descriptor outlives install.
         let status = unsafe {
             crate::vault_storage_install(
                 crate::storage::VAULT_STORAGE_AREA_VAULT,
                 path.as_ptr(),
                 path.len(),
-                std::ptr::null(),
+                protection,
             )
         };
         assert_eq!(status, crate::native_api::VaultNativeStatus::Ok);
@@ -52,6 +60,7 @@ impl Drop for Fixture {
 
 struct Reply {
     code: u32,
+    wait: u64,
     token: Vec<u8>,
     counter: Vec<u8>,
     doc: Vec<u8>,
@@ -85,6 +94,7 @@ fn call(command: u32, fields: [&[u8]; 8]) -> Reply {
     };
     Reply {
         code,
+        wait: u64::from_be_bytes(bytes[4..12].try_into().unwrap()),
         token,
         counter: next(),
         doc: next(),
@@ -203,6 +213,43 @@ fn prepare_staged(root: &[u8], empty: &[u8]) -> (Reply, Reply, Reply, Reply) {
     let staged = finish_add(root, empty, &prepared, &committed);
     assert_eq!(staged.code, crate::wallet_api::PENDING);
     (reserved, prepared, committed, staged)
+}
+
+fn occupy(f: &Fixture, root: &[u8], empty: &[u8]) {
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(root, empty);
+    assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(ack(&staged.token).code, crate::wallet_api::OK);
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+}
+
+fn occupied_with_unusable_counter(attack: &str) -> (Fixture, Vec<u8>, PathBuf, Vec<u8>) {
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    occupy(&f, &root, &empty);
+    let counter_path = f.path("attempts.bin");
+    let original = f.read("attempts.bin").unwrap();
+    let outside = f.root.join(format!("outside-{attack}"));
+    match attack {
+        "short" => fs::write(&counter_path, &original[..17]).unwrap(),
+        "mode" => {
+            fs::set_permissions(&counter_path, fs::Permissions::from_mode(0o644)).unwrap()
+        }
+        "hard-link" => fs::hard_link(&counter_path, &outside).unwrap(),
+        "symlink" => {
+            fs::write(&outside, &original).unwrap();
+            fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+            fs::remove_file(&counter_path).unwrap();
+            symlink(&outside, &counter_path).unwrap();
+        }
+        "fifo" => {
+            fs::remove_file(&counter_path).unwrap();
+            let path = std::ffi::CString::new(counter_path.to_str().unwrap()).unwrap();
+            // SAFETY: path is live, NUL terminated and inside the fixture directory.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        }
+        _ => unreachable!(),
+    }
+    (f, root, outside, original)
 }
 
 #[test]
@@ -487,4 +534,178 @@ fn reserve_and_probe_complete_beside_storage_writes_under_timeout() {
     assert_eq!(answer, (crate::wallet_api::OK, crate::wallet_api::PENDING));
     worker.join().unwrap();
     assert!(f.read("wallet-test-marker").is_some());
+}
+
+#[test]
+fn reserve_recovers_each_unusable_counter_without_prior_validate() {
+    for attack in ["short", "mode", "hard-link", "symlink", "fifo"] {
+        let _guard = crate::global_c_abi_test_guard();
+        let (f, root, outside, original) = occupied_with_unusable_counter(attack);
+        let now = clock();
+        // Reserve alone, with no earlier command 8, unlinks the unusable fixed
+        // name and returns the maximum-delay checkpoint without a token.
+        let delayed = call(
+            2,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                &[],
+                &now,
+                &[],
+                &[crate::wallet_api::ENTRY_UNLOCK],
+            ],
+        );
+        assert_eq!(delayed.code, crate::wallet_api::DELAYED, "{attack}");
+        assert_eq!(
+            delayed.wait,
+            vault_store::multi_wallet::FAILURE_DECAY_MS,
+            "{attack}"
+        );
+        assert!(delayed.token.iter().all(|byte| *byte == 0), "{attack}");
+        assert_eq!(delayed.counter.len(), COUNTER_BYTES, "{attack}");
+        assert_eq!(
+            f.read("attempts.bin"),
+            Some(delayed.counter.clone()),
+            "{attack}"
+        );
+        let meta = fs::symlink_metadata(f.path("attempts.bin")).unwrap();
+        assert!(
+            meta.is_file() && meta.nlink() == 1 && meta.mode() & 0o777 == 0o600,
+            "{attack}"
+        );
+        if matches!(attack, "hard-link" | "symlink") {
+            assert_eq!(
+                fs::read(&outside).unwrap(),
+                original,
+                "{attack}: other entry stays intact"
+            );
+        }
+        let again = call(
+            2,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                &[],
+                &now,
+                &[],
+                &[crate::wallet_api::ENTRY_UNLOCK],
+            ],
+        );
+        assert_eq!(again.code, crate::wallet_api::DELAYED, "{attack}");
+        assert_eq!(
+            again.wait,
+            vault_store::multi_wallet::FAILURE_DECAY_MS,
+            "{attack}"
+        );
+        assert!(again.token.iter().all(|byte| *byte == 0), "{attack}");
+    }
+}
+
+#[test]
+fn validate_unlinks_each_unusable_counter_without_following_links() {
+    for attack in ["short", "mode", "hard-link", "symlink", "fifo"] {
+        let _guard = crate::global_c_abi_test_guard();
+        let (f, root, outside, original) = occupied_with_unusable_counter(attack);
+        let now = clock();
+        let validated = call(8, [&root, &[], &[], &[], &[], &now, &[], &[]]);
+        assert_eq!(validated.code, crate::wallet_api::OK, "{attack}");
+        assert_eq!(f.read("attempts.bin"), None, "{attack}");
+        if matches!(attack, "hard-link" | "symlink") {
+            assert_eq!(
+                fs::read(&outside).unwrap(),
+                original,
+                "{attack}: other entry stays intact"
+            );
+        }
+        let delayed = call(
+            2,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                &[],
+                &now,
+                &[],
+                &[crate::wallet_api::ENTRY_UNLOCK],
+            ],
+        );
+        assert_eq!(delayed.code, crate::wallet_api::DELAYED, "{attack}");
+        assert_eq!(
+            delayed.wait,
+            vault_store::multi_wallet::FAILURE_DECAY_MS,
+            "{attack}"
+        );
+        assert!(delayed.token.iter().all(|byte| *byte == 0), "{attack}");
+    }
+}
+
+#[test]
+fn reserve_keeps_the_counter_after_one_transient_read_failure() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static FAIL_ONCE: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn apply(
+        _: *mut std::ffi::c_void,
+        _: *const std::ffi::c_char,
+        _: u32,
+    ) -> u32 {
+        0
+    }
+    unsafe extern "C" fn verify(
+        context: *mut std::ffi::c_void,
+        path: *const std::ffi::c_char,
+        directory: u32,
+    ) -> u32 {
+        if directory != 0 {
+            return 0;
+        }
+        // SAFETY: the installed descriptor keeps this live C string valid.
+        let Ok(path) = (unsafe { std::ffi::CStr::from_ptr(path) }).to_str() else {
+            return 0;
+        };
+        if path.ends_with("/attempts.bin") {
+            // SAFETY: the test passes the address of FAIL_ONCE as context.
+            let counter = unsafe { &*(context as *const AtomicUsize) };
+            if counter
+                .compare_exchange(1, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return 1;
+            }
+        }
+        0
+    }
+    let _guard = crate::global_c_abi_test_guard();
+    FAIL_ONCE.store(0, Ordering::SeqCst);
+    let protection = crate::storage::VaultStorageProtection {
+        context: std::ptr::addr_of!(FAIL_ONCE) as *mut std::ffi::c_void,
+        apply: Some(apply),
+        verify: Some(verify),
+    };
+    let f = Fixture::with_protection(&protection);
+    let (root, empty) = bootstrap(&f);
+    occupy(&f, &root, &empty);
+    FAIL_ONCE.store(1, Ordering::SeqCst);
+    let now = clock();
+    let reserved = call(
+        2,
+        [
+            &root,
+            &[],
+            &[],
+            &[],
+            &[],
+            &now,
+            &[],
+            &[crate::wallet_api::ENTRY_UNLOCK],
+        ],
+    );
+    assert_eq!(reserved.code, crate::wallet_api::OK);
+    assert!(positive_token(&reserved.token));
+    assert_eq!(FAIL_ONCE.load(Ordering::SeqCst), 0);
+    assert_eq!(f.read("attempts.bin"), Some(reserved.counter));
 }

@@ -1201,7 +1201,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 false
             };
             let stored_counter = crate::storage::with_wallet(|files| {
-                Ok(match files.counter() {
+                Ok(match files.counter_or_lost() {
                     Ok(value) => Ok(value),
                     Err(error) => Err(error),
                 })

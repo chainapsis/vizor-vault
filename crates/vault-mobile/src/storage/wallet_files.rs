@@ -86,6 +86,22 @@ impl WalletFiles {
         self.read(COUNTER, COUNTER_BYTES)
     }
 
+    /// Reads the counter once, re-reads once on failure so a transient error
+    /// does not lose the checkpoint, and only then unlinks the unusable fixed
+    /// name without following links. An absent counter is reported as `None`.
+    pub(crate) fn counter_or_lost(&mut self) -> io::Result<Option<Vec<u8>>> {
+        match self.counter() {
+            Ok(value) => Ok(value),
+            Err(_) => match self.counter() {
+                Ok(value) => Ok(value),
+                Err(_) => {
+                    self.discard_counter()?;
+                    Ok(None)
+                }
+            },
+        }
+    }
+
     fn read_back(&self, name: &CStr, expected: &[u8]) -> io::Result<()> {
         match self.read(name, expected.len())? {
             Some(bytes) if bytes == expected => Ok(()),
@@ -312,12 +328,7 @@ impl WalletFiles {
     }
 
     pub(crate) fn discard_counter(&mut self) -> io::Result<()> {
-        if self.directory.remove_and_sync(COUNTER)? {
-            self.uncertain = false;
-            Ok(())
-        } else {
-            Err(storage())
-        }
+        self.directory.unlink_fixed_and_sync(COUNTER)
     }
 
     pub(crate) fn reconcile_authenticated(&mut self) {

@@ -453,6 +453,29 @@ impl Directory {
         Ok(())
     }
 
+    /// Unlinks the exact fixed name without following links or accepting its
+    /// type, mode or link count, then syncs the directory. Used only to discard
+    /// an unusable auxiliary checkpoint so the fixed name can be recreated.
+    pub(crate) fn unlink_fixed_and_sync(&self, name: &CStr) -> io::Result<()> {
+        self.require_directory()?;
+        fault(FaultStage::BeforeUnlink)?;
+        // SAFETY: name is a live basename in the held directory; unlinkat
+        // removes the named entry without following a symbolic link.
+        if unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+            let failure = io::Error::last_os_error();
+            if failure.raw_os_error() == Some(libc::ENOENT) {
+                return Ok(());
+            }
+            return Err(failure);
+        }
+        if fault(FaultStage::AfterUnlink).is_err()
+            || fault(FaultStage::BeforeCommitDirectorySync).is_err()
+        {
+            return Err(io::Error::other("unlink durability fence failed"));
+        }
+        self.sync_directory()
+    }
+
     /// Removes a validated existing file and syncs the directory. `Ok(false)`
     /// means the unlink happened but the durability barrier failed after it.
     pub(crate) fn remove_and_sync(&self, name: &CStr) -> io::Result<bool> {
