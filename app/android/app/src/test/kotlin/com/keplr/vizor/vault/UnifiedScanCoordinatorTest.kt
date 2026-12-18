@@ -43,6 +43,7 @@ private class ScriptedUnifiedNative(
     var adoptExpected = 1
     var adoptPending = false
     var nextGuidance = false
+    var lastFlowFailure: Pair<Int, Int>? = null
     var coordinator: AndroidUnifiedScanCoordinator? = null
     var host: ((Int) -> Unit)? = null
 
@@ -231,6 +232,7 @@ private class ScriptedUnifiedNative(
                 deliver(0)
             }
             FlowReport.FLOW_FAILURE -> {
+                lastFlowFailure = value to extra
                 if (phase < UnifiedPhase.CLOSING) {
                     guidance = value
                     phase = UnifiedPhase.CLOSING
@@ -287,12 +289,14 @@ class UnifiedScanCoordinatorTest {
         var stops = 0; var releasedViews = 0; var rootReleases = 0; var registrations = 0; var rebinds = 0
         var stoppedSelected = 0; var targetCancelOrigins = mutableListOf<Boolean>()
         var targetOwned = false; var targetCancelled = 0; var targetHidden = 0
+        var roundFailure: VaultFailure? = null
         var foreground = true
         private var tickets = 0L
         val native = ScriptedUnifiedNative(selectedAlias).also { it.ready = ready }
         val target = object : UnifiedScanTarget {
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = runCatching {
+                roundFailure?.also { roundFailure = null }?.let { throw it }
                 if (!activate || !foreground) throw VaultFailure(VaultFailureCode.CANCELLED)
                 capture.selectRequest(capture.source, selectedAlias, round.unique, round.expected)
                 targetOwned = true
@@ -454,6 +458,17 @@ class UnifiedScanCoordinatorTest {
         assertTrue(f.coordinator.allowsCamera(f.alias))
         assertNull("Guidance never selects", f.capture?.selectedBinding)
         assertEquals(0, f.stops)
+    }
+
+    @Test fun adoptionResourceLimitKeepsTypedRefusalWithoutCleanupFault() {
+        val f = Fixture(); f.start(); assertTrue(f.frame())
+        f.roundFailure = VaultFailure(VaultFailureCode.RESOURCE_LIMIT)
+        var outcome: Result<Map<String, Any?>>? = null
+        f.adopt { outcome = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.RESOURCE_LIMIT, (checkNotNull(outcome).exceptionOrNull() as VaultFailure).code)
+        assertEquals(FlowCode.NATIVE to 13, f.native.lastFlowFailure)
+        assertFalse(f.coordinator.hasCleanupFault)
     }
 
     @Test fun cancellationRetiresThroughEffectsAndReleasesTheRootAfterHidden() {

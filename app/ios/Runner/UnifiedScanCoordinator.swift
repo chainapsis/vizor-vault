@@ -233,8 +233,9 @@ final class IOSUnifiedScanCoordinator {
   @discardableResult
   func applyFlowFailure(_ current: Operation, _ failure: IOSVaultFailure) -> VaultLifecycleResult {
     let code = Self.flowCode(failure)
-    applyReport(current.ticket, VAULT_FLOW_REPORT_FLOW_FAILURE, code,
-                code == VAULT_FLOW_CODE_STORAGE ? VaultStatusCode.internalError : 0)
+    let status = Self.refusalStatus(failure)
+    return applyReport(current.ticket, VAULT_FLOW_REPORT_FLOW_FAILURE, code,
+      status != 0 ? status : code == VAULT_FLOW_CODE_STORAGE ? VaultStatusCode.internalError : 0)
   }
 
   @discardableResult
@@ -557,6 +558,14 @@ final class IOSUnifiedScanCoordinator {
 
   static func flowCode(_ failure: IOSVaultFailure) -> UInt32 {
     flowCodeNamed(errorCode(failure)) ?? VAULT_FLOW_CODE_NATIVE
+  }
+
+  static func refusalStatus(_ failure: IOSVaultFailure) -> UInt32 {
+    let code = errorCode(failure)
+    return VaultNativeStatusTable.rows.first {
+      VaultNativeStatusTable.unifiedRefusalStatuses.contains($0.status) &&
+        ($0.refusalCause == code || $0.channelCode == "vault_\(code)")
+    }?.status ?? 0
   }
 
   static func flowFailureResult(_ state: VaultFlowSnapshot) -> [String: Any]? {

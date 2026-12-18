@@ -672,6 +672,32 @@ fn native_failure_report_closes_with_its_local_code_or_storage_fault() {
 }
 
 #[test]
+fn typed_native_failure_keeps_refusal_without_work_fault() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    crate::viewing_api::private_work::reset_for_test();
+    let (ticket, _) = start(false);
+    let failed = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_NATIVE, 13);
+    assert_eq!(
+        failed.effects & LIFECYCLE_EFFECT_UNIFIED_COVER,
+        LIFECYCLE_EFFECT_UNIFIED_COVER
+    );
+    let state = snapshot(ticket);
+    assert_eq!(state.phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(state.refusal, 13);
+    assert_eq!(crate::vault_work_faults(), 0);
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_EFFECTS_DONE, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

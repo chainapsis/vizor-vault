@@ -538,14 +538,23 @@ internal class AndroidUnifiedScanCoordinator(
     }
 
     private fun reportFailure(current: Operation, failure: Exception) {
-        val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+        val typed = failure as? VaultFailure
+        val code = typed?.code ?: VaultFailureCode.STORAGE
         if (code == VaultFailureCode.STORAGE) fault = true
-        if (phase(current) < UnifiedPhase.CLOSING) reportFlowFailure(current, flowCode(code))
+        if (phase(current) >= UnifiedPhase.CLOSING) return
+        val status = refusalStatus(typed)
+        reportFlowFailure(current, flowCode(code),
+            if (status != 0) status else if (code == VaultFailureCode.STORAGE) VaultStatusCode.INTERNAL else 0)
     }
 
-    private fun reportFlowFailure(current: Operation, code: Int) {
-        native.report(current.ticket, FlowReport.FLOW_FAILURE, code,
-            if (code == FlowCode.STORAGE) VaultStatusCode.INTERNAL else 0)
+    private fun refusalStatus(failure: VaultFailure?): Int {
+        failure ?: return 0
+        failure.nativeStatus?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.let { return it.toInt() }
+        return unifiedRefusalStatuses.firstOrNull { unifiedFailure(it) == failure.code } ?: 0
+    }
+
+    private fun reportFlowFailure(current: Operation, code: Int, extra: Int = 0) {
+        native.report(current.ticket, FlowReport.FLOW_FAILURE, code, extra)
     }
 
     private fun send(current: Operation, event: Int, deliberate: Boolean = false,
