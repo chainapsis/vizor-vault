@@ -8,13 +8,11 @@ pub(crate) enum Schema {
     RoundRequest,
     RoundResponse,
     RoundChild,
-    PqRequest,
-    PqResponse,
 }
 impl Schema {
     /// Schemas that admit only their defined keys, with no information keys.
     const fn is_closed(self) -> bool {
-        matches!(self, Self::RoundChild | Self::PqRequest | Self::PqResponse)
+        matches!(self, Self::RoundChild)
     }
     fn accepts_authority_key(self, key: u8) -> bool {
         match self {
@@ -29,8 +27,6 @@ impl Schema {
             Self::RoundRequest => 10,
             Self::RoundResponse => 11,
             Self::RoundChild => 4,
-            Self::PqRequest => 7,
-            Self::PqResponse => 5,
         }
     }
     fn child(self, key: u8) -> Option<Self> {
@@ -151,8 +147,6 @@ impl<'a> Reader<'a> {
                         Schema::Account
                             | Schema::RoundRequest
                             | Schema::RoundResponse
-                            | Schema::PqRequest
-                            | Schema::PqResponse
                     ))
                 || (key == 20
                     && matches!(

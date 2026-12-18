@@ -811,12 +811,10 @@ together, retiring old grants/requests/responses before replacement.
 Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
 and [Vault-owned v1 hash domains](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
 Do not redeclare preimages or invent compatibility formats here. Mobile signing
-intake admits `vv-round-request` and `vv-pq-request` on
-[both networks](SECURITY.md#experimental-post-quantum-transparent-signing);
-one round owner carries each. Ordinary TEX dependencies travel inside rounds.
-[Linked Bonsai payments](SECURITY.md#linked-bonsai-payment-to-tex) carry
-both transactions in one PQ request, signed after one approval, and reuse
-the transparent edge check.
+intake admits `vv-round-request` on
+[both networks](SECURITY.md#experimental-post-quantum-transparent-signing).
+Ordinary TEX and [linked Bonsai payments](SECURITY.md#linked-bonsai-payment-to-tex)
+use the same two-member round, transparent edge check and approval.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
 

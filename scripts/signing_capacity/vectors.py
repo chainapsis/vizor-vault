@@ -43,7 +43,7 @@ def ordinary_lengths(children, extra=None):
     for i, child in enumerate(children):
         members.append({1: i, 2: (i + 1).to_bytes(32, "big"), 3: bytes(child.size),
                         4: (i + 1 + len(children)).to_bytes(32, "big")})
-        signatures.append([[p, index, bytes(64)] for p, index in child.actions])
+        signatures.append([[p, index, bytes(7812 if p == 5 else 64)] for p, index in child.actions])
         scopes.update(child.scopes)
     request = {2: bytes(32), 3: 2, 4: bytes(32), 9: members}
     response = {2: bytes(32), 3: 2, 4: bytes(32), 7: bytes(32), 8: bytes(32),
@@ -55,19 +55,6 @@ def ordinary_lengths(children, extra=None):
             raise ValueError("information size")
         request[21] = bytes(extra)
         response[21] = bytes(extra)
-    return len(_encode(request)), len(_encode(response))
-
-
-def pq_lengths(pczt, parents, inputs, move=False):
-    if pczt > 8193 or len(parents) > 17 or max(parents, default=0) > 57345 or inputs > 21:
-        raise ValueError("fixture size")
-    request = {2: bytes(32), 3: 2, 4: bytes(32), 5: bytes(pczt),
-               6: [bytes([i]) * size for i, size in enumerate(parents)]}
-    response = {2: bytes(32), 3: bytes(32)}
-    if move:
-        response[5] = [[1, i, bytes(64)] for i in range(inputs)]
-    else:
-        response[4] = [[i, bytes(7812)] for i in range(inputs)]
     return len(_encode(request)), len(_encode(response))
 
 

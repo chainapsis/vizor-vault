@@ -14,9 +14,6 @@ use vault_protocol::signing_round::{
 use zeroize::Zeroize;
 use zeroize::Zeroizing;
 
-mod pq;
-pub use pq::{NativePqOperation, PreparedPqOperation};
-
 use crate::{
     native_vault::FreshVaultSigningContext, native_vault::VaultProcessViewingIdentity,
     native_vault::VaultViewingIdentityBinding, signing_member::MemberError,

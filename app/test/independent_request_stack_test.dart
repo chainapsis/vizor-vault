@@ -81,7 +81,7 @@ void main() {
   }
 
   // The same unmodified Rust exports are resources of the iOS adapter tests.
-  for (final file in ['ordinary-send', 'batch', 'voting', 'pq']) {
+  for (final file in ['ordinary-send', 'batch', 'voting']) {
     final corpus = independentAdapterCorpus('$file-review.json');
     final families = (corpus['families'] as List?) ?? [corpus];
     for (final family in families.cast<Map>()) {
@@ -125,10 +125,7 @@ void main() {
             final decoded = outcome.ready.review;
             expect(decoded.requestDigest, proof['request_digest']);
             expect(decoded.reviewBinding, proof['review_binding']);
-            expect(
-              decoded.memberCount,
-              file == 'pq' ? 1 : proof['member_count'],
-            );
+            expect(decoded.memberCount, proof['member_count']);
             expect(
               decoded.projectedResponseFragments,
               (decoded.projectedResponseBytes +

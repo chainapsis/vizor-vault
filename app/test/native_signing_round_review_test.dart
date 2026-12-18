@@ -293,8 +293,8 @@ void main() {
       1,
       '',
       'unknown',
-      'pq_transparent ',
-      'PQ_TRANSPARENT',
+      'payment ',
+      'PAYMENT',
       'voting',
     ]) {
       final source = independentReviewCapture('ordinary-send-review.json');
@@ -319,12 +319,6 @@ void main() {
       (
         'voting-review.json',
         'single',
-        ResponseLimits.maximumResponseBytes,
-        ResponseLimits.maximumFrames,
-      ),
-      (
-        'pq-review.json',
-        'send',
         ResponseLimits.maximumResponseBytes,
         ResponseLimits.maximumFrames,
       ),

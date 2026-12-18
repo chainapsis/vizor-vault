@@ -1981,10 +1981,13 @@ pub(super) fn can_retain_display(viewing: &viewing_api::ViewingOwner) -> bool {
         RoundSession::Responded(response) => {
             viewing.round.accepted.as_ref().is_some_and(|accepted| {
                 accepted.is_current(viewing) && Arc::ptr_eq(&accepted.accepted, &response.published)
-            }) && match &response.value.response.response {
-                RoundResponse::Round(signed) => signed.response().sapling_proof_keys().is_empty(),
-                RoundResponse::Pq(_) => true,
-            }
+            }) && response
+                .value
+                .response
+                .response
+                .response()
+                .sapling_proof_keys()
+                .is_empty()
         }
         _ => false,
     }

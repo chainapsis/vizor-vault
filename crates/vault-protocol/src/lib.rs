@@ -16,7 +16,6 @@ pub mod logical_manifest;
 mod map_cbor;
 mod map_codec;
 pub mod pq_keys;
-pub mod pq_transparent;
 mod resource_policy;
 mod sapling_proof_key;
 mod sensitive;
@@ -194,10 +193,11 @@ pub mod signing_limits {
 
     pub use super::{
         MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES as SIGNATURES, MAX_SIGNING_ROUND_MEMBERS as MEMBERS,
-        pq_transparent::{
-            MAX_PQ_INPUTS, MAX_PQ_PCZT_BYTES, MAX_PQ_TRANSPARENT_INPUTS, PQ_SIGNATURE_BYTES,
-        },
     };
+    pub const MAX_PQ_INPUTS: usize = 16;
+    pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
+    pub const MAX_PQ_PCZT_BYTES: usize = 8 * 1024;
+    pub const PQ_SIGNATURE_BYTES: usize = 7_812;
     /// All originals in a Wallet plan, possibly split across multiple requests.
     pub const MAX_PLAN_ORIGINALS: usize = 64;
     const _: () = assert!(MEMBERS <= MAX_PLAN_ORIGINALS);
@@ -209,11 +209,6 @@ pub mod signing_limits {
     pub const REVIEW_JSON_BYTES: usize = 256 * 1024;
     pub const MEMBER_JSON_BYTES: usize = 128 * 1024;
 
-    pub const PQ_ENVELOPE_BYTES: usize = super::UNIFIED_TRANSPORT.envelope_bytes;
-    pub const PQ_SOURCE_PARTS: u32 = super::UNIFIED_TRANSPORT.source_parts;
-    pub const PQ_UNIQUE_FRAGMENTS: usize = super::UNIFIED_TRANSPORT.unique_fragments;
-    pub const PQ_INGEST_ATTEMPTS: usize = super::UNIFIED_TRANSPORT.ingest_attempts;
-    pub const PQ_CUMULATIVE_UR_BYTES: usize = super::UNIFIED_TRANSPORT.cumulative_ur_bytes;
     pub const RESPONSE_FRAGMENT_BYTES: usize = 600;
     pub const ORDINARY_RESPONSE: ResponseLimit = super::ORDINARY_RESPONSE;
     pub const PQ_RESPONSE: ResponseLimit = PQ_RESPONSE_LIMIT;
@@ -283,7 +278,7 @@ impl UrMessageType {
     }
     fn admission(self) -> UrAdmissionLimits {
         match self {
-            Self::RoundRequest | Self::PqRequest | Self::PqResponse => UNIFIED_TRANSPORT,
+            Self::RoundRequest => UNIFIED_TRANSPORT,
             Self::RoundResponse => ROUND_RESPONSE_TRANSPORT,
             Self::Account | Self::Unknown => STANDARD_UR_ADMISSION,
         }
@@ -1732,10 +1727,7 @@ impl UrReassembler {
 
     pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
         let kind = ur_message_type(fragment);
-        if kind == UrMessageType::Unknown
-            || kind.is_pq_transparent()
-            || (self.requests_only && !kind.is_request())
-        {
+        if kind == UrMessageType::Unknown || (self.requests_only && !kind.is_request()) {
             self.reset();
             return Err(Error::UnsupportedRequest);
         }
@@ -2185,7 +2177,7 @@ mod boundary_tests {
         let body: Vec<u8> = (0..7_890_u32)
             .map(|value| (value * 31 % 251) as u8)
             .collect();
-        let kind = UrMessageType::PqResponse.as_str();
+        let kind = UrMessageType::RoundResponse.as_str();
         let encoder =
             UrFragmentEncoder::from_sensitive_envelope(Zeroizing::new(body.clone()), 600, kind)
                 .unwrap();

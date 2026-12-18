@@ -2,7 +2,7 @@
 //! response_limits_fixture_matches_rust. Mobile builds need no JSON parser or file access.
 
 use super::*;
-use crate::spend_api::{PAYMENT_PURPOSE, PQ_PURPOSE, VOTING_PURPOSE};
+use crate::spend_api::{PAYMENT_PURPOSE, VOTING_PURPOSE};
 use std::{collections::BTreeMap, fs, path::Path};
 use vault_protocol::signing_limits as policy;
 
@@ -44,7 +44,7 @@ const SWIFT_LIMITS: [&str; 1] = ["responseFragmentBytes"];
 #[test]
 fn response_limits_fixture_matches_rust() {
     let ordinary = SIGNING_ROUND_RESPONSE_LIMIT;
-    let pq = PQ_TRANSPARENT_RESPONSE_LIMIT;
+    let pq = BONSAI_RESPONSE_LIMIT;
     // Measure the shape bounds over every admitted size. A single coarser cycle
     // can be longer than the first of a pair (e.g. a three-signature response).
     let mut first_of_pair = 0;
@@ -128,7 +128,7 @@ fn response_limits_fixture_matches_rust() {
     let platform: BTreeMap<String, u64> =
         serde_json::from_value(fixture["platform"].clone()).unwrap();
     // Rust selects the actual limit and checks it before publishing a review.
-    let purposes = [PAYMENT_PURPOSE, VOTING_PURPOSE, PQ_PURPOSE]
+    let purposes = [PAYMENT_PURPOSE, VOTING_PURPOSE]
         .map(|p| format!("{p:?}"))
         .join(", ");
     let kotlin = format!(

@@ -4,39 +4,5 @@ part of 'native_signing_round_review.dart';
 NativeSigningRoundPurpose _roundPurpose(Object? value) => switch (value) {
   'payment' => NativeSigningRoundPurpose.payment,
   'voting_delegation' => NativeSigningRoundPurpose.votingDelegation,
-  'pq_transparent' => NativeSigningRoundPurpose.pqTransparent,
-  _ => throw const FormatException(),
-};
-
-PqInputKind _pqInputKind(Object? value) => switch (value) {
-  'transparent' => PqInputKind.transparent,
-  'pq_transparent' => PqInputKind.quantumSafe,
-  _ => throw const FormatException(),
-};
-
-PqReviewAction _pqAction(Object? value) => switch (value) {
-  'tex_payment' => PqReviewAction.texPayment,
-  'send' => PqReviewAction.send,
-  'move_in' => PqReviewAction.moveIn,
-  'move_out' => PqReviewAction.moveOut,
-  'shielding' => PqReviewAction.shielding,
-  _ => throw const FormatException(),
-};
-
-NativePqTransparentOutputKind _pqOutputKind(Object? value) => switch (value) {
-  'pq_transparent' => NativePqTransparentOutputKind.quantumSafe,
-  'transparent' => NativePqTransparentOutputKind.transparent,
-  'ephemeral' => NativePqTransparentOutputKind.ephemeral,
-  'transparent_change' => NativePqTransparentOutputKind.transparentChange,
-  'shielded' => NativePqTransparentOutputKind.shielded,
-  'shielded_payment' => NativePqTransparentOutputKind.shieldedPayment,
-  _ => throw const FormatException(),
-};
-
-PqOutputRole _pqOutputRole(Object? value) => switch (value) {
-  'intermediate' => PqOutputRole.intermediate,
-  'recipient' => PqOutputRole.recipient,
-  'own_address_payment' => PqOutputRole.ownAddressPayment,
-  'verified_return' => PqOutputRole.verifiedReturn,
   _ => throw const FormatException(),
 };

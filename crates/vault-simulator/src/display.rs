@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn maximum_grid_round_trips_without_resampling() {
         // A standalone test pattern, never a re-encoding of a mobile frame.
-        let input = format!("UR:VV-PQ-RESPONSE/{}", "ABCD1234".repeat(165));
+        let input = format!("UR:VV-ROUND-RESPONSE/{}", "ABCD1234".repeat(165));
         let code =
             qrcode::QrCode::with_version(&input, qrcode::Version::Normal(25), qrcode::EcLevel::M)
                 .unwrap();

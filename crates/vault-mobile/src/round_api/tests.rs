@@ -317,9 +317,7 @@ fn capture_live_payment(
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing round")
         };
-        let RoundPrepared::Round(prepared) = &reviewing.prepared else {
-            panic!("ordinary round")
-        };
+        let prepared = &reviewing.prepared.0;
         assert_eq!(reviewing.generation, selected.generation);
         assert!(Arc::ptr_eq(
             review.data.as_ref().unwrap(),
@@ -949,7 +947,7 @@ fn closed_policy_bounds_review_reservation_before_publication() {
 #[test]
 fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
-    let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
+    let pq = display::BONSAI_RESPONSE_LIMIT;
     for (shape, expected_count) in [
         (SigningRoundCapacityShape::LowIndices, 12),
         (SigningRoundCapacityShape::HighIndices, 12),
@@ -983,7 +981,7 @@ fn pre_review_projection_accepts_current_shapes_and_enforces_each_frame_cap() {
 #[test]
 fn direct_body_one_byte_boundary_is_enforced_before_approval() {
     let ordinary = display::SIGNING_ROUND_RESPONSE_LIMIT;
-    let pq = display::PQ_TRANSPARENT_RESPONSE_LIMIT;
+    let pq = display::BONSAI_RESPONSE_LIMIT;
     for (limit, bytes, frames) in [(ordinary, 57_570, 96), (pq, 131_072, 219)] {
         assert_eq!(
             validate_projected_response_geometry(bytes, frames, limit),

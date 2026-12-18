@@ -1,8 +1,8 @@
 //! Wallet's parity cases. Wallet builds these requests from a live proposal,
 //! and every shielded bundle carries fresh randomness, so the peer cannot
-//! rebuild the whole request the way it rebuilds `pq-dynamic`. Each case
+//! rebuild the whole request. Each case
 //! instead pins the facts Vault's own review derives from the request: the
-//! network, the request family, the QR rounds, the members, the linked
+//! network, the input kind, the QR rounds, the members, the linked
 //! intermediates, every output that leaves the account (role, address and
 //! amount) and the fee relation. Anything else Vault reviews as leaving makes
 //! the case refuse to approve. Wallet checks the response against the

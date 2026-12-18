@@ -1,6 +1,6 @@
 //! Revision-three fees use transaction byte sizes, including the v7 input record.
 
-use vault_core::bonsai::{PqAccount, review};
+use vault_core::bonsai::PqAccount;
 use vault_test_host::pq_wallet::{Output, Payment, PqWallet, Receiver};
 
 use super::common::*;
@@ -13,8 +13,9 @@ fn boundary(wallet: &PqWallet, account: &PqAccount, payment: &Payment, expected_
     );
     for (fee, above) in [(expected_fee, false), (expected_fee + 1, true)] {
         let built = wallet.build_with_fee(payment, fee).unwrap();
-        let review = review(*account, &envelope(account, &built)).unwrap();
-        assert_eq!(review.fee(), fee);
+        let validated = validate(wallet, account.network, &built.pczt);
+        let review = validated.review();
+        assert_eq!(review.fee_zat, fee);
         assert_eq!(review.fee_above_standard(), above);
     }
 }

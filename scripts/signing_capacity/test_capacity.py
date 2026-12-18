@@ -79,12 +79,12 @@ class Transport(unittest.TestCase):
             self.assertEqual(qr.response_schedule(size).coarse, expected)
         for size, k, g, slots, unique in (
                 (601, 2, 249, 511, 262), (12800, 22, 99, 511, 412),
-                (125145, 209, 10, 509, 499), (131072, 219, 9, 498, 489)):
+                (125234, 209, 10, 509, 499), (131072, 219, 9, 498, 489)):
             s = qr.response_schedule(size)
             self.assertEqual((s.k, s.groups, s.slots, s.unique), (k, g, slots, unique))
             frames = list(s.frames())
             self.assertEqual(frames[k:k + 2], [(k, 1), (k, 1024)])
-            receiver = qr.Intake("vv-pq-response")
+            receiver = qr.Intake("vv-round-response")
             for count, seq in (frames[17:] + frames[:17]) * 2:
                 receiver.charge(receiver.family, count, seq,
                                 qr.text_bound(receiver.family, size, count, seq))
@@ -94,7 +94,7 @@ class Transport(unittest.TestCase):
         self.assertEqual(qr.request_slots(219), 438)
         self.assertEqual(qr.request_slots(1), 1)
         self.assertEqual(qr.response_schedule(601).raw, 1011)
-        self.assertEqual(qr.text_bound("vv-pq-response", 125145, 209) * 1018, 1293878)
+        self.assertEqual(qr.text_bound("vv-round-response", 125234, 209) * 1018, 1298968)
         self.assertEqual(qr.text_bound("vv-round-response", 76800, 256), 678)
 
     def test_all_lengths(self):
@@ -108,18 +108,18 @@ class Transport(unittest.TestCase):
     def test_ur_lengths_against_cbor(self):
         for family in qr.REQUESTS + qr.RESPONSES:
             for size, count in ((1, 1), (600, 1), (601, 2), (65535, 110), (65536, 110),
-                                (76800, 256), (125145, 209), (131072, 219)):
+                                (76800, 256), (125234, 209), (131072, 219)):
                 for seq in (1, 23, 24, 255, 256, 1024) if count > 1 else (1,):
                     for crc in (0, 256, 0xffffffff):
                         self.assertEqual(qr.text_bound(family, size, count, seq, crc),
                                          vectors.frame_length(family, size, count, seq, crc))
 
     def test_duplicate_headroom(self):
-        for family, k, slots, spare in (("vv-pq-response", 209, 509, 6),
+        for family, k, slots, spare in (("vv-round-response", 209, 509, 6),
                                          ("vv-round-request", 256, 512, 0)):
             receiver = qr.Intake(family)
             if family in qr.RESPONSES:
-                frames = list(qr.response_schedule(125145).frames())
+                frames = list(qr.response_schedule(125234).frames())
             else:
                 frames = [(k, seq) for seq in range(1, slots + 1)]
             for count, seq in frames * 2 + frames[:spare]:
@@ -208,7 +208,7 @@ class Ordinary(unittest.TestCase):
             self.assertEqual(self.compare([member, member])[1], 145 + 2 + 4 * 69 + addition)
         for member in (
                 model.Child(1, ()), model.Child(1, ((1, 1), (1, 1))),
-                model.Child(1, ((3, 1), (1, 1))), model.Child(1, ((5, 0),)),
+                model.Child(1, ((3, 1), (1, 1))), model.Child(1, ((6, 0),)),
                 model.Child(1, ((2, 0),)), model.Child(1, ((1, 0),), (0,)),
                 model.Child(1, ((2, 0), (2, 1)), (1, 0)),
                 model.Child(1, tuple((1, i) for i in range(65)))):
@@ -257,25 +257,21 @@ class Ordinary(unittest.TestCase):
 
 class PostQuantum(unittest.TestCase):
     def test_payment_and_move(self):
-        for n in range(1, 18):
-            for parents in ((1024,), (1024,) * n):
-                sizes = vectors.pq_lengths(8192, parents, n)
-                self.assertEqual(model.pq_sizes(8192, parents, n), sizes)
-                self.assertEqual(sizes[1], 73 + 7817 * n)
-                for narrow in (True, False):
-                    self.assertEqual(model.pq_fits(8192, parents, n, narrow), n <= 16)
-        self.assertEqual(vectors.pq_lengths(8192, (1024,) * 16, 16), (24703, 125145))
-        self.assertEqual(vectors.pq_lengths(8192, (57344,) * 16, 16)[0], 925823)
-        for n in range(1, 22):
-            self.assertEqual(model.pq_sizes(1, (), n, True), vectors.pq_lengths(1, (), n, True))
-            self.assertEqual(model.pq_fits(1, (), n, move=True), n <= 20)
-        self.assertFalse(model.pq_fits(1, (1,), 1, move=True))
-        self.assertEqual(vectors.pq_lengths(1, (), 20, True)[1], 1453)
-        # Only a hypothetical 300-byte response would stop at nine.
-        for n in (9, 10, 16):
-            response = vectors.pq_lengths(8192, (1024,), n)[1]
-            self.assertEqual(qr.fits(response, 300), n == 9)
-            self.assertTrue(qr.fits(response, qr.density("vv-pq-response", True)))
+        for move, maximum in ((False, 16), (True, 20)):
+            for n in range(1, maximum + 1):
+                children = [model.coin_child(8192, n, move)]
+                sizes = vectors.ordinary_lengths(children)
+                self.assertEqual(model.ordinary_sizes(children), sizes)
+                self.assertEqual(sizes[1], 146 + (69 if move else 7818) * n)
+                self.assertTrue(model.ordinary_fits(children, narrow=True))
+            with self.assertRaises(ValueError):
+                model.coin_child(8192, maximum + 1, move)
+        full = model.coin_child(8192, 16)
+        linked = [full, model.coin_child(8192, 1, move=True)]
+        self.assertEqual(vectors.ordinary_lengths(linked), (16613, 125304))
+        self.assertEqual(qr.response_schedule(model.ordinary_sizes(linked)[1]).k, 209)
+        self.assertTrue(model.ordinary_fits(linked))
+        self.assertFalse(model.ordinary_fits([full, model.coin_child(1, 1)]))
 
     def test_count_and_index_before_transport(self):
         model.check_indices(range(16))
@@ -284,21 +280,9 @@ class PostQuantum(unittest.TestCase):
                                ("order", (0, 0)), ("order", (1, 0))):
             with self.assertRaisesRegex(ValueError, error):
                 model.check_indices(indices)
-        for pczt, parents in ((0, (1,)), (8193, (1,)), (1, (0,)), (1, (57345,)),
-                              (1, (1,) * 17), (1, ()), (1, (57344,) * 16)):
-            self.assertFalse(model.pq_fits(pczt, parents, 16))
-        self.assertTrue(model.pq_fits(8192, (57344,), 16, True))
-
-    def test_parent_headers_and_exact_totals(self):
-        for p in (1, 23, 24, 255, 256, 8192):
-            parents = (1, 23, 24, 255, 256, 57344)
-            self.assertEqual(model.pq_sizes(p, parents, 16), vectors.pq_lengths(p, parents, 16))
-        for narrow, total, limit in ((True, 68481, 76800), (False, 122753, 131072)):
-            for delta in (0, 1):
-                size, remainder = divmod(total + delta, 16)
-                parents = (size,) * 15 + (size + remainder,)
-                self.assertEqual(vectors.pq_lengths(8192, parents, 16)[0], limit + delta)
-                self.assertEqual(model.pq_fits(8192, parents, 16, narrow), not delta)
+        for pczt in (0, 8193):
+            with self.assertRaises(ValueError):
+                model.coin_child(pczt, 16)
 
 
 if __name__ == "__main__":

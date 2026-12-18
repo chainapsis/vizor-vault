@@ -30,23 +30,6 @@ class TexPaymentRoute extends StatelessWidget {
   final int temporaryZat, recipientZat, transferFeeZat, paymentFeeZat;
   final int networkFeeZat, totalLeavingZat;
 
-  /// Every value comes from Rust's review; the intermediate is the first
-  /// output and the TEX payment the last, in the order Rust fixes.
-  factory TexPaymentRoute.bonsai(NativePqTransparentContent review) {
-    final fees = review.linkedTexFees!;
-    return TexPaymentRoute._(
-      network: review.network,
-      temporaryAddress: review.outputs.first.address,
-      temporaryZat: fees.intermediateZat,
-      recipientAddress: review.outputs.last.address,
-      recipientZat: review.headlineZat,
-      transferFeeZat: fees.transferFeeZat,
-      paymentFeeZat: fees.paymentFeeZat,
-      networkFeeZat: review.feeZat,
-      totalLeavingZat: review.totalLeavingZat,
-    );
-  }
-
   /// Keep moves, unrelated batches and more complex graphs in member details.
   static TexPaymentRoute? forRound(NativeSigningRoundReview round) {
     if (!round.isPayment ||

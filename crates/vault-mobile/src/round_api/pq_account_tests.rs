@@ -2,7 +2,7 @@
 //! code calls after a protected read.
 
 use super::fixture_tests::{InstalledSelection, public_bip39_vault};
-use super::pq_tests::{self, HIDDEN, assert_retired, completes, open_hidden_vault, take, wallet};
+use super::pq_tests::{self, HIDDEN, assert_retired, open_hidden_vault, take, wallet};
 
 use super::*;
 use crate::pq_transparent_api::AFTER_PQ_DERIVATION;
@@ -471,25 +471,38 @@ fn spend_from_qr_keys(selection: &InstalledSelection, passphrase: &str) {
         spend.inputs[0] = wallet.input(index).unwrap();
         spend.inputs[0].exported_key = Some(*key);
         let unsigned = wallet.build(&spend).unwrap();
-        let payment = vault_protocol::pq_transparent::PqTransparentRequest::new(
+        use vault_protocol::logical_manifest::LogicalOperationId;
+        use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
+        let network = NetworkId::Testnet;
+        let request = vault_protocol::SigningRequest::new(
             vault_protocol::RequestId::new([0x52 + index as u8; 32]),
-            NetworkId::Testnet,
+            network,
             account.account_commitment,
-            &unsigned.pczt,
-            &unsigned
-                .funding
-                .iter()
-                .map(Vec::as_slice)
-                .collect::<Vec<_>>(),
+            unsigned.pczt.clone(),
         )
         .unwrap();
-        let (reviewed, response) = pq_tests::sign(&payment, selection).unwrap();
-        let (_, response) = pq_tests::displayed(response);
-        completes(&unsigned, &response, &wallet);
-        assert_eq!(
-            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
-            VaultNativeStatus::Ok
+        let payment = SigningRoundRequest::new(
+            LogicalOperationId::new([0x37; 32]),
+            network,
+            account.account_commitment,
+            vec![SigningRoundRequestChild::new(0, request)],
+        )
+        .unwrap();
+        let policy = vault_core::spend::SpendPolicy::provisional_exact(
+            network,
+            vault_core::SupportedConsensusBranch::Nu8,
         );
+        let begun = super::prepare_request(
+            payment,
+            policy,
+            super::SigningRoundLimits::for_signing_request().unwrap(),
+        )
+        .unwrap();
+        let binding = super::review(begun.review()).unwrap().review_binding();
+        let lease = super::approve(begun.review(), binding).unwrap().lease;
+        let result = super::finish(lease, selection.payload.as_slice()).unwrap();
+        assert!(super::redisplay(&result.response).is_ok());
+        super::terminal_cancel(begun.terminal_cancel()).unwrap();
         assert_retired();
     }
 }

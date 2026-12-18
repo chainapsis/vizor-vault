@@ -1,12 +1,14 @@
 use super::*;
 use serde_json::Value;
 use vault_protocol::{
-    ReassemblyLifetime, UrFragmentEncoder, pq_transparent::*, signing_limits::MAX_SIDE,
+    UrFragmentEncoder,
+    signing_limits::MAX_SIDE,
     signing_round::SigningRoundRequest,
+    signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
 
 const PQ: &[u8] = include_bytes!(
-    "../../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs/send.request.cbor"
+    "../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
 );
 const PAY: &[u8] = include_bytes!(
     "../../../fixtures/hash-domains-v1/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
@@ -36,10 +38,7 @@ fn send(s: &mut Session, mut cmd: Value, event: &str) -> Value {
 }
 fn review(s: &mut Session, pq: bool) -> Value {
     let mut encoder = if pq {
-        UrFragmentEncoder::for_pq_transparent_request(
-            &PqTransparentRequest::decode(PQ).unwrap(),
-            300,
-        )
+        UrFragmentEncoder::for_signing_round_request(&SigningRoundRequest::decode(PQ).unwrap(), 300)
     } else {
         UrFragmentEncoder::for_signing_round_request(
             &SigningRoundRequest::decode(PAY).unwrap(),
@@ -101,7 +100,7 @@ fn public_abi_rounds_and_display() {
         "response_ready",
     );
     let n = info["frame_count"].as_u64().unwrap();
-    let mut decoder = PqTransparentReassembler::responses(ReassemblyLifetime::Untimed);
+    let mut decoder = SigningRoundResponseReassembler::for_pending_untimed(true);
     let mut max = 0;
     let mut first = Value::Null;
     for i in 0..n {
@@ -114,7 +113,7 @@ fn public_abi_rounds_and_display() {
             .receive(frame["ur"].as_str().unwrap(), std::time::Duration::ZERO)
             .unwrap();
         assert_eq!(
-            matches!(result, PqTransparentReceiveStatus::Complete(_)),
+            matches!(result, SigningRoundResponseReceiveStatus::Complete(_)),
             i + 1 == n
         );
     }

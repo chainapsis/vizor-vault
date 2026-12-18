@@ -31,7 +31,7 @@ fn metadata(response: crate::VaultRoundResponseHandle) -> Value {
 }
 
 fn assert_request_metadata(request: &RoundRequest, actual: &Value) {
-    let expected = request.identity().unwrap();
+    let expected = RoundRequestIdentity::from_request(request).unwrap();
     assert_eq!(
         actual["operationId"],
         hex::encode(expected.operation_id.as_bytes())
@@ -78,39 +78,24 @@ fn finish_public(
 }
 
 fn replacement(request: &RoundRequest) -> RoundRequest {
-    match request {
-        RoundRequest::Pq(value) => RoundRequest::Pq(
-            PqTransparentRequest::new(
-                RequestId::new([0xee; 32]),
-                value.network(),
-                value.account_commitment(),
-                value.pczt(),
-                &value.funding().collect::<Vec<_>>(),
-            )
-            .unwrap(),
-        ),
-        RoundRequest::Round(value) => {
-            // A new logical operation over the same immutable public PCZTs.
-            // Batch's two continuation members become a new independent round zero.
-            let children: Vec<_> = value
-                .children()
-                .iter()
-                .enumerate()
-                .map(|(index, child)| {
-                    SigningRoundRequestChild::new(index as u32, child.request().clone())
-                })
-                .collect();
-            RoundRequest::Round(Box::new(
-                SigningRoundRequest::new(
-                    LogicalOperationId::new([0xee; 32]),
-                    value.network(),
-                    value.account_commitment(),
-                    children,
-                )
-                .unwrap(),
-            ))
-        }
-    }
+    let value = request;
+    // A new logical operation over the same immutable public PCZTs.
+    // Batch's two continuation members become a new independent round zero.
+    let children: Vec<_> = value
+        .children()
+        .iter()
+        .enumerate()
+        .map(|(index, child)| SigningRoundRequestChild::new(index as u32, child.request().clone()))
+        .collect();
+    Box::new(
+        SigningRoundRequest::new(
+            LogicalOperationId::new([0xee; 32]),
+            value.network(),
+            value.account_commitment(),
+            children,
+        )
+        .unwrap(),
+    )
 }
 
 #[test]
@@ -118,9 +103,7 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
     for fault in 0..3 {
         let _guard = crate::lock_process_owner_for_test();
         let setup = setup(PublicCase::Batch);
-        let RoundRequest::Round(request) = &setup.request else {
-            panic!("batch request")
-        };
+        let request = &setup.request;
         let (prior, prior_terminal) = setup.predecessor.as_ref().unwrap();
         let baseline = metadata(prior.clone().into());
         let (prior_owner, operation_id) = {
@@ -160,9 +143,8 @@ fn independent_header_drift_preserves_the_exact_predecessor() {
                 )
             })
             .collect();
-        let faulty = RoundRequest::Round(Box::new(
-            SigningRoundRequest::new(operation_id, network, account, children).unwrap(),
-        ));
+        let faulty =
+            Box::new(SigningRoundRequest::new(operation_id, network, account, children).unwrap());
         let expected = if fault == 1 {
             VaultNativeStatus::NetworkMismatch
         } else {
@@ -211,7 +193,10 @@ fn public_family_replay_keeps_prefix_and_replacement_retires_old_authority() {
             Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
         };
         let next = replacement(&setup.request);
-        assert_ne!(setup.request.identity().unwrap(), next.identity().unwrap());
+        assert_ne!(
+            RoundRequestIdentity::from_request(&setup.request).unwrap(),
+            RoundRequestIdentity::from_request(&next).unwrap()
+        );
         let replay = intake(&setup.request).unwrap();
         assert_eq!(replay.outcome, 2);
         assert_eq!(replay.review.bytes, [0; 32]);

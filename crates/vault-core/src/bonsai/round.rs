@@ -13,7 +13,7 @@ pub(crate) struct Coins {
     pub claims: Vec<PqOwnKeyClaim>,
     pub pq: Vec<QuantumSafeInput>,
     pub ordinary: Vec<ReviewedTransparentInput>,
-    pub outputs: Vec<PqReviewOutput>,
+    pub outputs: Vec<CoinOutput>,
     pub facts: Vec<ReviewedTransparentOutput>,
     pub tex: bool,
     pub unusual: bool,
@@ -52,7 +52,7 @@ fn tex_child(account: &PqAccount, pczt: &Pczt) -> Result<Spent, PqError> {
     Ok(Spent {
         input_value: pczt.transparent().inputs()[0].value().into_u64(),
         claims: vec![],
-        outputs: vec![PqReviewOutput {
+        outputs: vec![CoinOutput {
             kind: PqOutputKind::Transparent,
             address,
             value: output.value().into_u64(),
@@ -112,7 +112,6 @@ pub(crate) fn review(bytes: &[u8], account: &PqAccount, pczt: &mut Pczt) -> Resu
                 });
             }
         }
-        Signing::LinkedTex(..) => return Err(PqError::Unsupported),
     }
     let mut facts = Vec::new();
     for (i, output) in pczt.transparent().outputs().iter().enumerate() {
@@ -249,15 +248,7 @@ pub fn sign_coin_member(
             );
             coins.push(PqCoin { key, message });
         }
-        let signed = sign_pq_coins(&SecretVec::new(seed.to_vec()), params, &coins)?;
-        return Ok(signed
-            .iter()
-            .map(|s| ActionSignature {
-                pool: vault_protocol::PoolId::QuantumSafe,
-                action_index: s.input_index(),
-                signature: s.signature().into(),
-            })
-            .collect());
+        return sign_pq_coins(&SecretVec::new(seed.to_vec()), params, &coins);
     }
     if review.transparent_inputs.is_empty() {
         return Err(PqError::Unsupported);

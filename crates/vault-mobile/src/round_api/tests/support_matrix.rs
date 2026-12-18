@@ -327,7 +327,7 @@ fn sapling_quantum_safe(case: &str, network: NetworkId) -> Outcome {
     )
 }
 
-fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundRequest {
+pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundRequest {
     let wallet = PqWallet::public_on(network, "").unwrap();
     let paying = |edit: &dyn Fn(&mut vault_test_host::pq_wallet::Payment)| -> Unsigned {
         let mut payment = wallet.payment().unwrap();
@@ -392,7 +392,7 @@ fn review_coin_case(request: SigningRoundRequest) -> Outcome {
 }
 
 /// Only original child bytes cross the air gap.
-fn coin_request(network: NetworkId, children: Vec<Vec<u8>>) -> SigningRoundRequest {
+pub(super) fn coin_request(network: NetworkId, children: Vec<Vec<u8>>) -> SigningRoundRequest {
     SigningRoundRequest::new(
         LogicalOperationId::new([0x83; 32]),
         network,

@@ -7,9 +7,9 @@ use sha2::{Digest as _, Sha256};
 use vault_protocol::{
     ActionSignature, PoolId, SigningRequest,
     logical_manifest::LogicalOperationId,
-    pq_transparent::{PQ_SIGNATURE_BYTES, PqInputSignature, PqTransparentRequest},
     signing_round::{SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponseItem},
 };
+use vault_protocol::{RequestId, ReviewHash};
 
 fn contract(name: &str) -> Value {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -180,55 +180,5 @@ fn ordinary_producer_geometry() {
         )
         .unwrap();
         check_round(family, request, pinned);
-    }
-}
-
-#[test]
-fn pq_producer_geometry() {
-    let contracts = contract("pq");
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/hash-domains-v1/adapter-contracts/pq-inputs");
-    let network = NetworkId::Testnet;
-    let params = vault_core::consensus_parameters::network_parameters(network);
-    let target = vault_test_host::fixture::standard_nu8_activation_height(network).unwrap();
-    for family in ["send", "move_in", "move_out", "shielding"] {
-        let pinned = review(&contracts, Some(family));
-        let body = std::fs::read(root.join(format!("{family}.request.cbor"))).unwrap();
-        let request = PqTransparentRequest::decode(&body).unwrap();
-        assert!(request.encode().unwrap().as_slice() == body);
-        assert_eq!(request.network(), network);
-        assert!(request.account_commitment().as_bytes() == &fixed(&pinned["account_commitment"]));
-        assert!(request.request_digest().as_bytes() == &fixed(&pinned["request_digest"]));
-        assert!(request.request_id().as_bytes() == &fixed(&pinned["operation_id"]));
-        let frames = [300, 600].map(|piece| {
-            UrFragmentEncoder::for_pq_transparent_request(&request, piece)
-                .unwrap()
-                .fragment_count()
-        });
-        let parsed = pczt::v3::Pczt::parse(request.pczt(), &params, target.into())
-            .unwrap_or_else(|_| panic!("invalid producer PCZT"));
-        assert!(Zeroizing::new(parsed.serialize()).as_slice() == request.pczt());
-        let transparent = parsed.transparent().inputs().len();
-        let pq = parsed.pq_transparent().inputs().len();
-        let reply = if family == "move_in" {
-            assert_eq!((transparent, pq), (2, 0));
-            let signatures = (0..transparent)
-                .map(|i| ActionSignature {
-                    pool: PoolId::Transparent,
-                    action_index: i as u32,
-                    signature: [0; 64].into(),
-                })
-                .collect();
-            PqTransparentResponse::for_transparent_inputs(&request, signatures).unwrap()
-        } else {
-            assert_eq!((transparent, pq), (0, 1));
-            let signatures = (0..pq)
-                .map(|i| PqInputSignature::new(i as u32, &[0; PQ_SIGNATURE_BYTES]).unwrap())
-                .collect();
-            PqTransparentResponse::new(&request, signatures).unwrap()
-        };
-        reply.verify_binding(&request).unwrap();
-        let geometry = pq_transparent_response_geometry(&reply).unwrap();
-        check_geometry(family, pinned, body.len(), frames, geometry);
     }
 }

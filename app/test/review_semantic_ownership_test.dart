@@ -44,7 +44,7 @@ void main() {
             (value) => value['id'] == 'valid',
           )['review']
           as Map<String, dynamic>;
-  for (final name in ['ordinary-send', 'batch', 'voting', 'pq']) {
+  for (final name in ['ordinary-send', 'batch', 'voting']) {
     final historical = jsonDecode(
       File('../fixtures/adapter-contracts/$name-review.json')
           .readAsStringSync(),
@@ -101,11 +101,6 @@ void main() {
     (corpus('voting')['families'] as List)
         .cast<Map<String, dynamic>>()
         .singleWhere((family) => family['family'] == 'multi'),
-  );
-  final pq = valid(
-    (corpus('pq')['families'] as List).cast<Map<String, dynamic>>().singleWhere(
-      (family) => family['family'] == 'send',
-    ),
   );
   final member = <Object>['content', 'members', 0, 'review'];
   final second = <Object>['content', 'members', 1, 'review'];
@@ -414,7 +409,6 @@ void main() {
     ('ordinary-send/valid', ordinary),
     ('batch/valid', batch),
     (voteParent, voting),
-    ('pq/send/valid', pq),
   ]) {
     projects(parent, review, (
       'outer member count zero',
@@ -548,10 +542,4 @@ void main() {
   rejects('ordinary-send/valid', ordinary, [...common, ...payment]);
   rejects('batch/valid', batch, common);
   rejects(voteParent, voting, [...common, ...vote]);
-  rejects('pq/send/valid', pq, [
-    ...common,
-    ('content unknown field', ['content', 'unexpected'], true),
-    ('fee string', ['content', 'fee_zat'], '0'),
-    ('total above money', ['content', 'total_leaving_zat'], 2100000000000001),
-  ]);
 }

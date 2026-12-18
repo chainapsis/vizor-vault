@@ -267,7 +267,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertFalse(set(MODULE.REQUIRED_TESTS) - self.selectors)
         self.assertIn("VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()", MODULE.REQUIRED_TESTS)
-        self.assertIn("SharedSpendTests/testRustPqReviewsAreForwardedWithOneMember()", MODULE.REQUIRED_TESTS)
+        self.assertIn("SharedSpendTests/testRustCoinRoundForwardsBothTexMembers()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("VaultTests/testActualNativeSigningRetainsResponseUntilExplicitDiscard()", MODULE.REQUIRED_TESTS)
         self.assertIn("SharedSpendTests/testSigningRoundReviewEnforcesTheRustMemberLimit()", MODULE.REQUIRED_TESTS)
         self.assertNotIn("SharedSpendTests/testSigningRoundReviewByteLimitAlsoBoundsVotingMembers()", MODULE.REQUIRED_TESTS)

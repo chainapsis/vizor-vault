@@ -3728,41 +3728,6 @@ final class VaultTests: XCTestCase {
     } catch { XCTAssertEqual(error as? IOSVaultFailure, expected, file: file, line: line) }
   }
 
-  func testActualPqRefusalsPreserveExistingCodesWithoutPublishingReview() throws {
-    for corpus in try PqReviewAdapterContract.load() {
-      for item in corpus.cases where ["status_32", "status_33"].contains(item["id"] as? String ?? "") {
-        let status = try XCTUnwrap(item["status"] as? UInt32)
-        let expected: IOSVaultFailure = status == 32 ? .native : .rustStatus(status)
-        let sessions = FaultVaultSessions()
-        sessions.roundReviewOverride = { _ in
-          var refused = VaultRoundReviewResult()
-          refused.status = status
-          return refused
-        }
-        let gate = IOSVaultStorageGate()
-        let coordinator = IOSVaultCoordinator(
-          testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-          storageGate: gate, sessions: sessions)
-        let delivered = expectation(description: "PQ refused before review publication")
-        var token = VaultNativeToken()
-        withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
-        onMain {
-          coordinator.didBecomeActive()
-          coordinator.reviewSigningRound(token: token, deadline: IOSMonotonicClock.now() + 120) {
-            XCTAssertEqual($0.failure, expected)
-            XCTAssertEqual($0.failure?.nativeStatus, expected.nativeStatus)
-            XCTAssertEqual($0.failure?.signingErrorResult["nativeStatus"] as? UInt32, expected.nativeStatus)
-            XCTAssertEqual($0.failure?.signingErrorResult["code"] as? String, status == 32 ? "native" : nil)
-            delivered.fulfill()
-          }
-        }
-        wait(for: [delivered], timeout: 8)
-        XCTAssertEqual(sessions.roundReviews, 1)
-        try gate.reserveRemoval().close()
-      }
-    }
-  }
-
   func testActualVotingStatus30KeepsItsExistingRefusalWithoutPublishingReview() throws {
     for corpus in try VotingReviewAdapterContract.load() {
       let item = try XCTUnwrap(corpus.cases.first { $0["id"] as? String == "status_30" })
@@ -8444,7 +8409,7 @@ final class VaultTests: XCTestCase {
   func testPreparedReviewCommitsForEveryReviewKind() throws {
     let ordinary = try OrdinarySendAdapterContract.load()
     let families = [("ordinary", ordinary.cases, ordinary.binding)] +
-      (try PqReviewAdapterContract.load()) + (try VotingReviewAdapterContract.load())
+      (try VotingReviewAdapterContract.load())
     for (name, cases, binding) in families {
       let valid = try XCTUnwrap(cases.first { $0["id"] as? String == "valid" })
       let raw = try XCTUnwrap(valid["review"] as? [String: Any])

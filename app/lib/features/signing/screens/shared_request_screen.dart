@@ -35,8 +35,6 @@ import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
-import '../review/pq_transparent_details_screen.dart';
-import '../review/pq_transparent_review.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
 import '../../scanning/widgets/qr_camera.dart';
@@ -681,7 +679,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
-      final pqTransparent = roundReview?.pqTransparent;
       final payment = roundReview?.isPayment == true
           ? roundReview!.presentation
           : null;
@@ -734,7 +731,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final addedReviewDesign =
           !showingResponse &&
           specialReview == null &&
-          (pqTransparent != null || roundReview?.isPayment == true);
+          roundReview?.isPayment == true;
       final familyReview = fidelityReview || addedReviewDesign;
       final currentPresentation =
           !showingResponse && !(designedReview || addedReviewDesign);
@@ -751,21 +748,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final showingReview = frozen != null && response == null;
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
-      final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding =
-          roundShielding || pqTransparent?.action == PqReviewAction.shielding;
+      final shielding = roundReview?.allMembersShielding ?? false;
+      final internalMove = roundReview?.allMembersInternalMove ?? false;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove = pqTransparent != null
-          ? !pqTransparent.linkedTex &&
-                pqTransparent.action != PqReviewAction.send
-          : roundReview?.allMembersInternalMove ?? false;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
-          votingRound?.delegatedAmountZat ??
-          pqTransparent?.headlineZat ??
-          payment?.headlineZat ??
-          0;
+          votingRound?.delegatedAmountZat ?? payment?.headlineZat ?? 0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final unit = roundReview == null ? null : reviewUnit(roundReview.network);
       final approvalAction = votingRound != null
@@ -797,7 +786,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
-              pqTransparent?.recipientCount ?? payment?.recipientCount ?? 1,
+              payment?.recipientCount ?? 1,
               unit: unit,
             );
       final contentIdentity = showingReview
@@ -830,19 +819,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
-                : pqTransparent != null
-                ? switch (pqTransparent.action) {
-                    // A transparent-funded move-in that pays another wallet.
-                    PqReviewAction.send
-                        when pqTransparent.inputKind ==
-                            PqInputKind.transparent =>
-                      ScreenCopy.sendFromTransparentFunds,
-                    PqReviewAction.send || PqReviewAction.texPayment =>
-                      ScreenCopy.sendFromQuantumSafeFunds,
-                    PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
-                    PqReviewAction.moveOut || PqReviewAction.shielding =>
-                      ScreenCopy.withdrawFromQuantumSafeFunds,
-                  }
                 : coinPayment
                 ? switch (payment!.action) {
                     PaymentAction.send when !roundReview.hasQuantumSafeInputs =>
@@ -1112,29 +1088,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   frozen,
                                                   roundReview,
                                                   specialReview,
-                                                ),
-                                              ),
-                                            )
-                                          else if (pqTransparent != null)
-                                            PqTransparentReview(
-                                              review: pqTransparent,
-                                              isPassphraseWallet:
-                                                  widget.isPassphraseWallet,
-                                              connectionWarning:
-                                                  widget.connectionWarning,
-                                              onOpenDetails: () => unawaited(
-                                                _openBoundReviewPage(
-                                                  frozen,
-                                                  (
-                                                    back,
-                                                  ) => PqTransparentDetailsScreen(
-                                                    review: pqTransparent,
-                                                    walletName:
-                                                        _reviewWalletName,
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    onBack: back,
-                                                  ),
                                                 ),
                                               ),
                                             )

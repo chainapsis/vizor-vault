@@ -1,6 +1,4 @@
 use super::*;
-use crate::pq_transparent_api::PqPrepared;
-use vault_protocol::pq_transparent::PqTransparentRequest;
 
 enum GuardedPhase {
     Preparing(VaultNativeToken),
@@ -156,7 +154,7 @@ fn prepare_round(
     };
     complete_preparation(
         PreparationWork {
-            request: RoundRequest::Round(Box::new(request)),
+            request: Box::new(request),
             policy: crate::branch_admission::RoundAdmission::Exact(policy),
             limits,
             request_identity,
@@ -195,15 +193,11 @@ struct ReviewedRequest {
 /// Checks one independent request and builds what the user will approve.
 fn review_request(
     identity: &VaultProcessViewingIdentity,
-    request: RoundRequest,
+    request: SigningRoundRequest,
     policy: crate::branch_admission::RoundAdmission,
     limits: SigningRoundLimits,
     request_identity: RoundRequestIdentity,
 ) -> Result<ReviewedRequest, VaultNativeStatus> {
-    let request = match request {
-        RoundRequest::Round(request) => *request,
-        RoundRequest::Pq(request) => return review_pq_request(identity, request, request_identity),
-    };
     let policy = policy.resolve(&request)?;
     let prepared = identity
         .prepare_signing_request(policy, request, limits)
@@ -258,7 +252,7 @@ fn review_request(
     let review = Arc::new(RoundReviewData {
         payload,
         review_json,
-        binding: RoundReviewBinding::Round(prepared.review().binding()),
+        binding: prepared.review().binding(),
         fee_zat: prepared.review().fee_zat(),
         total_leaving_zat: prepared.review().total_leaving_zat(),
         pools,
@@ -281,47 +275,7 @@ fn review_request(
         review: review.binding,
     };
     Ok(ReviewedRequest {
-        prepared: RoundPrepared::Round(Box::new(prepared)),
-        review,
-        binding,
-    })
-}
-
-fn review_pq_request(
-    identity: &VaultProcessViewingIdentity,
-    request: PqTransparentRequest,
-    request_identity: RoundRequestIdentity,
-) -> Result<ReviewedRequest, VaultNativeStatus> {
-    let (prepared, experimental) = PqPrepared::new(identity, request)?;
-    let canonical_bytes = prepared.projected_response_bytes()?;
-    let geometry = review_geometry(
-        canonical_bytes,
-        canonical_bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
-        display::PQ_TRANSPARENT_RESPONSE_LIMIT,
-    )?;
-    let (review_json, total_leaving_zat) = spend_api::encode_pq_transparent_review_json(
-        prepared.request(),
-        prepared.review(),
-        geometry.canonical_bytes,
-        geometry.fragment_count,
-    )?;
-    let review = Arc::new(RoundReviewData {
-        payload: Zeroizing::default(),
-        review_json,
-        binding: RoundReviewBinding::Pq(prepared.review().hash()),
-        fee_zat: prepared.review().fee(),
-        total_leaving_zat,
-        pools: Vec::new(),
-        verified_intermediates: prepared.review().intermediate().into_iter().collect(),
-        geometry,
-    });
-    let binding = RoundOwnerBinding {
-        experimental,
-        request: request_identity,
-        review: review.binding,
-    };
-    Ok(ReviewedRequest {
-        prepared: RoundPrepared::Pq(Box::new(prepared)),
+        prepared: RoundPrepared(Box::new(prepared)),
         review,
         binding,
     })
@@ -384,7 +338,7 @@ pub(super) fn complete_preparation(
         prepared,
         review,
         binding,
-    } = review_request(identity, request, policy, limits, request_identity)?;
+    } = review_request(identity, *request, policy, limits, request_identity)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     {
@@ -470,7 +424,7 @@ pub(super) fn complete_staged_preparation(
         prepared,
         review,
         binding,
-    } = review_request(identity, request, policy, limits, request_identity)?;
+    } = review_request(identity, *request, policy, limits, request_identity)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&PREPARE_FINAL_FENCE_PAUSE);
     let (predecessor, retired_accepted) = {
@@ -677,7 +631,7 @@ pub(super) fn complete_deferred_preparation(
         binding,
     } = review_request(
         worker.claim().identity(),
-        request,
+        *request,
         policy,
         limits,
         request_identity,

@@ -25,8 +25,18 @@ class SigningRoundReviewProjectionTest {
 
     private fun valid(value: Map<String, Any?>) = signingRoundReviewFacts(value) != null
 
+    @Test fun coinRoundForwardsBothTexMembers() {
+        val root = checkNotNull(System.getProperty("vault.independentAdapterContracts"))
+        val raw = java.io.File(root, "coin-linked_tex.json").readText()
+        val review = IndependentNativeReviews.fields(org.json.JSONObject(raw))
+        val facts = checkNotNull(signingRoundReviewFacts(review))
+        assertEquals(2, facts.memberCount)
+        assertEquals(review["request_digest"], facts.requestDigest)
+        assertFalse(valid(review + ("member_count" to 0)))
+    }
+
     @Test fun unknownPurposeHasNoResponseLimits() {
-        for (purpose in listOf(null, "", "unknown", "pq_transparent ", "PQ_TRANSPARENT", "voting")) {
+        for (purpose in listOf(null, "", "unknown", "payment ", "PAYMENT", "voting")) {
             assertFalse(ResponseLimits.supportsPurpose(purpose))
         }
     }
@@ -182,7 +192,6 @@ class SigningRoundReviewProjectionTest {
             IndependentAdapterCaptures.review("batch"),
             IndependentAdapterCaptures.review("voting", "single"),
             IndependentAdapterCaptures.review("voting", "multi"),
-            IndependentAdapterCaptures.review("pq", "send"),
         )) {
             assertTrue(valid(root))
             val original = root.getValue("projected_response_geometry") as Map<*, *>

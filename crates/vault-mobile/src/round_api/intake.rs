@@ -622,7 +622,7 @@ pub fn scan_frame(
         }
         RoundReceived::Complete(request) => {
             context.progress = completed_progress(context.progress)?;
-            let request_identity = request.identity()?;
+            let request_identity = RoundRequestIdentity::from_request(&request)?;
             (
                 RoundScanFrameStatus::RequestReady {
                     unique_fragments: context.progress.unique,

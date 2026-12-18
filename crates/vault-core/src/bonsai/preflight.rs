@@ -6,7 +6,7 @@
 //! collection, option and bundle must be absent.
 
 use transparent::sighash::SIGHASH_ALL;
-use vault_protocol::pq_transparent::{MAX_PQ_INPUTS, MAX_PQ_TRANSPARENT_INPUTS};
+use vault_protocol::signing_limits::{MAX_PQ_INPUTS, MAX_PQ_TRANSPARENT_INPUTS};
 use zcash_note_encryption::{ENC_CIPHERTEXT_SIZE, OUT_CIPHERTEXT_SIZE};
 
 use super::{
@@ -44,6 +44,7 @@ const NOTE_VERSION_3: u64 = 1;
 
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(super) struct Preflight<'a> {
+    #[cfg(test)]
     pub(super) expiry_height: u64,
     /// The outputs of the Ironwood bundle, if there is one.
     pub(super) ironwood: Option<[SealedNote<'a>; ACTIONS]>,
@@ -51,10 +52,6 @@ pub(super) struct Preflight<'a> {
 
 pub(super) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
     parse_coin_member(bytes, coin_type, Some(false))
-}
-
-pub(super) fn tex_child(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqError> {
-    parse_coin_member(bytes, coin_type, Some(true))
 }
 
 /// What an ordinary signing-round member's version 3 PCZT declares before upstream
@@ -188,7 +185,7 @@ fn parse_coin_member(
     if r.option()? && r.varint()? != 0 {
         return Err(PqError::Unsupported); // fallback_lock_time
     }
-    let expiry_height = r.varint()?;
+    let _expiry_height = r.varint()?;
     r.varint()?; // fee
     if r.varint()? != 0 {
         return Err(PqError::Unsupported); // zip233_amount
@@ -278,7 +275,8 @@ fn parse_coin_member(
         return Err(PqError::Malformed);
     }
     Ok(Preflight {
-        expiry_height,
+        #[cfg(test)]
+        expiry_height: _expiry_height,
         ironwood,
     })
 }

@@ -43,7 +43,7 @@ class ResponseScheduleFixtureTest {
                 assertEquals(json.getInt("repairFrameCount"), parsed.repairFrameCount)
             }
         }
-        assertEquals(setOf("ordinary", "pq"), accepted)
+        assertEquals(setOf("ordinary", "bonsai"), accepted)
     }
 
     @Test fun primaryFrameLimitMatchesRust() {

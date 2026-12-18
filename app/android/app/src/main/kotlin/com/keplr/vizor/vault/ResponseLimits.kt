@@ -20,7 +20,7 @@ object ResponseLimits {
     const val votingUnitZat = 12500000
 
     internal fun supportsPurpose(purpose: String?): Boolean = when (purpose) {
-        "payment", "voting_delegation", "pq_transparent" -> true
+        "payment", "voting_delegation" -> true
         else -> false
     }
 }
