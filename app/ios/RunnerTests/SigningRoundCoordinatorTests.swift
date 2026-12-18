@@ -358,6 +358,7 @@ extension SharedSpendTests {
       XCTAssertEqual(failure, .native); XCTAssertNil(answer)
       XCTAssertTrue(f.rounds.hasOwner, "The signed predecessor stays owned")
       var response: [String: Any]?
+      f.metadata = { .success(self.roundFrames(operationId: String(repeating: "ab", count: 32))) }
       f.rounds.redisplayResponse(id: f.id) { response = try? $0.get() }
       XCTAssertNotNil(response)
       XCTAssertEqual(f.approvals, 1, "Redisplay needs no new approval")
@@ -803,6 +804,106 @@ extension SharedSpendTests {
       } else { assertSharedSpendStorageFailure(raw, id: f.id) }
       XCTAssertEqual(f.approvals, 1)
     }}
+  }
+
+  func testFinalSigningFragmentThroughTheBridgeReachesCameraStop() throws {
+    try assertFinalSigningFragmentThroughBridge(covered: false)
+  }
+
+  func testFinalSigningFragmentThroughTheBridgeReachesCameraStopUnderCover() throws {
+    try assertFinalSigningFragmentThroughBridge(covered: true)
+  }
+
+  private func assertFinalSigningFragmentThroughBridge(covered: Bool) throws {
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "prepared-round-frames", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    XCTAssertEqual(corpus["schema"] as? String, "vault.prepared-review-ios-fixture.v1")
+    XCTAssertEqual(corpus["public_fixture"] as? Bool, true)
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    XCTAssertEqual(frames.count, 8)
+    XCTAssertTrue(frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let fixture = try VaultTests.realSigningRoundBridgeFixture(admission: admission, storageGate: gate)
+    let bridge = fixture.bridge, vault = fixture.vault
+    let id = String(repeating: "a", count: 64)
+    var root: IOSVaultStorageGate.Owner?
+    var camera: IOSCameraAdmission?
+    var active = true
+    defer {
+      onMain {
+        if let camera, bridge.cameraAdmissions.isActive(camera) { bridge.releaseCamera(camera) }
+        if bridge.signingRounds.hasOwner { bridge.signingRounds.interrupt() }
+        if !active { bridge.didBecomeActive() }
+        vault.stop()
+      }
+      if !phaseIsNone() {
+        let drained = expectation(for: NSPredicate { _, _ in self.phaseIsNone() }, evaluatedWith: nil)
+        wait(for: [drained], timeout: 8)
+      }
+      let cleaned = expectation(description: "native cleanup")
+      onMain { vault.cancel { _ in cleaned.fulfill() } }
+      wait(for: [cleaned], timeout: 8)
+      onMain { root?.close() }
+      withExtendedLifetime(bridge) {}
+      onMain { try? fixture.store.lockUntilSettled() }
+      try? FileManager.default.removeItem(at: fixture.directory)
+    }
+
+    onMain {
+      bridge.didBecomeActive()
+      do { root = try gate.reserveOwner() } catch { XCTFail("reserve root: \(error)"); return }
+      var begin = vault_custody_round_scan_begin()
+      XCTAssertEqual(begin.status, 0)
+      let accepted = try? bridge.signingRounds.adopt(id: id, begin: begin, storageOwner: root!).get()
+      guard let accepted else { XCTFail("adopt real round"); return }
+      root = nil
+      XCTAssertTrue(bridge.cameraAdmissions.beginScan(accepted.handle, purpose: .requestReview))
+      camera = bridge.reserveCamera(viewId: 90, handle: accepted.handle)
+      XCTAssertNotNil(camera)
+      if let camera { XCTAssertTrue(bridge.attachCamera(camera) {}) }
+    }
+    guard let camera else { return }
+
+    for (index, fragment) in frames.enumerated() {
+      let isLast = index == frames.count - 1
+      let replied = expectation(description: "frame \(index)")
+      var response: [String: Any] = [:]
+      onMain {
+        bridge.submitScanFrame(admission: camera, fragment: fragment) { data in
+          response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+          replied.fulfill()
+        }
+        if isLast && covered {
+          let deadline = Date().addingTimeInterval(8)
+          while vault_round_phase() != VAULT_ROUND_PHASE_STOPPING && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.001)
+          }
+          XCTAssertEqual(vault_round_phase(), VAULT_ROUND_PHASE_STOPPING)
+          bridge.willResignActive()
+          active = false
+        }
+      }
+      wait(for: [replied], timeout: 8)
+      XCTAssertEqual(response["ok"] as? Bool, true, "frame \(index): \(response)")
+      XCTAssertEqual(response["status"] as? String,
+        isLast ? "sharedSpendAccepted" : "incomplete", "frame \(index): \(response)")
+    }
+
+    onMain {
+      if covered {
+        bridge.didBecomeActive()
+        active = true
+      }
+      XCTAssertTrue(bridge.confirmSharedSpendCameraStopped(camera))
+      XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+    }
+  }
+
+  private func phaseIsNone() -> Bool {
+    if Thread.isMainThread { return vault_round_phase() == VAULT_ROUND_PHASE_NONE }
+    return DispatchQueue.main.sync { vault_round_phase() == VAULT_ROUND_PHASE_NONE }
   }
 }
 
