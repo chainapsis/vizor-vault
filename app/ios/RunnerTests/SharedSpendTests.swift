@@ -697,12 +697,13 @@ final class SharedSpendTests: XCTestCase {
 
   private func roundFrameEnvelope(
     frameCount: Int = 1, maxSide: Int = 21,
-    canonicalBytes: Int = 1, coarserFrameCounts: [Int] = [], repairFrameCount: Int = 0
+    canonicalBytes: Int = 1, coarserFrameCounts: [Int] = [], repairFrameCount: Int = 0,
+    operationId: String = String(repeating: "ab", count: 32)
   ) -> [String: Any] {
     let digest = String(repeating: "ab", count: 32)
     return [
       "ok": true, "kind": "signingRoundResponse", "protocolVersion": 1,
-      "operationId": digest, "requestDigest": digest,
+      "operationId": operationId, "requestDigest": digest,
       "aggregateReviewHash": String(repeating: "07", count: 32),
       "itemCount": 1, "canonicalBytes": canonicalBytes,
       "frameCount": frameCount, "maxSide": maxSide,
@@ -721,11 +722,12 @@ final class SharedSpendTests: XCTestCase {
 
   func roundFrames(
     frameCount: Int = 1, maxSide: Int = 21,
-    canonicalBytes: Int = 1
+    canonicalBytes: Int = 1,
+    operationId: String = String(repeating: "ab", count: 32)
   ) -> IOSSigningRoundMetadata {
     parseRoundFrames(roundFrameEnvelope(
       frameCount: frameCount, maxSide: maxSide,
-      canonicalBytes: canonicalBytes
+      canonicalBytes: canonicalBytes, operationId: operationId
     ))!
   }
 

@@ -944,6 +944,76 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
 }
 
 #[test]
+fn c_abi_rejects_saturating_now_without_poisoning_later_round_calls() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (begun, record) = c_begin_to_review(false);
+    let reviewed = vault_custody_round_review(begun.review.clone());
+    assert_eq!(reviewed.status, VaultNativeStatus::Ok);
+    // SAFETY: ownership of this exact Rust allocation is released once.
+    unsafe { crate::vault_mobile_free(reviewed.review_json) };
+
+    let saturating = u64::MAX - 1;
+    let safe = crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    let rejected_lifecycle = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        saturating,
+        safe,
+        0,
+    );
+    assert_eq!(rejected_lifecycle.status, VaultNativeStatus::InvalidInput);
+    let accepted_lifecycle = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        NOW_MS,
+        safe,
+        0,
+    );
+    assert_eq!(accepted_lifecycle.status, VaultNativeStatus::Ok);
+
+    // SAFETY: the returned binding remains readable for its exact length.
+    let rejected_approve = unsafe {
+        vault_round_approve(
+            begun.review.clone(),
+            reviewed.review_binding.as_ptr(),
+            32,
+            u64::MAX,
+        )
+    };
+    assert_eq!(rejected_approve.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(rejected_approve.lease.bytes, [0; 32]);
+    // SAFETY: the returned binding remains readable for its exact length.
+    let approved =
+        unsafe { vault_round_approve(begun.review, reviewed.review_binding.as_ptr(), 32, NOW_MS) };
+    assert_eq!(approved.status, VaultNativeStatus::Ok);
+    assert_ne!(approved.lease.bytes, [0; 32]);
+
+    let rejected_finish = unsafe {
+        vault_custody_round_finish(
+            approved.lease.clone(),
+            record.as_ptr(),
+            record.len(),
+            saturating,
+        )
+    };
+    assert_eq!(rejected_finish.status, VaultNativeStatus::InvalidInput);
+    let finished = unsafe {
+        vault_custody_round_finish(approved.lease, record.as_ptr(), record.len(), NOW_MS)
+    };
+    assert_eq!(finished.status, VaultNativeStatus::Ok);
+
+    let rejected_redisplay = vault_round_redisplay(finished.response.clone(), saturating);
+    assert_eq!(rejected_redisplay.status, VaultNativeStatus::InvalidInput);
+    assert!(rejected_redisplay.metadata_json.data.is_null());
+    let displayed = vault_round_redisplay(finished.response, NOW_MS);
+    assert_eq!(displayed.status, VaultNativeStatus::Ok);
+    // SAFETY: ownership of this exact Rust allocation is released once.
+    unsafe { crate::vault_mobile_free(displayed.metadata_json) };
+    assert_eq!(
+        vault_round_terminal_cancel(begun.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
 fn c_round_product_done_retains_the_exact_response_for_replay_intake() {
     let _guard = crate::global_c_abi_test_guard();
     let (begun, fragments, record) = round_api::intake_tests::abi_begin_app_fragments_and_record();

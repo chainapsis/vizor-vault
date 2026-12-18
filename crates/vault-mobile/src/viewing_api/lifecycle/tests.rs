@@ -116,6 +116,24 @@ fn c_abi_rejects_unknown_input_and_fails_closed() {
 }
 
 #[test]
+fn a_saturating_native_clock_is_rejected_without_poisoning_the_owner_clock() {
+    let _global = crate::global_c_abi_test_guard();
+    auto_lock_event(LIFECYCLE_ACTIVE, 0, 1, 0);
+    let refused = vault_lifecycle_event(
+        LIFECYCLE_BACKGROUND,
+        u64::MAX - 1,
+        VAULT_FACT_DEVICE_SAFE,
+        30,
+    );
+    assert_eq!(refused.status, VaultNativeStatus::InvalidInput);
+    let started = auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    assert_eq!(started.timer_ms, 30_000);
+    let active = auto_lock_event(LIFECYCLE_ACTIVE, 1_001, 1, 0);
+    assert_eq!(active.status, VaultNativeStatus::Ok);
+}
+
+#[test]
 fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
     let _global = crate::global_c_abi_test_guard();
     let started = auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);
