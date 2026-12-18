@@ -312,6 +312,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       nonmutating set { owner.wordCoverReason = newValue }
     }
     var autoLock: IOSAutoLockController { owner.autoLock }
+    var protectedDataAvailable: Bool { owner.protectedDataAvailable }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
     var biometricSettings: IOSBiometricSettingsOperation? { owner.biometricSettings }
     var walletAttempt: IOSWalletPINAttemptFlow? {

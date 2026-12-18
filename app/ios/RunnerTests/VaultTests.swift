@@ -1829,7 +1829,7 @@ final class VaultTests: XCTestCase {
       #endif
       guard allowed(), drained() else { XCTFail("Payment teardown lost isolation"); return }
       let active = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
-      guard active.status == 0, active.lock == 0, active.background == 0, allowed(), drained() else {
+      guard active.status == 0, active.lock == 0, active.admitted == 1, allowed(), drained() else {
         XCTFail("Payment teardown could not restore foreground state")
         return
       }

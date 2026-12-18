@@ -126,9 +126,8 @@ class MainActivityTransientInactivityTest {
             assertTrue(f.rounds.hasSigningDisplay(f.id))
             expired = true
             lock.start(f.activity)
-            f.lifecycle("onResume")
+            // onStart reports the expiry before onResume can run its cleanup.
             assertEquals(1, queue.mains.size)
-            assertEquals(false, f.get("isForeground"))
             assertFalse(lock.checkBeforeAdmission())
             assertTrue(privacy.held)
             assertNotEquals("released", privacy.ready(engine, events.last()).fields()["status"])
@@ -147,7 +146,19 @@ class MainActivityTransientInactivityTest {
                 assertTrue(refused)
                 assertEquals(0, f.native.frameCalls)
             }
+            f.set("isForeground", false)
+            // The return itself starts the Lock and retires the display. Hold
+            // the drain to show that neither waits for the queued delivery.
+            f.activity.lifecycleWalletLock = { false }
+            f.lifecycle("onResume")
+            assertEquals(false, f.get("isForeground"))
+            assertFalse(lock.checkBeforeAdmission())
+            assertTrue(privacy.held)
+            assertFalse(f.rounds.hasOwner)
             assertEquals(1, queue.mains.size)
+            f.activity.lifecycleWalletLock = { true }
+            awaitActivityLockWorker(f.activity)
+            assertFalse(selection.isDraining())
             privacy.destroy()
         }
     }
