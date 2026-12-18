@@ -46,7 +46,9 @@ pub const VAULT_FACT_UNREGISTERED: u32 = 256;
 pub const VAULT_FACT_UNCOVERED: u32 = 512;
 /// The OS reports the device unlocked and its protected data available.
 pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
-pub(super) const KNOWN_FACTS: u32 = 2047;
+/// The answer is for a read that was interrupted after it began.
+pub const VAULT_FACT_STALE: u32 = 2048;
+pub(super) const KNOWN_FACTS: u32 = 4095;
 
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;
@@ -77,7 +79,10 @@ fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
     let session = &owner.session_control;
     if facts & VAULT_FACT_CLEANUP_FAULT != 0 || session.cleanup_faulted() {
         VAULT_ADMISSION_STORAGE
-    } else if facts & VAULT_FACT_FOREGROUND == 0 || !owner.auto_lock.admitted() {
+    } else if facts & VAULT_FACT_FOREGROUND == 0
+        || facts & VAULT_FACT_STALE != 0
+        || !owner.auto_lock.admitted()
+    {
         VAULT_ADMISSION_INACTIVE
     } else if session.admission_blocked()
         || owner.wallet_transition
