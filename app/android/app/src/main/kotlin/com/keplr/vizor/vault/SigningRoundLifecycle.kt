@@ -465,7 +465,9 @@ internal sealed class SigningRoundLifecycle(
         val recipient = WeakReference(this)
         val original = WeakReference(scan)
         val value = envelope(current.id, phase, result)
-        val debt = capture?.admit(ScanCaptureDebt.MAIN, capture.consumerEpoch)
+        // A terminal refusal must reach the Rust mailbox even when the source
+        // capture closes before the queued main-thread delivery runs.
+        val debt = if (phase == "error") null else capture?.admit(ScanCaptureDebt.MAIN, capture.consumerEpoch)
         scheduler.main {
             try {
                 val adapter = if (debt == null) recipient.get() else debt.promoteActor(recipient)

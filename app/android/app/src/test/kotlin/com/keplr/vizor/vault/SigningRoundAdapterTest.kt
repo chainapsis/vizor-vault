@@ -198,6 +198,9 @@ class SigningRoundAdapterTest {
         }.also { it.start(); it.join() }
         assertNull(failure.get())
         f.scheduler.drain()
+        val event = f.events.single()
+        assertEquals("error", event["phase"])
+        assertEquals(mapOf("nativeStatus" to 26L), event["result"])
         assertFalse(f.awake)
         assertEquals(1, f.native.cancellations)
         assertFalse(f.coordinator.hasCleanupFault)
