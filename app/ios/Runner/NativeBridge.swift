@@ -555,8 +555,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
-  func admissionFailure(_ purpose: UInt32) -> IOSVaultFailure? {
-    switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)) {
+  func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
+    switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil) | (stale ? VAULT_FACT_STALE : 0)) {
     case VAULT_ADMISSION_OK: return nil
     case VAULT_ADMISSION_INACTIVE: return .inactive
     case VAULT_ADMISSION_BUSY: return .busy
@@ -586,8 +586,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     ])
   }
   /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
-  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String) -> Bool {
-    guard let failure = admissionFailure(purpose) else { return false }
+  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String, stale: Bool = false) -> Bool {
+    guard let failure = admissionFailure(purpose, stale: stale) else { return false }
     // Rust's storage reason keeps its own message; it is never reported as a busy owner.
     result(Self.flutterError(failure: failure, message: failure == .storage ? "Custody cleanup was not confirmed." : message))
     return true

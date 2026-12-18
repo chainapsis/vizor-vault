@@ -84,7 +84,7 @@ final class IOSLifecycleDriver {
 
   private func wake() {
     draining = false
-    for ticket in replies.isEmpty ? [0] : Array(replies.keys) { send(VAULT_LIFECYCLE_WAKE, ticket) }
+    for ticket in replies.isEmpty ? [0] : replies.keys.sorted() { send(VAULT_LIFECYCLE_WAKE, ticket) }
   }
 }
 

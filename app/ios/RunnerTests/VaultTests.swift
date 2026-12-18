@@ -1772,7 +1772,8 @@ final class VaultTests: XCTestCase {
                               "resume": VAULT_ADMIT_RESUME, "camera": VAULT_ADMIT_CAMERA, "owned": VAULT_ADMIT_OWNED])
     XCTAssertEqual(try numbers("facts"), [
       "foreground": VAULT_FACT_FOREGROUND, "cleanupFault": VAULT_FACT_CLEANUP_FAULT, "root": VAULT_FACT_ROOT,
-      "operation": VAULT_FACT_OPERATION, "cameraOwner": VAULT_FACT_CAMERA_OWNER, "presentation": VAULT_FACT_PRESENTATION])
+      "operation": VAULT_FACT_OPERATION, "cameraOwner": VAULT_FACT_CAMERA_OWNER, "presentation": VAULT_FACT_PRESENTATION,
+      "stale": VAULT_FACT_STALE])
     XCTAssertEqual(decisions, ["ok": VAULT_ADMISSION_OK, "storage": VAULT_ADMISSION_STORAGE,
                                "inactive": VAULT_ADMISSION_INACTIVE, "busy": VAULT_ADMISSION_BUSY])
     for row in try XCTUnwrap(contract["cases"] as? [[String: Any]]) {
@@ -15117,11 +15118,11 @@ final class PrivateWorkRootDrainTests: XCTestCase {
       let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
       let parent = try XCTUnwrap(effects.bind(VAULT_WORK_CREDENTIAL, root: root, protect: {}, retire: { _ in root.close() }))
       let operation = try XCTUnwrap(effects.begin(VAULT_WORK_CREDENTIAL, retire: { _ in }))
-      XCTAssertTrue(effects.ownsRoot(root)); XCTAssertTrue(effects.hasLiveWork)
+      XCTAssertTrue(effects.ownsRoot(root)); XCTAssertTrue(parent.live && operation.live)
       work.retirements[parent.ticket] = .lock; work.retirements[operation.ticket] = .lock
       work.failEnd = failEnd
       effects.applyRetirements()
-      XCTAssertFalse(effects.hasLiveWork)
+      XCTAssertFalse(parent.live || operation.live)
       _ = operation.end(confirmed: true)
       XCTAssertEqual(work.pending, [parent.ticket])
       child.close()

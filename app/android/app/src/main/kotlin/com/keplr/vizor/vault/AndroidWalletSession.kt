@@ -312,9 +312,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
             }
             finishScope(scope, released) {
-                if (error == null) result.success(runtimeNetworkState())
-                else result.error("vault_${AndroidVaultStore.failureCode(error as? Exception ?: Exception()).name.lowercase(java.util.Locale.ROOT)}",
-                    "The network could not be changed.", null)
+                activity.lifecycleDriver.request(LifecycleEvent.SETTLE) {
+                    if (error == null) result.success(runtimeNetworkState())
+                    else result.error("vault_${AndroidVaultStore.failureCode(error as? Exception ?: Exception()).name.lowercase(java.util.Locale.ROOT)}",
+                        "The network could not be changed.", null)
+                }
             }
         }
         scope.credential = try { credentialAdmission.admit(::current, {

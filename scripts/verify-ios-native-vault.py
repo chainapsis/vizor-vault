@@ -262,7 +262,7 @@ SCAN_TESTS = [
     "UnifiedScanTests/testUnifiedPausedCameraResponseIsNonterminalAndExact()",
     "UnifiedScanTests/testUnifiedStoppedReceiptTransfersOnceToFreshSelectedHandle()",
     "UnifiedScanTests/testUnknownProtocolKindUsesUpdateGuidanceBeforePreparingReview()",
-    "UnifiedScanTests/testUnsupportedResultIsPublishedOnceAndInactiveDoesNotRetireOwner()",
+    "UnifiedScanTests/testUnsupportedResultIsPublishedOnceAndDoesNotRetireOwner()",
     "UnifiedScanTests/testUntimedUnifiedScanHasNoWallClockExpiryAcrossInactiveInterval()",
     "VaultTests/testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement()",
     "VaultTests/testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption()",

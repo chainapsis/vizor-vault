@@ -29,7 +29,8 @@ internal object LifecycleEvent {
     const val DRAIN = 7
     const val USER_LOCK = 8
     const val CLOSE_HIDDEN = 9
-    const val DETACHED = 10
+    const val SETTLE = 10
+    const val DETACHED = 11
 }
 
 internal object LifecycleEffect {
@@ -55,6 +56,7 @@ internal object LifecycleReply {
     const val INTERRUPTED = 4
     const val CLOSED = 5
     const val NOT_OPEN = 6
+    const val SETTLED = 7
 }
 
 internal object LifecycleFlag {
@@ -120,8 +122,9 @@ internal object AdmissionFact {
     const val UNREGISTERED = 256
     const val UNCOVERED = 512
     const val DEVICE_SAFE = 1024
-    const val PERMISSION_PROMPT = 2048
-    const val CAMERA_RETAINED = 4096
+    const val STALE = 2048
+    const val PERMISSION_PROMPT = 4096
+    const val CAMERA_RETAINED = 8192
 }
 
 internal object AdmissionCode {
