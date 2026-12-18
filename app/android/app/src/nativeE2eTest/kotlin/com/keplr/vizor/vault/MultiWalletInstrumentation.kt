@@ -632,7 +632,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                 awaitCondition(step) { activity.hasWindowFocus() }
             } else {
                 val backup = SetupBackupUi(this)
-                if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
+                if (stage == "masked" &&
+                    (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible())) backup.exit()
                 else onMain {
                     checkNotNull(recoveryOwner(activity)).close()
                 }
