@@ -579,8 +579,8 @@ class MultiWalletInstrumentation : Instrumentation() {
             step = "$case-retire-owner"
             if (background) {
                 check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
-                step = "$case-background-result"
-                awaitCondition(step) { result != null }
+                step = "$case-background-leave"
+                awaitCondition(step) { !activity.hasWindowFocus() && !activity.nativeVault.isBusy }
                 step = "$case-foreground-return"
                 targetContext.startActivity(
                     Intent(targetContext, E2EMainActivity::class.java)
