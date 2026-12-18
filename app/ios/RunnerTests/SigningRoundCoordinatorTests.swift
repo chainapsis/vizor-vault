@@ -358,6 +358,7 @@ extension SharedSpendTests {
       XCTAssertEqual(failure, .native); XCTAssertNil(answer)
       XCTAssertTrue(f.rounds.hasOwner, "The signed predecessor stays owned")
       var response: [String: Any]?
+      f.metadata = { .success(self.roundFrames(operationId: String(repeating: "ab", count: 32))) }
       f.rounds.redisplayResponse(id: f.id) { response = try? $0.get() }
       XCTAssertNotNil(response)
       XCTAssertEqual(f.approvals, 1, "Redisplay needs no new approval")
