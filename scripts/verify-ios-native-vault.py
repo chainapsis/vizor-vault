@@ -52,7 +52,7 @@ MINIMUM_SUITE_PASSES = {
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 275,
+    "VaultTests": 271,
     "WalletPresentationChannelTests": 6,
     "WalletSettingsChannelTests": 6,
     "WordDisplayTests": 8,
@@ -262,12 +262,11 @@ SCAN_TESTS = [
 ADDRESS_TESTS = [
     "RunnerTests/testAddressAcceptanceReleasesFrameAndWaitsForActualStopBeforeDelivery()",
     "RunnerTests/testAddressStopCompletionAfterLifecycleInvalidationCannotDeliverAcceptance()",
-    "VaultTests/testAddressBackgroundDuringViewingDerivationDrainsBeforeHiddenAckAndNeverPublishes()",
+    "VaultTests/testAddressInterruptedDuringVerificationDrainsBeforeHiddenAckAndNeverPublishes()",
     "VaultTests/testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases()",
     "VaultTests/testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation()",
-    "VaultTests/testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication()",
-    "VaultTests/testAddressResignActiveCancelsViewingOperation()",
-    "VaultTests/testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault()",
+    "VaultTests/testAddressDeadlineRejectsAResultThatArrivesAfterIt()",
+    "VaultTests/testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt()",
     "VaultTests/testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments()",
     "VaultTests/testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset()",
 ]

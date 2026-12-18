@@ -31,6 +31,15 @@ internal object LifecycleEvent {
     const val CLOSE_HIDDEN = 9
     const val SETTLE = 10
     const val DETACHED = 11
+    const val SCAN_START = 32
+    const val CAMERA_CLOSED = 33
+    const val ADDRESS_VERIFY = 34
+    const val SCAN_CANCEL = 35
+    const val FLOW_END = 36
+    const val WORK_FAILED = 37
+    const val WORK_DONE = 38
+    const val HIDDEN = 39
+    const val EFFECTS_DONE = 40
 }
 
 internal object LifecycleEffect {
@@ -47,6 +56,22 @@ internal object LifecycleEffect {
     const val REFRESH_COVER = 1024
     const val KEEP_FRAME = 2048
     const val LOCK_FAILED = 4096
+    const val CAMERA_REGISTER = 65536
+    const val CAMERA_CLOSE = 131072
+    const val ADDRESS_VERIFY = 262144
+    const val FLOW_COVER = 524288
+    const val FLOW_RETIRE = 1048576
+    const val FLOW_CHANGED = 2097152
+}
+
+internal object FlowPhase {
+    const val SCANNING = 1
+    const val STOPPING = 2
+    const val CANDIDATE = 3
+    const val PRESENTING = 5
+    const val CLOSING = 6
+    const val DRAINED = 7
+    const val CLOSED = 8
 }
 
 internal object LifecycleReply {
@@ -185,7 +210,6 @@ internal object VaultLimits {
     const val PASSWORD_MAX_BYTES = 64
     const val PASSPHRASE_BYTES = 256
     const val UR_FRAGMENT_BYTES = 4096
-    const val SCANNED_ADDRESS_BYTES = 512
 }
 
 internal val VAULT_MARKER_HEAD = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 2)

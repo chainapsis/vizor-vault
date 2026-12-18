@@ -2153,7 +2153,7 @@ fn terminal_cancel_escalates_request_retirement_after_response_snapshot_drains()
         conceal_request(begun.request_retire()),
         Err(VaultNativeStatus::Pending)
     );
-    let address = crate::vault_address_scan_begin();
+    let address = crate::address_api::address_scan_begin();
     assert_eq!(address.status, VaultNativeStatus::Ok);
     let mut wrong = begun.terminal_cancel().clone();
     wrong.0.bytes[0] ^= 1;

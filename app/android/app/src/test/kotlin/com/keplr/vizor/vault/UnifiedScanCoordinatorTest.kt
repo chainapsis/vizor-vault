@@ -192,9 +192,9 @@ class UnifiedScanCoordinatorTest {
             override fun selectedNetwork() = 2
             override fun classifyAddress(address: ByteArray) = if (classifications.isNotEmpty()) classifications.removeAt(0)
                 else addressClassification(category = if (validAddress) 1 else 4)
-            override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray? {
+            override fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray): Int {
                 adopted++; input = address; observedInput = address.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) null else lease(0x44)
+                return if (nullAdoption) VaultStatusCode.INTERNAL else 0
             }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
                 adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
@@ -216,8 +216,7 @@ class UnifiedScanCoordinatorTest {
             }.onFailure { rejectedSelected++ }
             override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean) = request(id, first.unique, first.expected, true, capture, activate)
-            override fun address(id: String, lease: NativeLease, address: ByteArray,
-                stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
+            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedAlias); targetOwned = true
                 addressAdoptionFailure?.let { throw VaultFailure(it) }
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias)

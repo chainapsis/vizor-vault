@@ -90,7 +90,6 @@ enum IOSVaultReadResult {
   case created
   case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
-  case address(IOSAddressVerificationResult)
   case phrase(IOSPhraseWords)
   case signingRoundReview(IOSSigningRoundReview)
   case signingRoundResponse(IOSNativeHandle<VaultRoundResponseHandle>)
@@ -101,7 +100,6 @@ enum IOSVaultReadResult {
 
   func closePresentation(_: IOSVaultCoordinator.StoreAccess) {
     if case .display(let buffer) = self { buffer.close() }
-    if case .address(let result) = self { result.close() }
     if case .phrase(let words) = self { words.close() }
     if case .signingRoundReview(let review) = self { review.close() }
     if case .signingRoundResponse(let response) = self { response.close() }
@@ -227,7 +225,6 @@ final class IOSAccountExportOwner {
 enum IOSVaultReadIntent {
   case signingRoundReview(IOSNativeHandle<VaultNativeToken>)
   case signingRoundFinish(IOSSigningRoundLeaseOwner)
-  case addressVerify(IOSAddressVerificationInput)
   case phrase(IOSPhraseOwner)
   case viewingInstall(IOSViewingInstallOwner)
   case networkEntry(IOSNativeHandle<VaultNativeToken>)
@@ -403,7 +400,7 @@ final class IOSVaultStore {
     diagnostics?.mark("protected-precheck")
     guard isCurrent() else { return failed(.cancelled) }
     switch intent {
-    case .signingRoundReview, .addressVerify:
+    case .signingRoundReview:
       // Review and address facts use the process viewing context and can never
       // fall through to a protected custody read.
       return failed(.native)
@@ -565,7 +562,7 @@ final class IOSVaultStore {
         guard let revealed else { return failed(.cancelled) }
         if case .failure(let failure) = revealed { diagnostics?.fail(failure.diagnosticReason) }
         return revealed.map { .phrase($0) }
-      case .addressVerify, .signingRoundReview, .signingRoundFinish,
+      case .signingRoundReview, .signingRoundFinish,
            .viewingInstall, .networkEntry, .passphrase, .pqAccountQr:
         return .failure(.native)
       }
@@ -589,16 +586,6 @@ final class IOSVaultStore {
       sessions: sessions, token: token, admission: admission, admissionTicket: admissionTicket,
       isCurrent: isCurrent, prepared: prepared
     ).map { .signingRoundReview($0) }
-  }
-
-  func verifyAddress(
-    input: IOSAddressVerificationInput,
-    admission: IOSRustAdmission, admissionTicket: IOSRustAdmission.Ticket,
-    isCurrent: () -> Bool
-  ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
-    IOSVaultViewingReads.verifyAddress(
-      input: input, admission: admission, admissionTicket: admissionTicket, isCurrent: isCurrent
-    ).map { .address($0) }
   }
 }
 

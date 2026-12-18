@@ -976,7 +976,7 @@ fn pending_cancel_preserves_base_request_but_global_close_cancels_it() {
     crate::install_viewing_for_test(payload.as_slice());
     let pending = vault_passphrase_context_begin();
     assert_eq!(pending.status, VaultNativeStatus::Ok);
-    let address = crate::vault_address_scan_begin();
+    let address = crate::address_api::address_scan_begin();
     assert_eq!(address.status, VaultNativeStatus::Ok);
     assert_eq!(
         vault_passphrase_context_cancel(pending.context),
@@ -989,7 +989,7 @@ fn pending_cancel_preserves_base_request_but_global_close_cancels_it() {
 
     let pending = vault_passphrase_context_begin();
     assert_eq!(pending.status, VaultNativeStatus::Ok);
-    let address = crate::vault_address_scan_begin();
+    let address = crate::address_api::address_scan_begin();
     assert_eq!(address.status, VaultNativeStatus::Ok);
     let close = vault_passphrase_context_close_begin();
     assert_eq!(close.status, VaultNativeStatus::Ok);
@@ -1024,7 +1024,7 @@ fn base_request_may_start_while_opening_but_hidden_commit_keeps_its_token() {
         },
         VaultNativeStatus::Ok
     );
-    let address = crate::vault_address_scan_begin();
+    let address = crate::address_api::address_scan_begin();
     assert_eq!(address.status, VaultNativeStatus::Ok);
     assert_eq!(
         vault_passphrase_context_commit(begun.context.clone()),
@@ -1148,7 +1148,7 @@ fn close_restores_base_before_claim_drain_and_fences_stale_publication() {
     let claim = authorization_claim(hidden.generation).unwrap();
     assert!(claim.passphrase().is_some());
     assert!(claim.matches_identity(&hidden.identity));
-    let address = crate::vault_address_scan_begin();
+    let address = crate::address_api::address_scan_begin();
     assert_eq!(address.status, VaultNativeStatus::Ok);
     let closing = vault_passphrase_context_close_begin();
     assert_eq!(closing.status, VaultNativeStatus::Ok);

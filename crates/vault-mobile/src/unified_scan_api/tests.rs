@@ -24,6 +24,23 @@ fn own_address() -> String {
     .unwrap()
 }
 
+/// Adopts through the product entry, then leaves only the bare session.
+fn adopt_address(neutral: VaultNativeToken, address: &[u8]) -> VaultNativeLeaseResult {
+    let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
+    assert_ne!(ticket, 0);
+    // SAFETY: The borrowed address remains readable throughout adoption.
+    let status = unsafe {
+        vault_unified_scan_adopt_address(neutral, ticket, address.as_ptr(), address.len())
+    };
+    let lease = address_flow::detach_for_test();
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(lease.is_some(), status == VaultNativeStatus::Ok);
+    lease.map_or_else(
+        || VaultNativeLeaseResult::failure(status),
+        VaultNativeLeaseResult::success,
+    )
+}
+
 #[test]
 fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
     let _guard = crate::global_c_abi_test_guard();
@@ -33,17 +50,12 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
     let adopt = |address: &str| {
         let neutral = vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
-        // SAFETY: The borrowed address remains readable throughout adoption.
-        let adopted = unsafe {
-            vault_unified_scan_adopt_address(neutral.lease, address.as_ptr(), address.len())
-        };
+        let adopted = adopt_address(neutral.lease, address.as_bytes());
         assert_eq!(adopted.status, VaultNativeStatus::Ok);
         adopted.lease
     };
-    let verify = |lease, address: &str| {
-        // SAFETY: The prepared address remains readable throughout verification.
-        unsafe { crate::vault_custody_verify_address(lease, address.as_ptr(), address.len()) }
-    };
+    let verify =
+        |lease: VaultNativeToken, address: &str| address_api::verify(&lease, address.as_bytes());
     let handle = adopt(address);
     let result = verify(handle.clone(), address);
     assert_eq!(result.status, VaultNativeStatus::Ok);
@@ -95,14 +107,7 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
     for candidate in &altered {
         let neutral = vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
-        // SAFETY: The borrowed candidate remains readable throughout adoption.
-        let adopted = unsafe {
-            vault_unified_scan_adopt_address(
-                neutral.lease.clone(),
-                candidate.as_ptr(),
-                candidate.len(),
-            )
-        };
+        let adopted = adopt_address(neutral.lease.clone(), candidate.as_bytes());
         assert_ne!(adopted.status, VaultNativeStatus::Ok, "{candidate:?}");
         let _ = crate::vault_native_cancel_handle(neutral.lease);
     }
@@ -123,7 +128,7 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     assert_eq!(neutral.status, VaultNativeStatus::Ok);
     assert_ne!(neutral.lease.bytes, [0; HANDLE_BYTES]);
     assert_eq!(
-        crate::vault_address_scan_begin().status,
+        crate::address_api::address_scan_begin().status,
         VaultNativeStatus::Pending
     );
     assert_eq!(
@@ -132,19 +137,10 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     );
 
     let uri = format!("zcash:{}", own_address());
-    // SAFETY: The owned string remains readable for this call.
-    let rejected =
-        unsafe { vault_unified_scan_adopt_address(neutral.lease.clone(), uri.as_ptr(), uri.len()) };
+    let rejected = adopt_address(neutral.lease.clone(), uri.as_bytes());
     assert_eq!(rejected.status, VaultNativeStatus::InvalidInput);
     let over_limit = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
-    // SAFETY: The test-owned bytes remain readable for this call.
-    let rejected = unsafe {
-        vault_unified_scan_adopt_address(
-            neutral.lease.clone(),
-            over_limit.as_ptr(),
-            over_limit.len(),
-        )
-    };
+    let rejected = adopt_address(neutral.lease.clone(), &over_limit);
     assert_eq!(rejected.status, VaultNativeStatus::ResourceLimit);
     assert_eq!(
         crate::vault_native_cancel_handle(neutral.lease),
@@ -153,10 +149,7 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
 
     let neutral = vault_unified_scan_begin();
     let address = own_address();
-    // SAFETY: The owned string remains readable for this call.
-    let adopted = unsafe {
-        vault_unified_scan_adopt_address(neutral.lease.clone(), address.as_ptr(), address.len())
-    };
+    let adopted = adopt_address(neutral.lease.clone(), address.as_bytes());
     assert_eq!(adopted.status, VaultNativeStatus::Ok);
     assert_ne!(adopted.lease.bytes, [0; HANDLE_BYTES]);
     assert_ne!(adopted.lease.bytes, neutral.lease.bytes);
@@ -164,10 +157,7 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
         crate::vault_native_cancel_handle(neutral.lease),
         VaultNativeStatus::InvalidHandle
     );
-    // SAFETY: The owned string remains readable for this call.
-    let verified = unsafe {
-        crate::vault_custody_verify_address(adopted.lease.clone(), address.as_ptr(), address.len())
-    };
+    let verified = address_api::verify(&adopted.lease, address.as_bytes());
     assert_eq!(verified.status, VaultNativeStatus::Ok);
     assert_eq!(verified.verdict, 1);
     assert_eq!(
@@ -190,10 +180,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
         Arc::clone(&value.selection.identity)
     };
     let address = own_address();
-    // SAFETY: The owned string remains readable for this call.
-    let adopted = unsafe {
-        vault_unified_scan_adopt_address(neutral.lease.clone(), address.as_ptr(), address.len())
-    };
+    let adopted = adopt_address(neutral.lease.clone(), address.as_bytes());
     assert_eq!(adopted.status, VaultNativeStatus::Ok);
     assert_ne!(neutral.lease.bytes, adopted.lease.bytes);
     let viewing = viewing_api::owner().lock().unwrap();
@@ -218,9 +205,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
         VaultNativeStatus::Ok
     );
 
-    // SAFETY: The owned string remains readable for this call.
-    let result =
-        unsafe { vault_unified_scan_adopt_address(expired.lease, address.as_ptr(), address.len()) };
+    let result = adopt_address(expired.lease, address.as_bytes());
     assert_eq!(result.status, VaultNativeStatus::InvalidHandle);
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
@@ -229,9 +214,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
 
     let stale = vault_unified_scan_begin();
     viewing_api::owner().lock().unwrap().generation += 1;
-    // SAFETY: The owned string remains readable for this call.
-    let result =
-        unsafe { vault_unified_scan_adopt_address(stale.lease, address.as_ptr(), address.len()) };
+    let result = adopt_address(stale.lease, address.as_bytes());
     assert_eq!(result.status, VaultNativeStatus::ViewingStale);
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,

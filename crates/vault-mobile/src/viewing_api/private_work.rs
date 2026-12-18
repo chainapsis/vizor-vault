@@ -254,6 +254,9 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
     match found {
         Some(index) => {
             registry.pending.swap_remove(index);
+            let session = super::address_flow::ended(&mut viewing, ticket);
+            drop(viewing);
+            drop(session);
             VaultNativeStatus::Ok
         }
         None => {

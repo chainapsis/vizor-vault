@@ -43,24 +43,4 @@ enum IOSVaultViewingReads {
     }
     return .success(review)
   }
-
-  // Keep the admission mutex out of derivation. Discard a late result before returning.
-  static func verifyAddress(
-    input: IOSAddressVerificationInput,
-    admission: IOSRustAdmission, admissionTicket: IOSRustAdmission.Ticket,
-    isCurrent: () -> Bool
-  ) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
-    guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
-    let verified: Result<IOSAddressVerificationResult, IOSVaultFailure>? = input.withInputs { token, candidate in
-      var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
-      defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-      return IOSAddressVerificationResult.accept(
-        &value, expected: candidate, expectedNetwork: input.expectedNetwork)
-    }
-    guard isCurrent(), admission.isCurrent(admissionTicket) else {
-      if case .success(let result)? = verified { result.close() }
-      return .failure(.cancelled)
-    }
-    return verified ?? .failure(.cancelled)
-  }
 }
