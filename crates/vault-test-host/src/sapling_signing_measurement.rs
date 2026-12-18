@@ -49,7 +49,7 @@ use crate::fixture::{
 
 use crate::retained_response_facts;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Sapling,
     Orchard,

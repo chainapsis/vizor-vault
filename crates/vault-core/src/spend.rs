@@ -51,7 +51,7 @@ mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
 #[path = "spend/shape.rs"]
 mod shape;
-pub use shape::{CompactSignerView, ReviewItemRule, SpendShape};
+pub use shape::{CompactSignerView, ReviewItemRule, SpendShape, VarintBytes};
 #[path = "spend/v7.rs"]
 pub(crate) mod v7;
 

@@ -49,6 +49,9 @@ pub const PAID_ZAT: u64 = 100_000;
 pub struct Payment {
     /// Orchard notes of the account, each of `input_zat`.
     pub orchard_notes: usize,
+    /// The Orchard notes are change the account received at internal
+    /// addresses, not payments to external ones.
+    pub internal_orchard_notes: bool,
     /// Ironwood notes of the account, each of `input_zat`.
     pub ironwood_notes: usize,
     /// P2PKH coins at the account's first external key, each of `input_zat`.
@@ -69,16 +72,36 @@ pub struct Payment {
     /// Bytes of a text memo on every external Ironwood payment; zero leaves
     /// it empty.
     pub recipient_memo_bytes: usize,
+    /// Attaches the account's ZIP 32 key path to every Orchard and Ironwood
+    /// spend that needs a signature, as the SDK does for an account whose
+    /// derivation it knows.
+    pub spend_derivations: bool,
     /// The index of this payment's first recipient among the request's.
     pub first_recipient: usize,
     /// The index of this payment's first note and coin among the request's.
     pub first_input: usize,
+    /// The output index of the first coin. The next ones count up from it.
+    pub first_coin_output: u32,
 }
 
 impl Payment {
+    fn inputs(&self) -> u64 {
+        (self.orchard_notes + self.ironwood_notes + self.coins).max(1) as u64
+    }
+
+    /// The whole money supply spread over the inputs, the widest coin output
+    /// indices and a key path on every spend: no payment of these counts has
+    /// a larger PCZT.
+    pub fn widest(mut self) -> Self {
+        self.input_zat = vault_protocol::signing_limits::MAX_MONEY / self.inputs();
+        self.first_coin_output = u32::MAX - 63;
+        self.spend_derivations = true;
+        self
+    }
+
     /// Enough for every payment and a generous fee, spread over the inputs.
     pub fn funded(mut self) -> Self {
-        let inputs = (self.orchard_notes + self.ironwood_notes + self.coins).max(1) as u64;
+        let inputs = self.inputs();
         let paid = (self.recipients + self.transparent_recipients) as u64 * PAID_ZAT
             + self.ephemeral.map_or(0, |(_, value)| value);
         self.input_zat = (paid + 2_000_000).div_ceil(inputs) + 100_000;
@@ -184,10 +207,10 @@ impl Keys {
 }
 
 /// A distinct public outpoint for coin `n` of the request.
-fn coin_outpoint(n: usize) -> OutPoint {
+fn coin_outpoint(n: usize, first_output: u32) -> OutPoint {
     let mut seed = b"vault synthetic coin ".to_vec();
     seed.extend_from_slice(&(n as u64).to_le_bytes());
-    OutPoint::new(crate::fixture::sha256(&seed), (n % 7) as u32)
+    OutPoint::new(crate::fixture::sha256(&seed), first_output + (n % 7) as u32)
 }
 
 /// A distinct external P2PKH address for recipient `n` of the request.
@@ -205,6 +228,7 @@ pub fn build_payment(
 ) -> Result<BuiltPayment> {
     let Payment {
         orchard_notes,
+        internal_orchard_notes,
         ironwood_notes,
         coins,
         input_zat,
@@ -214,8 +238,10 @@ pub fn build_payment(
         transparent_change,
         ephemeral,
         recipient_memo_bytes,
+        spend_derivations,
         first_recipient,
         first_input,
+        first_coin_output,
     } = payment;
     ensure!(
         orchard_notes + ironwood_notes + coins > 0,
@@ -248,6 +274,11 @@ pub fn build_payment(
             funding_notes(
                 &keys.fvk,
                 true,
+                if internal_orchard_notes {
+                    Scope::Internal
+                } else {
+                    Scope::External
+                },
                 first_input..first_input + orchard_notes,
                 input_zat,
                 target_height,
@@ -259,6 +290,7 @@ pub fn build_payment(
             funding_notes(
                 &keys.fvk,
                 false,
+                Scope::External,
                 first_input..first_input + ironwood_notes,
                 input_zat,
                 target_height,
@@ -304,7 +336,7 @@ pub fn build_payment(
             builder
                 .add_transparent_p2pkh_input(
                     coin_key,
-                    coin_outpoint(n),
+                    coin_outpoint(n, first_coin_output),
                     TxOut::new(
                         Zatoshis::from_u64(input_zat).context("coin value")?,
                         coin_script.clone().into(),
@@ -460,6 +492,11 @@ pub fn build_payment(
     let pczt = IoFinalizer::new(updated)
         .finalize_io()
         .map_err(|error| anyhow::anyhow!("finalize payment IO: {error:?}"))?;
+    let pczt = if spend_derivations {
+        attach_spend_derivations(network, pczt)?
+    } else {
+        pczt
+    };
     finish(pczt, recipient_addresses, fee_zat, |original| {
         let Some(((index, value), key)) = ephemeral.zip(ephemeral_key) else {
             return Ok(None);
@@ -472,6 +509,61 @@ pub fn build_payment(
             public_key: key.serialize(),
         }))
     })
+}
+
+/// Attaches the canonical account's ZIP 32 key path to every shielded spend of
+/// an IO-finalized PCZT that needs a signature, as the SDK's
+/// `create_pczt_from_proposal` does for an account whose derivation it knows.
+pub fn attach_spend_derivations(
+    network: vault_protocol::NetworkId,
+    pczt: pczt::Pczt,
+) -> Result<pczt::Pczt> {
+    let keys = Keys::new(network)?;
+    let path = || vec![32 | 1 << 31, keys.coin_type | 1 << 31, 1 << 31];
+    let orchard = |mut bundle: orchard::pczt::Updater<'_>| {
+        let unsigned: Vec<_> = bundle
+            .bundle()
+            .actions()
+            .iter()
+            .map(|action| action.spend().spend_auth_sig().is_none())
+            .collect();
+        for index in (0..unsigned.len()).filter(|&index| unsigned[index]) {
+            bundle.update_action_with(index, |mut action| {
+                action.set_spend_zip32_derivation(
+                    orchard::pczt::Zip32Derivation::parse(keys.fingerprint, path())
+                        .expect("a hardened path"),
+                );
+                Ok(())
+            })?;
+        }
+        Ok(())
+    };
+    Ok(Updater::new(pczt)
+        .update_orchard_with(orchard)
+        .map_err(|error| anyhow::anyhow!("derive Orchard spends: {error:?}"))?
+        .update_ironwood_with(orchard)
+        .map_err(|error| anyhow::anyhow!("derive Ironwood spends: {error:?}"))?
+        .update_sapling_with(|mut bundle| {
+            // A dummy spend already has its proof generation key.
+            let real: Vec<_> = bundle
+                .bundle()
+                .spends()
+                .iter()
+                .map(|spend| spend.proof_generation_key().is_none())
+                .collect();
+            for index in (0..real.len()).filter(|&index| real[index]) {
+                bundle.update_spend_with(index, |mut spend| {
+                    spend.set_zip32_derivation(
+                        sapling::pczt::Zip32Derivation::parse(keys.fingerprint, path())
+                            .expect("a hardened path"),
+                    );
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+        .map_err(|error| anyhow::anyhow!("derive Sapling spends: {error:?}"))?
+        .finish())
 }
 
 fn finish(
@@ -579,6 +671,7 @@ pub fn build_tex_payment(
 fn funding_notes(
     fvk: &FullViewingKey,
     orchard_pool: bool,
+    scope: Scope,
     notes: std::ops::Range<usize>,
     note_zat: u64,
     target_height: u32,
@@ -591,7 +684,7 @@ fn funding_notes(
     } else {
         orchard::bundle::BundleVersion::ironwood_v3()
     };
-    let incoming = fvk.to_ivk(Scope::External).prepare();
+    let incoming = fvk.to_ivk(scope).prepare();
     let mut tree =
         ShardTree::<_, 32, 16>::new(MemoryShardStore::<MerkleHashOrchard, u32>::empty(), 100);
     let mut found = Vec::with_capacity(notes.len());
@@ -603,7 +696,7 @@ fn funding_notes(
             orchard::Anchor::empty_tree(),
         )
         .map_err(|error| anyhow::anyhow!("funding bundle: {error:?}"))?;
-        let address = fvk.address_at(i as u32, Scope::External);
+        let address = fvk.address_at(i as u32, scope);
         let value = orchard::value::NoteValue::from_raw(note_zat);
         let memo = MemoBytes::empty().into_bytes();
         if orchard_pool {
