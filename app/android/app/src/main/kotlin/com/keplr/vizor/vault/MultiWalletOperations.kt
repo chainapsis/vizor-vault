@@ -615,17 +615,13 @@ internal sealed class MultiWalletOperations(
 
     final override fun prepareRoundSigning(
         lease: ByteArray,
-        terminal: ByteArray,
         beforeFinish: () -> Unit,
-        onPublished: () -> Unit
     ) = selectedAuthorizedRead(3, lease) { payload, _ ->
         direct(payload) {
             beforeFinish()
-            val packet =
-                native.roundFinish(lease, terminal, it)
+            val packet = native.roundFinish(lease, it)
             try {
                 val status = if (packet.size >= 4) ByteBuffer.wrap(packet).int else null
-                if (status == 0) onPublished()
                 // A request refusal keeps its cause, which the round reports to Flutter.
                 // At finish, 3 can mean a changed authorized identity; 11 means a
                 // network mismatch. Both end viewing after this fresh protected read.

@@ -43,13 +43,13 @@ class VotingReviewAdapterContractTest {
             val scheduler = RoundScheduler()
             val events = mutableListOf<Map<String, Any?>>()
             val protected = RoundProtectedFake(native)
-            val adapter = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add)
+            val adapter = roundCoordinator(scheduler, native, protected, event = events::add)
             val operation = "ab".repeat(32)
-            val alias = adapter.start(operation).getOrThrow().handle
+            val alias = adapter.startRound(operation).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
             assertTrue(adapter.cameraStopped(alias))
             var result: Result<Map<String, Any?>>? = null
-            adapter.acknowledgeHidden(operation, alias) { result = it }
+            adapter.acknowledgeRoundHidden(operation, alias) { result = it }
             scheduler.drain()
             val completed = requireNotNull(result)
             assertEquals(id, accepted, completed.isSuccess)
@@ -58,7 +58,7 @@ class VotingReviewAdapterContractTest {
                 assertEquals(bindingHex, shown["binding"])
                 // Forward the actual Rust projection unchanged.
                 assertEquals(selected.getJSONObject("review").toString(), JSONObject(shown["review"] as Map<*, *>).toString())
-                adapter.terminate(operation) {}
+                adapter.terminateRound(operation) {}
                 scheduler.drain()
                 assertEquals(1, native.terminals)
             } else {

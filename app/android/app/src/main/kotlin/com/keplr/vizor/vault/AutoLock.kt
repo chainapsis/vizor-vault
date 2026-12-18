@@ -66,6 +66,8 @@ internal class AndroidLifecycleDriver(
     /** [screenLost]: this process can no longer show private work. */
     fun lockImmediately(screenLost: Boolean = false) { send(LifecycleEvent.LOCK_NOW, if (screenLost) 1 else 0) }
     fun checkBeforeAdmission() = admitted(send(LifecycleEvent.ADMISSION))
+    /** Asks for the one next timer after Rust started something that can expire. */
+    fun wake() { send(LifecycleEvent.WAKE) }
 
     /** [reply] runs now, or when Rust answers the ticket it granted. */
     fun request(event: Int, arg: Long = 0, reply: (Int) -> Unit) {

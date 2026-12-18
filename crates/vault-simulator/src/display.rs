@@ -111,7 +111,7 @@ impl Schedule {
         })
     }
     fn response(handle: &VaultRoundResponseHandle) -> Result<Self> {
-        let shown = vault_round_redisplay(handle.clone());
+        let shown = vault_round_redisplay(handle.clone(), crate::device::now_ms());
         // SAFETY: Move the unmodified mobile allocation into its sole owner.
         let data = unsafe { Buffer::take(shown.status, shown.metadata_json) }?;
         serde_json::from_slice(data.bytes()).map_err(|_| Status::Internal)

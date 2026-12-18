@@ -31,6 +31,10 @@ internal object LifecycleEvent {
     const val CLOSE_HIDDEN = 9
     const val SETTLE = 10
     const val DETACHED = 11
+    const val ROUND_CANCEL = 12
+    const val ROUND_END = 13
+    const val ROUND_HIDE = 14
+    const val ROUND_SETTLED = 15
     const val SCAN_START = 32
     const val CAMERA_CLOSED = 33
     const val ADDRESS_VERIFY = 34
@@ -56,6 +60,9 @@ internal object LifecycleEffect {
     const val REFRESH_COVER = 1024
     const val KEEP_FRAME = 2048
     const val LOCK_FAILED = 4096
+    const val EXPIRE_APPROVAL = 8192
+    const val CANCEL_APPROVAL = 16384
+    const val CLEANUP_DELAYED = 32768
     const val CAMERA_REGISTER = 65536
     const val CAMERA_CLOSE = 131072
     const val ADDRESS_VERIFY = 262144
@@ -82,6 +89,24 @@ internal object LifecycleReply {
     const val CLOSED = 5
     const val NOT_OPEN = 6
     const val SETTLED = 7
+    const val ROUND_CLOSED = 8
+    const val ROUND_RETAINED = 9
+    const val ROUND_ABSENT = 10
+    const val ROUND_HIDDEN = 11
+    const val ROUND_REVIEW = 12
+    const val ROUND_RESPONSE = 13
+}
+
+internal object RoundPhase {
+    const val NONE = 0
+    const val SCANNING = 1
+    const val STOPPING = 2
+    const val STOPPED = 3
+    const val PREPARING = 4
+    const val REVIEW = 5
+    const val APPROVAL = 6
+    const val RESPONSE = 7
+    const val CLOSING = 8
 }
 
 internal object LifecycleFlag {

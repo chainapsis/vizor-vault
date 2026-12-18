@@ -339,7 +339,10 @@ fn scan_begin_admission(
     let fresh_terminal = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let opened_at = Instant::now();
     let mut viewing = viewing_api::healthy_lock()?;
-    if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
+    if viewing.round.closing.is_some()
+        || !flow::admits(&viewing)
+        || viewing_api::selection_mutation_pending(&viewing)
+    {
         return Err(VaultNativeStatus::Pending);
     }
     if viewing.round.worker_faulted() {
@@ -439,6 +442,9 @@ pub(crate) fn adopt_unified_supported_locked(
     limits: SigningRoundLimits,
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
     unified_scan_api::validate_transfer_locked(viewing, session, &neutral)?;
+    if !flow::admits(viewing) {
+        return Err(VaultNativeStatus::Pending);
+    }
     if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }

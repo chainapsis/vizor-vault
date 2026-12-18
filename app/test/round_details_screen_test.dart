@@ -19,8 +19,10 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
-typedef _SyntheticOrdinaryPair =
-    ({Map<String, dynamic> source, String binding});
+typedef _SyntheticOrdinaryPair = ({
+  Map<String, dynamic> source,
+  String binding,
+});
 
 // Display-only repetition; this does not establish native batch admission.
 _SyntheticOrdinaryPair _syntheticOrdinaryPair() {
@@ -70,20 +72,14 @@ void main() {
     const filename = 'signing_round_schema2_review.json';
     final file = File('../fixtures/app/$filename');
     final source = file.readAsStringSync();
-    final provenance =
-        jsonDecode(
-              File(
-                '../fixtures/app/signing_round_schema2_review.provenance.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, dynamic>;
-    final publication =
-        jsonDecode(
-              File(
-                '../fixtures/app/wire-compaction-provenance.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, dynamic>;
+    final provenance = jsonDecode(
+      File('../fixtures/app/signing_round_schema2_review.provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final publication = jsonDecode(
+      File('../fixtures/app/wire-compaction-provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
     final projection = (publication['files'] as List).cast<Map>().singleWhere(
       (entry) => entry['path'] == 'app/test/fixtures/$filename',
     );
@@ -125,10 +121,9 @@ void main() {
         addTearDown(tester.view.reset);
         final service = RecordingSharedSpendService(canonicalRound: true);
         addTearDown(service.dispose);
-        final source =
-            voting
-                ? service.votingRoundReview('ab' * 32, memberCount: 2)
-                : _syntheticOrdinaryPair().source;
+        final source = voting
+            ? service.votingRoundReview('ab' * 32, memberCount: 2)
+            : _syntheticOrdinaryPair().source;
         final round = NativeSigningRoundReview.fromNative(
           source,
           expectedBinding: source['review_binding'] as String,
@@ -284,10 +279,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final outputs =
-          round.members
-              .expand((member) => member.review.review.internalOutputs)
-              .toList();
+      final outputs = round.members
+          .expand((member) => member.review.review.internalOutputs)
+          .toList();
       expect(
         tester
             .widgetList<AddressBlock>(find.byType(AddressBlock))
@@ -424,13 +418,10 @@ void main() {
   testWidgets(
     'round details show the linked source transaction, pool and amount',
     (tester) async {
-      final fixture =
-          jsonDecode(
-                File(
-                  '../fixtures/review-display/linked-transparent-parent.json',
-                ).readAsStringSync(),
-              )
-              as Map<String, dynamic>;
+      final fixture = jsonDecode(
+        File('../fixtures/review-display/linked-transparent-parent.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
       final source = fixture['review'] as Map<String, dynamic>;
       final round = NativeSigningRoundReview.fromNative(
         source,
@@ -481,10 +472,8 @@ void main() {
       final second = jsonDecode(jsonEncode(members[1])) as Map<String, dynamic>;
       final secondInputs = (second['review'] as Map)['inputs'] as List;
       (secondInputs.singleWhere(
-                (input) => (input as Map)['authorization'] == 'required',
-              )
-              as Map)['address_source'] =
-          'one_time';
+        (input) => (input as Map)['authorization'] == 'required',
+      ) as Map)['address_source'] = 'one_time';
       members[1] = second;
       final round = NativeSigningRoundReview.fromNative(
         source,

@@ -178,8 +178,9 @@ fn sign_reviewed(
     // One approval signs every transaction of the request.
     let started = std::time::Instant::now();
     let finished = finish(
-        approve(begun.review(), binding).unwrap().lease,
+        approve(begun.review(), binding, NOW_MS).unwrap().lease,
         &selection.payload,
+        NOW_MS,
     )
     .unwrap();
     assert_ne!(finished.response.handle.bytes, [0; HANDLE_BYTES]);

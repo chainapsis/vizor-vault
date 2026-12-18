@@ -58,8 +58,8 @@ Map<String, dynamic> _selfPaymentRound({
   retained['amount_zat'] = (retained['amount_zat'] as int) + amount;
   review['external_payment_zat'] = 0;
 
-  final memberPools =
-      (review['pool_balances'] as List).cast<Map<String, dynamic>>();
+  final memberPools = (review['pool_balances'] as List)
+      .cast<Map<String, dynamic>>();
   final paymentPool = memberPools.singleWhere(
     (pool) => pool['pool'] == payment['pool'],
   );
@@ -89,8 +89,10 @@ Map<String, dynamic> _selfPaymentRound({
   return withSyntheticRoundAmounts(source);
 }
 
-typedef _SyntheticOrdinaryPair =
-    ({Map<String, dynamic> source, String binding});
+typedef _SyntheticOrdinaryPair = ({
+  Map<String, dynamic> source,
+  String binding,
+});
 
 // Display-only repetition; this does not establish native batch admission.
 _SyntheticOrdinaryPair _syntheticOrdinaryPair() {
@@ -140,20 +142,14 @@ void main() {
     const filename = 'signing_round_schema2_review.json';
     final file = File('../fixtures/app/$filename');
     final source = file.readAsStringSync();
-    final provenance =
-        jsonDecode(
-              File(
-                '../fixtures/app/signing_round_schema2_review.provenance.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, dynamic>;
-    final publication =
-        jsonDecode(
-              File(
-                '../fixtures/app/wire-compaction-provenance.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, dynamic>;
+    final provenance = jsonDecode(
+      File('../fixtures/app/signing_round_schema2_review.provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final publication = jsonDecode(
+      File('../fixtures/app/wire-compaction-provenance.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
     final projection = (publication['files'] as List).cast<Map>().singleWhere(
       (entry) => entry['path'] == 'app/test/fixtures/$filename',
     );
@@ -289,11 +285,9 @@ void main() {
     (
       'transparent parent',
       (jsonDecode(
-                File(
-                  '../fixtures/review-display/linked-transparent-parent.json',
-                ).readAsStringSync(),
-              )
-              as Map<String, dynamic>)['review']
+            File('../fixtures/review-display/linked-transparent-parent.json')
+                .readAsStringSync(),
+          ) as Map<String, dynamic>)['review']
           as Map<String, dynamic>,
     ),
   ]) {
@@ -821,8 +815,8 @@ void main() {
         final member =
             (content['members'] as List).single as Map<String, dynamic>;
         final review = member['review'] as Map<String, dynamic>;
-        final outputs =
-            (review['outputs'] as List).cast<Map<String, dynamic>>();
+        final outputs = (review['outputs'] as List)
+            .cast<Map<String, dynamic>>();
         const longAmount = 123456789012;
         final firstPayment = outputs.firstWhere(
           (output) => output['role'] == 'external_payment',

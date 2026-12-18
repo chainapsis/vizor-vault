@@ -1356,7 +1356,6 @@ private enum IOSSigningRoundE2E {
   private static var selectedPINPrompts = 0
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
-  private static var coordinatorRejects: [String] = []
   private static var finalHome: [String: Any]?
   private static var finalHomeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
 
@@ -1686,7 +1685,7 @@ private enum IOSSigningRoundE2E {
     approvals += 1
     precondition(approvals <= expectedSigningCycles)
     recordNativeResultLocked(
-      stage: "approve", status: result.status, actionRemainingMs: result.action_remaining_ms,
+      stage: "approve", status: result.status,
       usable: nonzero(result.lease))
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
@@ -1774,27 +1773,10 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordCoordinatorReject(_ reason: String) {
-    guard enabled else { return }
-    precondition(["operationMismatch", "roundMismatch"].contains(reason))
-    lock.lock()
-    coordinatorRejects.append(reason)
-    NSLog("VAULT_SIGNING_ROUND_E2E coordinator_reject=%@", reason)
-    lock.unlock()
-    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-  }
-
   private static func recordNativeResultLocked(
-    stage: String, status: UInt32, actionRemainingMs: UInt32? = nil, usable: Bool
+    stage: String, status: UInt32, usable: Bool
   ) {
-    var entry: [String: Any] = ["stage": stage, "status": status, "usable": usable]
-    if let actionRemainingMs {
-      precondition(stage == "approve")
-      precondition(status == 0 ? (1...120_000).contains(actionRemainingMs) : actionRemainingMs == 0)
-      entry["actionRemainingMs"] = actionRemainingMs
-      NSLog("VAULT_SIGNING_ROUND_E2E stage=approve action_remaining_ms=%u", actionRemainingMs)
-    }
-    nativeResults.append(entry)
+    nativeResults.append(["stage": stage, "status": status, "usable": usable])
     NSLog("VAULT_SIGNING_ROUND_E2E stage=%@ status=%u usable=%@",
       stage, status, usable ? "true" : "false")
   }
@@ -1811,7 +1793,7 @@ private enum IOSSigningRoundE2E {
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
       "scanBaselines": scanBaselines, "unifiedHandoffs": IOSUnifiedScanE2E.records,
-      "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
+      "nativeResults": nativeResults,
       "selectedPINPrompts": selectedPINPrompts,
       "expectedSelectedPINPrompts": expectedSelectedPINPrompts,
       "setupProtectedReads": IOSSystemKeychainE2E.enabled
@@ -2247,10 +2229,6 @@ enum IOSAppE2E {
       status: status, outcome: outcome)
     IOSSigningRoundE2E.recordHiddenAcknowledgement(
       status: status, outcome: outcome)
-  }
-
-  static func recordSigningRoundCoordinatorReject(_ reason: String) {
-    IOSSigningRoundE2E.recordCoordinatorReject(reason)
   }
 
   static func recordSigningRoundBackgroundDrain(
@@ -5380,7 +5358,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     _ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundLeaseResult {
     IOSAppE2E.recordSourcePartNativeAction(approval: true)
-    let result = vault_round_approve(review, binding.baseAddress, binding.count)
+    let result = vault_round_approve(review, binding.baseAddress, binding.count, IOSMonotonicClock.milliseconds())
     IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordApproval(
@@ -5392,7 +5370,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     _ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundResponseResult {
     IOSAppE2E.recordSourcePartNativeAction(approval: false)
-    let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count)
+    let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count, IOSMonotonicClock.milliseconds())
     IOSAppE2E.recordSourcePartRoundResponse(result)
     IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
@@ -5406,7 +5384,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     return result
   }
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
-    let result = vault_round_redisplay(response)
+    let result = vault_round_redisplay(response, IOSMonotonicClock.milliseconds())
     IOSCanonicalPairedE2E.recordRedisplay(result, response: response)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordRedisplay(

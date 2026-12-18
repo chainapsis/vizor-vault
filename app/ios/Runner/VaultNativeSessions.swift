@@ -56,7 +56,6 @@ protocol IOSVaultNativeSessions {
   func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult
-  func rollbackRound(_ lease: VaultNativeToken) -> UInt32
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult
   func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult
   func pqAccountQr(_ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
@@ -70,7 +69,6 @@ extension IOSVaultNativeSessions {
   func lifecycleEvent(_ event: UInt32, nowMs: UInt64, facts: UInt32, arg: UInt64) -> VaultLifecycleResult {
     vault_lifecycle_event(event, nowMs, facts, arg)
   }
-  func rollbackRound(_ lease: VaultNativeToken) -> UInt32 { vault_round_rollback(lease) }
   func viewingInstallBegin() -> VaultViewingInstallResult { vault_viewing_install_begin() }
   func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
     vault_custody_viewing_install_prepare(install, protected.baseAddress, protected.count)
@@ -90,13 +88,13 @@ extension IOSVaultNativeSessions {
     vault_round_prepared_review(candidate)
   }
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
-    vault_round_approve(review, binding.baseAddress, binding.count)
+    vault_round_approve(review, binding.baseAddress, binding.count, IOSMonotonicClock.milliseconds())
   }
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult {
-    vault_custody_round_finish(lease, protected.baseAddress, protected.count)
+    vault_custody_round_finish(lease, protected.baseAddress, protected.count, IOSMonotonicClock.milliseconds())
   }
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
-    vault_round_redisplay(response)
+    vault_round_redisplay(response, IOSMonotonicClock.milliseconds())
   }
   func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult {
     vault_round_response_frame(response, index)

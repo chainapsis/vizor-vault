@@ -23,7 +23,6 @@ extension SharedSpendTests {
 
   private func checkExtraWordClose(during stage: SelectionChangeStage,
                                    file: StaticString = #filePath, line: UInt = #line) {
-    let id = String(repeating: "ab", count: 32)
     let closeId = String(repeating: "cd", count: 32)
     let gate = IOSVaultStorageGate()
     let workEffects = IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }
@@ -31,39 +30,26 @@ extension SharedSpendTests {
     var closeBegins: () -> Int = { -1 }
     let peer = NativeBridgeTestMessenger()
     var retiredRoots = 0
-    var acknowledged: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
-    var reviewRead: ((Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void)?
     onMain {
-      let rounds = IOSSigningRoundCoordinator(
-        workEffects: workEffects, retireRoot: { _ in retiredRoots += 1 },
-        now: { 100 }, foreground: { true },
-        acknowledge: { _, done in acknowledged = done },
-        review: { _, _, _, done in reviewRead = done },
-        finish: { _, _, _, _, admit, done in admit(); done(.success(self.roundReplay(30).response)) },
-        redisplay: { _, _, _, _, done in done(.success(self.roundFrames())) },
-        frame: { _, _, _, _, _, done in done(.failure(.unavailable)) },
-        cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
-        clearCamera: { _ in }, event: { _ in })
+      let f = IOSSigningRoundFake(self, gate: gate, effects: workEffects, retireRoot: { _ in retiredRoots += 1 })
+      let rounds = f.rounds
+      f.holdsPrepare = true; f.holdsReview = true
       let fixture = VaultTests.extraWordCloseBridgeFixture(rounds, storageGate: gate, workEffects: workEffects)
       bridge = fixture.0; closeBegins = fixture.1
       peer.configure(fixture.0, presenter: nil); fixture.0.didBecomeActive()
 
-      let owner = try! gate.reserveOwner()
-      let scan = try! rounds.adopt(id: id, begin: roundScan(10), storageOwner: owner).get()
-      _ = rounds.acceptFrame(roundScan(10, state: 3, unique: 1, expected: 1), handle: scan.handle)
-      XCTAssertTrue(rounds.cameraStopped(handle: scan.handle, result: roundHidden(11), completeCamera: { true }),
-                    file: file, line: line)
+      let owner = f.owner, id = f.id, alias = f.scanned()
       var reviewReply: [String: Any]?
-      peer.call("acknowledgeSigningScanHidden", arguments: ["version": 1, "id": id, "handle": scan.handle]) {
+      peer.call("acknowledgeSigningScanHidden", arguments: ["version": 1, "id": id, "handle": alias]) {
         reviewReply = $0 as? [String: Any]
       }
-      XCTAssertNotNil(acknowledged, file: file, line: line)
+      XCTAssertNotNil(f.prepared, file: file, line: line)
       if stage != .acknowledging {
-        acknowledged?(roundReviewed(12))
-        XCTAssertNotNil(reviewRead, "The committed round must be reading its review", file: file, line: line)
+        f.prepared?()
+        XCTAssertNotNil(f.reviewed, "The committed round must be reading its review", file: file, line: line)
       }
       if stage == .responseDisplay {
-        reviewRead?(.success(roundReview(operationId: id)))
+        f.reviewed?()
         guard let review = reviewReply, let reviewId = review["reviewId"] as? String,
               let binding = review["binding"] as? String else {
           return XCTFail("The review did not publish", file: file, line: line)
@@ -89,11 +75,11 @@ extension SharedSpendTests {
       switch stage {
       case .acknowledging:
         XCTAssertNil(reviewReply, file: file, line: line)
-        acknowledged?(roundReviewed(12))
-        reviewRead?(.success(roundReview(operationId: id)))
+        f.prepared?()
+        f.reviewed?()
       case .reviewRead:
         XCTAssertNil(reviewReply, file: file, line: line)
-        reviewRead?(.success(roundReview(operationId: id)))
+        f.reviewed?()
       case .responseDisplay:
         break
       }

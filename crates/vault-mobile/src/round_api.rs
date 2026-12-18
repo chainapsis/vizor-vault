@@ -29,11 +29,17 @@ use zeroize::Zeroizing;
 use vault_protocol::signing_round::SigningRoundResponse;
 
 mod carrier;
+mod clock;
+pub(crate) mod flow;
 mod intake;
 mod prepared;
 mod response;
 mod retirement;
 mod signing;
+
+/// What native's clock reads when a test does not move it.
+#[cfg(test)]
+pub(crate) const NOW_MS: u64 = 1_000;
 
 pub use carrier::RoundReviewBinding;
 use carrier::{
@@ -299,7 +305,6 @@ pub struct RoundLease(VaultNativeToken);
 
 pub struct RoundApproveResult {
     pub lease: RoundLease,
-    pub action_remaining_ms: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -965,7 +970,7 @@ struct RoundApproving {
     request_retire: VaultNativeToken,
     terminal_cancel: VaultNativeToken,
     opened_at: Instant,
-    deadline: Instant,
+    deadline: u64,
     generation: u64,
     binding: RoundOwnerBinding,
 }
@@ -975,7 +980,7 @@ struct RoundAuthorizing {
     request_retire: VaultNativeToken,
     terminal_cancel: VaultNativeToken,
     opened_at: Instant,
-    deadline: Instant,
+    deadline: u64,
     generation: u64,
     binding: RoundOwnerBinding,
     operation: RoundOperation,
@@ -988,8 +993,7 @@ struct RoundSigning {
     handle: VaultNativeToken,
     request_retire: VaultNativeToken,
     terminal_cancel: VaultNativeToken,
-    opened_at: Instant,
-    deadline: Instant,
+    deadline: u64,
     generation: u64,
     binding: RoundOwnerBinding,
     lease: VaultNativeToken,
@@ -1004,6 +1008,8 @@ struct RoundResponded {
     generation: u64,
     binding: RoundOwnerBinding,
     response: Arc<RoundResponsePayload>,
+    /// The approval deadline, until the first display proves signing met it.
+    undisplayed: Option<u64>,
 }
 
 struct RoundResponsePayload {
@@ -1083,11 +1089,18 @@ pub(super) struct RoundRuntime {
     pub(super) accepted: Option<Box<PublishedRequestOwner>>,
     pub(super) closing: Option<ClosingRoundMarker>,
     work: RoundWorkLedger,
+    clock: clock::ActionClock,
+    flow: flow::RoundFlow,
     commit_receipt: Option<RoundCommitReceipt>,
     abort_receipt: Option<RoundAbortReceipt>,
 }
 
 impl RoundRuntime {
+    /// Every lifecycle report carries native's sleep-inclusive clock.
+    pub(super) fn observe_clock(&mut self, now_ms: u64) {
+        self.clock.observe(now_ms);
+    }
+
     pub(super) fn worker_count(&self) -> usize {
         self.work.active
     }
@@ -1106,6 +1119,9 @@ impl RoundRuntime {
 
     pub(super) fn preserve_work_from(&mut self, retired: &mut Self) {
         self.work = std::mem::take(&mut retired.work);
+        // Native still waits for its answers, and time never moves back.
+        self.clock = std::mem::take(&mut retired.clock);
+        self.flow = std::mem::take(&mut retired.flow);
     }
 
     #[cfg(test)]
@@ -1293,14 +1309,6 @@ fn map_geometry(value: display::SigningRoundResponseGeometry) -> RoundResponseGe
     }
 }
 
-fn not_expired(value: Instant) -> Result<(), VaultNativeStatus> {
-    if Instant::now() >= value {
-        Err(VaultNativeStatus::Expired)
-    } else {
-        Ok(())
-    }
-}
-
 fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
     let (retirement, expected) = {
         let mut viewing = viewing_api::healthy_lock()?;
@@ -1309,7 +1317,7 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
         let expired = match &session.state {
-            SessionState::Round(round) => round.is_expired(Instant::now()),
+            SessionState::Round(round) => round.is_expired(viewing.round.clock.now()),
             _ => false,
         };
         if !expired {
@@ -1961,6 +1969,34 @@ fn independent_owner_is_current(viewing: &viewing_api::ViewingOwner) -> bool {
         && !viewing_api::selection_mutation_pending(viewing)
 }
 
+/// Native must end the credential work of an approval whose window has closed.
+pub(super) fn approval_expired(viewing: &viewing_api::ViewingOwner) -> bool {
+    approval_deadline().is_some_and(|deadline| viewing.round.clock.check(deadline).is_err())
+}
+
+/// When to look at the running approval again.
+pub(super) fn approval_wake(viewing: &viewing_api::ViewingOwner) -> Option<u64> {
+    const REPEAT_MS: u64 = 1_000;
+    approval_deadline().map(|deadline| {
+        let left = deadline.saturating_sub(viewing.round.clock.now());
+        if left == 0 { REPEAT_MS } else { left }
+    })
+}
+
+/// Called under Viewing. Only a lease that has not signed can still expire.
+fn approval_deadline() -> Option<u64> {
+    let session = OWNER.get()?.lock().ok()?;
+    let SessionState::Round(round) = &session.state else {
+        return None;
+    };
+    match round.as_ref() {
+        RoundSession::Active(ActiveRoundSession {
+            phase: ActiveRoundPhase::Authorizing(value),
+        }) => Some(value.deadline),
+        _ => None,
+    }
+}
+
 /// Called under Viewing -> Session at actual background. Native must also
 /// report a settled display on the exact signing (or transferred scan) ticket.
 pub(super) fn can_retain_display(viewing: &viewing_api::ViewingOwner) -> bool {
@@ -1996,25 +2032,6 @@ pub(super) fn can_retain_display(viewing: &viewing_api::ViewingOwner) -> bool {
     }
 }
 
-fn remaining_ms(deadline: Instant) -> u32 {
-    u32::try_from(
-        deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis()
-            .min(u128::from(u32::MAX)),
-    )
-    .unwrap_or(u32::MAX)
-}
-
-fn positive_remaining_ms(deadline: Instant) -> Result<u32, VaultNativeStatus> {
-    let remaining = remaining_ms(deadline);
-    if remaining == 0 {
-        Err(VaultNativeStatus::Expired)
-    } else {
-        Ok(remaining)
-    }
-}
-
 impl ActiveRoundSession {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         independent_owner_is_current(viewing)
@@ -2022,7 +2039,7 @@ impl ActiveRoundSession {
 }
 
 impl RoundSession {
-    fn is_expired(&self, now: Instant) -> bool {
+    fn is_expired(&self, now: u64) -> bool {
         matches!(self, Self::Active(active) if match &active.phase {
             ActiveRoundPhase::Approving(value) => value.deadline <= now,
             // Only the exact lease owner may roll back an expired approval.

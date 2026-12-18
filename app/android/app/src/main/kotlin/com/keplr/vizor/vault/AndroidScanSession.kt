@@ -45,7 +45,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     )
 
     fun createSharedSpends() = AndroidSharedSpendCoordinator(
-        SystemVaultScheduler(), activity.nativeVault, { host.isForeground },
+        SystemVaultScheduler(), { id, lease, completion -> activity.nativeVault.finishRound(id, lease, completion) },
+        { event, arg, reply -> activity.lifecycleDriver.request(event, arg, reply) }, { host.isForeground },
         { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
         { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.clearHandle(handle)?.invoke() } },
         { value -> deliverSharedSpendEvent(value) },
@@ -453,9 +454,13 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 val display = source?.get("displayId") as? String
                 if (!exact("displayId") || display == null || !CameraFramePolicy.isValidHandle(display)) invalid()
                 else {
-                    activity.sharedSpends.concealRound(id, display) { concealed ->
-                        if (concealed) { host.qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null }
-                        result.success(mapOf("version" to 1, "id" to id, "status" to if (concealed) "hidden" else "absent"))
+                    activity.sharedSpends.concealRound(id, display) { outcome ->
+                        // The round already stopped showing it, even when its cleanup then fails.
+                        if (outcome.getOrDefault(true)) {
+                            host.qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null
+                        }
+                        outcome.fold({ result.success(mapOf("version" to 1, "id" to id,
+                            "status" to if (it) "hidden" else "absent")) }, ::failed)
                     }
                 }
             }
@@ -497,8 +502,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         }
                         try {
                             joinCaptureCancellation<SigningScanCancelOutcome>(id, handle, { record, done ->
-                                if (record != null) activity.sharedSpends.cancelCapturedRoundScan(id, handle, record, ownerCurrent, done)
-                                else activity.sharedSpends.cancelRoundScan(id, handle, ownerCurrent, done)
+                                activity.sharedSpends.cancelRoundScan(id, handle, record, ownerCurrent, done)
                             }) { outcome ->
                                 // Revalidate after BOTH cleanup halves settle, while the
                                 // exact storage use still fences this delivery. Failures

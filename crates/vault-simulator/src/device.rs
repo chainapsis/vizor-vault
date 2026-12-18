@@ -69,6 +69,12 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option
 
 // Match the native scan session's released statuses. Leave time for the
 // reply inside the peer's five-second control-command deadline.
+/// Milliseconds since this process first asked. The host does not sleep mid-approval.
+pub fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(START.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 fn release_until(deadline: Instant, mut cancel: impl FnMut() -> VaultNativeStatus) -> Result<()> {
     use VaultNativeStatus::{Expired, InvalidHandle, Pending};
     loop {
@@ -142,8 +148,14 @@ impl Round {
         *stage = "approve";
         self.work.phase(VAULT_WORK_PHASE_PRIVATE)?;
         // SAFETY: The observed binding is a live immutable 32-byte array.
-        let approval =
-            unsafe { vault_round_approve(self.review.clone(), observed.as_ptr(), observed.len()) };
+        let approval = unsafe {
+            vault_round_approve(
+                self.review.clone(),
+                observed.as_ptr(),
+                observed.len(),
+                now_ms(),
+            )
+        };
         check(approval.status)?;
         *stage = "finish";
         let handle = wallet.finish(approval.lease)?;

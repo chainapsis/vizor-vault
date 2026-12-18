@@ -49,7 +49,9 @@ Map<String, dynamic> _review(String scenario) {
             'receiver' => 'receiver_hex',
             'memo' => 'memo_hex',
             final k => k,
-          }: native(e.value),
+          }: native(
+            e.value,
+          ),
       };
     }
     return value;
@@ -58,8 +60,9 @@ Map<String, dynamic> _review(String scenario) {
   return {
     for (final e in spendReviewFields(scenario).entries) e.key: native(e.value),
     'scope': {'kind': 'single'},
-    'review_hash':
-        firstPaymentMember('ordinary-send-review.json')['review_hash'],
+    'review_hash': firstPaymentMember(
+      'ordinary-send-review.json',
+    )['review_hash'],
   };
 }
 
@@ -142,13 +145,9 @@ void main() {
             }
             final source = service.defaultRoundReview(id);
             if (!batch) return source;
-            final result =
-                jsonDecode(
-                      jsonEncode(
-                        repeatIndependentRoundMembers(source, count: 2),
-                      ),
-                    )
-                    as Map<String, dynamic>;
+            final result = jsonDecode(
+              jsonEncode(repeatIndependentRoundMembers(source, count: 2)),
+            ) as Map<String, dynamic>;
             final content = result['content'] as Map;
             content['fee_above_standard'] = true;
             content['change_index_unusual'] = true;
@@ -279,17 +278,16 @@ void main() {
             await tester.pumpAndSettle();
           }
         }
-        final outputs =
-            round.members.first.review.review.paymentDestinations.toList();
+        final outputs = round.members.first.review.review.paymentDestinations
+            .toList();
         final count = batch ? round.members.length : outputs.length;
         for (var index = 0; index < count; index++) {
           final spend = round.members[batch ? index : 0].review.review;
-          final amount =
-              !batch
-                  ? outputs[index].amountZat
-                  : internal && index == 1
-                  ? 990000
-                  : spend.externalPaymentZat;
+          final amount = !batch
+              ? outputs[index].amountZat
+              : internal && index == 1
+              ? 990000
+              : spend.externalPaymentZat;
           final row = vaultControl(VaultSemanticIds.reviewOutputSummary(index));
           await tester.ensureVisible(row);
           await tester.pumpAndSettle();

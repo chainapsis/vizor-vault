@@ -85,6 +85,10 @@ enum {
 #define VAULT_LIFECYCLE_CLOSE_HIDDEN 9u
 #define VAULT_LIFECYCLE_SETTLE 10u
 #define VAULT_LIFECYCLE_DETACHED 11u
+#define VAULT_LIFECYCLE_ROUND_CANCEL 12u
+#define VAULT_LIFECYCLE_ROUND_END 13u
+#define VAULT_LIFECYCLE_ROUND_HIDE 14u
+#define VAULT_LIFECYCLE_ROUND_SETTLED 15u
 #define VAULT_LIFECYCLE_SCAN_START 32u
 #define VAULT_LIFECYCLE_CAMERA_CLOSED 33u
 #define VAULT_LIFECYCLE_ADDRESS_VERIFY 34u
@@ -107,6 +111,9 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_REFRESH_COVER 1024u
 #define VAULT_LIFECYCLE_EFFECT_KEEP_FRAME 2048u
 #define VAULT_LIFECYCLE_EFFECT_LOCK_FAILED 4096u
+#define VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL 8192u
+#define VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL 16384u
+#define VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED 32768u
 #define VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER 65536u
 #define VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE 131072u
 #define VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY 262144u
@@ -127,6 +134,21 @@ enum {
 #define VAULT_LIFECYCLE_REPLY_CLOSED 5u
 #define VAULT_LIFECYCLE_REPLY_NOT_OPEN 6u
 #define VAULT_LIFECYCLE_REPLY_SETTLED 7u
+#define VAULT_LIFECYCLE_REPLY_ROUND_CLOSED 8u
+#define VAULT_LIFECYCLE_REPLY_ROUND_RETAINED 9u
+#define VAULT_LIFECYCLE_REPLY_ROUND_ABSENT 10u
+#define VAULT_LIFECYCLE_REPLY_ROUND_HIDDEN 11u
+#define VAULT_LIFECYCLE_REPLY_ROUND_REVIEW 12u
+#define VAULT_LIFECYCLE_REPLY_ROUND_RESPONSE 13u
+#define VAULT_ROUND_PHASE_NONE 0u
+#define VAULT_ROUND_PHASE_SCANNING 1u
+#define VAULT_ROUND_PHASE_STOPPING 2u
+#define VAULT_ROUND_PHASE_STOPPED 3u
+#define VAULT_ROUND_PHASE_PREPARING 4u
+#define VAULT_ROUND_PHASE_REVIEW 5u
+#define VAULT_ROUND_PHASE_APPROVAL 6u
+#define VAULT_ROUND_PHASE_RESPONSE 7u
+#define VAULT_ROUND_PHASE_CLOSING 8u
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 2u
 #define VAULT_PRIVACY_BIND 1u
@@ -570,7 +592,6 @@ VaultRoundAbortResult vault_round_abort_prepared(VaultNativeToken candidate);
 typedef struct VaultRoundLeaseResult {
   uint32_t status;
   VaultNativeToken lease;
-  uint32_t action_remaining_ms;
 } VaultRoundLeaseResult;
 
 typedef struct VaultRoundResponseResult {
@@ -596,6 +617,9 @@ typedef struct VaultRoundDeliveryResult {
   uint32_t delivery_state; /* 4 lost */
 } VaultRoundDeliveryResult;
 
+/* VAULT_ROUND_PHASE_* of the one round. Closing, cancelling, rollback and their
+ * waits belong to the VAULT_LIFECYCLE_ROUND_* events. */
+uint32_t vault_round_phase(void);
 VaultRoundScanResult vault_custody_round_scan_begin(void);
 VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan,
     const uint8_t *fragment, size_t len);
@@ -604,14 +628,18 @@ VaultRoundHiddenResult vault_round_camera_stopped(VaultNativeToken scan);
 VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);
 uint32_t vault_round_cancel_intake(VaultNativeToken scan);
 VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);
+/* now_ms is the sleep-inclusive clock vault_lifecycle_event reads, sampled at
+ * each call. approve opens one window; finish and the first redisplay refuse
+ * past it, and an unused lease may still roll back. */
 VaultRoundLeaseResult vault_round_approve(VaultNativeToken review,
                                         const uint8_t *observed_binding,
-                                        size_t observed_len);
+                                        size_t observed_len, uint64_t now_ms);
 uint32_t vault_round_rollback(VaultNativeToken lease);
 VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease,
                                                 const uint8_t *protected_record,
-                                                size_t len);
-VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response);
+                                                size_t len, uint64_t now_ms);
+VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response,
+                                              uint64_t now_ms);
 VaultRoundFrameResult vault_round_response_frame(VaultRoundResponseHandle response,
                                                 uint32_t index);
 VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);

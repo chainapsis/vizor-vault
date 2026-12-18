@@ -1,11 +1,17 @@
 use super::*;
 
-pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
+/// The first display also settles the approval window: signing that ended after
+/// it, with the phone asleep meanwhile, shows nothing.
+pub fn redisplay(
+    handle: &RoundResponseHandle,
+    now_ms: u64,
+) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
     let (response, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
+        viewing.round.clock.observe(now_ms);
         let accepted = viewing
             .round
             .accepted
@@ -48,6 +54,9 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
+        if let Some(deadline) = value.undisplayed {
+            viewing.round.clock.check(deadline)?;
+        }
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
         (response, claim)
@@ -73,28 +82,29 @@ pub fn redisplay(handle: &RoundResponseHandle) -> Result<RoundResponseSnapshot, 
         if !accepted.is_current(&viewing) {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let session = OWNER
+        let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        let SessionState::Round(round) = &session.state else {
+        let SessionState::Round(round) = &mut session.state else {
             return Err(VaultNativeStatus::ViewingStale);
         };
-        let responded = match round.as_ref() {
+        let responded = match round.as_mut() {
             RoundSession::Responded(responded) => responded,
-            RoundSession::Staging(staging) => &staging.predecessor,
+            RoundSession::Staging(staging) => &mut staging.predecessor,
             _ => return Err(VaultNativeStatus::ViewingStale),
         };
         if !Arc::ptr_eq(&responded.published, &accepted.accepted) {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let current = &responded.value;
+        let current = &mut responded.value;
         if current.handle != handle.handle
             || current.acknowledgement != handle.acknowledgement
             || !Arc::ptr_eq(&current.response, worker.response())
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
+        current.undisplayed = None;
     };
     let claim = worker.into_claim();
     Ok(RoundResponseSnapshot {
@@ -152,6 +162,9 @@ pub fn response_frame(
             || value.response.geometry.canonical_bytes
                 != value.response.response.canonical_response().len()
         {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        if value.undisplayed.is_some() {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let (_, frame_count, _) =
