@@ -75,7 +75,7 @@ class CredentialOperationRegistryTest {
         val registry = registry(events, effects)
         val owner = registry.admit("1".repeat(64), {}, { true }, { events += "drain" })
         val ticket = work.pending.single()
-        assertEquals(listOf(RustPrivateWork.CREDENTIAL), kinds)
+        assertEquals(listOf(PrivateWorkCode.CREDENTIAL), kinds)
         effects.applyRetirements()
         assertTrue(events.isEmpty())
         work.retirements[ticket] = PrivateWorkRetirement.LOCK

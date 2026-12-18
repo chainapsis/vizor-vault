@@ -81,7 +81,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                             return
                         }
                         scope.committed = true
-                        activity.nativeVault.closePassphraseContext(SystemClock.elapsedRealtime() + 120_000) { outcome ->
+                        activity.nativeVault.closePassphraseContext(SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS) { outcome ->
                             val failure = outcome.exceptionOrNull() as? VaultFailure
                             host.finishScope(scope, outcome.isSuccess && !activity.nativeVault.hasCleanupFault) {
                                 if (outcome.isFailure) result.error(
@@ -323,7 +323,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
             val recoveryNative = activity.createRecoveryNative {
                 activity.rustAdmission.dispatch(ownerTicket) { activity.resetNativeOwner() } ?: false
             }
-            val setupWork = host.bindScopeWork(scope, RustPrivateWork.SETUP)
+            val setupWork = host.bindScopeWork(scope, PrivateWorkCode.SETUP)
                 ?: throw VaultFailure(VaultFailureCode.BUSY)
             if (!setupWork.phase(PrivateWorkPhase.RETAINED)) throw VaultFailure(VaultFailureCode.INACTIVE)
             val accepted = SetupFlowOwner(setupWork, request.id, activity.setupBiometricName(), activity.setupBiometricAvailability(),

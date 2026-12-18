@@ -9,15 +9,15 @@ use vault_store::{
 };
 
 pub(super) mod admission;
-mod auto_lock;
+pub(super) mod auto_lock;
 mod installation;
 mod invalidation;
 pub(super) mod network;
 mod passphrase_context;
-mod presentation;
-mod privacy;
+pub(super) mod presentation;
+pub(super) mod privacy;
 pub(super) mod private_work;
-mod session;
+pub(super) mod session;
 pub(crate) use session::pay_retirement_owed;
 
 pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};

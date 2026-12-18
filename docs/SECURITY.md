@@ -960,8 +960,8 @@ fence/fault continues to block replacement custody work.
 A waiting signing close has a visible end on both platforms. Cleanup arms one
 notice deadline at the 120-second protected-action cap, the budget of the native
 work it waits behind. Rust owns that cap, and
-[`protected_action_limits_match_rust`](../crates/vault-mobile/src/protected_action_tests.rs)
-generates the Kotlin and Swift values. Work still draining at that deadline
+[`native_status_tables_match_rust`](../crates/vault-mobile/src/native_api/status_table.rs)
+generates the C and Kotlin values. Work still draining at that deadline
 sends the [`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice),
 repeated to each caller that joins later. A close parked behind review
 preparation, commit or a response frame that has not returned gets the same

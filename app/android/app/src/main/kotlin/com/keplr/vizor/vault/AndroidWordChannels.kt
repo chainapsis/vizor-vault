@@ -336,7 +336,7 @@ internal class AndroidWordChannels(
         host.wordDisplay = display
         host.phraseStarting = true
         try {
-            activity.nativeVault.revealPhrase(id, android.os.SystemClock.elapsedRealtime() + 120_000,
+            activity.nativeVault.revealPhrase(id, android.os.SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS,
                 { failure -> display.close(wordDisplayEnd(failure)) },
                 { publish -> awaitPhrasePrivacy(engine, display) { authorized = true; publish() } }) { result ->
                 if (result.isFailure) {

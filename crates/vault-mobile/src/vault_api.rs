@@ -13,7 +13,7 @@ pub use recovery::{
     vault_custody_restore, vault_custody_words,
 };
 
-const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 
 struct PendingDraft {

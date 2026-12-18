@@ -4,21 +4,12 @@ import java.nio.ByteBuffer
 
 internal enum class PrivacyInventory(val code: Int) { DEFERRED(0), EMPTY(1), OCCUPIED(2), UNAVAILABLE(3) }
 
-internal object PrivacyCommand {
-    const val BIND = 1; const val PROTECT = 2; const val OBSERVE = 3; const val SETTLE = 4
-    const val WORD_SETTLED = 5; const val RETRY = 6; const val READY = 7
-    const val REMOVED = 8; const val DETACH = 9; const val SNAPSHOT = 10
-    const val OS_SAFE = 4; const val SURFACES_SAFE = 8; const val WORD_BORROW = 16
-    const val NATIVE_FAULT = 32; const val FORCE = 64; const val SELECTION_RETIRED = 128
-    const val DID_REMOVE = 256; const val ATTACH = 512
-}
-
 internal data class PrivacyTransitionResult(
     val reply: Int, val owner: Long, val tuple: AppPrivacyTuple, val flags: Int,
 ) {
-    val held get() = flags and 1 != 0
-    val publish get() = flags and 4 != 0
-    val install get() = flags and 8 != 0
+    val held get() = flags and PrivacyCommand.FLAG_HELD != 0
+    val publish get() = flags and PrivacyCommand.FLAG_PUBLISH != 0
+    val install get() = flags and PrivacyCommand.FLAG_INSTALL != 0
     companion object {
         fun decode(packet: ByteArray?): PrivacyTransitionResult? {
             if (packet?.size != 40) return null
@@ -44,9 +35,9 @@ internal object RustPrivacyTransitionDriver : PrivacyTransitionDriver {
             tuple?.state?.let { it.ordinal + 1 } ?: 0)) }.getOrNull() ?: return null
         if (event != PrivacyCommand.BIND && result.owner != owner) return null
         val replies = when (event) {
-            PrivacyCommand.READY -> setOf(1, 3, 4)
-            PrivacyCommand.REMOVED -> setOf(2, 3, 4)
-            else -> setOf(0, 3)
+            PrivacyCommand.READY -> setOf(PrivacyCommand.REPLY_REMOVE, PrivacyCommand.REPLY_UNSAFE, PrivacyCommand.REPLY_STALE)
+            PrivacyCommand.REMOVED -> setOf(PrivacyCommand.REPLY_RELEASED, PrivacyCommand.REPLY_UNSAFE, PrivacyCommand.REPLY_STALE)
+            else -> setOf(PrivacyCommand.REPLY_SNAPSHOT, PrivacyCommand.REPLY_UNSAFE)
         }
         return result.takeIf { it.reply in replies }
     }

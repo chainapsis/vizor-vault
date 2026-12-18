@@ -648,7 +648,7 @@ extension NativeBridge {
                 self.lifecycleGate.ticketIfActive() != nil,
                 !self.routing.privacyCover.requiresCover else { return }
           self.routing.phraseAuthorizationReady = nil
-          guard root.privateWork?.phase(.privateContent) == true else { return }
+          guard root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { return }
           authenticated = true
           result(["version": 1, "id": id, "status": "readAuthorized"])
         }
@@ -966,7 +966,7 @@ extension NativeBridge {
       case .failure(let failure): failed(failure); return
       case .success(let value): buffer = value
       }
-      guard self.routing.accountRevealId == id, root.privateWork?.phase(.privateContent) == true else { failed(.cancelled); return }
+      guard self.routing.accountRevealId == id, root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { failed(.cancelled); return }
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }

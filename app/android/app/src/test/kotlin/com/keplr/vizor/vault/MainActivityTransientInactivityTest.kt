@@ -78,7 +78,7 @@ class MainActivityTransientInactivityTest {
             ReflectionHelpers.callInstanceMethod<Void>(activity, name); scheduler.drain()
         }
         fun scanning(): String {
-            if (owner.privateWork == null) work.bind(RustPrivateWork.SIGNING_ROUND, owner) { rounds.interrupt() }
+            if (owner.privateWork == null) work.bind(PrivateWorkCode.SIGNING_ROUND, owner) { rounds.interrupt() }
             return rounds.start(id).getOrThrow().handle
         }
         fun reviewed(): Map<String, Any?> {
@@ -297,7 +297,7 @@ class MainActivityTransientInactivityTest {
         val root = scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }
             .get(scope) as AndroidVaultStorageGate.Owner
         try {
-            assertEquals(RustPrivateWork.CREDENTIAL, root.privateWork?.kind)
+            assertEquals(PrivateWorkCode.CREDENTIAL, root.privateWork?.kind)
             // exportAccount promotes the credential parent immediately before disclosure.
             assertTrue(checkNotNull(root.privateWork).phase(PrivateWorkPhase.PRIVATE))
             f.set("accountDisplayId", "ef".repeat(32))
@@ -319,7 +319,7 @@ class MainActivityTransientInactivityTest {
         val f = Fixture()
         f.set("nativeScope", null)
         val entry = ExtraWordInputOwner("cd".repeat(32), f.vault, { true }) {}
-        f.work.bind(RustPrivateWork.CREDENTIAL, f.owner) { entry.close() }
+        f.work.bind(PrivateWorkCode.CREDENTIAL, f.owner) { entry.close() }
         f.set("extraWordInput", entry)
         var token: Any? = null
         entry.begin { token = it["token"] }

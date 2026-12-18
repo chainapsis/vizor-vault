@@ -66,6 +66,106 @@ enum {
   VAULT_STATUS_MULTIPLE_EXTERNAL_RECIPIENTS = 34,
 };
 /* END generated VaultNativeStatus */
+
+/* Commands, facts, flags and limits. Rust owns every value. */
+/* BEGIN generated constants */
+#define VAULT_SESSION_LOCK_CLAIM 2u
+#define VAULT_SESSION_LOCK_STEP 3u
+#define VAULT_SESSION_LOCK_ABANDON 4u
+#define VAULT_SESSION_LOCK_FAILED 5u
+#define VAULT_SESSION_CLOSE_REQUEST 6u
+#define VAULT_SESSION_CLOSE_STEP 7u
+#define VAULT_SESSION_STATE 8u
+#define VAULT_SESSION_ADMISSION_BEGIN 9u
+#define VAULT_SESSION_ADMISSION_END 10u
+#define VAULT_SESSION_CLEANUP_FAILED 11u
+#define VAULT_SESSION_LOCK_RECEIPT 12u
+#define VAULT_SESSION_LOCK_PENDING 1u
+#define VAULT_SESSION_LOCK_IN_FLIGHT 2u
+#define VAULT_SESSION_LOCK_FAILURE 4u
+#define VAULT_SESSION_CLOSE_PENDING 8u
+#define VAULT_SESSION_SWITCH_PENDING 16u
+#define VAULT_SESSION_CLEANUP_FAULT 32u
+#define VAULT_SNAPSHOT_LOCK_FAILED 1u
+#define VAULT_SNAPSHOT_ADDITION 2u
+#define VAULT_AUTO_LOCK_ACTIVE 1u
+#define VAULT_AUTO_LOCK_INACTIVE 2u
+#define VAULT_AUTO_LOCK_BACKGROUND 3u
+#define VAULT_AUTO_LOCK_LOCK_NOW 4u
+#define VAULT_AUTO_LOCK_TIMER 5u
+#define VAULT_AUTO_LOCK_ADMISSION 6u
+#define VAULT_PRIVACY_BIND 1u
+#define VAULT_PRIVACY_PROTECT 2u
+#define VAULT_PRIVACY_OBSERVE 3u
+#define VAULT_PRIVACY_SETTLE 4u
+#define VAULT_PRIVACY_WORD_SETTLED 5u
+#define VAULT_PRIVACY_RETRY 6u
+#define VAULT_PRIVACY_READY 7u
+#define VAULT_PRIVACY_REMOVED 8u
+#define VAULT_PRIVACY_DETACH 9u
+#define VAULT_PRIVACY_SNAPSHOT 10u
+#define VAULT_PRIVACY_OS_SAFE 4u
+#define VAULT_PRIVACY_SURFACES_SAFE 8u
+#define VAULT_PRIVACY_WORD_BORROW 16u
+#define VAULT_PRIVACY_NATIVE_FAULT 32u
+#define VAULT_PRIVACY_FORCE 64u
+#define VAULT_PRIVACY_SELECTION_RETIRED 128u
+#define VAULT_PRIVACY_DID_REMOVE 256u
+#define VAULT_PRIVACY_ATTACH 512u
+#define VAULT_PRIVACY_FLAG_HELD 1u
+#define VAULT_PRIVACY_FLAG_RELEASABLE 2u
+#define VAULT_PRIVACY_FLAG_PUBLISH 4u
+#define VAULT_PRIVACY_FLAG_INSTALL 8u
+#define VAULT_PRIVACY_FLAG_ATTACHED 16u
+#define VAULT_PRIVACY_FLAG_EXHAUSTED 32u
+#define VAULT_PRIVACY_REPLY_SNAPSHOT 0u
+#define VAULT_PRIVACY_REPLY_REMOVE 1u
+#define VAULT_PRIVACY_REPLY_RELEASED 2u
+#define VAULT_PRIVACY_REPLY_UNSAFE 3u
+#define VAULT_PRIVACY_REPLY_STALE 4u
+#define VAULT_PRIVACY_STATE_OPEN 1u
+#define VAULT_PRIVACY_STATE_LOCKED 2u
+#define VAULT_PRIVACY_STATE_EMPTY 3u
+#define VAULT_PRIVACY_STATE_LOCK_UNCONFIRMED 4u
+#define VAULT_PRIVACY_STATE_UNAVAILABLE 5u
+#define VAULT_ADMIT_START 1u
+#define VAULT_ADMIT_READ 2u
+#define VAULT_ADMIT_CLOSE 3u
+#define VAULT_ADMIT_RESUME 4u
+#define VAULT_ADMIT_CAMERA 5u
+#define VAULT_ADMIT_OWNED 6u
+#define VAULT_FACT_FOREGROUND 1u
+#define VAULT_FACT_CLEANUP_FAULT 2u
+#define VAULT_FACT_ROOT 4u
+#define VAULT_FACT_OPERATION 8u
+#define VAULT_FACT_CAMERA_OWNER 16u
+#define VAULT_FACT_PRESENTATION 32u
+#define VAULT_ADMISSION_OK 0u
+#define VAULT_ADMISSION_STORAGE 1u
+#define VAULT_ADMISSION_INACTIVE 2u
+#define VAULT_ADMISSION_BUSY 3u
+#define VAULT_RETAIN_CLOSING 1u
+#define VAULT_RETAIN_ROOT_LOST 2u
+#define VAULT_WORK_ADDRESS_SCAN 1u
+#define VAULT_WORK_SECRET_REVEAL 2u
+#define VAULT_WORK_SIGNING_ROUND 3u
+#define VAULT_WORK_UNIFIED_SCAN 4u
+#define VAULT_WORK_CREDENTIAL 5u
+#define VAULT_WORK_SETUP 6u
+#define VAULT_WORK_PHASE_PRIVATE 1u
+#define VAULT_WORK_PHASE_RETAINED 2u
+#define VAULT_WORK_PHASE_SIGNING_DISPLAY 3u
+#define VAULT_WORK_RETIRE_INACTIVE 1u
+#define VAULT_WORK_RETIRE_BACKGROUND 2u
+#define VAULT_WORK_RETIRE_LOCK 3u
+#define VAULT_QUIZ_RETRY 2u
+#define VAULT_QUIZ_EXHAUSTED 3u
+#define VAULT_QUIZ_COMPLETE 4u
+#define VAULT_LIMIT_PROTECTED_ACTION_MS 120000u
+#define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
+#define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
+#define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
+/* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
 /* Direct native custody only. These values never cross a Flutter channel. */
@@ -133,18 +233,6 @@ uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
  * an unattributed fault. Faults and pending are bit masks of 1 << kind (fault
  * bit 0 unattributed); a nonzero fault mask refuses private work and no entry
  * point clears it. */
-#define VAULT_WORK_ADDRESS_SCAN 1u
-#define VAULT_WORK_SECRET_REVEAL 2u
-#define VAULT_WORK_SIGNING_ROUND 3u
-#define VAULT_WORK_UNIFIED_SCAN 4u
-#define VAULT_WORK_CREDENTIAL 5u
-#define VAULT_WORK_SETUP 6u
-#define VAULT_WORK_PHASE_PRIVATE 1u
-#define VAULT_WORK_PHASE_RETAINED 2u
-#define VAULT_WORK_PHASE_SIGNING_DISPLAY 3u
-#define VAULT_WORK_RETIRE_INACTIVE 1u
-#define VAULT_WORK_RETIRE_BACKGROUND 2u
-#define VAULT_WORK_RETIRE_LOCK 3u
 uint64_t vault_work_begin(uint32_t kind);
 uint32_t vault_work_phase(uint64_t ticket, uint32_t phase);
 uint32_t vault_work_retirement(uint64_t ticket);
@@ -156,28 +244,10 @@ uint32_t vault_work_pending(void);
 /* The one admission decision for protected work. Native reports the facts only
  * it can see; Rust adds its session, Auto-lock and registered work. The order is
  * storage, inactive, busy. Unknown input reads as storage. */
-#define VAULT_ADMIT_START 1u
-#define VAULT_ADMIT_READ 2u
-#define VAULT_ADMIT_CLOSE 3u
-#define VAULT_ADMIT_RESUME 4u
-#define VAULT_ADMIT_CAMERA 5u
-#define VAULT_ADMIT_OWNED 6u
-#define VAULT_FACT_FOREGROUND 1u
-#define VAULT_FACT_CLEANUP_FAULT 2u
-#define VAULT_FACT_ROOT 4u
-#define VAULT_FACT_OPERATION 8u
-#define VAULT_FACT_CAMERA_OWNER 16u
-#define VAULT_FACT_PRESENTATION 32u
-#define VAULT_ADMISSION_OK 0u
-#define VAULT_ADMISSION_STORAGE 1u
-#define VAULT_ADMISSION_INACTIVE 2u
-#define VAULT_ADMISSION_BUSY 3u
 uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 
 /* One while the registered round or scan may keep its display and continue.
  * Native names the exact work and reports only its own cleanup and root. */
-#define VAULT_RETAIN_CLOSING 1u
-#define VAULT_RETAIN_ROOT_LOST 2u
 uint32_t vault_work_retained(uint64_t ticket, uint32_t facts);
 
 /* Shared session transition commands. A ticket is an exact process-local
@@ -187,27 +257,6 @@ uint32_t vault_work_retained(uint64_t ticket, uint32_t facts);
  * available on errors; it is not a private payload. Command 11 accepts zero
  * for an unattributed cleanup/transport failure. Lock expiry keeps a retryable
  * fence, while unknown cleanup failure is sticky. */
-enum {
-  VAULT_SESSION_LOCK_CLAIM = 2,
-  VAULT_SESSION_LOCK_STEP = 3,
-  VAULT_SESSION_LOCK_ABANDON = 4,
-  VAULT_SESSION_LOCK_FAILED = 5,
-  VAULT_SESSION_CLOSE_REQUEST = 6,
-  VAULT_SESSION_CLOSE_STEP = 7,
-  VAULT_SESSION_STATE = 8,
-  VAULT_SESSION_ADMISSION_BEGIN = 9,
-  VAULT_SESSION_ADMISSION_END = 10,
-  VAULT_SESSION_CLEANUP_FAILED = 11,
-  VAULT_SESSION_LOCK_RECEIPT = 12
-};
-enum {
-  VAULT_SESSION_LOCK_PENDING = 1,
-  VAULT_SESSION_LOCK_IN_FLIGHT = 2,
-  VAULT_SESSION_LOCK_FAILURE = 4,
-  VAULT_SESSION_CLOSE_PENDING = 8,
-  VAULT_SESSION_SWITCH_PENDING = 16,
-  VAULT_SESSION_CLEANUP_FAULT = 32
-};
 typedef struct VaultSessionTransitionResult {
   uint32_t status;
   uint32_t flags;
@@ -587,9 +636,6 @@ uint32_t vault_viewing_status(void);
  * value (such as UINT32_MAX) means unreadable and locks. timer_epoch is read
  * only for a timer. Every non-Ok status reports lock, background and entered
  * as 1. */
-enum { VAULT_AUTO_LOCK_ACTIVE = 1, VAULT_AUTO_LOCK_INACTIVE = 2,
-       VAULT_AUTO_LOCK_BACKGROUND = 3, VAULT_AUTO_LOCK_LOCK_NOW = 4,
-       VAULT_AUTO_LOCK_TIMER = 5, VAULT_AUTO_LOCK_ADMISSION = 6 };
 typedef struct VaultAutoLockResult {
   uint32_t status;
   uint32_t lock; /* 1: start the native Lock path once for this event */

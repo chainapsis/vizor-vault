@@ -77,7 +77,7 @@ class MainActivityUnifiedClosureTest {
             val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
             val scope = scopeType.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, id, owner, 1L)
             field("nativeScope", scope); activity.scanSession.installTestCapture(record)
-            work.bind(RustPrivateWork.UNIFIED_SCAN, owner) {
+            work.bind(PrivateWorkCode.UNIFIED_SCAN, owner) {
                 activity.scanSession.interruptScanOwners()
             }
         }

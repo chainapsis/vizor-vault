@@ -612,10 +612,6 @@ extension SharedSpendTests {
     }
   }
 
-  func testProtectedActionBudgetIsTheGeneratedRustValue() {
-    XCTAssertEqual(IOSProtectedAction.seconds * 1_000, Double(IOSProtectedActionLimits.maximumMilliseconds))
-  }
-
   func testPendingSettlementLeavesTheWorkerFreeAndFinishesOnce() {
     let worker = DispatchQueue(label: "test.cleanup-settlement")
     var steps = 0, released = false

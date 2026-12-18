@@ -448,7 +448,12 @@ fn public_header_matches_the_result_layout_and_event_codes() {
         .collect::<Vec<_>>()
         .join(" ");
     for declaration in [
-        "enum { VAULT_AUTO_LOCK_ACTIVE = 1, VAULT_AUTO_LOCK_INACTIVE = 2, VAULT_AUTO_LOCK_BACKGROUND = 3, VAULT_AUTO_LOCK_LOCK_NOW = 4, VAULT_AUTO_LOCK_TIMER = 5, VAULT_AUTO_LOCK_ADMISSION = 6 };",
+        "#define VAULT_AUTO_LOCK_ACTIVE 1u",
+        "#define VAULT_AUTO_LOCK_INACTIVE 2u",
+        "#define VAULT_AUTO_LOCK_BACKGROUND 3u",
+        "#define VAULT_AUTO_LOCK_LOCK_NOW 4u",
+        "#define VAULT_AUTO_LOCK_TIMER 5u",
+        "#define VAULT_AUTO_LOCK_ADMISSION 6u",
         "typedef struct VaultAutoLockResult { uint32_t status; uint32_t lock; /* 1: start the native Lock path once for this event */ uint32_t admitted;",
         "uint64_t timer_epoch; /* echo with VAULT_AUTO_LOCK_TIMER */ uint64_t timer_ms;",
         "VaultAutoLockResult vault_auto_lock_event(uint32_t event, uint64_t now_ms, uint32_t device_safe, uint32_t delay_seconds, uint64_t timer_epoch);",

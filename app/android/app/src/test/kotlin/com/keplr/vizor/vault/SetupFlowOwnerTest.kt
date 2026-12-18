@@ -10,7 +10,7 @@ class SetupFlowOwnerTest {
             val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
             lateinit var flow: SetupFlowOwner
             var cancelled: VaultFailureCode? = null; var actions = 0; var faults = 0
-            val registration = effects.bind(RustPrivateWork.SETUP, root, { it() }, { faults++ }) {
+            val registration = effects.bind(PrivateWorkCode.SETUP, root, { it() }, { faults++ }) {
                 flow.cancel(if (it == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE else VaultFailureCode.RECOVERY_INTERRUPTED)
             }!!
             flow = SetupFlowOwner(registration, id, "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,

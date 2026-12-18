@@ -56,7 +56,7 @@ internal class WordDisplayOwner(
             close(WordDisplayEnd.CANCELLED)
             return
         }
-        privateWork = workEffects.begin(RustPrivateWork.SECRET_REVEAL) { interrupt() }
+        privateWork = workEffects.begin(PrivateWorkCode.SECRET_REVEAL) { interrupt() }
         if (privateWork == null) {
             reply(WordDisplayReply.Failed(request, WordDisplayFailure.BUSY))
             close(WordDisplayEnd.CANCELLED)

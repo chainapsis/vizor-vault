@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 pub const FAILURE_DECAY_MS: u64 = 3_600_000;
 pub const DELAYS_MS: [u64; 9] = [0, 0, 0, 0, 0, 60_000, 300_000, 900_000, 3_600_000];
 const CHECKPOINT_BYTES: usize = 100;
+/// The sealed counter file: nonce, checkpoint and authentication tag.
+pub const COUNTER_BYTES: usize = 12 + CHECKPOINT_BYTES + 16;
 const MAGIC: &[u8; 8] = b"VVMTRY01";
 const RESERVED: u8 = 0;
 const CLAIMED: u8 = 1;
@@ -400,7 +402,7 @@ impl AttemptBudget {
         bytes: &[u8],
         now: Clock,
     ) -> Result<Self, MultiWalletError> {
-        if bytes.len() != 12 + CHECKPOINT_BYTES + 16 {
+        if bytes.len() != COUNTER_BYTES {
             return Err(MultiWalletError::InvalidDocument);
         }
         let nonce = bytes[..12]

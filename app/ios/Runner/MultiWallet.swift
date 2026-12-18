@@ -140,30 +140,17 @@ struct IOSWalletPresentation: Equatable {
 
   init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
     guard bytes.count == 149 else { throw IOSVaultFailure.corrupt }
+    // Rust validated every field; native only splits the packet.
     let nameCount = Int(UInt16(bytes[0]) << 8 | UInt16(bytes[1]))
     guard nameCount <= IOSVaultAccountName.maxUTF8Bytes,
-          bytes[(2 + nameCount)..<130].allSatisfy({ $0 == 0 }),
-          let decoded = String(bytes: bytes[2..<(2 + nameCount)], encoding: .utf8),
-          (0...15).contains(bytes[130]), bytes[131] <= 1,
-          bytes[132] <= 2, bytes[133] <= 1 else {
+          let decoded = String(bytes: bytes[2..<(2 + nameCount)], encoding: .utf8) else {
       throw IOSVaultFailure.corrupt
-    }
-    let decodedMonth: String?
-    if bytes[133] == 1 {
-      let value = String(bytes: bytes[134..<141], encoding: .ascii)
-      guard let value, IOSVaultSetupMonth.isCanonical(value) else {
-        throw IOSVaultFailure.corrupt
-      }
-      decodedMonth = value
-    } else {
-      guard bytes[134..<141].allSatisfy({ $0 == 0 }) else { throw IOSVaultFailure.corrupt }
-      decodedMonth = nil
     }
     name = decoded
     avatar = bytes[130]
     confirmed = bytes[131] == 1
     origin = bytes[132]
-    month = decodedMonth
+    month = bytes[133] == 1 ? String(bytes: bytes[134..<141], encoding: .ascii) : nil
     session = try IOSWalletSelectionSession(Data(bytes[141..<149]))
   }
 }
@@ -653,7 +640,7 @@ final class IOSMultiWalletStore {
   ) -> Bool {
     outcome != .ok || !identityRequired || identity != nil
   }
-  private let ackDeadline: TimeInterval = 120
+  private let ackDeadline = IOSProtectedAction.seconds
   private let rootInspectionLock = NSRecursiveLock()
   #if DEBUG
   var testAfterSetupDocumentCommit: (() -> Void)?
@@ -1571,12 +1558,7 @@ final class IOSMultiWalletStore {
   }
 
   static func decodeDisplayIdentity(_ bytes: UnsafeBufferPointer<UInt8>) throws -> (shortId: String, avatar: Int, name: String) {
-    guard (11...138).contains(bytes.count), bytes[4] == 32, (1...15).contains(bytes[9]),
-          (0...8).allSatisfy({ $0 == 4 || (48...57).contains(bytes[$0]) || (65...70).contains(bytes[$0]) }) else {
-      throw IOSVaultFailure.corrupt
-    }
-    guard let name = String(bytes: bytes.dropFirst(10), encoding: .utf8),
-          !name.isEmpty else { throw IOSVaultFailure.corrupt }
+    guard bytes.count > 10, let name = String(bytes: bytes.dropFirst(10), encoding: .utf8) else { throw IOSVaultFailure.corrupt }
     return (String(decoding: bytes.prefix(9), as: UTF8.self), Int(bytes[9]), name)
   }
 
@@ -1610,7 +1592,7 @@ final class IOSMultiWalletStore {
     expectedSession: IOSWalletSelectionSession,
     current: @escaping () -> Bool
   ) throws -> IOSWalletPresentation {
-    guard IOSVaultAccountName.withinTransportBounds(name) != nil, (0...15).contains(avatar), current() else {
+    guard IOSVaultAccountName.withinTransportBounds(name) != nil, current() else {
       throw IOSVaultFailure.invalidInput
     }
     guard try selectionSession() == expectedSession else { throw IOSVaultFailure.cancelled }

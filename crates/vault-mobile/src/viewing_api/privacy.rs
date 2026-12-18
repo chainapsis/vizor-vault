@@ -3,38 +3,38 @@
 
 use super::*;
 
-const BIND: u32 = 1;
-const PROTECT: u32 = 2;
-const OBSERVE: u32 = 3;
-const SETTLE: u32 = 4;
-const WORD_SETTLED: u32 = 5;
-const RETRY: u32 = 6;
-const READY: u32 = 7;
-const REMOVED: u32 = 8;
-const DETACH: u32 = 9;
-const SNAPSHOT: u32 = 10;
+pub(crate) const BIND: u32 = 1;
+pub(crate) const PROTECT: u32 = 2;
+pub(crate) const OBSERVE: u32 = 3;
+pub(crate) const SETTLE: u32 = 4;
+pub(crate) const WORD_SETTLED: u32 = 5;
+pub(crate) const RETRY: u32 = 6;
+pub(crate) const READY: u32 = 7;
+pub(crate) const REMOVED: u32 = 8;
+pub(crate) const DETACH: u32 = 9;
+pub(crate) const SNAPSHOT: u32 = 10;
 
-const OS_SAFE: u32 = 4;
-const SURFACES_SAFE: u32 = 8;
-const WORD_BORROW: u32 = 16;
-const NATIVE_FAULT: u32 = 32;
-const FORCE: u32 = 64;
-const SELECTION_RETIRED: u32 = 128;
-const DID_REMOVE: u32 = 256;
-const ATTACH: u32 = 512;
+pub(crate) const OS_SAFE: u32 = 4;
+pub(crate) const SURFACES_SAFE: u32 = 8;
+pub(crate) const WORD_BORROW: u32 = 16;
+pub(crate) const NATIVE_FAULT: u32 = 32;
+pub(crate) const FORCE: u32 = 64;
+pub(crate) const SELECTION_RETIRED: u32 = 128;
+pub(crate) const DID_REMOVE: u32 = 256;
+pub(crate) const ATTACH: u32 = 512;
 const KNOWN_FACTS: u32 = 1023;
 const MAX_EPOCH: u64 = i64::MAX as u64;
 
-pub(super) const HELD: u32 = 1;
-const RELEASABLE: u32 = 2;
-const PUBLISH: u32 = 4;
-const INSTALL: u32 = 8;
-const ATTACHED: u32 = 16;
-const EXHAUSTED: u32 = 32;
+pub(crate) const HELD: u32 = 1;
+pub(crate) const RELEASABLE: u32 = 2;
+pub(crate) const PUBLISH: u32 = 4;
+pub(crate) const INSTALL: u32 = 8;
+pub(crate) const ATTACHED: u32 = 16;
+pub(crate) const EXHAUSTED: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
-enum State {
+pub(crate) enum State {
     Open = 1,
     Locked = 2,
     Empty = 3,
@@ -68,7 +68,7 @@ struct Tuple {
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
-enum Reply {
+pub(crate) enum Reply {
     Snapshot = 0,
     Remove = 1,
     Released = 2,

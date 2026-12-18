@@ -152,13 +152,13 @@ final class IOSVaultCoordinator {
   }
   var isBusy: Bool {
     lifetime.isBusy || lifecycle.hasCloseCallbackWork ||
-      sessionTransitions.state().flags & IOSSessionTransitions.Flag.closePending != 0 ||
+      sessionTransitions.state().flags & VAULT_SESSION_CLOSE_PENDING != 0 ||
       networkActivation != nil
   }
   var hasCleanupFault: Bool {
     let state = sessionTransitions.state()
     return lifetime.hasCleanupFault || storageGate.hasCleanupFault || state.status != 0 ||
-      state.flags & IOSSessionTransitions.Flag.cleanupFault != 0
+      state.flags & VAULT_SESSION_CLEANUP_FAULT != 0
   }
 
   func installSelectedReauthorization(_ handler: @escaping SelectedReauthorizationHandler) {
@@ -239,7 +239,7 @@ final class IOSVaultCoordinator {
     diagnostics?.mark("inventory")
     let scope = NetworkActivation(
       target: target, owner: root, epoch: vault_network_state().epoch,
-      selectionSession: expectedSelectionSession, current: current, deadline: now() + 120)
+      selectionSession: expectedSelectionSession, current: current, deadline: now() + IOSProtectedAction.seconds)
     networkActivation = scope
     let use: IOSVaultStorageGate.Use
     do { use = try root.acquireUse() }

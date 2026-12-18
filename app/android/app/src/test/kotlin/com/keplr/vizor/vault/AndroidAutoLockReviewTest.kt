@@ -83,7 +83,7 @@ class AndroidAutoLockReviewTest {
         ReflectionHelpers.setField(activity, "isForeground", true)
         val root = AndroidVaultStorageGate().reserveOwner()
         val child = root.acquireUse()
-        fixture.bind(RustPrivateWork.CREDENTIAL, root) { root.close() }
+        fixture.bind(PrivateWorkCode.CREDENTIAL, root) { root.close() }
         val original = activity.sessionSelection.driver
         var firstLease = 0L
         var newerFence = false

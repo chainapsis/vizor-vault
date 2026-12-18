@@ -88,7 +88,7 @@ internal object WalletNative : WalletNativeClient {
 
     override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
         if (token.size != 32 || token.all { it == 0.toByte() }) return true
-        val deadline = SystemClock.elapsedRealtime() + 120_000
+        val deadline = SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
         while (SystemClock.elapsedRealtime() < deadline) {
             call(
                 10,
@@ -127,8 +127,6 @@ internal fun walletRefusal(reply: WalletReply): VaultFailure = when (reply.outco
     else -> VaultFailure(VaultFailureCode.STORAGE)
 }
 
-private const val WALLET_OPERATION_DEADLINE_MS = 120_000L
-
 /**
  * Transfers the exact selected-wallet action into Rust's post-lock setup
  * permission. A pending reply only polls the drain started by this call.
@@ -138,7 +136,7 @@ internal fun WalletNativeClient.beginAdditionTransfer(
     now: () -> Long = SystemClock::elapsedRealtime,
     pause: (Long) -> Unit = Thread::sleep,
 ) {
-    val deadline = now() + WALLET_OPERATION_DEADLINE_MS
+    val deadline = now() + VaultLimits.PROTECTED_ACTION_MS
     while (true) {
         if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
         call(17).use { reply ->
@@ -167,7 +165,7 @@ internal fun WalletNativeClient.lockUntilSettled(
     now: () -> Long = SystemClock::elapsedRealtime,
     pause: (Long) -> Unit = Thread::sleep,
 ) {
-    val deadline = now() + WALLET_OPERATION_DEADLINE_MS
+    val deadline = now() + VaultLimits.PROTECTED_ACTION_MS
     while (true) {
         if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (lock()) return

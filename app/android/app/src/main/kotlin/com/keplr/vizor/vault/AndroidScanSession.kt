@@ -44,7 +44,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         { handle -> activity.rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
         { id, userCancelled -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled) },
         { coverReviewDisplay() },
-        { NativeBridge.signerNetwork() }, RustPrivateWork(RustPrivateWork.ADDRESS_SCAN),
+        { NativeBridge.signerNetwork() }, RustPrivateWork(PrivateWorkCode.ADDRESS_SCAN),
         { id -> checkNotNull(host.nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }?.owner?.privateWork) },
     )
 

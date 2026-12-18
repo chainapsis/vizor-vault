@@ -60,13 +60,13 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also {
             nativeScope = it
             val workKind = when (kind) {
-                ScopeKind.SHARED_SPEND -> RustPrivateWork.SIGNING_ROUND
-                ScopeKind.UNIFIED -> RustPrivateWork.UNIFIED_SCAN
-                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> RustPrivateWork.CREDENTIAL
+                ScopeKind.SHARED_SPEND -> PrivateWorkCode.SIGNING_ROUND
+                ScopeKind.UNIFIED -> PrivateWorkCode.UNIFIED_SCAN
+                ScopeKind.ACCOUNT, ScopeKind.PHRASE -> PrivateWorkCode.CREDENTIAL
                 // Empty-store bootstrap Lock must finish before the new setup registration.
                 ScopeKind.RECOVERY -> null
-                ScopeKind.ADDRESS -> RustPrivateWork.ADDRESS_SCAN
-                ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> RustPrivateWork.CREDENTIAL
+                ScopeKind.ADDRESS -> PrivateWorkCode.ADDRESS_SCAN
+                ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> PrivateWorkCode.CREDENTIAL
                 else -> null
             }
             if (workKind != null && bindScopeWork(it, workKind) == null) {
@@ -355,7 +355,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
             }
         }
-        if (!replied) accountHandler.postDelayed(checkNotNull(deadline), 120_000)
+        if (!replied) accountHandler.postDelayed(checkNotNull(deadline), VaultLimits.PROTECTED_ACTION_MS)
         driveSessionLock(lease) { closed -> receipt = closed; finish() }
     }
 
@@ -384,7 +384,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 return
             }
         val epoch = runtimeNetworkState()["epoch"] as Long
-        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
+        val deadline = android.os.SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
         var token: ByteArray? = null
         var generation: ByteArray? = null
         var cancelled = false

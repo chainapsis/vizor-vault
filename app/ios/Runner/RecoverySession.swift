@@ -114,13 +114,11 @@ final class IOSRecoverySession {
   let dictionary: [String]
   private(set) var phase: Phase
   private(set) var selectedCount = 0
-  private(set) var prefixLength = 0
 
   private let mode: Mode
   private let native: IOSRecoveryNative
   private let cleanupFailure: () -> Void
   private let indices = IOSRecoveryBytes(48)
-  private let prefix = IOSRecoveryBytes(8)
   private let quizOptions = IOSRecoveryBytes(10)
   private(set) var quizGeneration: UInt64 = 0
   private(set) var quizIndex: Int?
@@ -168,59 +166,6 @@ final class IOSRecoverySession {
     guard phase != .closed else { throw IOSVaultFailure.cancelled }
   }
 
-  func replacePrefix(_ value: String) throws {
-    try requireInput()
-    let bytes = Array(value.utf8)
-    guard bytes.count <= prefix.count, bytes.allSatisfy({ (97...122).contains($0) }) else {
-      throw IOSVaultFailure.corrupt
-    }
-    let unchanged = bytes.count == prefixLength && bytes.indices.allSatisfy { prefix[$0] == bytes[$0] }
-    if unchanged { return }
-    guard canEnter || bytes.isEmpty else { throw IOSVaultFailure.corrupt }
-    prefix.erase(); prefixLength = 0
-    for byte in bytes { prefix[prefixLength] = byte; prefixLength += 1 }
-  }
-
-  func type(_ letter: UInt8) throws {
-    try requireInput()
-    guard canEnter, (97...122).contains(letter), prefixLength < prefix.count else { return }
-    prefix[prefixLength] = letter
-    prefixLength += 1
-  }
-
-  func eraseLast() throws {
-    try requireInput()
-    if prefixLength > 0 {
-      prefixLength -= 1; prefix[prefixLength] = 0
-    } else if phase == .entering, selectedCount > 0 {
-      selectedCount -= 1; indices.setIndex(0, at: selectedCount)
-    }
-  }
-
-  func candidates() throws -> [Int] {
-    try requireInput()
-    guard canEnter, prefixLength > 0 else { return [] }
-    var result: [Int] = []
-    for index in dictionary.indices {
-      let word = dictionary[index].utf8
-      if word.count >= prefixLength,
-         zip(word, 0..<prefixLength).allSatisfy({ $0.0 == prefix[$0.1] }) {
-        result.append(index)
-        if result.count == 6 { break }
-      }
-    }
-    return result
-  }
-
-  func select(_ index: Int) throws {
-    try requireInput()
-    guard try candidates().contains(index) else { throw IOSVaultFailure.corrupt }
-    guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
-    indices.setIndex(index, at: selectedCount)
-    selectedCount += 1
-    erasePrefix()
-  }
-
   func wordIndex(at position: Int) throws -> Int? {
     try requireLive()
     guard (phase == .entering || phase == .revealing),
@@ -229,40 +174,20 @@ final class IOSRecoverySession {
   }
 
   var readyForConfirmation: Bool {
-    phase == .entering && selectedCount == 24 &&
-      prefixLength == 0
-  }
-
-  func inputPosition() throws -> Int? {
-    try requireLive()
-    guard phase == .entering else { return nil }
-    return selectedCount < 24 ? selectedCount : nil
-  }
-
-  func prefixText() throws -> String {
-    try requireInput()
-    return String(bytes: UnsafeBufferPointer(start: prefix.pointer, count: prefixLength), encoding: .ascii) ?? ""
+    phase == .entering && selectedCount == 24
   }
 
   func restartRestore() throws {
-    try requireInput()
     guard readyForConfirmation, token == nil else { throw IOSVaultFailure.cancelled }
     indices.erase()
     selectedCount = 0
-    erasePrefix()
   }
 
-  func drawPrefix(_ draw: (UnsafeBufferPointer<UInt8>) -> Void) throws {
-    try requireInput()
-    draw(UnsafeBufferPointer(start: prefix.pointer, count: prefixLength))
-  }
-
-  func beginConfirmation() throws {
+  private func beginConfirmation() throws {
     try requireLive()
     guard mode == .restore, readyForConfirmation else { throw IOSVaultFailure.corrupt }
     var result = indices.borrow { native.restore($0) }
     try takeDraft(&result)
-    erasePrefix()
     phase = .readyToProtect
   }
 
@@ -293,7 +218,7 @@ final class IOSRecoverySession {
       throw IOSVaultFailure.bindingMismatch
     }
     do {
-      try native.beginQuiz(token) { try acceptQuiz($0, previousIndex: nil) }
+      try native.beginQuiz(token) { try acceptQuiz($0) }
       indices.erase()
       selectedCount = 0
     } catch {
@@ -318,9 +243,9 @@ final class IOSRecoverySession {
       switch phase {
       case .revealing: try readWords()
       case .confirming:
-        guard let index = quizIndex else { throw IOSVaultFailure.cancelled }
+        guard quizIndex != nil else { throw IOSVaultFailure.cancelled }
         try native.resumeQuiz(token, generation: quizGeneration) {
-          try acceptQuiz($0, previousIndex: index, resuming: true)
+          try acceptQuiz($0)
         }
       case .backupConfirmed, .confirmationExhausted: break
       default: throw IOSVaultFailure.cancelled
@@ -341,11 +266,11 @@ final class IOSRecoverySession {
 
   func chooseQuiz(generation: UInt64, position: Int) throws {
     try requireLive()
-    guard phase == .confirming, let index = quizIndex, let token,
+    guard phase == .confirming, quizIndex != nil, let token,
           generation == quizGeneration, (0..<5).contains(position) else { return }
     do {
       try native.chooseQuiz(token, generation: generation, option: UInt8(position)) {
-        try acceptQuiz($0, previousIndex: index)
+        try acceptQuiz($0)
       }
     } catch {
       let cleanup = close()
@@ -372,58 +297,21 @@ final class IOSRecoverySession {
     phase = .revealing
   }
 
-  private func acceptQuiz(_ bytes: UnsafeBufferPointer<UInt8>, previousIndex: Int?, resuming: Bool = false) throws {
+  /// Rust validated this packet against its own challenge; native only stores it.
+  private func acceptQuiz(_ bytes: UnsafeBufferPointer<UInt8>) throws {
     try requireLive()
-    guard token != nil, phase == (previousIndex == nil ? .revealing : .confirming) else {
-      throw IOSVaultFailure.cancelled
+    guard bytes.count == 22, let base = bytes.baseAddress else { throw IOSVaultFailure.native }
+    let outcome = UInt32(bytes[1])
+    quizComplete = outcome == VAULT_QUIZ_COMPLETE
+    quizWrong = outcome == VAULT_QUIZ_RETRY
+    quizTriesLeft = Int(bytes[3])
+    quizGeneration = bytes[4..<12].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+    quizOptions.pointer.update(from: base.advanced(by: 12), count: quizOptions.count)
+    switch outcome {
+    case VAULT_QUIZ_COMPLETE: quizIndex = nil; phase = .backupConfirmed
+    case VAULT_QUIZ_EXHAUSTED: quizIndex = nil; phase = .confirmationExhausted
+    default: quizIndex = Int(bytes[2]); phase = .confirming
     }
-    guard bytes.count == 22 else { throw IOSVaultFailure.native }
-    let index = Int(bytes[2]), remaining = Int(bytes[3])
-    let generation = bytes[4..<12].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-    let outcome = bytes[1]
-    guard bytes[0] == 1, index < 24, generation > quizGeneration else {
-      throw IOSVaultFailure.native
-    }
-    let active: Bool
-    if resuming {
-      active = outcome == 5 && previousIndex == index && remaining == quizTriesLeft && (1...3).contains(remaining)
-    } else {
-      active = switch outcome {
-      case 0: previousIndex == nil && index == 0 && remaining == 3
-      case 1: previousIndex.map { index == $0 + 1 } == true && remaining == quizTriesLeft
-      case 2: previousIndex == index && remaining == quizTriesLeft - 1 && remaining > 0
-      default: false
-      }
-    }
-    let terminal = switch outcome {
-    case 3: previousIndex == index && quizTriesLeft == 1 && remaining == 0
-    case 4: previousIndex == 23 && index == 23 && remaining == quizTriesLeft
-    default: false
-    }
-    if active {
-      var initials = Set<UInt8>()
-      for position in 0..<5 {
-        let offset = 12 + position * 2
-        let word = Int(bytes[offset]) * 256 + Int(bytes[offset + 1])
-        guard dictionary.indices.contains(word),
-              let initial = dictionary[word].utf8.first,
-              initials.insert(initial).inserted else { throw IOSVaultFailure.native }
-      }
-      quizOptions.pointer.update(from: bytes.baseAddress!.advanced(by: 12), count: quizOptions.count)
-      quizIndex = index
-      phase = .confirming
-    } else if terminal {
-      guard bytes[12...].allSatisfy({ $0 == 0 }) else { throw IOSVaultFailure.native }
-      quizOptions.erase()
-      quizIndex = nil
-      quizComplete = outcome == 4
-      phase = quizComplete ? .backupConfirmed : .confirmationExhausted
-    } else {
-      throw IOSVaultFailure.native
-    }
-    quizWrong = outcome == 2
-    quizTriesLeft = remaining
-    quizGeneration = generation
   }
 
   /// Only a completed creation quiz or validated restore draft can be transferred.
@@ -467,25 +355,17 @@ final class IOSRecoverySession {
     return .success(())
   }
 
-  private var canEnter: Bool {
-    phase == .entering && selectedCount < 24
-  }
-  private func requireInput() throws {
-    try requireLive()
-    guard phase == .entering else { throw IOSVaultFailure.cancelled }
-  }
   private func eraseToken() {
     if token != nil {
       withUnsafeMutableBytes(of: &token!) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
       token = nil
     }
   }
-  private func erasePrefix() { prefix.erase(); prefixLength = 0 }
   private func eraseBuffers() {
-    indices.erase(); prefix.erase()
+    indices.erase()
     quizOptions.erase(); quizGeneration = 0; quizIndex = nil
     quizComplete = false; quizWrong = false; quizTriesLeft = 3
-    selectedCount = 0; prefixLength = 0
+    selectedCount = 0
   }
   private func takeDraft(_ result: inout VaultNativeLeaseResult) throws {
     defer { withUnsafeMutableBytes(of: &result) { IOSSharedSpendBytes.erase($0) } }

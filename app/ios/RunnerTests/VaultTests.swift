@@ -948,9 +948,9 @@ final class IOSTestPrivateWork: IOSPrivateWork {
     guard !faulted, !refuseBegin else { return nil }
     last += 1; pending.insert(last); return last
   }
-  private(set) var phases: [UInt64: IOSPrivateWorkPhase] = [:]
+  private(set) var phases: [UInt64: UInt32] = [:]
   var retirements: [UInt64: IOSPrivateWorkRetirement] = [:]
-  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool {
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool {
     guard !failPhase, pending.contains(ticket), retirement(ticket) == .live else { return false }
     phases[ticket] = phase
     return true
@@ -1073,8 +1073,8 @@ final class VaultTests: XCTestCase {
     sessions.sessionTransitionOverride = { command, now, ticket in
       var result = VaultSessionTransitionResult()
       switch command {
-      case IOSSessionTransitions.Command.closeRequest.rawValue: result.ticket = 77
-      case IOSSessionTransitions.Command.closeStep.rawValue: result.ticket = ticket; result.changed = 1
+      case VAULT_SESSION_CLOSE_REQUEST: result.ticket = 77
+      case VAULT_SESSION_CLOSE_STEP: result.ticket = ticket; result.changed = 1
       default: return vault_session_transition(command, now, ticket)
       }
       return result
@@ -1786,7 +1786,7 @@ final class VaultTests: XCTestCase {
   /// Every bridge in this process reports to one Rust Auto-lock owner. A clock
   /// of zero precedes any real deadline, so this never answers lock.
   static func foregroundSharedAutoLock() {
-    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
+    _ = vault_auto_lock_event(VAULT_AUTO_LOCK_ACTIVE, 0, 1, 0, 0)
   }
 
   /// Every row that Rust wrote, asked again through the C entry iOS calls.
@@ -1815,16 +1815,16 @@ final class VaultTests: XCTestCase {
 
   #if targetEnvironment(simulator) && DEBUG
   func testNativeTestIsolationRefusesAnOutstandingAdmission() {
-    let admission = vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_BEGIN), 0, 0)
+    let admission = vault_session_transition(VAULT_SESSION_ADMISSION_BEGIN, 0, 0)
     XCTAssertEqual(admission.status, 0)
     XCTAssertNotEqual(admission.ticket, 0)
     XCTAssertEqual(vault_test_reset_session_state(), 4, "Isolation cannot erase a live borrow")
-    XCTAssertEqual(vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_END), 0, admission.ticket).status, 0)
+    XCTAssertEqual(vault_session_transition(VAULT_SESSION_ADMISSION_END, 0, admission.ticket).status, 0)
     XCTAssertEqual(vault_test_reset_session_state(), 0)
-    let successor = vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_BEGIN), 0, 0)
+    let successor = vault_session_transition(VAULT_SESSION_ADMISSION_BEGIN, 0, 0)
     XCTAssertEqual(successor.status, 0)
     XCTAssertGreaterThan(successor.ticket, admission.ticket, "A previous test's late callback cannot reuse a fresh ticket")
-    XCTAssertEqual(vault_session_transition(UInt32(VAULT_SESSION_ADMISSION_END), 0, successor.ticket).status, 0)
+    XCTAssertEqual(vault_session_transition(VAULT_SESSION_ADMISSION_END, 0, successor.ticket).status, 0)
   }
   #endif
 
@@ -1861,7 +1861,7 @@ final class VaultTests: XCTestCase {
       }
       #endif
       guard allowed(), drained() else { XCTFail("Payment teardown lost isolation"); return }
-      let active = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
+      let active = vault_auto_lock_event(VAULT_AUTO_LOCK_ACTIVE, 0, 1, 0, 0)
       guard active.status == 0, active.lock == 0, active.admitted == 1, allowed(), drained() else {
         XCTFail("Payment teardown could not restore foreground state")
         return
@@ -3373,7 +3373,7 @@ final class VaultTests: XCTestCase {
     let setupTicket = try XCTUnwrap(coordinator.storageGate.currentOwner?.privateWork?.ticket)
     XCTAssertEqual(vault_work_retirement(setupTicket), 0,
       "Empty-store bootstrap Lock must precede real Rust setup admission")
-    XCTAssertNotEqual(vault_work_pending() & (UInt32(1) << UInt32(VAULT_WORK_SETUP)), 0)
+    XCTAssertNotEqual(vault_work_pending() & (UInt32(1) << VAULT_WORK_SETUP), 0)
     onMain { XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(bridge.hasPrivatePresentation) }
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     let terminated = expectation(description: "Exact setup termination is delivered without a pending Continue")
@@ -3459,7 +3459,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(store.observation().state, .empty)
     XCTAssertFalse(coordinator.hasCleanupFault)
     onMain { XCTAssertFalse(bridge.hasPrivatePresentation) }
-    XCTAssertEqual(vault_work_pending() & (UInt32(1) << UInt32(VAULT_WORK_SETUP)), 0)
+    XCTAssertEqual(vault_work_pending() & (UInt32(1) << VAULT_WORK_SETUP), 0)
   }
 
   func testRecoveryPreflightRetainsRootThroughRefusedPresentationReply() throws {
@@ -3595,7 +3595,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_viewing_status(), 0)
     XCTAssertNoThrow(try store.selectionSession())
     XCTAssertEqual(vault_session_snapshot(0).selection, 2)
-    XCTAssertEqual(vault_work_fault(UInt32(VAULT_WORK_CREDENTIAL)), 0)
+    XCTAssertEqual(vault_work_fault(VAULT_WORK_CREDENTIAL), 0)
     XCTAssertNotEqual(vault_work_faults(), 0)
 
     let reply = bridgeCall(peer, "lockVaultWallet", ["version": 1])
@@ -5559,7 +5559,7 @@ final class VaultTests: XCTestCase {
       }, now: { 501.25 })
       let result = transitions.state()
       XCTAssertEqual(result.status, 9)
-      XCTAssertNotEqual(result.flags & IOSSessionTransitions.Flag.cleanupFault, 0)
+      XCTAssertNotEqual(result.flags & VAULT_SESSION_CLEANUP_FAULT, 0)
       XCTAssertEqual(commands.map { $0.0 }, [8, 11])
       XCTAssertTrue(commands.allSatisfy { $0.1 == 501_250 && $0.2 == 0 })
     }
@@ -5578,15 +5578,15 @@ final class VaultTests: XCTestCase {
     claimStatus = 0
     XCTAssertThrowsError(try transitions.claim())
     XCTAssertEqual(cleanupFailures, 1)
-    let grants: [IOSSessionTransitions.Command] = [.claim, .closeRequest, .admissionBegin]
-    let exact: [IOSSessionTransitions.Command] = [.step, .closeStep, .receipt]
+    let grants: [UInt32] = [VAULT_SESSION_LOCK_CLAIM, VAULT_SESSION_CLOSE_REQUEST, VAULT_SESSION_ADMISSION_BEGIN]
+    let exact: [UInt32] = [VAULT_SESSION_LOCK_STEP, VAULT_SESSION_CLOSE_STEP, VAULT_SESSION_LOCK_RECEIPT]
     for command in grants + exact {
       var failures: [UInt64] = []
       var responseTicket: UInt64 = grants.contains(command) ? 0 : 72
       let driver = IOSSessionTransitions(report: { event, _, ticket in
         if event == 11 { failures.append(ticket) }
         return VaultSessionTransitionResult(status: 0, flags: 0,
-          ticket: event == command.rawValue ? responseTicket : 0,
+          ticket: event == command ? responseTicket : 0,
           revision: 1, generation: 1, wallet_epoch: 1, changed: 0, reserved: 0)
       })
       let requested: UInt64 = exact.contains(command) ? 71 : 0
@@ -13951,7 +13951,7 @@ final class VaultTests: XCTestCase {
       for _ in 0..<2 {
         XCTAssertEqual(closeWorkersFinished.wait(timeout: .now() + 8), .success)
       }
-      XCTAssertEqual(coordinator.sessionTransitions.state().flags & IOSSessionTransitions.Flag.closePending, 0)
+      XCTAssertEqual(coordinator.sessionTransitions.state().flags & VAULT_SESSION_CLOSE_PENDING, 0)
       XCTAssertTrue(coordinator.isBusy)
     }
     awaitCleanup(coordinator)
@@ -15792,7 +15792,7 @@ final class PrivateWorkEffectsTests: XCTestCase {
     work.failPhase = true
     var deliveries: [IOSPrivateWorkRetirement] = []
     let owner = effects.begin(VAULT_WORK_SETUP) { deliveries.append($0) }!
-    XCTAssertFalse(owner.phase(.retained))
+    XCTAssertFalse(owner.phase(VAULT_WORK_PHASE_RETAINED))
     XCTAssertEqual(deliveries, [.unknown])
     XCTAssertTrue(work.faulted)
     XCTAssertTrue(work.pending.contains(owner.ticket))

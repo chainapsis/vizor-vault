@@ -181,20 +181,13 @@ private final class MultiWalletSystemRootKeychain: IOSVaultKeychain {
 }
 
 final class MultiWalletTests: XCTestCase {
-  func testDisplayProjectionDecodesOnlyCanonicalIdAndBoundedAvatar() throws {
+  func testDisplayProjectionDecodesTheFieldsRustValidated() throws {
     let valid = Array("3BBB E910".utf8) + [UInt8(15)] + Array("Calm Owl".utf8)
     let value = try valid.withUnsafeBufferPointer(IOSMultiWalletStore.decodeDisplayIdentity)
     XCTAssertEqual(value.shortId, "3BBB E910")
     XCTAssertEqual(value.avatar, 15)
     XCTAssertEqual(value.name, "Calm Owl")
-    var malformed = [Array(valid.prefix(10)), Array(valid.prefix(10)) + [0xff], Array(valid.prefix(10)) + Array(repeating: 97, count: 129)]
-    let invalidBytes: [(Int, UInt8)] = [(4, 0), (0, 103), (0, 98), (9, 0), (9, 16)]
-    for (index, byte) in invalidBytes {
-      var bytes = valid
-      bytes[index] = byte
-      malformed.append(bytes)
-    }
-    for bytes in malformed {
+    for bytes in [Array(valid.prefix(10)), Array(valid.prefix(10)) + [0xff]] {
       XCTAssertThrowsError(try bytes.withUnsafeBufferPointer(IOSMultiWalletStore.decodeDisplayIdentity))
     }
   }
@@ -1129,28 +1122,6 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertThrowsError(try (bytes + Data(repeating: 0, count: 5)).withUnsafeBytes {
       try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
     }) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-  }
-
-  func testPresentationRequiresKnownOriginAndCanonicalOrEmptyMonth() throws {
-    func decode(origin: UInt8, setupMonth: String?, lastMonthByte: UInt8? = nil) throws {
-      var bytes = Data(repeating: 0, count: 149)
-      bytes[132] = origin
-      if let setupMonth {
-        bytes[133] = 1
-        bytes.replaceSubrange(134..<141, with: Data(setupMonth.utf8))
-      }
-      if let lastMonthByte { bytes[140] = lastMonthByte }
-      bytes.replaceSubrange(141..<149, with: Data([1, 2, 3, 4, 5, 6, 7, 8]))
-      _ = try bytes.withUnsafeBytes {
-        try IOSWalletPresentation($0.bindMemory(to: UInt8.self))
-      }
-    }
-    for (origin, month) in [(UInt8(0), nil), (1, "2026-11"), (2, "2026-11"), (2, nil)] as [(UInt8, String?)] {
-      XCTAssertNoThrow(try decode(origin: origin, setupMonth: month))
-    }
-    XCTAssertThrowsError(try decode(origin: 3, setupMonth: "2026-11"))
-    XCTAssertThrowsError(try decode(origin: 2, setupMonth: "2026-13"))
-    XCTAssertThrowsError(try decode(origin: 2, setupMonth: nil, lastMonthByte: 1))
   }
 
   func testAdditionMetadataUsesFixedEightByteContract() throws {

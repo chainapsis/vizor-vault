@@ -21,8 +21,8 @@ final class IOSWalletFiles {
     return false
   }
 
-  static let documentBytes = 1_652
-  static let counterBytes = 128
+  static let documentBytes = Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES)
+  static let counterBytes = Int(VAULT_LIMIT_WALLET_COUNTER_BYTES)
   struct Snapshot: Equatable { let document:Data?;let counter:Data? }
   struct OperationSnapshot {
     let snapshot: Snapshot
@@ -279,7 +279,7 @@ final class IOSWalletFiles {
     if try journal() != nil {guard unlink(url("root.prepare").path)==0 else{latchUncertainty();throw IOSVaultFailure.storage};try syncDirectory()}
   }}
   private func requireSnapshot(_ expected:Snapshot)throws {
-    guard try read("wallets.bin",1652)==expected.document,try read("attempts.bin",128)==expected.counter else{throw IOSVaultFailure.storage}
+    guard try read("wallets.bin",Self.documentBytes)==expected.document,try read("attempts.bin",Self.counterBytes)==expected.counter else{throw IOSVaultFailure.storage}
   }
   func checkpoint(_ expected:Snapshot,bytes:Data,current:()->Bool)throws->Snapshot {try locked{
     guard !uncertain,bytes.count==128,current() else{throw IOSVaultFailure.cancelled};try requireSnapshot(expected)
@@ -287,7 +287,7 @@ final class IOSWalletFiles {
     return try snapshot()
   }}
   func commit(_ expected:Snapshot,document:Data,counter:Data,current:()->Bool)throws->CommitReceipt {try locked{
-    guard !uncertain,document.count==1652,counter.count==128,current() else{throw IOSVaultFailure.cancelled};try requireSnapshot(expected)
+    guard !uncertain,document.count==Self.documentBytes,counter.count==Self.counterBytes,current() else{throw IOSVaultFailure.cancelled};try requireSnapshot(expected)
     do {
       try replace(.counter, "attempts.bin", counter, expected: expected.counter)
     } catch is IOSWalletWriteFailure {

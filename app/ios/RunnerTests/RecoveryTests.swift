@@ -379,7 +379,7 @@ final class RecoveryTests: XCTestCase {
     try session.beginQuiz()
     XCTAssertNotNil(session.quizOption(0))
     XCTAssertNil(try session.wordIndex(at: 0))
-    XCTAssertThrowsError(try session.replacePrefix("abandon"))
+    XCTAssertThrowsError(try restoreWords(session))
     XCTAssertNoThrow(try session.close().get())
     XCTAssertNil(session.quizOption(0))
     XCTAssertNil(session.quizIndex)
@@ -612,10 +612,8 @@ final class RecoveryTests: XCTestCase {
   func testRestoreSkipsBackupChallengeAndRemainsUntimedUntilSubmit() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .restore, now: { time })
-    for _ in 0..<23 { try enterWord(session, "abandon"); time += 10 }
-    try enterWord(session, "art")
-    XCTAssertEqual(try session.wordIndex(at: 23), 102)
-    try session.beginConfirmation()
+    time += 10_000
+    try restoreWords(session)
     XCTAssertNil(session.quizIndex)
     XCTAssertNil(try session.wordIndex(at: 0))
     XCTAssertEqual(session.phase, .readyToProtect)
@@ -627,34 +625,31 @@ final class RecoveryTests: XCTestCase {
 
   func testInvalidChecksumRetainsWordsUntilStartOver() throws {
     let session = try IOSRecoverySession(mode: .restore)
-    for _ in 0..<24 { try enterWord(session, "abandon") }
-    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
+    XCTAssertThrowsError(try submit(session, Array(repeating: "abandon", count: 24))) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
     XCTAssertTrue(session.readyForConfirmation)
     XCTAssertEqual(session.selectedCount, 24)
     XCTAssertEqual(try session.wordIndex(at: 23), 0)
     try session.restartRestore()
-    XCTAssertEqual(try session.inputPosition(), 0)
     XCTAssertEqual(session.selectedCount, 0)
-    XCTAssertEqual(session.prefixLength, 0)
     XCTAssertNil(try session.wordIndex(at: 23))
     try restoreWords(session)
-    try session.beginConfirmation()
     XCTAssertEqual(session.phase, .readyToProtect)
     XCTAssertThrowsError(try session.restartRestore())
     XCTAssertNoThrow(try session.close().get())
   }
 
-  func testInputPrefixIsBoundedAndDeletionClearsSelectedWords() throws {
-    let session = try IOSRecoverySession(mode: .restore)
-    for _ in 0..<20 { try session.type(97) }
-    XCTAssertEqual(session.prefixLength, 8)
-    XCTAssertEqual(try session.prefixText(), "aaaaaaaa")
-    for _ in 0..<8 { try session.eraseLast() }
-    XCTAssertEqual(session.prefixLength, 0)
-    try enterWord(session, "abandon")
-    try session.eraseLast()
+  func testMalformedIndexSubmissionNeverReachesNativeRestore() throws {
+    let native = RecoveryFaultNative()
+    let session = try IOSRecoverySession(mode: .restore, native: native)
+    var outside = [UInt8](repeating: 0, count: 48)
+    outside[46] = 8 // Index 2048 is past the dictionary.
+    for bytes in [[], [UInt8](repeating: 0, count: 47), [UInt8](repeating: 0, count: 49), outside] {
+      XCTAssertThrowsError(try bytes.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+      }
+    }
+    XCTAssertNil(native.restoreInput)
     XCTAssertEqual(session.selectedCount, 0)
-    XCTAssertNil(try session.wordIndex(at: 0))
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -662,9 +657,8 @@ final class RecoveryTests: XCTestCase {
     var time: TimeInterval = 100
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native, now: { time })
-    try restoreWords(session)
     time = 400
-    XCTAssertNoThrow(try session.beginConfirmation())
+    XCTAssertNoThrow(try restoreWords(session))
     XCTAssertEqual(native.aborts, 0)
     XCTAssertEqual(session.phase, .readyToProtect)
     var accepted = false
@@ -680,7 +674,6 @@ final class RecoveryTests: XCTestCase {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
     try restoreWords(session)
-    try session.beginConfirmation()
     let reads = native.wordReads
     XCTAssertTrue(try session.commit(confirmed: { _, _ in
       XCTFail("Restore must not use backup answers")
@@ -736,7 +729,6 @@ final class RecoveryTests: XCTestCase {
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native)
     try restoreWords(session)
-    try session.beginConfirmation()
     XCTAssertFalse(try session.commit(confirmed: { _, _ in XCTFail(); return false },
                                       restored: { _ in false }))
     XCTAssertEqual(session.phase, .closed)
@@ -789,19 +781,18 @@ final class RecoveryTests: XCTestCase {
     native.resetSucceeds = false
     var faults = 0
     let session = try IOSRecoverySession(mode: .restore, native: native, cleanupFailure: { faults += 1 })
-    try restoreWords(session)
-    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    XCTAssertThrowsError(try restoreWords(session)) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
     XCTAssertEqual(session.phase, .closed)
     XCTAssertEqual(session.selectedCount, 0)
     XCTAssertThrowsError(try session.close().get()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
-    XCTAssertThrowsError(try session.type(97))
+    XCTAssertThrowsError(try restoreWords(session))
     XCTAssertEqual(native.resets, 1)
     XCTAssertEqual(faults, 1)
   }
 
   func testSynchronousRejectedSubmissionCannotCancelAnotherCustodyOperation() throws {
     let session = try IOSRecoverySession(mode: .restore)
-    try restoreWords(session); try session.beginConfirmation()
+    try restoreWords(session)
     let committer = ManualRecoveryCommitter(); committer.accept = false
     let submission = IOSRecoverySubmission(session: session, committer: committer)
     var callbacks = 0
@@ -817,7 +808,7 @@ final class RecoveryTests: XCTestCase {
   func testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .restore, now: { time })
-    try restoreWords(session); try session.beginConfirmation()
+    try restoreWords(session)
     let committer = ManualRecoveryCommitter()
     let submission = IOSRecoverySubmission(session: session, committer: committer, now: { time })
     time = 10_000
@@ -885,11 +876,12 @@ final class RecoveryTests: XCTestCase {
 
   #endif
 
-  private func enterWord(_ session: IOSRecoverySession, _ word: String) throws {
-    for letter in word.utf8 { try session.type(letter) }
-    let index = try XCTUnwrap(session.dictionary.firstIndex(of: word))
-    XCTAssertTrue(try session.candidates().contains(index))
-    try session.select(index)
+  private func submit(_ session: IOSRecoverySession, _ words: [String]) throws {
+    let bytes = try words.flatMap { word -> [UInt8] in
+      let index = try XCTUnwrap(session.dictionary.firstIndex(of: word))
+      return [UInt8(index >> 8), UInt8(index & 255)]
+    }
+    try bytes.withUnsafeBufferPointer { try session.adoptRestoreIndices($0) }
   }
   private func assertSuccess(_ result: Result<Void, IOSVaultFailure>, file: StaticString = #filePath, line: UInt = #line) {
     if case .failure(let error) = result { XCTFail("Unexpected recovery failure: \(error)", file: file, line: line) }
@@ -902,8 +894,7 @@ final class RecoveryTests: XCTestCase {
     }
   }
   private func restoreWords(_ session: IOSRecoverySession) throws {
-    for _ in 0..<23 { try enterWord(session, "abandon") }
-    try enterWord(session, "art")
+    try submit(session, Array(repeating: "abandon", count: 23) + ["art"])
   }
   private func onMain<T>(_ action: () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try action() }

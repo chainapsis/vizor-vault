@@ -398,13 +398,13 @@ extension NativeBridge {
       guard let callback = reply else { return }
       reply = nil; deadline = nil
       if self.session.sessionLockTask == lease { self.session.sessionLockTask = nil }
-      _ = self.session.sessionTransitions.call(.failed, ticket: lease)
+      _ = self.session.sessionTransitions.call(VAULT_SESSION_LOCK_FAILED, ticket: lease)
       self.session.privacyCover.require(republish: true)
       callback(Self.flutterError(code: cleanup == true && !self.session.sessionNativeCleanupFault ? "vault_busy" : "vault_storage",
         message: "Wallet lock did not complete."))
     }
     deadline = timeout
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: timeout)
+    DispatchQueue.main.asyncAfter(deadline: .now() + IOSProtectedAction.seconds, execute: timeout)
     #if DEBUG
     testExplicitLockDeadlineCreated?(timeout)
     #endif
@@ -435,17 +435,17 @@ extension NativeBridge {
       let closed: VaultSessionTransitionResult
       do {
         try beforeStep?()
-        var next = transitions.call(.step, ticket: lease)
+        var next = transitions.call(VAULT_SESSION_LOCK_STEP, ticket: lease)
         while next.status == VaultStatusCode.pending {
           Thread.sleep(forTimeInterval: 0.01)
-          next = transitions.call(.step, ticket: lease)
+          next = transitions.call(VAULT_SESSION_LOCK_STEP, ticket: lease)
         }
         if !VaultNativeStatusTable.lockTerminalStatuses.contains(next.status) {
-          _ = transitions.call(.failed, ticket: lease)
+          _ = transitions.call(VAULT_SESSION_LOCK_FAILED, ticket: lease)
         }
         closed = next
       } catch {
-        _ = transitions.call(.failed, ticket: lease)
+        _ = transitions.call(VAULT_SESSION_LOCK_FAILED, ticket: lease)
         var failure = transitions.state()
         failure.status = 9
         failure.ticket = lease

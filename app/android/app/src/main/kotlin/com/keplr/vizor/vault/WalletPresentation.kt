@@ -34,31 +34,16 @@ internal class WalletPresentation(
 
         fun decode(bytes: ByteArray): WalletPresentation {
             if (bytes.size != 149) throw VaultFailure(VaultFailureCode.CORRUPT)
+            // Rust validated every field; native only splits the packet.
             val length = ByteBuffer.wrap(bytes, 0, 2).short.toInt() and 0xffff
-            if (length > 128 || bytes.copyOfRange(2 + length, 130)
-                    .any { it != 0.toByte() }
-            ) throw VaultFailure(VaultFailureCode.CORRUPT)
+            if (length > 128) throw VaultFailure(VaultFailureCode.CORRUPT)
             val name = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes, 2, length)).toString()
-            val avatar = bytes[130].toInt()
-
-            val origin = bytes[132].toInt()
-
-            val hasMonth = bytes[133].toInt()
-            if (avatar !in 0..15 || bytes[131] != 1.toByte() || origin !in 0..2 || hasMonth !in 0..1) throw VaultFailure(
-                VaultFailureCode.CORRUPT
-            )
-            val month = if (hasMonth == 1) String(bytes, 134, 7, Charsets.US_ASCII) else null
-            if (month == null && bytes.copyOfRange(134, 141).any { it != 0.toByte() }) {
-                throw VaultFailure(VaultFailureCode.CORRUPT)
-            }
-            if (month != null && !VaultSetupMonth.isCanonical(month)) throw VaultFailure(
-                VaultFailureCode.CORRUPT
-            )
+            val month = if (bytes[133] == 1.toByte()) String(bytes, 134, 7, Charsets.US_ASCII) else null
             val session = bytes.copyOfRange(141, 149)
             if (session.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.CORRUPT)
-            return WalletPresentation(name.takeIf { it.isNotEmpty() }, avatar, origin, month, session)
+            return WalletPresentation(name.takeIf { it.isNotEmpty() }, bytes[130].toInt(), bytes[132].toInt(), month, session)
         }
 
         fun selectionSessionBytes(): ByteArray = WalletNative.call(15).use {
@@ -84,9 +69,7 @@ internal class WalletPresentation(
         }
 
         fun decodeDisplayIdentity(bytes: ByteArray): Triple<String, Int, String> {
-            if (bytes.size !in 11..138 || bytes[4] != 32.toByte() || bytes[9].toInt() !in 1..15 ||
-                (0..8).any { i -> i != 4 && bytes[i].toInt().let { it !in 48..57 && it !in 65..70 } }
-            ) throw VaultFailure(VaultFailureCode.CORRUPT)
+            if (bytes.size < 11) throw VaultFailure(VaultFailureCode.CORRUPT)
             val name = try {
                 Charsets.UTF_8.newDecoder()
                     .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)

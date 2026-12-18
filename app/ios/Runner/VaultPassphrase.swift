@@ -49,7 +49,7 @@ final class IOSPassphraseContextOwner {
   private var token: VaultNativeToken
   private var phase: Phase = .input
   private var cancelDeadline: TimeInterval?
-  private static let cleanupBudget: TimeInterval = 120
+  private static let cleanupBudget = IOSProtectedAction.seconds
   private static let retryDelay: TimeInterval = 0.01
 
   init(

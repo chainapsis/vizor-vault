@@ -14,7 +14,7 @@ extension IOSSigningRoundCoordinator {
 
   func reportBackgroundDisplay() {
     precondition(Thread.isMainThread)
-    if hasSigningDisplay { _ = round.operation?.storageOwner.privateWork?.phase(.signingDisplay) }
+    if hasSigningDisplay { _ = round.operation?.storageOwner.privateWork?.phase(VAULT_WORK_PHASE_SIGNING_DISPLAY) }
   }
 
   func adopt(id: String, begin: VaultRoundScanResult,

@@ -25,7 +25,7 @@ internal class TestPrivateWork : PrivateWork {
 }
 
 internal fun testSetupPrivateWork(): PrivateWorkRegistration =
-    PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.SETUP) {}!!
+    PrivateWorkEffects { TestPrivateWork() }.begin(PrivateWorkCode.SETUP) {}!!
 
 /** Explicit scripted Rust facts for Activity fixtures that never load JNI. */
 internal class TestActivityPrivateWork(private val activity: MainActivity) {

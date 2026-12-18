@@ -140,7 +140,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         self.lifecycleGate.foregroundActive && self.protectedDataAvailable &&
         self.accountDisplayIsSafe && !self.blocksPrivacyCoverRemoval &&
         self.recoveryPresentationSource()?.viewIfLoaded?.window === window
-    }, facts: { [weak self] in self?.privacyNativeFacts ?? 32 },
+    }, facts: { [weak self] in self?.privacyNativeFacts ?? VAULT_PRIVACY_NATIVE_FAULT },
     install: { [weak self] in
       if let window = self?.recoveryPresentationSource()?.viewIfLoaded?.window {
         IOSScanPreviewHost.installPrivacyCover(in: window)
@@ -181,13 +181,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var sessionLockReply: (UInt64, VaultSessionTransitionResult)?
   private var sessionTransitions: IOSSessionTransitions { vault.sessionTransitions }
   private var sessionLockPending: Bool {
-    sessionTransitions.state().flags & IOSSessionTransitions.Flag.lockPending != 0
+    sessionTransitions.state().flags & VAULT_SESSION_LOCK_PENDING != 0
   }
   private var sessionLockInFlight: Bool {
-    sessionTransitions.state().flags & IOSSessionTransitions.Flag.inFlight != 0
+    sessionTransitions.state().flags & VAULT_SESSION_LOCK_IN_FLIGHT != 0
   }
   private var sessionLockFailed: Bool {
-    sessionTransitions.state().flags & IOSSessionTransitions.Flag.lockFailed != 0
+    sessionTransitions.state().flags & VAULT_SESSION_LOCK_FAILURE != 0
   }
   private var backgroundRetirementTask: UIBackgroundTaskIdentifier = .invalid
   private var multiWalletForegroundResumePending = false
@@ -509,10 +509,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var privacyNativeFacts: UInt32 {
     var facts: UInt32 = 0
     if lifecycleGate.foregroundActive, protectedDataAvailable,
-       privacyWindow != nil, accountDisplayIsSafe { facts |= 4 }
-    if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= 16 }
+       privacyWindow != nil, accountDisplayIsSafe { facts |= VAULT_PRIVACY_OS_SAFE }
+    if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= VAULT_PRIVACY_WORD_BORROW }
     if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
-       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault { facts |= 32 }
+       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault { facts |= VAULT_PRIVACY_NATIVE_FAULT }
     guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
           !nativeOperationActive, !scanPreviewPresentation.hasWork, !signingRounds.hasOwner,
           !addressScans.hasOwner, !unifiedScans.hasOwner, credentialOperations.operationID == nil,
@@ -685,7 +685,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   deinit {
-    if let sessionLockTask { _ = sessionTransitions.call(.abandon, ticket: sessionLockTask) }
+    if let sessionLockTask { _ = sessionTransitions.call(VAULT_SESSION_LOCK_ABANDON, ticket: sessionLockTask) }
     if let protectedDataObserver { NotificationCenter.default.removeObserver(protectedDataObserver) }
     if let protectedDataAvailableObserver { NotificationCenter.default.removeObserver(protectedDataAvailableObserver) }
     if let wordCoverObserver { NotificationCenter.default.removeObserver(wordCoverObserver) }

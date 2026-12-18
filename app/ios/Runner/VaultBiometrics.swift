@@ -200,7 +200,7 @@ final class IOSVaultBiometrics {
 
     func start(
       _ context: LAContext,
-      deadline: TimeInterval = IOSMonotonicClock.now() + 120,
+      deadline: TimeInterval = IOSMonotonicClock.now() + IOSProtectedAction.seconds,
       current: @escaping () -> Bool
     ) {
       DispatchQueue.global(qos: .utility).async { [weak self, weak context] in

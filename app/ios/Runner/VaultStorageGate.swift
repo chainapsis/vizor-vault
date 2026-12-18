@@ -225,7 +225,7 @@ final class IOSVaultStorageGate {
 protocol IOSPrivateWork: AnyObject {
   /// A nonzero ticket, or nil while a fault is latched or the registry is full.
   func begin() -> UInt64?
-  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool
   func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement
   func retained(_ ticket: UInt64, facts: UInt32) -> Bool
   func end(_ ticket: UInt64)
@@ -233,15 +233,14 @@ protocol IOSPrivateWork: AnyObject {
   var faulted: Bool { get }
 }
 
-enum IOSPrivateWorkPhase: UInt32 { case privateContent = 1, retained = 2, signingDisplay = 3 }
 enum IOSPrivateWorkRetirement { case live, inactive, background, lock, unknown }
 
 final class IOSRustPrivateWork: IOSPrivateWork {
   private let kind: UInt32
   init(kind: UInt32) { self.kind = kind }
   func begin() -> UInt64? { let ticket = vault_work_begin(kind); return ticket == 0 ? nil : ticket }
-  func phase(_ ticket: UInt64, _ phase: IOSPrivateWorkPhase) -> Bool {
-    vault_work_phase(ticket, phase.rawValue) == 0
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool {
+    vault_work_phase(ticket, phase) == 0
   }
   func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement {
     switch vault_work_retirement(ticket) {
@@ -359,7 +358,7 @@ final class IOSPrivateWorkRegistration {
     return { work.retirement(ticket) == .live }
   }
 
-  func phase(_ phase: IOSPrivateWorkPhase) -> Bool {
+  func phase(_ phase: UInt32) -> Bool {
     guard !ended, !retirementApplied else { return false }
     if work.phase(ticket, phase) { return true }
     let reason = work.retirement(ticket)

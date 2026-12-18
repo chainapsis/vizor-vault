@@ -18,8 +18,8 @@ class VaultStorageGateTest {
         for (failEnd in listOf(false, true)) {
             val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner(); val child = root.acquireUse()
             val work = TestPrivateWork(); val effects = PrivateWorkEffects { work }
-            val parent = effects.bind(RustPrivateWork.CREDENTIAL, root, { it() }, {}, { root.close() })!!
-            val operation = effects.begin(RustPrivateWork.CREDENTIAL) {}!!
+            val parent = effects.bind(PrivateWorkCode.CREDENTIAL, root, { it() }, {}, { root.close() })!!
+            val operation = effects.begin(PrivateWorkCode.CREDENTIAL) {}!!
             assertTrue(effects.ownsRoot(root)); assertTrue(effects.hasLiveWork)
             work.retirements[parent.ticket] = PrivateWorkRetirement.LOCK
             work.retirements[operation.ticket] = PrivateWorkRetirement.LOCK
@@ -68,10 +68,10 @@ class VaultStorageGateTest {
         val owner = gate.reserveOwner(); val child = owner.acquireUse()
         val work = TestPrivateWork()
         val effects = PrivateWorkEffects { work }
-        val registration = effects.bind(RustPrivateWork.UNIFIED_SCAN, owner, { it() }, { fail("Clean drain") }) { owner.close() }!!
+        val registration = effects.bind(PrivateWorkCode.UNIFIED_SCAN, owner, { it() }, { fail("Clean drain") }) { owner.close() }!!
         assertSame(registration, owner.privateWork)
-        assertEquals(RustPrivateWork.UNIFIED_SCAN, registration.kind)
-        assertNull(effects.bind(RustPrivateWork.SIGNING_ROUND, owner, { it() }, {}, {}))
+        assertEquals(PrivateWorkCode.UNIFIED_SCAN, registration.kind)
+        assertNull(effects.bind(PrivateWorkCode.SIGNING_ROUND, owner, { it() }, {}, {}))
         work.retirements[registration.ticket] = PrivateWorkRetirement.BACKGROUND
         effects.applyRetirements()
         assertEquals(setOf(registration.ticket), work.pending)

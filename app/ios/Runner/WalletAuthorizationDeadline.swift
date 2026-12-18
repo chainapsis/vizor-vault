@@ -4,7 +4,7 @@ extension NativeBridge {
   /// Keeps one 120-second authorization deadline. Credential operations start
   /// before submission; Settings biometric toggles start at native admission.
   final class WalletAuthorizationDeadline {
-    static let duration: TimeInterval = 120
+    static let duration = IOSProtectedAction.seconds
 
     private let lock = NSRecursiveLock()
     private let now: () -> TimeInterval

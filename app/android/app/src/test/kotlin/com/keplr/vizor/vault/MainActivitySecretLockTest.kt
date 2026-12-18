@@ -592,7 +592,7 @@ class MainActivitySecretLockTest {
             }
         set(f.activity, "nativeVault\$delegate", lazyOf(coordinator))
         set(f.activity, "walletFlow", flow)
-        f.work.bind(RustPrivateWork.CREDENTIAL, owner) { flow.close() }
+        f.work.bind(PrivateWorkCode.CREDENTIAL, owner) { flow.close() }
         renderer.cancelParent = flow::close
         fun deadline() = (AndroidWalletFlow::class.java.getDeclaredField("parentDeadline").apply {
             isAccessible = true
@@ -734,7 +734,7 @@ class MainActivitySecretLockTest {
         val owner = gate.reserveOwner()
         var cancellations = 0
         lateinit var parent: SetupFlowOwner
-        val registration = f.work.bind(RustPrivateWork.SETUP, owner) { parent.cancel(VaultFailureCode.RECOVERY_INTERRUPTED) }
+        val registration = f.work.bind(PrivateWorkCode.SETUP, owner) { parent.cancel(VaultFailureCode.RECOVERY_INTERRUPTED) }
         assertTrue(registration.phase(PrivateWorkPhase.RETAINED))
         parent = SetupFlowOwner(registration, "a".repeat(64), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
             { _, _ -> check(backup) }, {
@@ -903,7 +903,7 @@ class MainActivitySecretLockTest {
         val scope = f.reserveScope("RECOVERY", id)
         val registration = MainActivity::class.java.getDeclaredMethod("bindScopeWork",
             scope.javaClass, Int::class.javaPrimitiveType).apply { isAccessible = true }
-            .invoke(f.activity, scope, RustPrivateWork.SETUP) as PrivateWorkRegistration
+            .invoke(f.activity, scope, PrivateWorkCode.SETUP) as PrivateWorkRegistration
         var ended = 0
         registration.whenEnded { if (it) ended++ }
         CheckedRecoverySetup().use { checked ->
@@ -994,7 +994,7 @@ class MainActivitySecretLockTest {
             val scope = f.reserveScope("PHRASE", driver.operation)
             val root = f.root(scope)
             val borrowed = root.acquireUse()
-            assertEquals(RustPrivateWork.CREDENTIAL, root.privateWork?.kind)
+            assertEquals(PrivateWorkCode.CREDENTIAL, root.privateWork?.kind)
             assertTrue(checkNotNull(root.privateWork).live)
             val registry = CredentialOperationRegistry(f.work.effects, { true }, {}, { _, _ -> },
                 { it(CredentialOperationReply.Attached) },
@@ -1038,7 +1038,7 @@ class MainActivitySecretLockTest {
         val scope = f.reserveScope("UNIFIED", scan.id)
         scan.root.close() // Replace only this fixture's unused, independent root.
         scan.root = f.root(scope)
-        assertEquals(RustPrivateWork.UNIFIED_SCAN, scan.root.privateWork?.kind)
+        assertEquals(PrivateWorkCode.UNIFIED_SCAN, scan.root.privateWork?.kind)
         scan.start()
         val retire = MainActivity::class.java.getDeclaredMethod("retirePrivateForInactivity",
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }

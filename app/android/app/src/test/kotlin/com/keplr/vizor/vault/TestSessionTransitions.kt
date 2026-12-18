@@ -11,13 +11,13 @@ internal const val SCRIPTED_FENCE = 1
 /** Scripted Rust admission. `admission_v1.json` holds it to the real decision. */
 internal fun scriptedAdmission(purpose: Int, facts: Int, state: SessionTransitionResult, kinds: Int = 0): Int {
     fun facts(vararg values: Int) = values.fold(0, Int::or)
-    val scans = 1 shl RustPrivateWork.SIGNING_ROUND or (1 shl RustPrivateWork.UNIFIED_SCAN)
+    val scans = 1 shl PrivateWorkCode.SIGNING_ROUND or (1 shl PrivateWorkCode.UNIFIED_SCAN)
     val (blocking, allowed) = when (Admit.entries.firstOrNull { it.raw == purpose }) {
         Admit.START -> facts(AdmissionFact.ROOT, AdmissionFact.OPERATION, AdmissionFact.CAMERA_OWNER, AdmissionFact.PRESENTATION) to 0
         Admit.READ -> facts(AdmissionFact.OPERATION, AdmissionFact.PRESENTATION) to 0
         Admit.CLOSE -> AdmissionFact.ROOT to 0
         Admit.RESUME -> facts(AdmissionFact.OPERATION, AdmissionFact.CAMERA_OWNER) to scans
-        Admit.CAMERA -> AdmissionFact.OPERATION to (scans or (1 shl RustPrivateWork.ADDRESS_SCAN))
+        Admit.CAMERA -> AdmissionFact.OPERATION to (scans or (1 shl PrivateWorkCode.ADDRESS_SCAN))
         Admit.OWNED -> 0 to -1
         null -> return 1
     }
@@ -25,7 +25,7 @@ internal fun scriptedAdmission(purpose: Int, facts: Int, state: SessionTransitio
     return when {
         facts and AdmissionFact.CLEANUP_FAULT != 0 || state.faulted -> 1
         facts and AdmissionFact.FOREGROUND == 0 -> 2
-        state.flags and pending != 0 || facts and blocking != 0 || kinds and (allowed or (1 shl RustPrivateWork.CREDENTIAL)).inv() != 0 -> 3
+        state.flags and pending != 0 || facts and blocking != 0 || kinds and (allowed or (1 shl PrivateWorkCode.CREDENTIAL)).inv() != 0 -> 3
         else -> 0
     }
 }

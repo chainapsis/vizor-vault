@@ -126,7 +126,7 @@ final class IOSRecoveryOwner {
     guard let work = workEffects.begin(VAULT_WORK_SETUP, retire: { [weak self] _ in self?.interrupt() }) else {
       throw IOSVaultFailure.busy
     }
-    guard work.phase(.retained) else {
+    guard work.phase(VAULT_WORK_PHASE_RETAINED) else {
       _ = work.end(confirmed: true)
       throw IOSVaultFailure.cancelled
     }

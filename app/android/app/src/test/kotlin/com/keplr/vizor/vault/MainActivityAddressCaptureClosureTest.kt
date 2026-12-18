@@ -143,7 +143,7 @@ class MainActivityAddressCaptureClosureTest {
             try {
                 selected = addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
                     UnifiedCaptureStop(source, physical).transfer(physical), 2,
-                    PrivateWorkEffects { TestPrivateWork() }.bind(RustPrivateWork.UNIFIED_SCAN, owner,
+                    PrivateWorkEffects { TestPrivateWork() }.bind(PrivateWorkCode.UNIFIED_SCAN, owner,
                         { it() }, {}, {})!!).getOrThrow().handle
                 check(record.selectAddress(record.source, selected))
             } finally { lease.close() }
