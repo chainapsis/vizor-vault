@@ -179,9 +179,7 @@ extension NativeBridge {
         switch selection {
         case .address:
           _ = self.addressScans.cancel(id: id, userCancelled: userCancelled)
-          self.addressScans.acknowledgeHidden(id: id) { result in
-            completion(result.map { _ in () })
-          }
+          completion(.success(()))
         case .request:
           self.signingRounds.terminate(id: id) { result in
             completion(result.map { _ in () })
