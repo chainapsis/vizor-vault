@@ -153,9 +153,8 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
                     effects = effects or LifecycleEffect.RETIRE
                     if (lock) effects = effects or LifecycleEffect.COVER
                     if (facts and AdmissionFact.CAMERA_RETAINED == 0) effects = effects or LifecycleEffect.RELEASE_CAMERA
-                    val prompt = inactive && !lock && facts and AdmissionFact.PERMISSION_PROMPT != 0
                     val stays = event == LifecycleEvent.LOCK_NOW && arg == 0L && safe && foreground
-                    if ((lock || !script.live()) && !prompt && !stays) effects = effects or LifecycleEffect.STOP or
+                    if ((lock || !script.live()) && !stays) effects = effects or LifecycleEffect.STOP or
                         if (inactive && !lock && idle) LifecycleEffect.IDLE_RESET else 0
                 } else if (event == LifecycleEvent.ACTIVE && idle && facts and AdmissionFact.FOREGROUND != 0 &&
                     seen() != 0) effects = effects or LifecycleEffect.IDLE_RESET

@@ -20,88 +20,122 @@ internal sealed class AndroidCameraSession(
 
     @Volatile var currentCapture: ScanCaptureRecord? = null
         private set
+    private var permissionResult: MethodChannel.Result? = null
 
     fun handlePermission(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "permission") {
             result.notImplemented()
-        } else if (call.arguments != null) {
+            return
+        }
+        if (call.arguments != null) {
             result.error("invalid_argument", "permission takes no arguments.", null)
-        } else if (!host.isForeground) {
-            result.error("camera_inactive", "Camera request is not active.", null)
-        } else if (
+            return
+        }
+        val pending = permissionResult != null
+        if (!pending) {
+            permissionResult = result
+        }
+        val status = if (
             ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-        ) {
-            result.success(true)
-        } else if (activity.admissionRefusal(Admit.START) != null) {
-            result.error("camera_resource_limit", "Camera request is busy.", null)
-        } else {
-            val ticket = try { host.cameraPermission.reserve { outcome ->
-                outcome.fold({ result.success(it) }, { error ->
-                    val code = if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE)
-                        "camera_inactive" else "camera_unavailable"
-                    result.error(code, "Camera request did not complete.", null)
-                })
-            } } catch (error: Exception) {
-                val code = if ((error as? VaultFailure)?.code == VaultFailureCode.BUSY)
-                    "camera_resource_limit" else "camera_unavailable"
-                result.error(code, "Camera request could not start.", null)
-                return
-            }
-            try {
-                if (!host.cameraPermission.arm(ticket.requestCode)) {
-                    host.cameraPermission.fail(ticket.requestCode)
-                    return
-                }
-                host.accountHandler.postDelayed(
-                    { host.cameraPermission.expire(ticket.requestCode) },
-                    AndroidCameraPermissionGate.ARM_WINDOW_MS,
-                )
-                val reply = object : MethodChannel.Result {
-                    override fun success(value: Any?) {
-                        val accepted = value as? Map<*, *>
-                        if (accepted?.keys != setOf("version", "accepted") ||
-                            accepted["version"] !is Int || accepted["version"] != 1 ||
-                            accepted["accepted"] != true ||
-                            !host.cameraPermission.markLaunched(ticket.requestCode)) {
-                            host.cameraPermission.fail(ticket.requestCode)
-                            return
-                        }
-                        try {
-                            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), ticket.requestCode)
-                        } catch (_: Exception) {
-                            host.cameraPermission.fail(ticket.requestCode)
-                        }
-                    }
-
-                    override fun error(code: String, message: String?, details: Any?) {
-                        host.cameraPermission.fail(ticket.requestCode)
-                    }
-
-                    override fun notImplemented() {
-                        host.cameraPermission.fail(ticket.requestCode)
-                    }
-                }
-                val channel = host.accountChannel
-                if (channel == null) host.cameraPermission.fail(ticket.requestCode)
-                else channel.invokeMethod(
-                    "cameraPermissionTicketArmed",
-                    mapOf("version" to 1),
-                    reply,
-                )
-            }
-            catch (_: Exception) {
-                host.cameraPermission.fail(ticket.requestCode)
-            }
+        ) CameraOsStatus.AUTHORIZED else CameraOsStatus.NOT_DETERMINED
+        val outcome = activity.lifecycleDriver.permissionEvent(
+            LifecycleEvent.PERMISSION_REQUEST,
+            status.toLong(),
+            activity.admissionFacts(),
+        )
+        when {
+            outcome.reply != 0 -> if (pending) deliverPermissionCode(outcome.reply, result)
+                else completePermissionReply(outcome.reply)
+            pending -> if (outcome.status != VaultStatusCode.OK)
+                deliverPermissionCode(LifecycleReply.PERMISSION_UNAVAILABLE, result)
+            outcome.status != VaultStatusCode.OK ->
+                completePermissionReply(LifecycleReply.PERMISSION_UNAVAILABLE)
         }
     }
 
     fun completePermission(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        val snapshot = activity.lifecycleDriver.permissionSnapshot(0)
+        if (snapshot.ticket == 0L || snapshot.requestCode != requestCode) return
         val cameraIndex = permissions.indexOf(Manifest.permission.CAMERA)
         val granted =
             cameraIndex >= 0 &&
                 grantResults.getOrNull(cameraIndex) == PackageManager.PERMISSION_GRANTED
-        host.cameraPermission.complete(requestCode, granted)
+        activity.lifecycleDriver.permissionEvent(
+            if (granted) LifecycleEvent.PERMISSION_GRANTED else LifecycleEvent.PERMISSION_DENIED,
+            snapshot.ticket,
+        )
+    }
+
+    fun permissionChanged() {
+        val snapshot = activity.lifecycleDriver.permissionSnapshot(0)
+        if (snapshot.ticket == 0L) return
+        when (snapshot.phase) {
+            PermissionPhase.ARM -> sendPermissionArmed(snapshot.ticket)
+            PermissionPhase.PROMPT -> launchPermission(snapshot.ticket, snapshot.requestCode)
+            PermissionPhase.COMPLETE, PermissionPhase.REVOKED ->
+                if (snapshot.outcome != 0) completePermissionReply(snapshot.outcome)
+        }
+        // High-bit marker plus phase in bits 60..62: Rust verifies this ack.
+        val ack = snapshot.ticket or (1L shl 63) or
+            ((snapshot.phase.toLong() and 0x7L) shl 60)
+        activity.lifecycleDriver.permissionEvent(LifecycleEvent.EFFECTS_DONE, ack)
+    }
+
+    private fun sendPermissionArmed(ticket: Long) {
+        val fail = { activity.lifecycleDriver.permissionEvent(LifecycleEvent.PERMISSION_FAILED, ticket) }
+        val channel = host.accountChannel
+        if (channel == null) { fail(); return }
+        try {
+            channel.invokeMethod("cameraPermissionTicketArmed", mapOf("version" to 1),
+                object : MethodChannel.Result {
+                    override fun success(value: Any?) {
+                        val accepted = value as? Map<*, *>
+                        val ok = accepted?.keys == setOf("version", "accepted") &&
+                            accepted["version"] is Int && accepted["version"] == 1 &&
+                            accepted["accepted"] == true
+                        activity.lifecycleDriver.permissionEvent(
+                            if (ok) LifecycleEvent.PERMISSION_ARMED else LifecycleEvent.PERMISSION_FAILED,
+                            ticket,
+                        )
+                    }
+                    override fun error(code: String, message: String?, details: Any?) { fail() }
+                    override fun notImplemented() { fail() }
+                }
+            )
+        } catch (_: Exception) { fail() }
+    }
+
+    private fun launchPermission(ticket: Long, requestCode: Int) {
+        if (requestCode !in 0x5e00..0xffff) {
+            activity.lifecycleDriver.permissionEvent(LifecycleEvent.PERMISSION_FAILED, ticket)
+            return
+        }
+        try {
+            activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), requestCode)
+        } catch (_: Exception) {
+            activity.lifecycleDriver.permissionEvent(LifecycleEvent.PERMISSION_FAILED, ticket)
+        }
+    }
+
+    private fun completePermissionReply(code: Int) {
+        val result = permissionResult ?: return
+        permissionResult = null
+        deliverPermissionCode(code, result)
+    }
+
+    private fun deliverPermissionCode(code: Int, result: MethodChannel.Result) {
+        runCatching {
+            when (code) {
+                LifecycleReply.PERMISSION_GRANTED -> result.success(true)
+                LifecycleReply.PERMISSION_DENIED -> result.success(false)
+                LifecycleReply.BUSY ->
+                    result.error("camera_resource_limit", "Camera request is busy.", null)
+                LifecycleReply.INTERRUPTED ->
+                    result.error("camera_inactive", "Camera request is not active.", null)
+                else -> result.error("camera_unavailable", "Camera request did not complete.", null)
+            }
+        }
     }
 
     internal fun createCaptureRecord(admission: CameraAdmission, resources: ScanCaptureResources): ScanCaptureRecord? {
