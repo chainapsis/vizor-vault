@@ -1765,10 +1765,35 @@ fn unified_failure_name(status: u32) -> &'static str {
     }
 }
 
+fn ios_failure_result(refusal: u32) -> serde_json::Value {
+    if unified_refusal_status(refusal) {
+        return serde_json::json!({"nativeStatus": refusal});
+    }
+    let code = match refusal {
+        2 | 6 => "cancelled",
+        4 => "busy",
+        5 => "expired",
+        7 | 14 | 15 => "unavailable",
+        9 => "storage",
+        _ => "native",
+    };
+    serde_json::json!({"code": code})
+}
+
 /// One flow change notification serialized as JSON: the event map to publish
 /// and/or the new selected-mailbox hint revision. A repeated read returns none.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_flow_notice(ticket: u64) -> crate::VaultMobileBuffer {
+    notice_buffer(ticket, false)
+}
+
+/// iOS-formatted notification; refusals keep the native status form.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_flow_notice_ios(ticket: u64) -> crate::VaultMobileBuffer {
+    notice_buffer(ticket, true)
+}
+
+fn notice_buffer(ticket: u64, ios: bool) -> crate::VaultMobileBuffer {
     let _network_entry = crate::network_api::entry();
     let Ok(mut owner) = healthy_lock() else {
         return crate::into_buffer(Vec::new());
@@ -1809,19 +1834,25 @@ pub extern "C" fn vault_flow_notice(ticket: u64) -> crate::VaultMobileBuffer {
             "event".into(),
             serde_json::json!({"phase": "candidate", "result": {}}),
         );
-    } else if snapshot.phase == UNIFIED_PHASE_CLOSING
+    } else if (snapshot.phase == UNIFIED_PHASE_CLOSING || snapshot.phase == UNIFIED_PHASE_DRAINED)
         && (snapshot.refusal != 0 || snapshot.guidance != FLOW_CODE_NONE)
         && !flow.notice_error
     {
         flow.notice_error = true;
-        let code = if snapshot.refusal != 24 && snapshot.refusal != 0 {
-            unified_failure_name(snapshot.refusal).to_owned()
+        let result = if ios {
+            if snapshot.refusal != 0 {
+                ios_failure_result(snapshot.refusal)
+            } else {
+                serde_json::json!({"code": flow_code_name_text(snapshot.guidance)})
+            }
+        } else if snapshot.refusal != 0 && snapshot.refusal != 24 {
+            serde_json::json!({"code": unified_failure_name(snapshot.refusal)})
         } else {
-            flow_code_name_text(snapshot.guidance).to_owned()
+            serde_json::json!({"code": flow_code_name_text(snapshot.guidance)})
         };
         notice.insert(
             "event".into(),
-            serde_json::json!({"phase": "error", "result": {"code": code}}),
+            serde_json::json!({"phase": "error", "result": result}),
         );
     }
     let hinted = flow.mailbox.as_ref().and_then(|mailbox| {

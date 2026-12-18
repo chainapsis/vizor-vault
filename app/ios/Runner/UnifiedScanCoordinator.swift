@@ -247,37 +247,36 @@ final class IOSUnifiedScanCoordinator {
     return true
   }
 
+  private func noticeObject(_ ticket: UInt64) -> [String: Any]? {
+    let buffer = vault_flow_notice_ios(ticket)
+    guard let pointer = buffer.data, buffer.len > 0 else { vault_mobile_free(buffer); return nil }
+    let data = Data(bytes: pointer, count: buffer.len)
+    vault_mobile_free(buffer)
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+
   private func changedEffect() {
     guard let ticket = operation?.ticket ?? selectedRequest?.ticket else { return }
-    let state = snapshot(ticket)
-    if let current = operation, current.ticket == ticket {
-      if state.phase == VAULT_UNIFIED_PHASE_SCANNING,
-         (VAULT_FLOW_CODE_UNSUPPORTED_QR...VAULT_FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK)
-           .contains(state.guidance) {
-        event(envelope(current, phase: "unsupported", result: [
-          "code": Self.flowCodeString(state.guidance),
-          "detectedNetwork": Self.networkName(state.detected_network) ?? NSNull(),
-        ]))
-      }
-      if state.phase == VAULT_UNIFIED_PHASE_CANDIDATE {
-        event(envelope(current, phase: "candidate", result: [:]))
-      }
-      if state.phase == VAULT_UNIFIED_PHASE_CLOSING, let failure = Self.flowFailureResult(state) {
-        event(envelope(current, phase: "error", result: failure))
-      }
-      if state.phase == VAULT_UNIFIED_PHASE_CLOSED, current.hidden { finalizeClosed(current) }
+    let notice = noticeObject(ticket)
+    if let current = operation, let event = notice?["event"] as? [String: Any],
+       let phase = event["phase"] as? String, let result = event["result"] as? [String: Any] {
+      self.event(envelope(current, phase: phase, result: result))
     }
-    if var request = selectedRequest, request.ticket == ticket,
-       state.phase != VAULT_UNIFIED_PHASE_NONE,
-       state.flags & VAULT_FLOW_FLAG_MAILBOX_RETIRED == 0,
-       state.revision > 0, state.revision > request.lastHintedRevision {
-      request.lastHintedRevision = state.revision
-      selectedRequest = request
-      selectedStateChanged([
-        "version": 1, "id": request.id, "handle": request.handle,
-        "revision": Int64(state.revision),
-      ])
+    if var request = selectedRequest, request.ticket == ticket {
+      let state = snapshot(ticket)
+      if state.phase != VAULT_UNIFIED_PHASE_NONE,
+         state.flags & VAULT_FLOW_FLAG_MAILBOX_RETIRED == 0,
+         state.revision > 0, state.revision > request.lastHintedRevision {
+        request.lastHintedRevision = state.revision
+        selectedRequest = request
+        selectedStateChanged([
+          "version": 1, "id": request.id, "handle": request.handle,
+          "revision": Int64(state.revision),
+        ])
+      }
     }
+    if let current = operation, snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_CLOSED,
+       current.hidden { finalizeClosed(current) }
   }
 
   private func retireEffect() {
@@ -541,15 +540,6 @@ final class IOSUnifiedScanCoordinator {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
 
-  static func networkName(_ network: UInt32) -> String? {
-    guard let pointer = vault_flow_network_name(network) else { return nil }
-    return String(cString: pointer)
-  }
-
-  static func flowCodeString(_ code: UInt32) -> String {
-    String(cString: vault_flow_code_name(code))
-  }
-
   static func flowCodeNamed(_ code: String) -> UInt32? {
     let bytes = Array(code.utf8)
     let named = bytes.withUnsafeBufferPointer { vault_flow_code_named($0.baseAddress, $0.count) }
@@ -567,13 +557,4 @@ final class IOSUnifiedScanCoordinator {
         ($0.refusalCause == code || $0.channelCode == "vault_\(code)")
     }?.status ?? 0
   }
-
-  static func flowFailureResult(_ state: VaultFlowSnapshot) -> [String: Any]? {
-    if state.refusal != 0 {
-      return VaultNativeStatusTable.unifiedFailure(state.refusal).signingErrorResult
-    }
-    return state.guidance != 0 ? ["code": flowCodeString(state.guidance)] : nil
-  }
-
-
 }

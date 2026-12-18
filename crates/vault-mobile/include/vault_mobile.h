@@ -886,6 +886,7 @@ VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,
 VaultLifecycleResult vault_flow_selected_event(uint64_t ticket,
     const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len);
 VaultMobileBuffer vault_flow_notice(uint64_t ticket);
+VaultMobileBuffer vault_flow_notice_ios(uint64_t ticket);
 VaultLifecycleResult vault_unified_report(uint64_t ticket, uint32_t report,
     uint32_t value, uint32_t extra);
 /* One decoded QR text. Anything but an exact address keeps scanning. Rust
