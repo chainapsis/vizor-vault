@@ -7,27 +7,20 @@ String? reviewExposure(
   Iterable<SpendReview> spends, {
   NativeSigningRoundReview? round,
 }) {
-  if (round != null &&
-      round.hasCoinFunding &&
-      (round.members.length == 1 ||
-          round.presentation.action == PaymentAction.texPayment)) {
-    final outputs = spends.expand((s) => s.outputs);
-    if (outputs.any(
-      (o) =>
-          o.pool == SpendPool.ironwood &&
-          o.role == SpendOutputRole.externalPayment,
-    )) {
-      return outputs.any((o) => o.pool == SpendPool.transparent)
-          ? ScreenCopy.shieldedRecipientPublicOwnOutputDetail
-          : ScreenCopy.shieldedRecipientPublicSourceDetail;
-    }
-    return switch (round.presentation.action) {
-      PaymentAction.texPayment => ScreenCopy.texPaymentNote,
-      PaymentAction.send => ScreenCopy.quantumSafeFundsPaymentNote,
-      PaymentAction.shielding => ScreenCopy.quantumSafeFundsShieldNote,
-      PaymentAction.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
-      PaymentAction.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
-      PaymentAction.move => ScreenCopy.transparentAmountsDetail,
+  if (round != null && round.hasCoinFunding) {
+    return switch (round.presentation.coinWarning!) {
+      CoinWarning.shieldedRecipientPublicReturn =>
+        ScreenCopy.shieldedRecipientPublicOwnOutputDetail,
+      CoinWarning.shieldedRecipient =>
+        ScreenCopy.shieldedRecipientPublicSourceDetail,
+      CoinWarning.mixedRecipients =>
+        ScreenCopy.quantumSafeFundsMixedRecipientsNote,
+      CoinWarning.texPayment => ScreenCopy.texPaymentNote,
+      CoinWarning.payment => ScreenCopy.quantumSafeFundsPaymentNote,
+      CoinWarning.shielding => ScreenCopy.quantumSafeFundsShieldNote,
+      CoinWarning.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
+      CoinWarning.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
+      CoinWarning.move => ScreenCopy.transparentAmountsDetail,
     };
   }
   final recipients = round == null

@@ -1290,9 +1290,19 @@ struct StrictRoundEnvelope<Content> {
 }
 }
 
+fn present_coin_field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 closed_json_object! {
 struct StrictPresentation {
     action: presentation::Action,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    coin_funding: Option<presentation::CoinFunding>,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    coin_warning: Option<presentation::CoinWarning>,
     headline_zat: u64,
     recipient_count: usize,
 }
@@ -1365,6 +1375,8 @@ fn strict_round_review_json(
     let content = value.content;
     let expected_presentation = presentation(expected_members, facts.verified_intermediates)?;
     if content.presentation.action != expected_presentation.action
+        || content.presentation.coin_funding != expected_presentation.coin_funding
+        || content.presentation.coin_warning != expected_presentation.coin_warning
         || content.presentation.headline_zat != expected_presentation.headline_zat
         || content.presentation.recipient_count != expected_presentation.recipient_count
         || content.members.len() != expected_members.len()

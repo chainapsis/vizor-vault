@@ -316,7 +316,12 @@ class SigningIntentReview extends StatelessWidget {
                   mergeSemantics: false,
                   spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
-                  valueContent: ReviewPoolFlow(reviews: spends.toList()),
+                  valueContent: ReviewPoolFlow(
+                    reviews: spends.toList(),
+                    coinFunding: round?.isPayment == true
+                        ? round!.presentation.coinFunding
+                        : null,
+                  ),
                 ),
               ReviewFactWithWarning(
                 fact: DetailRow(

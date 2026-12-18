@@ -4,14 +4,58 @@
       "id": "send",
       "presentation": {
         "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "payment",
         "headline_zat": 1450000,
         "recipient_count": 2
+      }
+    },
+    {
+      "id": "batch_send",
+      "presentation": {
+        "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "payment",
+        "headline_zat": 2900000,
+        "recipient_count": 4
+      }
+    },
+    {
+      "id": "batch_shielding",
+      "presentation": {
+        "action": "shielding",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "shielding",
+        "headline_zat": 2880000,
+        "recipient_count": 0
+      }
+    },
+    {
+      "id": "mixed",
+      "presentation": {
+        "action": "send",
+        "coin_funding": "mixed",
+        "coin_warning": "payment",
+        "headline_zat": 3935000,
+        "recipient_count": 3
+      }
+    },
+    {
+      "id": "mixed_recipients",
+      "presentation": {
+        "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "mixed_recipients",
+        "headline_zat": 2890000,
+        "recipient_count": 3
       }
     },
     {
       "id": "move_in",
       "presentation": {
         "action": "move_in",
+        "coin_funding": "transparent",
+        "coin_warning": "move_in",
         "headline_zat": 2485000,
         "recipient_count": 1
       }
@@ -20,6 +64,8 @@
       "id": "move_in_external",
       "presentation": {
         "action": "send",
+        "coin_funding": "transparent",
+        "coin_warning": "payment",
         "headline_zat": 2990000,
         "recipient_count": 1
       }
@@ -28,6 +74,8 @@
       "id": "linked_tex",
       "presentation": {
         "action": "tex_payment",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "tex_payment",
         "headline_zat": 490000,
         "recipient_count": 2
       }
@@ -36,6 +84,8 @@
       "id": "move_out",
       "presentation": {
         "action": "move_out",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "move_out",
         "headline_zat": 1450000,
         "recipient_count": 0
       }
@@ -44,6 +94,8 @@
       "id": "shielding",
       "presentation": {
         "action": "shielding",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "shielding",
         "headline_zat": 1440000,
         "recipient_count": 0
       }
@@ -52,6 +104,8 @@
       "id": "external_ironwood",
       "presentation": {
         "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "shielded_recipient",
         "headline_zat": 1440000,
         "recipient_count": 1
       }
@@ -60,6 +114,8 @@
       "id": "external_quantum_safe",
       "presentation": {
         "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "payment",
         "headline_zat": 1450000,
         "recipient_count": 2
       }
@@ -68,6 +124,8 @@
       "id": "own_quantum_safe",
       "presentation": {
         "action": "send",
+        "coin_funding": "quantum_safe",
+        "coin_warning": "payment",
         "headline_zat": 1450000,
         "recipient_count": 1
       }

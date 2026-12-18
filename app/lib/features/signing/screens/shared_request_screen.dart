@@ -682,10 +682,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final payment = roundReview?.isPayment == true
           ? roundReview!.presentation
           : null;
-      final coinPayment =
-          roundReview?.hasCoinFunding == true &&
-          (roundReview!.members.length == 1 ||
-              payment?.action == PaymentAction.texPayment);
+      final coinPayment = payment?.coinFunding != null;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -701,7 +698,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   singleRoundReview.paymentDestinations.single.pool ==
                       SpendPool.transparent));
       final collection =
-          coinPayment ||
+          (coinPayment && singleRoundReview != null) ||
               roundReview?.isPayment == true &&
                   reviewProvesOwnedDestinations(
                     roundReview!.members.map((member) => member.review.review),
@@ -821,7 +818,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ? specialReview.title
                 : coinPayment
                 ? switch (payment!.action) {
-                    PaymentAction.send when !roundReview.hasQuantumSafeInputs =>
+                    PaymentAction.send
+                        when payment.coinFunding == CoinFunding.transparent =>
                       ScreenCopy.sendFromTransparentFunds,
                     PaymentAction.texPayment ||
                     PaymentAction.send => ScreenCopy.sendFromQuantumSafeFunds,

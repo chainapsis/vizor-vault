@@ -10,6 +10,7 @@ import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
 
 String reviewPoolName(SpendPool pool) => switch (pool) {
@@ -22,7 +23,8 @@ String reviewPoolName(SpendPool pool) => switch (pool) {
 /// The two sides use the same native per-member pool values on both pages.
 /// Repeated pools retain each member's value; this widget computes no totals.
 class ReviewPoolFlow extends StatefulWidget {
-  const ReviewPoolFlow({super.key, required this.reviews});
+  const ReviewPoolFlow({super.key, required this.reviews, this.coinFunding});
+  final CoinFunding? coinFunding;
   final List<SpendReview> reviews;
 
   @override
@@ -103,7 +105,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
     Widget side(
       Set<SpendPool> pools,
       String direction, {
-      bool coinSource = false,
+      CoinFunding? funding,
     }) {
       final multiple = pools.length > 1;
       final transparent = pools.contains(SpendPool.transparent);
@@ -113,9 +115,12 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
                 : 'Shielded'
           : pools.isEmpty
           ? '—'
-          : coinSource
-          ? ScreenCopy.quantumSafeAddressKind
-          : reviewPoolName(pools.single);
+          : switch (funding) {
+              CoinFunding.quantumSafe => ScreenCopy.quantumSafeAddressKind,
+              CoinFunding.mixed =>
+                '${ScreenCopy.quantumSafeAddressKind} + ${ScreenCopy.transparent}',
+              CoinFunding.transparent || null => reviewPoolName(pools.single),
+            };
       final tag = DecoratedBox(
         decoration: ShapeDecoration(
           color: transparent
@@ -130,7 +135,9 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              PoolBadge(shielded: !transparent, label: label),
+              Flexible(
+                child: PoolBadge(shielded: !transparent, label: label),
+              ),
               if (multiple) ...[
                 const SizedBox(width: 4),
                 VaultIcon(
@@ -161,24 +168,29 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       );
     }
 
+    final source = side(from, 'From', funding: widget.coinFunding);
+    final destination = side(to, ScreenCopy.to);
+    const arrow = Icon(
+      key: ValueKey('review-pool-direction'),
+      VaultIcons.arrowForward,
+      size: 20,
+      semanticLabel: ScreenCopy.to,
+    );
+    if (widget.coinFunding == CoinFunding.mixed) {
+      return Row(
+        spacing: 4,
+        children: [
+          Flexible(child: source),
+          arrow,
+          Flexible(child: destination),
+        ],
+      );
+    }
     return Wrap(
       spacing: 4,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        side(
-          from,
-          'From',
-          coinSource: reviews.every((r) => r.quantumSafeInputs.isNotEmpty),
-        ),
-        Icon(
-          key: const ValueKey('review-pool-direction'),
-          VaultIcons.arrowForward,
-          size: 20,
-          semanticLabel: ScreenCopy.to,
-        ),
-        side(to, ScreenCopy.to),
-      ],
+      children: [source, arrow, destination],
     );
   }
 }

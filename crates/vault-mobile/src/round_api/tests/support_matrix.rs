@@ -335,6 +335,25 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
         wallet.build(&payment).unwrap()
     };
     match case {
+        "batch_send" | "batch_shielding" | "mixed" | "mixed_recipients" => {
+            let mut first = if case == "batch_shielding" {
+                wallet.shield().unwrap()
+            } else {
+                wallet.payment().unwrap()
+            };
+            let first_pczt = wallet.build(&first).unwrap().pczt;
+            let second = if case == "mixed" {
+                move_in(&wallet)
+            } else {
+                if case == "mixed_recipients" {
+                    first = wallet.shield().unwrap();
+                    first.outputs[0].to = Receiver::Ironwood;
+                }
+                first.inputs[0].source = 1;
+                wallet.build(&first).unwrap()
+            };
+            coin_request(network, vec![first_pczt, second.pczt])
+        }
         "linked_tex" => {
             let pair = wallet.linked_tex(false).unwrap();
             coin_request(network, vec![pair.parent.pczt, pair.child.pczt])
@@ -982,6 +1001,10 @@ fn coin_round_adapter_contract_matches_live_owner() {
     let mut cases = vec![];
     for (name, action) in [
         ("send", "send"),
+        ("batch_send", "send"),
+        ("batch_shielding", "shielding"),
+        ("mixed", "send"),
+        ("mixed_recipients", "send"),
         ("move_in", "move_in"),
         ("move_in_external", "send"),
         ("linked_tex", "tex_payment"),
@@ -991,8 +1014,11 @@ fn coin_round_adapter_contract_matches_live_owner() {
         ("external_quantum_safe", "send"),
         ("own_quantum_safe", "send"),
     ] {
-        let request = if matches!(name, "shielding" | "external_ironwood") {
-            // Retain only the two randomized Ironwood requests.
+        let request = if matches!(
+            name,
+            "shielding" | "batch_shielding" | "external_ironwood" | "mixed_recipients"
+        ) {
+            // Retain only randomized Ironwood requests.
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs")
                 .join(format!("{name}.cbor"));
@@ -1021,11 +1047,35 @@ fn coin_round_adapter_contract_matches_live_owner() {
             review["content"]["presentation"]["action"], action,
             "{name}"
         );
+        let funding = match name {
+            "mixed" => "mixed",
+            "move_in" | "move_in_external" => "transparent",
+            _ => "quantum_safe",
+        };
+        assert_eq!(
+            review["content"]["presentation"]["coin_funding"], funding,
+            "{name}"
+        );
+        let warning = match name {
+            "mixed_recipients" => "mixed_recipients",
+            "external_ironwood" => "shielded_recipient",
+            "batch_shielding" => "shielding",
+            _ if action == "send" => "payment",
+            _ => action,
+        };
+        assert_eq!(
+            review["content"]["presentation"]["coin_warning"], warning,
+            "{name}"
+        );
         cases
             .push(serde_json::json!({"id":name, "presentation":review["content"]["presentation"]}));
         if matches!(
             name,
             "send"
+                | "batch_send"
+                | "batch_shielding"
+                | "mixed"
+                | "mixed_recipients"
                 | "linked_tex"
                 | "shielding"
                 | "move_in"
@@ -1176,6 +1226,15 @@ fn coin_round_readback_rejects_substitution() {
     }
     for (field, replacement) in [
         ("/content/presentation/action", serde_json::json!("move_in")),
+        (
+            "/content/presentation/coin_funding",
+            serde_json::json!("mixed"),
+        ),
+        ("/content/presentation/coin_funding", Value::Null),
+        (
+            "/content/presentation/coin_warning",
+            serde_json::json!("move"),
+        ),
         ("/content/presentation/headline_zat", serde_json::json!(1)),
         (
             "/content/presentation/recipient_count",

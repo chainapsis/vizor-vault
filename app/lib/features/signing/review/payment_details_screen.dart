@@ -3,6 +3,7 @@ import '../../../core/design/widgets/review_currency.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/review/review_format.dart' show formatBlockHeight;
 import '../../../core/copy/screen_copy.dart';
@@ -92,7 +93,12 @@ class PaymentDetailsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ReviewPoolFlow(reviews: [review]),
+                    ReviewPoolFlow(
+                      reviews: [review],
+                      coinFunding: review.quantumSafeInputs.isNotEmpty
+                          ? CoinFunding.quantumSafe
+                          : null,
+                    ),
                     const SizedBox(height: 12),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,

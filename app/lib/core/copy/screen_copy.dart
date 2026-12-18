@@ -52,6 +52,8 @@ abstract final class ScreenCopy {
       'This move is public. Once shielded, your funds stay private.';
   static const quantumSafeFundsMoveOutNote =
       'This move is public, and so is your transparent balance.';
+  static const quantumSafeFundsMixedRecipientsNote =
+      'Your source addresses and amounts are public. Only some recipients are shielded.';
   static const quantumSafeFundsPaymentNote =
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';

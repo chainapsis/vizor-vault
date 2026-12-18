@@ -298,8 +298,7 @@ final class NativeSigningRoundReview {
   bool get allMembersShielding =>
       isPayment && presentation.action == PaymentAction.shielding;
 
-  bool get hasCoinFunding =>
-      isPayment && members.any((member) => member.review.review.isCoinFundedV7);
+  bool get hasCoinFunding => isPayment && presentation.coinFunding != null;
 
   bool get hasQuantumSafeInputs =>
       isPayment &&
@@ -357,20 +356,43 @@ final class NativeSigningRoundReview {
 
 enum PaymentAction { send, move, moveIn, moveOut, shielding, texPayment }
 
+enum CoinFunding { quantumSafe, transparent, mixed }
+
+enum CoinWarning {
+  payment,
+  shieldedRecipient,
+  shieldedRecipientPublicReturn,
+  mixedRecipients,
+  texPayment,
+  moveIn,
+  moveOut,
+  shielding,
+  move,
+}
+
 final class PaymentPresentation {
   const PaymentPresentation._(
     this.action,
     this.headlineZat,
     this.recipientCount,
+    this.coinFunding,
+    this.coinWarning,
   );
 
   final PaymentAction action;
   final int headlineZat;
   final int recipientCount;
+  final CoinFunding? coinFunding;
+  final CoinWarning? coinWarning;
 
-  factory PaymentPresentation._decode(Object? raw) {
+  factory PaymentPresentation._decode(Object? raw, {required bool coinFunded}) {
     final value = _object(raw);
-    _keys(value, const {'action', 'headline_zat', 'recipient_count'});
+    _keys(value, {
+      'action',
+      'headline_zat',
+      'recipient_count',
+      if (coinFunded) ...{'coin_funding', 'coin_warning'},
+    });
     return PaymentPresentation._(
       switch (value['action']) {
         'send' => PaymentAction.send,
@@ -383,6 +405,27 @@ final class PaymentPresentation {
       },
       _uint(value['headline_zat'], _maximumMoney),
       _uint(value['recipient_count'], 0xffffffff),
+      switch (value['coin_funding']) {
+        'quantum_safe' => CoinFunding.quantumSafe,
+        'transparent' => CoinFunding.transparent,
+        'mixed' => CoinFunding.mixed,
+        null when !coinFunded => null,
+        _ => throw const FormatException(),
+      },
+      switch (value['coin_warning']) {
+        'payment' => CoinWarning.payment,
+        'shielded_recipient' => CoinWarning.shieldedRecipient,
+        'shielded_recipient_public_return' =>
+          CoinWarning.shieldedRecipientPublicReturn,
+        'mixed_recipients' => CoinWarning.mixedRecipients,
+        'tex_payment' => CoinWarning.texPayment,
+        'move_in' => CoinWarning.moveIn,
+        'move_out' => CoinWarning.moveOut,
+        'shielding' => CoinWarning.shielding,
+        'move' => CoinWarning.move,
+        null when !coinFunded => null,
+        _ => throw const FormatException(),
+      },
     );
   }
 }
@@ -497,7 +540,10 @@ _PaymentContent _payment(
     );
   }
   return _PaymentContent(
-    presentation: PaymentPresentation._decode(content['presentation']),
+    presentation: PaymentPresentation._decode(
+      content['presentation'],
+      coinFunded: members.any((member) => member.review.review.isCoinFundedV7),
+    ),
     feeZat: fee,
     feeAboveStandard: feeAboveStandard,
     changeIndexUnusual: changeIndexUnusual,

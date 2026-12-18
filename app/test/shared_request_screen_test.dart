@@ -6,6 +6,7 @@ import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
+import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
 import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 
@@ -2359,6 +2360,26 @@ void main() {
 
   for (final (name, title, warning) in [
     (
+      'mixed_recipients',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsMixedRecipientsNote,
+    ),
+    (
+      'batch_send',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsPaymentNote,
+    ),
+    (
+      'batch_shielding',
+      ScreenCopy.withdrawFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsShieldNote,
+    ),
+    (
+      'mixed',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsPaymentNote,
+    ),
+    (
       'send',
       ScreenCopy.sendFromQuantumSafeFunds,
       ScreenCopy.quantumSafeFundsPaymentNote,
@@ -2465,6 +2486,20 @@ void main() {
       if (name == 'linked_tex') {
         expect(find.byType(TexPaymentRoute), findsOneWidget);
       }
+      if (round.members.length > 1) {
+        final flow = find.byType(ReviewPoolFlow);
+        final label = name == 'mixed'
+            ? 'Quantum-Safe + Transparent'
+            : ScreenCopy.quantumSafeAddressKind;
+        expect(
+          find.descendant(of: flow, matching: find.text(label)),
+          findsOneWidget,
+        );
+        if (name == 'linked_tex') {
+          await Scrollable.ensureVisible(tester.element(flow), alignment: 0.5);
+          await tester.pumpAndSettle();
+        }
+      }
       if (round.hasQuantumSafeInputs) {
         final input = find.byWidgetPredicate(
           (widget) =>
@@ -2472,8 +2507,10 @@ void main() {
               widget.kind == ReviewInputAddressKind.quantumSafe,
         );
         expect(input, findsWidgets);
-        await tester.ensureVisible(input.first);
-        await tester.pumpAndSettle();
+        if (round.members.length == 1) {
+          await tester.ensureVisible(input.first);
+          await tester.pumpAndSettle();
+        }
       }
       await captureDesignSurface(
         tester,

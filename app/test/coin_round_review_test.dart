@@ -14,6 +14,10 @@ NativeSigningRoundReview _decode(Map<String, dynamic> raw) =>
 void main() {
   for (final (name, action, amount, count) in const [
     ('send', PaymentAction.send, 1450000, 2),
+    ('batch_send', PaymentAction.send, 2900000, 4),
+    ('batch_shielding', PaymentAction.shielding, 2880000, 0),
+    ('mixed', PaymentAction.send, 3935000, 3),
+    ('mixed_recipients', PaymentAction.send, 2890000, 3),
     ('move_in', PaymentAction.moveIn, 2485000, 1),
     ('move_in_external', PaymentAction.send, 2990000, 1),
     ('move_out', PaymentAction.moveOut, 1450000, 0),
@@ -29,6 +33,11 @@ void main() {
         (display.action, display.headlineZat, display.recipientCount),
         (action, amount, count),
       );
+      expect(display.coinFunding, switch (name) {
+        'mixed' => CoinFunding.mixed,
+        'move_in' || 'move_in_external' => CoinFunding.transparent,
+        _ => CoinFunding.quantumSafe,
+      });
       final member = round.members.first.review.review;
       final signature = member.requiredSignatures.first;
       if (name.startsWith('move_in')) {
@@ -59,6 +68,19 @@ void main() {
           false,
         ]);
       }
+    });
+  }
+
+  for (final field in ['coin_funding', 'coin_warning']) {
+    test('coin review requires a known Rust $field', () {
+      for (final invalid in [null, 'unknown', 1]) {
+        final raw = coinRoundCapture('mixed');
+        raw['content']['presentation'][field] = invalid;
+        expect(() => _decode(raw), throwsFormatException);
+      }
+      final raw = coinRoundCapture('mixed');
+      raw['content']['presentation'].remove(field);
+      expect(() => _decode(raw), throwsFormatException);
     });
   }
 
