@@ -1231,6 +1231,35 @@ final class SecurityLogTests: XCTestCase {
     store(directory: path, rust: rust).record(a, kind: .failedUnlock, count: 255, current: { true })
     XCTAssertEqual(rust.commands, [28])
   }
+  func testInvalidDaysAndZeroCountAreRefusedBeforeScheduling() throws {
+    var jobs: [() -> Void] = []
+    var failures = 0
+    let rejectedDays = [4_294_967_296, Int.min, Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY) + 1]
+    for day in rejectedDays {
+      store(directory: try directory(), today: { day }, schedule: { jobs.append($0) })
+        .record(a, kind: .signed, failed: { failures += 1 }, current: { true })
+    }
+    store(directory: try directory(), schedule: { jobs.append($0) })
+      .record(a, kind: .signed, count: 0, failed: { failures += 1 }, current: { true })
+    XCTAssertTrue(jobs.isEmpty)
+    XCTAssertEqual(failures, rejectedDays.count + 1)
+  }
+  func testOutOfRangeReadDaysFailBeforeCallingRust() throws {
+    let rust = FakeSecurityLogRust()
+    for day in [4_294_967_296, Int.min, Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY) + 1] {
+      let store = store(directory: try directory(), rust: rust, today: { day })
+      if case .success = try XCTUnwrap(read(store, a)) { XCTFail("Invalid day must not read") }
+    }
+    XCTAssertEqual(rust.commands, [])
+  }
+  func testDayZeroAndMaximumDayAreRecordedAndRead() throws {
+    for day in [0, Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY)] {
+      let store = store(directory: try directory(), today: { day })
+      store.record(a, kind: .signed, current: { true })
+      XCTAssertEqual(try XCTUnwrap(read(store, a)).get(),
+                     [IOSSecurityLogEvent(kind: .signed, day: day, count: 1)])
+    }
+  }
   func testVaultIsolationAndRetirementRejectQueuedWrites() throws {
     var jobs: [() -> Void] = []
     let store = store(directory: try directory(), schedule: { jobs.append($0) })

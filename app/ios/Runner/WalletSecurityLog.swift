@@ -106,8 +106,10 @@ final class IOSWalletSecurityLog {
   /// `failed` runs once, on any thread, if the event is not written for any reason.
   func record(_ ticket: IOSSecurityLogTicket, kind: IOSSecurityEventKind, count: Int = 1,
               failed: @escaping () -> Void = {}, current: @escaping () -> Bool) {
-    guard let count = UInt8(exactly: count) else { return failed() }
-    var event = Data([kind.rawValue]); event.append(Self.bigEndian(today())); event.append(count)
+    let day = today()
+    guard (0...Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY)).contains(day),
+          (1...Int(VAULT_LIMIT_SECURITY_LOG_MAX_COUNT)).contains(count) else { return failed() }
+    var event = Data([kind.rawValue]); event.append(Self.bigEndian(day)); event.append(UInt8(count))
     if ticket.hidden {
       do {
         try schedule { [self] in
@@ -143,6 +145,7 @@ final class IOSWalletSecurityLog {
       try schedule { [self] in
         completion(Result {
           let day = today()
+          guard (0...Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY)).contains(day) else { throw IOSVaultFailure.unavailable }
           guard current() else { throw IOSVaultFailure.cancelled }
           let events: [IOSSecurityLogEvent]
           if let key {

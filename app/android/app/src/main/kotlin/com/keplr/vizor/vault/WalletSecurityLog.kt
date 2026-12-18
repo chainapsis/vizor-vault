@@ -47,8 +47,10 @@ internal class WalletSecurityLog(
         failed: () -> Unit = {},
         current: () -> Boolean,
     ) {
-        if (count !in 0..255) return failed() // It has one byte.
-        val event = ByteBuffer.allocate(6).put(kind.tag.toByte()).putInt(today().toInt()).put(count.toByte()).array()
+        val day = today()
+        if (day !in 0L..VaultLimits.SECURITY_LOG_MAX_DAY.toLong() ||
+            count !in 1..VaultLimits.SECURITY_LOG_MAX_COUNT) return failed()
+        val event = ByteBuffer.allocate(6).put(kind.tag.toByte()).putInt(day.toInt()).put(count.toByte()).array()
         if (ticket.hidden) {
             val binding = ticket.walletId.copyOf()
             val scheduled = runCatching { schedule {
@@ -91,7 +93,9 @@ internal class WalletSecurityLog(
         val walletId = ticket.walletId.copyOf()
         try { schedule { completion(runCatching {
             try {
-                val dayBytes = ByteBuffer.allocate(4).putInt(today().toInt()).array()
+                val day = today()
+                require(day in 0L..VaultLimits.SECURITY_LOG_MAX_DAY.toLong())
+                val dayBytes = ByteBuffer.allocate(4).putInt(day.toInt()).array()
                 if (ticket.hidden) {
                     check(current())
                     decode(native(31, ByteArray(0), dayBytes, ticket.session, walletId)).also { check(current()) }
