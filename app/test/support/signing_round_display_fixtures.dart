@@ -13,6 +13,10 @@ Map<String, dynamic> repeatIndependentRoundMembers(
   final content = result['content'] as Map<String, dynamic>;
   final original = (content['members'] as List).single as Map<String, dynamic>;
   result['member_count'] = count;
+  final display = content['presentation'] as Map<String, dynamic>;
+  for (final key in ['headline_zat', 'recipient_count']) {
+    display[key] = (display[key] as int) * count;
+  }
   content['members'] = [
     for (var index = 0; index < count; index++) {...original, 'ordinal': index},
   ];
@@ -103,6 +107,11 @@ Map<String, dynamic> shieldingRoundForDisplay(Map<String, dynamic> source) {
   member['review'] = review;
   content
     ..['fee_zat'] = 10000
+    ..['presentation'] = {
+      'action': 'shielding',
+      'headline_zat': 90000,
+      'recipient_count': 0,
+    }
     ..['total_leaving_zat'] = 10000
     ..['members'] = [member]
     ..['pools'] = [
@@ -164,6 +173,11 @@ Map<String, dynamic> internalMoveRoundMembersForDisplay(
     ..['owned_output_zat'] = (roundPool['owned_output_zat'] as int) + amount
     ..['net_zat'] = (int.parse(roundPool['net_zat'] as String) - amount)
         .toString();
+  content['presentation'] = {
+    'action': 'move',
+    'headline_zat': 990000,
+    'recipient_count': 0,
+  };
   content['total_leaving_zat'] = review['fee_zat'];
   return repeatIndependentRoundMembers(result, count: count);
 }
@@ -199,6 +213,11 @@ Map<String, dynamic> zeroExternalPaymentRoundMembersForDisplay(
     ..['owned_output_zat'] = (roundPool['owned_output_zat'] as int) + amount
     ..['net_zat'] = (int.parse(roundPool['net_zat'] as String) - amount)
         .toString();
+  content['presentation'] = {
+    'action': 'send',
+    'headline_zat': 0,
+    'recipient_count': 1,
+  };
   content['total_leaving_zat'] = review['fee_zat'];
   return repeatIndependentRoundMembers(result, count: count);
 }

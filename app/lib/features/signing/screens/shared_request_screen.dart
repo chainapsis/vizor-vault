@@ -223,9 +223,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       return _openPaymentDetails(
         frozen,
         review,
-        moveZat: kind == SpecialRequestKind.shielding
-            ? round.shieldedValueIncreaseZat
-            : round.internalOutputZat,
+        moveZat: round.presentation.headlineZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
             : kind == SpecialRequestKind.saplingConsolidation
@@ -684,6 +682,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
       final pqTransparent = roundReview?.pqTransparent;
+      final payment = roundReview?.isPayment == true
+          ? roundReview!.presentation
+          : null;
+      final coinPayment =
+          roundReview?.hasCoinFunding == true &&
+          (roundReview!.members.length == 1 ||
+              payment?.action == PaymentAction.texPayment);
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
@@ -699,13 +704,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   singleRoundReview.paymentDestinations.single.pool ==
                       SpendPool.transparent));
       final collection =
-          roundReview?.isPayment == true &&
-              reviewProvesOwnedDestinations(
-                roundReview!.members.map((member) => member.review.review),
-              )
+          coinPayment ||
+              roundReview?.isPayment == true &&
+                  reviewProvesOwnedDestinations(
+                    roundReview!.members.map((member) => member.review.review),
+                  )
           ? null
           : CollectionReviewKind.fromRound(roundReview);
-      final specialReview = SpecialRequestKind.fromRound(roundReview);
+      final specialReview = coinPayment
+          ? null
+          : SpecialRequestKind.fromRound(roundReview);
       final fidelityReview =
           fidelitySinglePayment || collection != null || specialReview != null;
       final designedReview =
@@ -752,28 +760,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? !pqTransparent.linkedTex &&
                 pqTransparent.action != PqReviewAction.send
           : roundReview?.allMembersInternalMove ?? false;
-      final linkedInternalMove =
-          roundReview?.isPayment == true &&
-          roundReview!.intermediates.isNotEmpty &&
-          roundReview.members.every(
-            (member) => member.review.review.paymentDestinations.every(
-              (output) =>
-                  roundReview.isIntermediateOutput(member.ordinal, output),
-            ),
-          );
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
           pqTransparent?.headlineZat ??
-          (roundReview?.isPayment == true
-              ? roundShielding
-                    ? roundReview!.shieldedValueIncreaseZat
-                    : internalMove || linkedInternalMove
-                    ? roundReview!.internalOutputZat
-                    : collection != null && roundReview!.hasExternalPayment
-                    ? roundReview.externalOutgoingZat
-                    : roundReview!.paymentOutputZat
-              : null) ??
+          payment?.headlineZat ??
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final unit = roundReview == null ? null : reviewUnit(roundReview.network);
@@ -806,15 +797,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
-              (batchRound
-                  ? roundReview.members.fold<int>(
-                      0,
-                      (sum, member) =>
-                          sum + member.review.review.paymentDestinations.length,
-                    )
-                  : pqTransparent?.recipientCount ??
-                        presentationReview?.paymentDestinations.length ??
-                        1),
+              pqTransparent?.recipientCount ?? payment?.recipientCount ?? 1,
               unit: unit,
             );
       final contentIdentity = showingReview
@@ -859,6 +842,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     PqReviewAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
                     PqReviewAction.moveOut || PqReviewAction.shielding =>
                       ScreenCopy.withdrawFromQuantumSafeFunds,
+                  }
+                : coinPayment
+                ? switch (payment!.action) {
+                    PaymentAction.send when !roundReview.hasQuantumSafeInputs =>
+                      ScreenCopy.sendFromTransparentFunds,
+                    PaymentAction.texPayment ||
+                    PaymentAction.send => ScreenCopy.sendFromQuantumSafeFunds,
+                    PaymentAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
+                    PaymentAction.moveOut || PaymentAction.shielding =>
+                      ScreenCopy.withdrawFromQuantumSafeFunds,
+                    PaymentAction.move => ScreenCopy.reviewInternalMove,
                   }
                 : collection != null
                 ? collection.title(roundReview!)
@@ -1239,7 +1233,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                               roundReview
                                                                   .allMembersInternalMove
                                                               ? roundReview
-                                                                    .internalOutputZat
+                                                                    .presentation
+                                                                    .headlineZat
                                                               : null,
                                                           kindLabel:
                                                               roundReview

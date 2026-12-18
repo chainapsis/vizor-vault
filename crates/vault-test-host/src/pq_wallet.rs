@@ -1298,46 +1298,64 @@ fn transaction_bytes(transaction: &Transaction) -> Result<Vec<u8>> {
 
 /// Rebuild the public testnet vector used by the mobile 16-coin boundary test.
 pub fn pq16_fixture() -> Result<(
-    vault_protocol::pq_transparent::PqTransparentRequest,
-    vault_protocol::pq_transparent::PqTransparentResponse,
+    vault_protocol::signing_round::SigningRoundRequest,
+    vault_protocol::signing_round::SigningRoundResponse,
     Unsigned,
 )> {
-    use vault_protocol::{
-        NetworkId, RequestId,
-        pq_transparent::{PqInputSignature, PqTransparentRequest, PqTransparentResponse},
+    use vault_core::{
+        signing_account::SigningAccountContext,
+        signing_round_verification::{SigningRoundLimits, prepare_request},
+        spend::SpendPolicy,
     };
-    use vault_store::native_vault::VaultDraft;
-    let mut words = [0u16; 24];
-    words[23] = 102;
-    let account = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
-        .and_then(|draft| draft.complete_restore())
-        .and_then(|material| material.account_export())
-        .map_err(|_| anyhow!("restore public test account"))?
-        .account_commitment;
+    use vault_protocol::{
+        ActionSignature, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
+        logical_manifest::LogicalOperationId, signing_round::*,
+    };
+    let network = NetworkId::Testnet;
     let wallet = PqWallet::public("")?;
+    let export = crate::round_fixture::account_from_seed(network, wallet.seed())?;
+    let account = export.account_commitment;
+    let context = SigningAccountContext::from_account_export(&export)
+        .map_err(|_| anyhow!("public account"))?;
     let mut payment = wallet.payment()?;
     payment.inputs = vec![wallet.input(0)?; 16];
     let unsigned = wallet.build(&payment)?;
-    let funding = unsigned
-        .funding
-        .iter()
-        .map(Vec::as_slice)
-        .collect::<Vec<_>>();
-    let request = PqTransparentRequest::new(
+    let child = SigningRequest::new(
         RequestId::new([0x51; 32]),
-        NetworkId::Testnet,
+        network,
         account,
-        &unsigned.pczt,
-        &funding,
+        unsigned.pczt.clone(),
     )?;
+    let request = SigningRoundRequest::new(
+        LogicalOperationId::new([0x52; 32]),
+        network,
+        account,
+        vec![SigningRoundRequestChild::new(0, child)],
+    )?;
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let pending = prepare_request(
+        &context,
+        policy,
+        request.clone(),
+        SigningRoundLimits::for_signing_request().map_err(|_| anyhow!("limits"))?,
+    )
+    .map_err(|_| anyhow!("review 16 coins"))?;
     let mut signatures = Vec::new();
     wallet.sign_with_observer(&unsigned, |index, bytes| {
-        signatures.push(
-            PqInputSignature::new(u32::try_from(index).map_err(|_| "index")?, bytes)
-                .map_err(|_| "signature")?,
-        );
+        signatures.push(ActionSignature {
+            pool: PoolId::QuantumSafe,
+            action_index: u32::try_from(index).map_err(|_| "index")?,
+            signature: bytes.to_vec().into(),
+        });
         Ok(())
     })?;
-    let response = PqTransparentResponse::new(&request, signatures)?;
+    let response = SigningRoundResponse::new(
+        &request,
+        ReviewHash::new(*pending.review().binding().as_bytes()),
+        vec![SigningRoundResponseItem::new(signatures)],
+    )?;
+    pending
+        .verify_response(&response.encode()?)
+        .map_err(|_| anyhow!("verify 16 coins"))?;
     Ok((request, response, unsigned))
 }

@@ -110,7 +110,8 @@ pub(super) fn analyze(
                     address: row.address().to_owned(),
                     receiver: receiver.to_vec(),
                     amount_zat: value_zat,
-                    memo: None,
+                    // Coin shielding admits only the canonical empty memo.
+                    memo: Some(zcash_protocol::memo::MemoBytes::empty().as_array().to_vec()),
                     memo_kind: SpendMemoKind::Empty,
                 });
                 (Some(receiver), Some(role))

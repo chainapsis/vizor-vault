@@ -28,8 +28,8 @@
       "id": "linked_tex",
       "presentation": {
         "action": "tex_payment",
-        "headline_zat": 1440000,
-        "recipient_count": 1
+        "headline_zat": 490000,
+        "recipient_count": 2
       }
     },
     {

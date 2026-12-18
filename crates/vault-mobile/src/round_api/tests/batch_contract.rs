@@ -257,7 +257,7 @@ pub(super) fn batch_adapter_contract() -> Value {
         json!(!original["content"]["fee_above_standard"].as_bool().unwrap());
     let mut geometry = original.clone();
     geometry["projected_response_geometry"]["fragment_count"] =
-        json!(vault_protocol::signing_limits::ORDINARY_RESPONSE.frames + 1);
+        json!(vault_protocol::signing_limits::PQ_RESPONSE.frames + 1);
     capture["cases"] = json!([
         {"id": "valid", "status": 0, "review": original},
         {"id": "wrong_member_schema", "status": 0, "review": schema},

@@ -479,6 +479,10 @@ Map<String, dynamic> signingRoundReviewFixture(
     'quantum_safe_inputs': <Object>[],
     'transparent_inputs': source['transparent_inputs'] ?? <Object>[],
   };
+  final outputs = (source['outputs'] as List).cast<Map>();
+  final destinations = outputs.where((o) => o['role'] != 'owned_internal');
+  final move = destinations.isEmpty;
+  final shown = move ? outputs : destinations;
   final pools = <Map<String, dynamic>>[];
   for (final value in source['pool_balances'] as List) {
     final balance = Map<String, dynamic>.from(value as Map);
@@ -516,6 +520,14 @@ Map<String, dynamic> signingRoundReviewFixture(
     },
     'content': {
       ...content,
+      'presentation': {
+        'action': move ? 'move' : 'send',
+        'headline_zat': shown.fold<int>(
+          0,
+          (sum, o) => sum + (o['amount_zat'] as int),
+        ),
+        'recipient_count': destinations.length,
+      },
       'fee_zat': source['fee_zat'],
       'fee_above_standard': source['fee_above_standard'],
       'change_index_unusual': source['change_index_unusual'],

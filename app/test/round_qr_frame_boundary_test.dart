@@ -461,11 +461,13 @@ void main() {
       service.transformReply = (method, reply) {
         final value = Map<Object?, Object?>.from(reply as Map);
         if (method == 'finishSharedSpend') {
-          value['frameCount'] = ResponseLimits.ordinaryResponseFrames;
-          value['repairFrameCount'] = 406;
+          value['frameCount'] = ResponseLimits.maximumFrames;
+          value['repairFrameCount'] =
+              ResponseLimits.maximumResponseSlots -
+              ResponseLimits.maximumFrames;
         }
         if (method == 'sharedSpendResponseFrame') {
-          value['count'] = ResponseLimits.ordinaryResponseFrames;
+          value['count'] = ResponseLimits.maximumFrames;
         }
         return value;
       };
@@ -474,12 +476,24 @@ void main() {
         service: service,
         response: descriptor,
       );
-      expect(source.repairFrameCount, 406);
-      const positions = [0, 48, 95, 96, 501];
+      expect(
+        source.repairFrameCount,
+        ResponseLimits.maximumResponseSlots - ResponseLimits.maximumFrames,
+      );
+      const positions = [
+        0,
+        109,
+        218,
+        219,
+        ResponseLimits.maximumResponseSlots - 1,
+      ];
       for (final position in positions) {
         (await source.load(position)).close();
       }
-      await expectLater(source.load(502), throwsA(isA<NativeFailure>()));
+      await expectLater(
+        source.load(ResponseLimits.maximumResponseSlots),
+        throwsA(isA<NativeFailure>()),
+      );
       expect(service.frameRequests.map((call) => call.index), positions);
       source.close();
     },

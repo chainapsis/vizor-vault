@@ -559,17 +559,17 @@ def packaged_fixture_contract(app: Path) -> dict:
         if (not isinstance(frames, dict)
                 or set(frames) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
                 or frames["schema"] != "vault.signing-round-app-e2e-frames.v1"
-                or frames["message"] != ("PqTransparentRequest" if case == "pq16" else "SigningRoundRequest")
-                or frames["urType"] != ("vv-pq-request" if case == "pq16" else ur_types["roundRequest"])
+                or frames["message"] != "SigningRoundRequest"
+                or frames["urType"] != ur_types["roundRequest"]
                 or type(frames["fragmentDataBytes"]) is not int
                 or not 1 <= frames["fragmentDataBytes"] <= 1536
                 or not isinstance(frames["frames"], list) or not frames["frames"]
                 or any(not isinstance(frame, str)
-                       or not frame.startswith(f"ur:{'vv-pq-request' if case == 'pq16' else ur_types['roundRequest']}/")
+                       or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
                        or len(frame.encode()) > 4096 for frame in frames["frames"])):
             raise AdapterError("shared request-frame fixture is not typed vv round-request UR")
-        if case == "pq16" and len(frames["frames"]) != 23:
-            raise AdapterError("expected 23 PQ16 request frames")
+        if case == "pq16" and len(frames["frames"]) != 18:
+            raise AdapterError("expected 18 PQ16 request frames")
         counts[case, round_index] = len(frames["frames"])
     return {"requestCounts": counts, "urTypes": ur_types}
 
@@ -1178,7 +1178,7 @@ def run_case(args: argparse.Namespace) -> dict:
             verification.append(verify_response_cycle(
                 response_rows(rows, f"signing-round-{profile}" if profile in {"ordinary", "two-round"} else profile,
                               suffix, simulator), exported, cycle, fixture_case, round_index, verifier,
-                "vv-pq-response" if fixture_case == "pq16" else fixture_contract["urTypes"]["roundResponse"]))
+                fixture_contract["urTypes"]["roundResponse"]))
         actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
         validate_app_evidence(
             actual_evidence, profile,

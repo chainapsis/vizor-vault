@@ -270,7 +270,7 @@ void main() {
 
   test('synthetic ordinary geometry enforces the primary fragment limit', () {
     final source = independentReviewCapture('ordinary-send-review.json');
-    const limit = ResponseLimits.ordinaryResponseFrames;
+    const limit = ResponseLimits.maximumFrames;
     for (final count in [1, 12, 13, limit, limit + 1]) {
       NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative({
         ...source,
@@ -297,29 +297,36 @@ void main() {
       'PQ_TRANSPARENT',
       'voting',
     ]) {
-      expect(() => ResponseLimits.forReview(purpose), throwsFormatException);
+      final source = independentReviewCapture('ordinary-send-review.json');
+      expect(
+        () => NativeSigningRoundReview.fromNative({
+          ...source,
+          'purpose': purpose,
+        }, expectedBinding: source['review_binding'] as String),
+        throwsFormatException,
+      );
     }
   });
 
-  test('current purpose selects byte and primary-frame admission bounds', () {
+  test('all purposes share platform byte and primary-frame ceilings', () {
     for (final (name, family, bytes, frames) in [
       (
         'ordinary-send-review.json',
         null,
-        ResponseLimits.ordinaryResponseBytes,
-        ResponseLimits.ordinaryResponseFrames,
+        ResponseLimits.maximumResponseBytes,
+        ResponseLimits.maximumFrames,
       ),
       (
         'voting-review.json',
         'single',
-        ResponseLimits.ordinaryResponseBytes,
-        ResponseLimits.ordinaryResponseFrames,
+        ResponseLimits.maximumResponseBytes,
+        ResponseLimits.maximumFrames,
       ),
       (
         'pq-review.json',
         'send',
-        ResponseLimits.pqResponseBytes,
-        ResponseLimits.pqResponseFrames,
+        ResponseLimits.maximumResponseBytes,
+        ResponseLimits.maximumFrames,
       ),
     ]) {
       final source = independentReviewCapture(name, family: family);
@@ -526,19 +533,19 @@ void main() {
         ...source,
         'projected_response_geometry': {
           ...geometry,
-          'canonical_bytes': ResponseLimits.ordinaryResponseBytes,
+          'canonical_bytes': ResponseLimits.maximumResponseBytes,
         },
       }, expectedBinding: sharedSpendFixtureHandle);
       expect(
         atResponseLimit.projectedResponseBytes,
-        ResponseLimits.ordinaryResponseBytes,
+        ResponseLimits.maximumResponseBytes,
       );
       expect(
         () => NativeSigningRoundReview.fromNative({
           ...source,
           'projected_response_geometry': {
             ...geometry,
-            'canonical_bytes': ResponseLimits.ordinaryResponseBytes + 1,
+            'canonical_bytes': ResponseLimits.maximumResponseBytes + 1,
           },
         }, expectedBinding: sharedSpendFixtureHandle),
         throwsFormatException,

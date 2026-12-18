@@ -134,8 +134,10 @@ Map<String, dynamic> _round(
   value['account_commitment'] = member['account_commitment'];
   value['content'] = {
     'presentation': {
-      'action': 'send',
-      'headline_zat': member['external_payment_zat'],
+      'action': scenario.startsWith('migration-') ? 'move' : 'send',
+      'headline_zat': scenario.startsWith('migration-')
+          ? outputs.single['amount_zat']
+          : member['external_payment_zat'],
       'recipient_count': outputs
           .where((o) => o['role'] == 'external_payment')
           .length,

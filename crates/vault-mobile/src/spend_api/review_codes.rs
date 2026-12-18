@@ -48,6 +48,13 @@ pub(crate) fn check(root: &std::path::Path) {
     let mut spend = format!("{HEADER}part of 'spend_review.dart';\n");
     decoder(&mut spend, "SpendNetwork", "decodeSpendNetwork", &networks);
     decoder(&mut spend, "SpendPool", "decodeSpendPool", &pools);
+    let signature_pools = [pools.as_slice(), &[pool(ReviewPool::QuantumSafe)]].concat();
+    decoder(
+        &mut spend,
+        "SpendSignaturePool",
+        "_signaturePool",
+        &signature_pools,
+    );
     decoder(
         &mut spend,
         "SpendInputAddressSource",

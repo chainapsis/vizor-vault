@@ -1,0 +1,84 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/review/native_signing_round_review.dart';
+import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
+
+import 'support/independent_adapter_fixtures.dart';
+
+NativeSigningRoundReview _decode(Map<String, dynamic> raw) =>
+    NativeSigningRoundReview.fromNative(
+      raw,
+      expectedBinding: raw['review_binding'] as String,
+    );
+
+void main() {
+  for (final (name, action, amount, count) in const [
+    ('send', PaymentAction.send, 1450000, 2),
+    ('move_in', PaymentAction.moveIn, 2485000, 1),
+    ('move_in_external', PaymentAction.send, 2990000, 1),
+    ('move_out', PaymentAction.moveOut, 1450000, 0),
+    ('shielding', PaymentAction.shielding, 1440000, 0),
+    ('external_ironwood', PaymentAction.send, 1440000, 1),
+    ('linked_tex', PaymentAction.texPayment, 490000, 2),
+  ]) {
+    test('reads the Rust coin payment envelope for $name', () {
+      final round = _decode(coinRoundCapture(name));
+      expect(round.hasCoinFunding, isTrue);
+      final display = round.presentation;
+      expect(
+        (display.action, display.headlineZat, display.recipientCount),
+        (action, amount, count),
+      );
+      final member = round.members.first.review.review;
+      final signature = member.requiredSignatures.first;
+      if (name.startsWith('move_in')) {
+        expect(member.quantumSafeInputs, isEmpty);
+        expect(signature.pool, SpendSignaturePool.transparent);
+      } else {
+        final input = member.quantumSafeInputs.single;
+        expect(input.actionIndex, signature.actionIndex);
+        expect(signature.pool, SpendSignaturePool.quantumSafe);
+        expect(input.commitment, hasLength(32));
+        expect(input.digest, hasLength(32));
+        expect(input.prevoutTxid, hasLength(32));
+        if (name == 'send') {
+          expect(
+            (input.keyIndex, input.valueZat, input.prevoutIndex),
+            (0, 1500000, 1),
+          );
+          expect(() => input.digest[0] = 0, throwsUnsupportedError);
+        }
+      }
+      if (name == 'linked_tex') {
+        final route = TexPaymentRoute.forRound(round)!;
+        expect(route.recipientZat, amount);
+        expect(route.totalLeavingZat, 1500000);
+        expect(route.transferFeeZat + route.paymentFeeZat, route.networkFeeZat);
+        expect(member.outputs.map((o) => round.isIntermediateOutput(0, o)), [
+          true,
+          false,
+        ]);
+      }
+    });
+  }
+
+  test('coin input fields and signature coordinates have closed types', () {
+    for (final mutate in <void Function(Map, Map)>[
+      (i, m) => i.remove('key_index'),
+      (i, m) => i['extra'] = 1,
+      (i, m) => i['value_zat'] = '1500000',
+      (i, m) => i['prevout_txid'] = 'ff' * 31,
+      (i, m) => i['commitment'] = 'zz' * 32,
+      (i, m) => i['digest'] = '00' * 33,
+      (i, m) => i['receiver_kind'] = 'transparent',
+      (i, m) => i['action_index'] = -1,
+      (i, m) => i['prevout_index'] = 0x100000000,
+      (i, m) => m['required_signatures'][0]['pool'] = 'unknown',
+    ]) {
+      final raw = coinRoundCapture('send');
+      final member = raw['content']['members'][0]['review'] as Map;
+      mutate(member['quantum_safe_inputs'][0] as Map, member);
+      expect(() => _decode(raw), throwsFormatException);
+    }
+  });
+}

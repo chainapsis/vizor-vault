@@ -987,7 +987,28 @@ fn coin_round_adapter_contract_matches_live_owner() {
         ("external_quantum_safe", "send"),
         ("own_quantum_safe", "send"),
     ] {
-        let request = build_coin_case(name, NetworkId::Testnet);
+        let request = if matches!(name, "shielding" | "external_ironwood") {
+            // Retain only the two randomized Ironwood requests.
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs")
+                .join(format!("{name}.cbor"));
+            if !path.exists()
+                && std::env::var("VAULT_WRITE_ADAPTER_CONTRACTS").as_deref() == Ok("1")
+            {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(
+                    &path,
+                    build_coin_case(name, NetworkId::Testnet).encode().unwrap(),
+                )
+                .unwrap();
+            }
+            SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap()
+        } else if name == "linked_tex" {
+            let pair = PqWallet::public("").unwrap().linked_tex(true).unwrap();
+            coin_request(NetworkId::Testnet, vec![pair.parent.pczt, pair.child.pczt])
+        } else {
+            build_coin_case(name, NetworkId::Testnet)
+        };
         let Outcome::Reviewed(mut shown) = review_coin_case(request) else {
             panic!("review {name}")
         };
@@ -996,9 +1017,23 @@ fn coin_round_adapter_contract_matches_live_owner() {
             review["content"]["presentation"]["action"], action,
             "{name}"
         );
-        cases.push(
-            serde_json::json!({"id": name, "presentation":review["content"]["presentation"]}),
-        );
+        cases
+            .push(serde_json::json!({"id":name, "presentation":review["content"]["presentation"]}));
+        if matches!(
+            name,
+            "send"
+                | "linked_tex"
+                | "shielding"
+                | "move_in"
+                | "move_out"
+                | "external_ironwood"
+                | "move_in_external"
+        ) {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/hash-domains-v1/adapter-contracts")
+                .join(format!("coin-{name}.json"));
+            crate::adapter_contracts::check_file(&path, &serde_json::to_vec(&review).unwrap());
+        }
     }
     crate::adapter_contracts::check(
         "coin-round-review.json",

@@ -3,10 +3,6 @@
     200,
     100
   ],
-  "ordinary": {
-    "bytes": 57570,
-    "frames": 96
-  },
   "platform": {
     "maximumAccountedReviewBytes": 2787347,
     "maximumActionsPerPool": 64,
@@ -26,6 +22,7 @@
     "maximumPqInputs": 16,
     "maximumPqOutputs": 16,
     "maximumRequiredSignatures": 64,
+    "maximumResponseBytes": 131072,
     "maximumResponseSlots": 512,
     "maximumReviewAddressBytes": 512,
     "maximumReviewBytes": 262144,
@@ -38,19 +35,11 @@
     "maximumSignatures": 817,
     "maximumSignerPcztBytes": 65536,
     "maximumTotalActions": 128,
-    "ordinaryResponseBytes": 57570,
-    "ordinaryResponseFrames": 96,
-    "pqResponseBytes": 131072,
-    "pqResponseFrames": 219,
     "repairSlotsPerFragment": 2,
     "requestSourceParts": 256,
     "requestUniqueFragments": 512,
     "responseFragmentBytes": 600,
     "responseUniqueFragments": 512,
     "votingUnitZat": 12500000
-  },
-  "pq": {
-    "bytes": 131072,
-    "frames": 219
   }
 }

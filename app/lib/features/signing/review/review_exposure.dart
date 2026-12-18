@@ -38,6 +38,29 @@ String? reviewExposure(
   Iterable<SpendReview> spends, {
   NativeSigningRoundReview? round,
 }) {
+  if (round != null &&
+      round.hasCoinFunding &&
+      (round.members.length == 1 ||
+          round.presentation.action == PaymentAction.texPayment)) {
+    final outputs = spends.expand((s) => s.outputs);
+    if (outputs.any(
+      (o) =>
+          o.pool == SpendPool.ironwood &&
+          o.role == SpendOutputRole.externalPayment,
+    )) {
+      return outputs.any((o) => o.pool == SpendPool.transparent)
+          ? ScreenCopy.shieldedRecipientPublicOwnOutputDetail
+          : ScreenCopy.shieldedRecipientPublicSourceDetail;
+    }
+    return switch (round.presentation.action) {
+      PaymentAction.texPayment => ScreenCopy.texPaymentNote,
+      PaymentAction.send => ScreenCopy.quantumSafeFundsPaymentNote,
+      PaymentAction.shielding => ScreenCopy.quantumSafeFundsShieldNote,
+      PaymentAction.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
+      PaymentAction.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
+      PaymentAction.move => ScreenCopy.transparentAmountsDetail,
+    };
+  }
   final recipients = round == null
       ? spends.expand((s) => s.paymentDestinations)
       : round.members.expand(
@@ -56,6 +79,7 @@ String? reviewExposure(
     multipleRecipients: recipientCount > 1,
     transparentFunds: spends.any(
       (s) =>
+          s.quantumSafeInputs.isNotEmpty ||
           s.transparentInputs.isNotEmpty ||
           s.internalOutputs.any((o) => o.pool == SpendPool.transparent),
     ),

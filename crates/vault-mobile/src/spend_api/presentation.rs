@@ -62,6 +62,8 @@ pub(super) fn presentation(
 ) -> Result<Presentation, VaultNativeStatus> {
     let mut recipients = 0;
     let mut paid = 0;
+    let mut outgoing = 0;
+    let mut has_outgoing = false;
     let mut owned = 0;
     let mut public_return = 0;
     let mut shielded_gain = 0;
@@ -122,6 +124,13 @@ pub(super) fn presentation(
             } else {
                 recipients += 1;
                 external |= o.role == OutputRole::ExternalPayment;
+                if matches!(
+                    o.role,
+                    OutputRole::ExternalPayment | OutputRole::ClaimedOwnPayment
+                ) {
+                    has_outgoing = true;
+                    add(&mut outgoing, o.amount_zat)?;
+                }
                 add(&mut paid, o.amount_zat)?;
             }
         }
@@ -135,7 +144,9 @@ pub(super) fn presentation(
     } else if moving_in && !external {
         (Action::MoveIn, paid)
     } else if recipients > 0 {
-        (Action::Send, paid)
+        // A mixed collection labels its headline "To other recipients".
+        // Proven self-payments remain in the rows but do not leave the account.
+        (Action::Send, if has_outgoing { outgoing } else { paid })
     } else if spends_coins && public_return > 0 {
         (Action::MoveOut, owned)
     } else if shielding {

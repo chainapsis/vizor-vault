@@ -218,11 +218,11 @@ final class IOSSigningRoundReview {
           let requestDigest = review["request_digest"] as? String,
           let memberCount = Self.positive(review["member_count"], maximum: IOSSigningRoundLimits.maximumMembers),
           let purpose = review["purpose"] as? String,
-          let responseLimits = IOSSigningRoundLimits.forReview(purpose),
+          IOSSigningRoundLimits.supportsPurpose(purpose),
           let geometry = review["projected_response_geometry"] as? [String: Any],
           Set(geometry.keys) == SigningReviewKeys.projectedResponseGeometry,
-          let canonicalBytes = Self.positive(geometry["canonical_bytes"], maximum: responseLimits.bytes),
-          let fragmentCount = Self.positive(geometry["fragment_count"], maximum: responseLimits.frames),
+          let canonicalBytes = Self.positive(geometry["canonical_bytes"], maximum: IOSSigningRoundLimits.maximumResponseBytes),
+          let fragmentCount = Self.positive(geometry["fragment_count"], maximum: IOSSigningRoundLimits.maximumFrames),
           geometry["max_qr_side"] is NSNull, geometry["qr_payload_bytes"] is NSNull
     else { return nil }
     self.review = review

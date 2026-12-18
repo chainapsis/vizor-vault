@@ -1,3 +1,4 @@
+import 'support/independent_adapter_fixtures.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -440,6 +441,11 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
   final finalIsExternal = finalRole == 'external_payment';
   result['member_count'] = 2;
   content
+    ..['presentation'] = {
+      'action': finalRole == 'owned_internal' ? 'move' : 'tex_payment',
+      'headline_zat': paymentZat,
+      'recipient_count': finalRole == 'owned_internal' ? 0 : 1,
+    }
     ..['fee_zat'] = feeZat * 2
     ..['total_leaving_zat'] = (finalIsExternal ? paymentZat : 0) + feeZat * 2
     ..['pools'] = [
@@ -2349,6 +2355,135 @@ void main() {
         capture.verifyUnchanged();
       },
     );
+  }
+
+  for (final (name, title, warning) in [
+    (
+      'send',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsPaymentNote,
+    ),
+    (
+      'move_in',
+      ScreenCopy.moveToQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsMoveInNote,
+    ),
+    (
+      'move_out',
+      ScreenCopy.withdrawFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsMoveOutNote,
+    ),
+    (
+      'shielding',
+      ScreenCopy.withdrawFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsShieldNote,
+    ),
+    (
+      'linked_tex',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.texPaymentNote,
+    ),
+    (
+      'external_ironwood',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      ScreenCopy.shieldedRecipientPublicSourceDetail,
+    ),
+  ]) {
+    testWidgets('coin capture review and details $name', (tester) async {
+      final viewport = captureViewports[1];
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final boundary = GlobalKey();
+      final service = RecordingSharedSpendService(
+        canonicalRound: true,
+        roundReviewBuilder: (id) =>
+            coinRoundCapture(name)..['operation_id'] = id,
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport.brightness),
+            home: SharedRequestScreen(
+              controller: controller,
+              onExit: controller.close,
+              walletName: 'Vault 1',
+              cameraBuilder: _CameraPreview().build,
+              presentationService: _PresentationService(),
+            ),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!);
+      await _pumpFrames(tester);
+      await _finishScanCompletion(tester);
+      expect(controller.phase, RequestPhase.reviewing);
+
+      final round = (controller.review! as SharedRoundReviewReady).review;
+      expect(find.text(title), findsOneWidget);
+      if (name == 'move_out') {
+        expect(find.text(ScreenCopy.quantumSafeAddressKind), findsOneWidget);
+      }
+      expect(
+        find
+                .byWidgetPredicate(
+                  (widget) => widget is BadgeNote && widget.text == warning,
+                )
+                .evaluate()
+                .isNotEmpty ||
+            find.text(warning, findRichText: true).evaluate().isNotEmpty,
+        isTrue,
+        reason: warning,
+      );
+      expect(
+        tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+        formatReviewZecAmount(round.presentation.headlineZat),
+      );
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'coin-$name',
+        viewport: viewport,
+        primaryControls: ['Review'],
+      );
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.pump();
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      if (name == 'linked_tex') {
+        expect(find.byType(TexPaymentRoute), findsOneWidget);
+      }
+      if (round.hasQuantumSafeInputs) {
+        final input = find.byWidgetPredicate(
+          (widget) =>
+              widget is ReviewInputAddressBadge &&
+              widget.kind == ReviewInputAddressKind.quantumSafe,
+        );
+        expect(input, findsWidgets);
+        await tester.ensureVisible(input.first);
+        await tester.pumpAndSettle();
+      }
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'coin-$name-details',
+        viewport: viewport,
+        primaryControls: ['Back to review'],
+      );
+      expect(tester.takeException(), isNull);
+    });
   }
 
   for (final kind in ['migration', 'shielding', 'internal']) {
@@ -4347,7 +4482,7 @@ void main() {
           '0.001',
         );
         if (internalDestination) {
-          expect(round.allMembersInternalMove, isFalse);
+          expect(round.allMembersInternalMove, isTrue);
           expect(round.internalOutputZat, 100000);
           expect(
             tester

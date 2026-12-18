@@ -256,9 +256,8 @@ final class NativeSigningRoundReview {
         map['member_count'],
         ResponseLimits.maximumMembers,
       );
-      final (maximumBytes, maximumFrames) = ResponseLimits.forReview(
-        map['purpose'],
-      );
+      const maximumBytes = ResponseLimits.maximumResponseBytes;
+      const maximumFrames = ResponseLimits.maximumFrames;
       final geometry = _object(map['projected_response_geometry']);
       _keys(geometry, projectedResponseGeometryKeys);
       final projectedBytes = _uint(geometry['canonical_bytes'], maximumBytes);
@@ -400,22 +399,17 @@ final class NativeSigningRoundReview {
                 ),
           ));
 
-  /// Whether every member is a verified transparent-to-shielded transfer.
   bool get allMembersShielding =>
+      isPayment && presentation.action == PaymentAction.shielding;
+
+  bool get hasCoinFunding =>
+      isPayment && members.any((member) => member.review.review.isCoinFundedV7);
+
+  bool get hasQuantumSafeInputs =>
       isPayment &&
-      members.isNotEmpty &&
-      members.every((member) {
-        final review = member.review.review;
-        return !review.isShieldedSaplingMove &&
-            review.transparentInputs.any((input) => input.valueZat > 0) &&
-            review.shieldedValueIncreaseZat > 0 &&
-            review.paymentDestinations.isEmpty &&
-            review.internalOutputs.any(
-              (output) =>
-                  output.pool == SpendPool.orchard ||
-                  output.pool == SpendPool.ironwood,
-            );
-      });
+      members.any(
+        (member) => member.review.review.quantumSafeInputs.isNotEmpty,
+      );
 
   /// Canonical round responses include key 11 exactly for Sapling signatures.
   /// This uses the immutable approval-bound review's required signature set.
@@ -423,7 +417,7 @@ final class NativeSigningRoundReview {
       isPayment &&
       members.any(
         (member) => member.review.review.requiredSignatures.any(
-          (signature) => signature.pool == SpendPool.sapling,
+          (signature) => signature.pool == SpendSignaturePool.sapling,
         ),
       );
 
@@ -433,16 +427,15 @@ final class NativeSigningRoundReview {
     (sum, member) => sum + member.review.review.shieldedValueIncreaseZat,
   );
 
-  /// Whether every member is an internal transfer with no payment output.
   bool get allMembersInternalMove =>
       isPayment &&
-      members.isNotEmpty &&
-      members.every((member) {
-        final review = member.review.review;
-        return review.isShieldedSaplingMove ||
-            (review.paymentDestinations.isEmpty &&
-                review.internalOutputs.isNotEmpty);
-      });
+      switch (presentation.action) {
+        PaymentAction.move ||
+        PaymentAction.moveIn ||
+        PaymentAction.moveOut ||
+        PaymentAction.shielding => true,
+        _ => false,
+      };
 
   /// Verified owned internal output value summed across all round members.
   int get internalOutputZat => members.fold(
