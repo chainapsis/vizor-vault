@@ -46,7 +46,7 @@ MINIMUM_SUITE_PASSES = {
     "SelectedScanStateTests": 1,
     "SetupFlowTests": 13,
     "SharedSpendTests": 53,
-    "UnifiedScanTests": 4,
+    "UnifiedScanTests": 5,
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
@@ -205,6 +205,7 @@ SCAN_TESTS = [
     "ScanPreviewPresentationTests/testUnifiedMetadataPreviewTransfersOneLiveCameraWorkIdentity()",
     "SelectedScanStateTests/testCommandsAreExactLocalObservationMaps()",
     "UnifiedScanTests/testOnlyStartUsesVersionTwoWithRequiredClosedPurpose()",
+    "UnifiedScanTests/testScanFlowFixtureMatchesNativeRelayContract()",
     "UnifiedScanTests/testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration()",
     "UnifiedScanTests/testUnifiedMultiPartRequestThroughBridgeReachesCameraStop()",
     "UnifiedScanTests/testUnifiedSinglePartRequestThroughBridgeReachesCameraStop()",
