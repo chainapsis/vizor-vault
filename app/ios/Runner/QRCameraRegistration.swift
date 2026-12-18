@@ -26,7 +26,9 @@ final class IOSQrCameraRegistration {
       bridge.requestCameraPermission { outcome in
         switch outcome {
         case .success(let granted): result(granted)
-        case .failure(let failure): result(FlutterError(code: failure.channelCode, message: "Camera access could not be checked.", details: nil))
+        case .failure(let failure):
+          let code = failure == .inactive ? "camera_inactive" : failure.channelCode
+          result(FlutterError(code: code, message: "Camera access could not be checked.", details: nil))
         }
       }
     }

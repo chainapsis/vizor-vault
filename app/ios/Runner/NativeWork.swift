@@ -1,78 +1,117 @@
+import Flutter
 import Foundation
 import UIKit
 
-final class IOSCameraPermissionOwner {
-  private final class Request {
-    let owner: IOSVaultStorageGate.Owner
-    let use: IOSVaultStorageGate.Use
-    var reply: ((Bool) -> Void)?
-    var interrupted = false
-    var finished = false
-    let waitForForegroundReturn: Bool
-    var sawInactive = false
-    var returnedToForeground = false
-    var granted: Bool?
-    init(owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use,
-         waitForForegroundReturn: Bool, reply: @escaping (Bool) -> Void) {
-      self.owner = owner; self.use = use; self.waitForForegroundReturn = waitForForegroundReturn; self.reply = reply
+/// Relays the Rust camera permission snapshot to the OS prompt and Dart arm
+/// handshake. It owns no storage root or decision.
+final class IOSCameraPermissionBridge {
+  private let sendEvent: (UInt32, UInt64) -> VaultLifecycleResult?
+  private let methodChannel: () -> FlutterMethodChannel?
+  private var reply: ((Result<Bool, IOSVaultFailure>) -> Void)?
+  private var prompt: ((@escaping (Bool) -> Void) -> Void)?
+  private var appliedTicket: UInt64 = 0
+  private var appliedPhase: UInt32 = 0
+  private var replied = false
+
+  init(sendEvent: @escaping (UInt32, UInt64) -> VaultLifecycleResult?,
+       channel: @escaping () -> FlutterMethodChannel?) {
+    self.sendEvent = sendEvent; self.methodChannel = channel
+  }
+
+  func request(osStatus: UInt32, prompt: @escaping (@escaping (Bool) -> Void) -> Void,
+               reply: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+    precondition(Thread.isMainThread)
+    if self.reply != nil {
+      // Rust answers a second request while the first is pending; leave the
+      // first caller's reply and prompt untouched.
+      let result = sendEvent(VAULT_LIFECYCLE_PERMISSION_REQUEST, UInt64(osStatus))
+      let code: UInt32
+      if let result, result.status == 0 {
+        code = result.reply != 0 ? result.reply : VAULT_LIFECYCLE_REPLY_BUSY
+      } else { code = VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE }
+      deliver(code: code, reply: reply)
+      return
+    }
+    self.reply = reply; self.prompt = prompt
+    replied = false; appliedTicket = 0; appliedPhase = 0
+    guard let result = sendEvent(VAULT_LIFECYCLE_PERMISSION_REQUEST, UInt64(osStatus)) else {
+      finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE); return
+    }
+    if result.reply != 0 { finish(code: result.reply) }
+    else if result.status != 0 { finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE) }
+  }
+
+  func effect() {
+    precondition(Thread.isMainThread)
+    let snapshot = vault_permission_snapshot(0)
+    guard snapshot.ticket != 0 else { return }
+    let fresh = appliedTicket != snapshot.ticket || appliedPhase != snapshot.phase
+    if fresh { appliedTicket = snapshot.ticket; appliedPhase = snapshot.phase }
+    switch snapshot.phase {
+    case VAULT_PERMISSION_PHASE_ARM:
+      if fresh {
+        let ticket = snapshot.ticket
+        let completed: (Bool) -> Void = { [weak self] accepted in
+          let deliver: () -> Void = { self?.armCompleted(accepted, ticket: ticket) }
+          if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
+        }
+        if let channel = methodChannel() {
+          channel.invokeMethod("cameraPermissionTicketArmed", arguments: ["version": 1]) { value in
+            var accepted = false
+            if let map = value as? [String: Any], Set(map.keys) == ["version", "accepted"],
+               let version = map["version"] as? Int, version == 1,
+               let flag = map["accepted"] as? Bool { accepted = flag }
+            completed(accepted)
+          }
+        } else { completed(false) }
+      }
+    case VAULT_PERMISSION_PHASE_PROMPT:
+      if fresh {
+        let ticket = snapshot.ticket
+        if let prompt {
+          prompt { [weak self] granted in
+            let deliver: () -> Void = { self?.osCompleted(granted, ticket: ticket) }
+            if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
+          }
+        } else { _ = sendEvent(VAULT_LIFECYCLE_PERMISSION_FAILED, ticket) }
+      }
+    case VAULT_PERMISSION_PHASE_COMPLETE, VAULT_PERMISSION_PHASE_REVOKED:
+      if snapshot.outcome != 0 { finish(code: snapshot.outcome) }
+    default: break
+    }
+    let after = vault_permission_snapshot(0)
+    if after.ticket == snapshot.ticket && after.phase == snapshot.phase
+        && after.outcome == snapshot.outcome {
+      _ = sendEvent(VAULT_LIFECYCLE_EFFECTS_DONE, snapshot.ticket)
     }
   }
-  private let gate: IOSVaultStorageGate
-  private var current: Request?
-  init(gate: IOSVaultStorageGate) { self.gate = gate }
-  var isPending: Bool { current != nil }
-  func request(_ osRequest: (@escaping (Bool) -> Void) -> Void,
-               waitForForegroundReturn: Bool = false, reply: @escaping (Bool) -> Void) throws {
+
+  private func armCompleted(_ accepted: Bool, ticket: UInt64) {
     precondition(Thread.isMainThread)
-    guard current == nil else { throw IOSVaultFailure.busy }
-    let owner = try gate.reserveOwner()
-    let use: IOSVaultStorageGate.Use
-    do { use = try owner.acquireUse() } catch { owner.close(); throw error }
-    let request = Request(owner: owner, use: use, waitForForegroundReturn: waitForForegroundReturn, reply: reply)
-    current = request
-    osRequest { granted in
-      if Thread.isMainThread { self.receive(request, granted: granted) }
-      else { DispatchQueue.main.async { self.receive(request, granted: granted) } }
+    _ = sendEvent(accepted ? VAULT_LIFECYCLE_PERMISSION_ARMED
+                           : VAULT_LIFECYCLE_PERMISSION_FAILED, ticket)
+  }
+
+  private func osCompleted(_ granted: Bool, ticket: UInt64) {
+    precondition(Thread.isMainThread)
+    _ = sendEvent(granted ? VAULT_LIFECYCLE_PERMISSION_GRANTED
+                          : VAULT_LIFECYCLE_PERMISSION_DENIED, ticket)
+  }
+
+  private func finish(code: UInt32) {
+    guard !replied, let completion = reply else { return }
+    replied = true; reply = nil; prompt = nil
+    deliver(code: code, reply: completion)
+  }
+
+  private func deliver(code: UInt32, reply completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+    switch code {
+    case VAULT_LIFECYCLE_REPLY_PERMISSION_GRANTED: completion(.success(true))
+    case VAULT_LIFECYCLE_REPLY_PERMISSION_DENIED: completion(.success(false))
+    case VAULT_LIFECYCLE_REPLY_BUSY: completion(.failure(.busy))
+    case VAULT_LIFECYCLE_REPLY_INTERRUPTED: completion(.failure(.inactive))
+    default: completion(.failure(.unavailable))
     }
-  }
-  func willResignActive() {
-    precondition(Thread.isMainThread)
-    guard let current, current.waitForForegroundReturn, !current.interrupted else { return }
-    current.sawInactive = true
-    current.returnedToForeground = false
-  }
-  func didBecomeActive() {
-    precondition(Thread.isMainThread)
-    guard let current, current.sawInactive, !current.interrupted else { return }
-    current.returnedToForeground = true
-    finishIfReady(current)
-  }
-  func interrupt() {
-    precondition(Thread.isMainThread)
-    guard let current else { return }
-    current.interrupted = true
-    let reply = current.reply; current.reply = nil
-    reply?(false)
-    // The OS callback can still be outstanding. Keep both root and use.
-    finishIfReady(current)
-  }
-  private func receive(_ request: Request, granted: Bool) {
-    precondition(Thread.isMainThread)
-    guard current === request, !request.finished, request.granted == nil else { return }
-    request.granted = granted
-    finishIfReady(request)
-  }
-  private func finishIfReady(_ request: Request) {
-    precondition(Thread.isMainThread)
-    guard current === request, !request.finished, let granted = request.granted else { return }
-    // A first-use OS callback can arrive before the prompt's inactive/active
-    // callbacks. Keep the keyless exclusion until that foreground return.
-    guard request.interrupted || !request.waitForForegroundReturn || request.returnedToForeground else { return }
-    request.finished = true
-    let reply = request.reply; request.reply = nil
-    reply?(granted && !request.interrupted && request.use.isCurrent)
-    request.owner.close(); request.use.close()
-    current = nil
   }
 }
 

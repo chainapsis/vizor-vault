@@ -1,0 +1,425 @@
+use super::*;
+use crate::viewing_api::{auto_lock::AutoLock, owner};
+
+const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+
+fn clean() {
+    let mut state = owner().lock().unwrap();
+    state.camera_permission = CameraPermission::default();
+    state.auto_lock = AutoLock::default();
+    drop(state);
+    let result = vault_lifecycle_event(LIFECYCLE_ACTIVE, 0, FRONT, 0);
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+}
+
+fn at(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    vault_lifecycle_event(event, now, facts, arg)
+}
+
+fn ack(ticket: u64, now: u64) -> VaultLifecycleResult {
+    at(LIFECYCLE_EFFECTS_DONE, now, FRONT, ticket)
+}
+
+fn begin(now: u64) -> (u64, VaultLifecycleResult) {
+    let result = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        now,
+        FRONT,
+        VAULT_CAMERA_OS_NOT_DETERMINED,
+    );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.reply, 0);
+    assert_ne!(
+        result.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    let snapshot = vault_permission_snapshot(0);
+    assert_ne!(snapshot.ticket, 0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_ARM);
+    assert_eq!(snapshot.outcome, 0);
+    assert!((REQUEST_CODE_START..=REQUEST_CODE_END).contains(&snapshot.request_code));
+    (snapshot.ticket, result)
+}
+
+fn begin_acked(now: u64) -> u64 {
+    let (ticket, _) = begin(now);
+    assert_eq!(ack(ticket, now).status, VaultNativeStatus::Ok);
+    ticket
+}
+
+fn prompt(now: u64) -> u64 {
+    let ticket = begin_acked(now);
+    let armed = at(LIFECYCLE_PERMISSION_ARMED, now, FRONT, ticket);
+    assert_eq!(armed.status, VaultNativeStatus::Ok);
+    assert_ne!(
+        armed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.ticket, ticket);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_PROMPT);
+    assert_eq!(snapshot.outcome, 0);
+    assert_eq!(ack(ticket, now).status, VaultNativeStatus::Ok);
+    ticket
+}
+
+#[test]
+fn os_statuses_answer_without_a_prompt_and_respect_preflight() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    for (status, reply) in [
+        (VAULT_CAMERA_OS_AUTHORIZED, LIFECYCLE_REPLY_PERMISSION_GRANTED),
+        (VAULT_CAMERA_OS_DENIED, LIFECYCLE_REPLY_PERMISSION_DENIED),
+        (VAULT_CAMERA_OS_RESTRICTED, LIFECYCLE_REPLY_PERMISSION_DENIED),
+    ] {
+        let result = at(LIFECYCLE_PERMISSION_REQUEST, 0, FRONT, status);
+        assert_eq!((result.status, result.reply), (VaultNativeStatus::Ok, reply));
+        assert_eq!(result.effects, 0);
+        assert_eq!(vault_permission_snapshot(0).ticket, 0);
+    }
+    let invalid = at(LIFECYCLE_PERMISSION_REQUEST, 0, FRONT, 0);
+    assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(invalid.reply, 0);
+
+    let inactive = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        0,
+        VAULT_FACT_DEVICE_SAFE,
+        VAULT_CAMERA_OS_NOT_DETERMINED,
+    );
+    assert_eq!(inactive.reply, LIFECYCLE_REPLY_INTERRUPTED);
+    let faulty = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        0,
+        FRONT | VAULT_FACT_CLEANUP_FAULT,
+        VAULT_CAMERA_OS_NOT_DETERMINED,
+    );
+    assert_eq!(faulty.reply, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
+    let busy = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        0,
+        FRONT | VAULT_FACT_ROOT,
+        VAULT_CAMERA_OS_NOT_DETERMINED,
+    );
+    assert_eq!(busy.reply, LIFECYCLE_REPLY_BUSY);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+}
+
+#[test]
+fn first_use_waits_for_both_os_answer_and_foreground_return_in_either_order() {
+    let _guard = crate::global_c_abi_test_guard();
+    for order in ["callback-first", "pair-first", "callback-during-inactive"] {
+        clean();
+        let ticket = prompt(0);
+        if order == "callback-first" {
+            let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
+            assert_eq!(granted.status, VaultNativeStatus::Ok);
+            assert_eq!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+            assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_PROMPT);
+            // A foreground event before the alert's inactive half is not the return.
+            assert_eq!(
+                at(LIFECYCLE_ACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+                0
+            );
+            assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_PROMPT);
+        }
+        if order == "pair-first" {
+            let inactive = at(LIFECYCLE_INACTIVE, 1, FRONT, 0);
+            assert_eq!(
+                inactive.effects & LIFECYCLE_EFFECT_STOP,
+                0,
+                "the prompt's own inactivity must not end the waiting scan"
+            );
+            assert_eq!(
+                at(LIFECYCLE_ACTIVE, 1, FRONT, 0).effects
+                    & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+                0
+            );
+            assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_PROMPT);
+        }
+        if order == "callback-during-inactive" {
+            assert_eq!(at(LIFECYCLE_INACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_STOP, 0);
+        }
+        if order == "callback-first" {
+            let inactive = at(LIFECYCLE_INACTIVE, 2, FRONT, 0);
+            assert_eq!(inactive.effects & LIFECYCLE_EFFECT_STOP, 0);
+        } else if order == "pair-first" {
+            let granted = at(LIFECYCLE_PERMISSION_GRANTED, 2, FRONT, ticket);
+            assert_ne!(
+                granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+                0
+            );
+            let snapshot = vault_permission_snapshot(0);
+            assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+            assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_GRANTED);
+            assert_eq!(ack(ticket, 2).status, VaultNativeStatus::Ok);
+            assert_eq!(vault_permission_snapshot(0).ticket, 0);
+            continue;
+        } else {
+            let denied = at(LIFECYCLE_PERMISSION_DENIED, 2, FRONT, ticket);
+            assert_eq!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+            assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_PROMPT);
+        }
+        let active = at(LIFECYCLE_ACTIVE, 3, FRONT, 0);
+        assert_ne!(
+            active.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+            0
+        );
+        let snapshot = vault_permission_snapshot(0);
+        assert_eq!(snapshot.ticket, ticket);
+        assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+        assert_eq!(
+            snapshot.outcome,
+            if order == "callback-during-inactive" {
+                LIFECYCLE_REPLY_PERMISSION_DENIED
+            } else {
+                LIFECYCLE_REPLY_PERMISSION_GRANTED
+            }
+        );
+        assert_eq!(ack(ticket, 3).status, VaultNativeStatus::Ok);
+        assert_eq!(vault_permission_snapshot(0).ticket, 0);
+    }
+}
+
+#[test]
+fn android_order_arms_prompts_consumes_one_leave_hint_and_defers_its_callback() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    let ticket = prompt(0);
+    assert_eq!(vault_admission(VAULT_ADMIT_START, FRONT), VAULT_ADMISSION_BUSY);
+    let first_leave = at(LIFECYCLE_USER_LEAVE, 1, FRONT, 0);
+    assert_eq!(first_leave.status, VaultNativeStatus::Ok);
+    assert_ne!(first_leave.flags & LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, 0);
+    assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_PROMPT);
+    let second_leave = at(LIFECYCLE_USER_LEAVE, 2, FRONT, 0);
+    assert_eq!(second_leave.flags & LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, 0);
+    assert_ne!(second_leave.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_REVOKED);
+    assert_eq!(
+        vault_permission_snapshot(0).outcome,
+        LIFECYCLE_REPLY_INTERRUPTED
+    );
+    assert_eq!(ack(ticket, 2).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_REVOKED);
+    // The late OS callback only ends exclusion; it cannot grant.
+    let late = at(LIFECYCLE_PERMISSION_GRANTED, 3, FRONT, ticket);
+    assert_eq!(late.status, VaultNativeStatus::Ok);
+    assert_eq!(late.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = prompt(0);
+    let paused = at(LIFECYCLE_INACTIVE, 1, FRONT, 0);
+    assert_eq!(paused.effects & LIFECYCLE_EFFECT_STOP, 0);
+    let denied = at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket);
+    assert_eq!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_PROMPT);
+    let resumed = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
+    assert_ne!(resumed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_DENIED);
+    assert_eq!(ack(ticket, 2).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+}
+
+#[test]
+fn background_answers_inactive_keeps_exclusion_until_callback_and_repeats_unacked_effects() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    let ticket = prompt(0);
+    crate::viewing_api::set_auto_lock_delay_seconds(30);
+    let background = at(LIFECYCLE_BACKGROUND, 1, FRONT, 0);
+    assert_ne!(background.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.ticket, ticket);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_REVOKED);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_INTERRUPTED);
+    assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
+    assert_eq!(
+        at(LIFECYCLE_ACTIVE, 2, FRONT, 0).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_REVOKED);
+    assert_eq!(vault_admission(VAULT_ADMIT_START, FRONT), VAULT_ADMISSION_BUSY);
+    assert_eq!(
+        at(LIFECYCLE_USER_LOCK, 2, FRONT, 0).reply,
+        LIFECYCLE_REPLY_BUSY
+    );
+    assert_ne!(
+        at(LIFECYCLE_PERMISSION_REQUEST, 2, FRONT, VAULT_CAMERA_OS_NOT_DETERMINED).reply,
+        LIFECYCLE_REPLY_PERMISSION_GRANTED
+    );
+    assert_eq!(vault_permission_snapshot(0).ticket, ticket);
+    // The OS callback arrived after background: exclusion ends and no new reply.
+    assert_eq!(
+        at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket).effects
+            & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let (ticket, _) = begin(0);
+    // No EFFECTS_DONE yet: the next result repeats the same effect.
+    let repeated = at(LIFECYCLE_ACTIVE, 1, FRONT, 0);
+    assert_ne!(repeated.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(vault_permission_snapshot(0).phase, VAULT_PERMISSION_PHASE_ARM);
+    assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
+    let quiet = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
+    assert_eq!(quiet.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+}
+
+#[test]
+fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_rewrite() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    let ticket = prompt(0);
+    assert_eq!(
+        at(LIFECYCLE_USER_LOCK, 1, FRONT, 0).reply,
+        LIFECYCLE_REPLY_BUSY
+    );
+    let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
+    assert_eq!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let duplicate = at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket);
+    assert_eq!(duplicate.status, VaultNativeStatus::Ok);
+    assert_eq!(duplicate.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let background = at(LIFECYCLE_BACKGROUND, 2, FRONT, 0);
+    assert_ne!(
+        background.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.ticket, ticket);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_INTERRUPTED);
+    assert_eq!(ack(ticket, 2).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+    let late = at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket);
+    assert_eq!(late.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = prompt(0);
+    assert_eq!(
+        at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket).effects
+            & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    assert_eq!(
+        at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket).effects
+            & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    assert_eq!(
+        at(LIFECYCLE_INACTIVE, 2, FRONT, 0).effects & LIFECYCLE_EFFECT_STOP,
+        0
+    );
+    let active = at(LIFECYCLE_ACTIVE, 3, FRONT, 0);
+    assert_ne!(active.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_GRANTED);
+    assert_eq!(ack(ticket, 3).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let (ticket, _) = begin(0);
+    assert_eq!(ack(ticket, 0).status, VaultNativeStatus::Ok);
+    let leave = at(LIFECYCLE_USER_LEAVE, 1, FRONT, 0);
+    assert_eq!(leave.flags & LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, 0);
+    assert_ne!(leave.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_INTERRUPTED);
+    assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    crate::viewing_api::set_auto_lock_delay_seconds(30);
+    let ticket = prompt(0);
+    assert_ne!(
+        at(LIFECYCLE_BACKGROUND, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
+    let inactive = at(LIFECYCLE_INACTIVE, 2, FRONT, 0);
+    assert_ne!(
+        inactive.effects & LIFECYCLE_EFFECT_STOP,
+        0,
+        "a revoked prompt awaiting its late callback does not pause work"
+    );
+    assert_eq!(
+        vault_permission_snapshot(0).phase,
+        VAULT_PERMISSION_PHASE_REVOKED
+    );
+    assert_eq!(
+        at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+}
+
+#[test]
+fn arm_window_expires_and_rejects_late_arming_and_failure_clears() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    let (ticket, started) = begin(1_000);
+    assert_eq!(started.wake_ms, PERMISSION_ARM_WINDOW_MS);
+    assert_eq!(ack(ticket, 1_000).status, VaultNativeStatus::Ok);
+    let almost = at(
+        LIFECYCLE_WAKE,
+        1_000 + PERMISSION_ARM_WINDOW_MS - 1,
+        FRONT,
+        0,
+    );
+    assert_eq!(almost.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(almost.wake_ms, 1);
+    let expired = at(LIFECYCLE_WAKE, 1_000 + PERMISSION_ARM_WINDOW_MS, FRONT, 0);
+    assert_ne!(expired.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(
+        snapshot.outcome,
+        LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE
+    );
+    assert_eq!(ack(ticket, 1_000 + PERMISSION_ARM_WINDOW_MS).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let (ticket, _) = begin(0);
+    assert_eq!(ack(ticket, 0).status, VaultNativeStatus::Ok);
+    let late = at(
+        LIFECYCLE_PERMISSION_ARMED,
+        PERMISSION_ARM_WINDOW_MS,
+        FRONT,
+        ticket,
+    );
+    assert_ne!(late.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        vault_permission_snapshot(0).outcome,
+        LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE
+    );
+    assert_eq!(ack(ticket, PERMISSION_ARM_WINDOW_MS).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = begin_acked(0);
+    let failed = at(LIFECYCLE_PERMISSION_FAILED, 1, FRONT, ticket);
+    assert_ne!(failed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        vault_permission_snapshot(0).outcome,
+        LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE
+    );
+    assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+    // Stale events cannot affect a fresh request.
+    let next = begin_acked(2);
+    assert_ne!(next, ticket);
+    let stale = at(LIFECYCLE_PERMISSION_GRANTED, 3, FRONT, ticket);
+    assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(vault_permission_snapshot(0).ticket, next);
+    assert_eq!(at(LIFECYCLE_PERMISSION_FAILED, 4, FRONT, next).status, VaultNativeStatus::Ok);
+    assert_eq!(ack(next, 4).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+}

@@ -14781,6 +14781,126 @@ extension VaultTests {
     }
   }
 
+  private func cameraPermissionBridgeFixture(
+    _ messenger: NativeBridgeTestMessenger,
+    armed: @escaping () -> Void = {}
+  ) -> (NativeBridge, () -> ((Bool) -> Void)?) {
+    let bridge = VaultTests.signingBridgeFixture(
+      admission: IOSRustAdmission(), storageGate: IOSVaultStorageGate())
+    var access: ((Bool) -> Void)?
+    messenger.outboundReply = { call, reply in
+      if call.method == "cameraPermissionTicketArmed" {
+        let fields = call.arguments as? [String: Any] ?? [:]
+        XCTAssertEqual(Set(fields.keys), ["version"])
+        XCTAssertEqual(fields["version"] as? Int, 1)
+        armed()
+        reply(["version": 1, "accepted": true])
+      } else { reply(nil) }
+    }
+    onMain {
+      bridge.testCameraAuthorizationStatus = .notDetermined
+      bridge.testRequestCameraAccess = { access = $0 }
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    return (bridge, { access })
+  }
+
+  func testNativeCameraPermissionArmsPromptAndKeepsAlertPairWaiting() {
+    let messenger = NativeBridgeTestMessenger()
+    var armed = 0
+    let (bridge, access) = cameraPermissionBridgeFixture(messenger) { armed += 1 }
+    var outcome: Result<Bool, IOSVaultFailure>?
+    onMain {
+      bridge.requestCameraPermission { outcome = $0 }
+    }
+    XCTAssertEqual(armed, 1, "Rust arms the Dart permission handshake")
+    XCTAssertNotNil(access())
+    XCTAssertNil(outcome, "The OS prompt has not answered yet")
+    onMain { access()?(true) }
+    XCTAssertNil(outcome, "A first-use answer waits for the alert's foreground return")
+    onMain { bridge.willResignActive() }
+    XCTAssertNil(outcome)
+    onMain {
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    if case .success(true)? = outcome {} else { XCTFail("Expected a granted permission") }
+    XCTAssertEqual(vault_permission_snapshot(0).ticket, 0)
+  }
+
+  func testNativeCameraPermissionAlertPairBeforeCallbackStillWaitsForOs() {
+    let messenger = NativeBridgeTestMessenger()
+    var armed = 0
+    let (bridge, access) = cameraPermissionBridgeFixture(messenger) { armed += 1 }
+    var outcome: Result<Bool, IOSVaultFailure>?
+    onMain {
+      bridge.requestCameraPermission { outcome = $0 }
+    }
+    XCTAssertEqual(armed, 1)
+    onMain { bridge.willResignActive() }
+    XCTAssertNil(outcome, "The alert's own inactive half cannot end the request")
+    onMain {
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    XCTAssertNil(outcome, "The active half still waits for the OS answer")
+    onMain { access()?(true) }
+    if case .success(true)? = outcome {} else { XCTFail("Expected a granted permission") }
+    XCTAssertEqual(vault_permission_snapshot(0).ticket, 0)
+  }
+
+  func testNativeCameraPermissionBackgroundAnswersInactiveUntilLateCallback() {
+    let messenger = NativeBridgeTestMessenger()
+    var armed = 0
+    let (bridge, access) = cameraPermissionBridgeFixture(messenger) { armed += 1 }
+    var outcome: Result<Bool, IOSVaultFailure>?
+    onMain {
+      bridge.requestCameraPermission { outcome = $0 }
+    }
+    XCTAssertEqual(armed, 1)
+    XCTAssertNotNil(access())
+    onMain {
+      bridge.testAllScenesBackground = { true }
+      bridge.willResignActive()
+      bridge.didEnterBackground()
+    }
+    if case .failure(.inactive)? = outcome {} else {
+      XCTFail("Background during the prompt must answer camera_inactive")
+    }
+    let ticket = vault_permission_snapshot(0).ticket
+    XCTAssertNotEqual(ticket, 0, "The OS callback still owns exclusion")
+    onMain { access()?(true) }
+    XCTAssertEqual(vault_permission_snapshot(0).ticket, 0)
+    if case .failure(.inactive)? = outcome {} else {
+      XCTFail("A late grant cannot replace the inactive answer")
+    }
+  }
+
+  func testNativeCameraPermissionDeniedStatusDoesNotArmOrPrompt() {
+    let messenger = NativeBridgeTestMessenger()
+    var armed = 0
+    messenger.outboundReply = { call, reply in
+      if call.method == "cameraPermissionTicketArmed" { armed += 1 }
+      reply(nil)
+    }
+    let bridge = VaultTests.signingBridgeFixture(
+      admission: IOSRustAdmission(), storageGate: IOSVaultStorageGate())
+    var accessCalled = false
+    var outcome: Result<Bool, IOSVaultFailure>?
+    onMain {
+      bridge.testCameraAuthorizationStatus = .denied
+      bridge.testRequestCameraAccess = { _ in accessCalled = true }
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+      bridge.requestCameraPermission { outcome = $0 }
+    }
+    if case .success(false)? = outcome {} else { XCTFail("Expected denied without a prompt") }
+    XCTAssertEqual(armed, 0)
+    XCTAssertFalse(accessCalled)
+    XCTAssertEqual(vault_permission_snapshot(0).ticket, 0)
+  }
+
 }
 
 // Coordinator fault tests explicitly release the new observer/consume gate;

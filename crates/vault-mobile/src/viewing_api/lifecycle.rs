@@ -14,6 +14,7 @@ use super::{
     address_flow::{self, LIFECYCLE_EFFECTS_DONE, LIFECYCLE_SCAN_START},
     admission::*,
     auto_lock::{AutoLockDecision, AutoLockEvent},
+    camera_permission::{self, LIFECYCLE_EFFECT_PERMISSION_CHANGED},
     *,
 };
 
@@ -103,11 +104,17 @@ pub const LIFECYCLE_REPLY_ROUND_HIDDEN: u32 = 11;
 pub const LIFECYCLE_REPLY_ROUND_REVIEW: u32 = 12;
 /// The round signed.
 pub const LIFECYCLE_REPLY_ROUND_RESPONSE: u32 = 13;
+/// Rust decided a camera permission answer from the OS authorization status.
+pub const LIFECYCLE_REPLY_PERMISSION_GRANTED: u32 = 14;
+pub const LIFECYCLE_REPLY_PERMISSION_DENIED: u32 = 15;
+pub const LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE: u32 = 16;
 
 /// Auto-lock admits protected work in this foreground.
 pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
 /// Run one `DRAIN` on the native worker now.
 pub const LIFECYCLE_FLAG_DRAIN: u32 = 2;
+/// The pending permission prompt consumed this Android leave hint.
+pub const LIFECYCLE_FLAG_USER_LEAVE_CONSUMED: u32 = 4;
 
 const LOCK_EFFECTS: u32 =
     LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_PUBLISH;
@@ -174,11 +181,27 @@ pub extern "C" fn vault_lifecycle_event(
         if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
-        if (LIFECYCLE_SCAN_START..=LIFECYCLE_EFFECTS_DONE).contains(&event) {
+        if event == LIFECYCLE_EFFECTS_DONE {
+            let permission = healthy_lock()
+                .ok()
+                .is_some_and(|owner| owner.camera_permission.awaits_effect(arg));
+            if permission {
+                return camera_permission::event(event, now_ms, facts, arg);
+            }
             return address_flow::event(event, now_ms, facts, arg);
+        }
+        if (LIFECYCLE_SCAN_START..LIFECYCLE_EFFECTS_DONE).contains(&event) {
+            return address_flow::event(event, now_ms, facts, arg);
+        }
+        if (camera_permission::LIFECYCLE_PERMISSION_REQUEST
+            ..=camera_permission::LIFECYCLE_USER_LEAVE)
+            .contains(&event)
+        {
+            return camera_permission::event(event, now_ms, facts, arg);
         }
         let mut result = lifecycle_event(event, now_ms, facts, arg);
         address_flow::follow(now_ms, &mut result);
+        camera_permission::follow(event, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -252,6 +275,9 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
     let was_foreground = owner.auto_lock.is_foreground();
     let decision = decide(owner, event, now_ms, device_safe);
+    owner
+        .camera_permission
+        .observe(event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
@@ -281,6 +307,11 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         }
     }
     result.effects = effects(owner, event, facts, arg != 0, &decision);
+    if owner.camera_permission.has_pending_effect()
+        && result.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED == 0
+    {
+        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+    }
     if event == AutoLockEvent::Wake {
         let round = crate::round_api::flow::wake(owner, now_ms, arg);
         result.effects |= round.effects;
@@ -335,10 +366,11 @@ fn effects(
     if facts & VAULT_FACT_CAMERA_RETAINED == 0 {
         effects |= LIFECYCLE_EFFECT_RELEASE_CAMERA;
     }
-    // Retained work keeps its exact operation, and the OS permission prompt is
-    // itself the reason for this inactivity. A Lock in a foreground that stays
-    // on screen retires registered work and resumes after it drains.
-    let prompt = inactive && !decision.lock && facts & VAULT_FACT_PERMISSION_PROMPT != 0;
+    // Retained work keeps its exact operation, and Rust's pending camera
+    // permission prompt is the reason for this inactivity. A Lock in a
+    // foreground that stays on screen retires registered work and resumes after
+    // it drains.
+    let prompt = inactive && !decision.lock && owner.camera_permission.pending();
     let stays = event == AutoLockEvent::LockNow
         && !screen_lost
         && facts & VAULT_FACT_DEVICE_SAFE != 0
@@ -380,6 +412,7 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.auto_lock.grace_ms(now_ms))
         .chain(owner.address_flows.wake(now_ms))
         .chain(owner.session_control.hold_wake())
+        .chain(owner.camera_permission.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()

@@ -180,7 +180,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var multiWalletForegroundResumePending = false
   private var multiWalletCleanupFault = false
   var storageGate: IOSVaultStorageGate { vault.storageGate }
-  private(set) lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
+  private(set) lazy var cameraPermission = IOSCameraPermissionBridge(
+    sendEvent: { [weak self] event, arg in self?.lifecycle.send(event, arg) },
+    channel: { [weak self] in self?.channel })
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
@@ -555,7 +557,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   /// Native work that Rust's registry cannot describe on its own.
   private var nativeOperationActive: Bool {
-    vault.isBusy || storageGate.removalPending || cameraPermission.isPending || recoveryAdmission.isBusy ||
+    vault.isBusy || storageGate.removalPending || recoveryAdmission.isBusy ||
       phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
@@ -583,10 +585,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     nativeFacts(foreground: lifecycleGate.foregroundActive) | Self.facts([
       (VAULT_FACT_ROOT_REGISTERED, storageGate.currentOwner.map(privateWorkEffects.ownsRoot) ?? false),
       (VAULT_FACT_OPERATION, walletAttempt != nil || walletPasscodeChange != nil || responseDisplayId != nil),
-      (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations || cameraPermission.isPending),
+      (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations),
       (VAULT_FACT_UNREGISTERED, credentialOperations.hasPrivateWork && !privateWorkEffects.hasWork),
       (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
-      (VAULT_FACT_PERMISSION_PROMPT, cameraPermission.isPending),
     ])
   }
   /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
@@ -798,6 +799,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private var testPresentationSafe: (() -> Bool)?
   private var testCameraAuthorized: (() -> Bool)?
+  var testCameraAuthorizationStatus: AVAuthorizationStatus?
+  var testRequestCameraAccess: (((Bool) -> Void) -> Void)?
   private var testInventory: (() -> IOSVaultInventory)?
   private var testInventoryObservation: (() -> IOSVaultInventoryObservation)?
   private var testCapacityReached: (() throws -> Bool)?
@@ -934,6 +937,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   var cameraAuthorizationStatus: AVAuthorizationStatus {
     #if DEBUG
+    if let testCameraAuthorizationStatus { return testCameraAuthorizationStatus }
     if let testCameraAuthorized { return testCameraAuthorized() ? .authorized : .denied }
     #endif
     return AVCaptureDevice.authorizationStatus(for: .video)

@@ -251,7 +251,9 @@ pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> 
     let begun = (|| -> Result<Result<u64, u32>, VaultNativeStatus> {
         let _gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
-        if user_lock_refused(facts, owner.private_work.kinds()) {
+        if user_lock_refused(facts, owner.private_work.kinds())
+            || owner.camera_permission.busy()
+        {
             let fault =
                 facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.session_control.cleanup_faulted();
             return Ok(Err(if fault && facts & VAULT_FACT_FOREGROUND != 0 {

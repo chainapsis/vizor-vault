@@ -48,11 +48,9 @@ pub const VAULT_FACT_UNCOVERED: u32 = 512;
 pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
 /// The answer is for a read that was interrupted after it began.
 pub const VAULT_FACT_STALE: u32 = 2048;
-/// The OS camera permission prompt is what took the foreground.
-pub const VAULT_FACT_PERMISSION_PROMPT: u32 = 4096;
 /// The camera belongs to registered work, which still owes its exact stop.
 pub const VAULT_FACT_CAMERA_RETAINED: u32 = 8192;
-pub(super) const KNOWN_FACTS: u32 = 16383;
+pub(super) const KNOWN_FACTS: u32 = (1 << 12) - 1 | VAULT_FACT_CAMERA_RETAINED;
 
 pub(super) fn decide_start(owner: &ViewingOwner, facts: u32) -> u32 {
     decide(owner, VAULT_ADMIT_START, facts)
@@ -94,6 +92,7 @@ fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
         VAULT_ADMISSION_INACTIVE
     } else if session.admission_blocked()
         || owner.wallet_transition
+        || owner.camera_permission.busy()
         || facts & blocking != 0
         || owner.private_work.kinds() & !(CREDENTIAL | allowed) != 0
     {
