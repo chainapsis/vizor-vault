@@ -110,8 +110,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             runCatching(delivery)
             return
         }
-        // No original hidden ACK is evidence that a separate native image disappeared.
-        if (!activity.frozenPreview.clear(scope.id) || !activity.frozenPreview.absent(scope.id)) { scope.owner.block(); return }
         // A selected cleanup may race the automatic delivery receipt. Retain
         // the same root until the unified close/drained-hidden barrier joins it.
         if (activity.unifiedScans.owns(scope.id)) {
@@ -203,7 +201,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         when (effect) {
             LifecycleEffect.COVER -> appPrivacyCover.selectionTransition(selectionRetired = true)
             LifecycleEffect.RETIRE -> {
-                activity.frozenPreview.clearAll()
                 activity.scanSession.currentCapture?.pauseTorch()
                 requestKeepAwake.revokeAll()
                 qrPresentation.revokeAll()

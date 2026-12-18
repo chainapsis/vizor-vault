@@ -181,7 +181,7 @@
       "e2e:com.keplr.vizor.vault.E2ECameraReviewObservationTest/retainedObservationDoesNotFollowLaterMapChanges",
       "e2e:com.keplr.vizor.vault.E2ECameraReviewObservationTest/retired128ByteBindingCannotBeAcceptedAsTheCurrentHash",
       "e2e:com.keplr.vizor.vault.E2ERasterPreviewTest/closingBeforePostedDrawWitnessCannotReviveTheOldView",
-      "e2e:com.keplr.vizor.vault.E2ERasterPreviewTest/publicRasterExercisesNormalBoundedNativeCopyWithoutClaimingACameraFrame",
+      "e2e:com.keplr.vizor.vault.E2ERasterPreviewTest/publicRasterDrawsOnlyAfterPostedFrameAndReportsNoCameraEvidence",
       "e2e:com.keplr.vizor.vault.E2ERoundRuntimeDiagnosticTest/currentRoundFacadeCanBeObservedWithoutTheRetiredFlatOperationField",
       "e2e:com.keplr.vizor.vault.E2EUnifiedAddressReleaseTest/cleanupFaultCannotBecomeReleaseReady",
       "e2e:com.keplr.vizor.vault.E2EUnifiedAddressReleaseTest/consecutiveReleasedCapturesRetainTheirOwnEvidenceBeyondEightOperations",
