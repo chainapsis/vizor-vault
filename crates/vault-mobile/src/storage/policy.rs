@@ -5,9 +5,9 @@
 use std::{ffi::CStr, io, sync::Mutex};
 
 use super::{
-    VAULT_POLICY_OP_BOOTSTRAP, VAULT_POLICY_OP_READ, VAULT_POLICY_OP_SET,
-    VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
-    files::Directory, with_policy,
+    VAULT_POLICY_OP_BOOTSTRAP, VAULT_POLICY_OP_READ, VAULT_POLICY_OP_READ_CACHED,
+    VAULT_POLICY_OP_SET, VAULT_POLICY_SETTING_AUTO_LOCK,
+    VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, files::Directory, with_policy,
 };
 use crate::{
     native_api::VaultNativeStatus,
@@ -69,10 +69,28 @@ impl PolicyOwner {
         result
     }
 
-    fn read_auto_lock(&self) -> (VaultNativeStatus, u32) {
+    fn read_auto_lock(&mut self) -> (VaultNativeStatus, u32) {
+        match self.auto_lock {
+            AutoLockState::Ready(delay) => (VaultNativeStatus::Ok, delay),
+            AutoLockState::Failed => self.load_auto_lock(),
+            AutoLockState::Unloaded => (VaultNativeStatus::Unavailable, 0),
+        }
+    }
+
+    /// Memory-only read for native observers on the main thread. Never reads
+    /// the file; the worker-thread bootstrap owns loading.
+    fn read_cached_auto_lock(&self) -> (VaultNativeStatus, u32) {
         match self.auto_lock {
             AutoLockState::Ready(delay) => (VaultNativeStatus::Ok, delay),
             AutoLockState::Unloaded | AutoLockState::Failed => (VaultNativeStatus::Unavailable, 0),
+        }
+    }
+
+    fn read_cached_one_time(&self) -> (VaultNativeStatus, u32) {
+        if self.one_time.initialized && !self.one_time.unavailable {
+            (VaultNativeStatus::Ok, u32::from(self.one_time.acknowledged))
+        } else {
+            (VaultNativeStatus::Unavailable, 0)
         }
     }
 
@@ -117,9 +135,9 @@ impl PolicyOwner {
         }
     }
 
-    fn set_one_time(&mut self, enabled: bool) -> (VaultNativeStatus, u32) {
+    fn set_one_time(&mut self, enabled: bool, facts: u32) -> (VaultNativeStatus, u32) {
         // Refuse before any bootstrap, publication or file write changes state.
-        let idle = viewing_api::with_experimental_policy_update(|| Ok(()));
+        let idle = viewing_api::with_experimental_policy_update(Some(facts), || Ok(()));
         if idle != VaultNativeStatus::Ok {
             return (idle, 0);
         }
@@ -252,9 +270,12 @@ fn apply_loaded_auto_lock(result: Result<u32, ()>) -> (VaultNativeStatus, u32) {
     }
 }
 
-fn set_auto_lock(owner: &mut PolicyOwner, value: u32) -> (VaultNativeStatus, u32) {
+fn set_auto_lock(owner: &mut PolicyOwner, value: u32, facts: u32) -> (VaultNativeStatus, u32) {
     if !valid_delay(value) {
         return (VaultNativeStatus::InvalidInput, 0);
+    }
+    if facts & viewing_api::admission::VAULT_FACT_FOREGROUND == 0 {
+        return (VaultNativeStatus::Unavailable, 0);
     }
     let record = [RECORD_VERSION, value as u8];
     let outcome = with_policy(|directory| {
@@ -283,12 +304,20 @@ pub(super) fn storage_installed() {
     let _ = owner.load_auto_lock();
 }
 
-pub(crate) fn policy_setting(setting: u32, op: u32, value: u32) -> (VaultNativeStatus, u32) {
+pub(crate) fn policy_setting(
+    setting: u32,
+    op: u32,
+    value: u32,
+    facts: u32,
+) -> (VaultNativeStatus, u32) {
     match setting {
         VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION => {
             if !matches!(
                 op,
-                VAULT_POLICY_OP_BOOTSTRAP | VAULT_POLICY_OP_READ | VAULT_POLICY_OP_SET
+                VAULT_POLICY_OP_BOOTSTRAP
+                    | VAULT_POLICY_OP_READ
+                    | VAULT_POLICY_OP_READ_CACHED
+                    | VAULT_POLICY_OP_SET
             ) {
                 return (VaultNativeStatus::InvalidInput, 0);
             }
@@ -301,14 +330,18 @@ pub(crate) fn policy_setting(setting: u32, op: u32, value: u32) -> (VaultNativeS
             match op {
                 VAULT_POLICY_OP_BOOTSTRAP => owner.bootstrap_one_time(),
                 VAULT_POLICY_OP_READ => owner.read_one_time(),
-                VAULT_POLICY_OP_SET => owner.set_one_time(value == 1),
+                VAULT_POLICY_OP_READ_CACHED => owner.read_cached_one_time(),
+                VAULT_POLICY_OP_SET => owner.set_one_time(value == 1, facts),
                 _ => (VaultNativeStatus::InvalidInput, 0),
             }
         }
         VAULT_POLICY_SETTING_AUTO_LOCK => {
             if !matches!(
                 op,
-                VAULT_POLICY_OP_BOOTSTRAP | VAULT_POLICY_OP_READ | VAULT_POLICY_OP_SET
+                VAULT_POLICY_OP_BOOTSTRAP
+                    | VAULT_POLICY_OP_READ
+                    | VAULT_POLICY_OP_READ_CACHED
+                    | VAULT_POLICY_OP_SET
             ) {
                 return (VaultNativeStatus::InvalidInput, 0);
             }
@@ -318,7 +351,8 @@ pub(crate) fn policy_setting(setting: u32, op: u32, value: u32) -> (VaultNativeS
             match op {
                 VAULT_POLICY_OP_BOOTSTRAP => owner.load_auto_lock(),
                 VAULT_POLICY_OP_READ => owner.read_auto_lock(),
-                VAULT_POLICY_OP_SET => set_auto_lock(&mut owner, value),
+                VAULT_POLICY_OP_READ_CACHED => owner.read_cached_auto_lock(),
+                VAULT_POLICY_OP_SET => set_auto_lock(&mut owner, value, facts),
                 _ => (VaultNativeStatus::InvalidInput, 0),
             }
         }

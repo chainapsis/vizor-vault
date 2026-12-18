@@ -237,7 +237,7 @@ extension NativeBridge {
       }
       routing.policySetting(
         VAULT_POLICY_SETTING_AUTO_LOCK, set ? VAULT_POLICY_OP_SET : VAULT_POLICY_OP_READ,
-        UInt32(requested ?? 0)
+        UInt32(requested ?? 0), facts: set ? routing.policyFacts() : 0
       ) { status, delay in
         if status == VAULT_STATUS_OK {
           result(["version": 1, "delaySeconds": Int(delay)])
@@ -286,7 +286,8 @@ extension NativeBridge {
       routing.policySetting(
         VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
         set ? VAULT_POLICY_OP_SET : VAULT_POLICY_OP_READ,
-        set ? (enabled == true ? 1 : 0) : 0
+        set ? (enabled == true ? 1 : 0) : 0,
+        facts: set ? routing.policyFacts() : 0
       ) { status, value in
         result(Self.experimentalResponse(status, value))
       }

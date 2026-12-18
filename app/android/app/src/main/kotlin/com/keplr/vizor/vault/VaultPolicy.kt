@@ -92,8 +92,6 @@ internal class AndroidRustAdmission {
         if (ticket != generation) null else body()
     }
 
-    fun <T> withPolicyBarrier(body: () -> T): T = synchronized(lock) { body() }
-
     fun <T> transition(body: () -> T): T = synchronized(lock) {
         generation++
         body()

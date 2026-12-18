@@ -684,7 +684,10 @@ pub(crate) fn auto_lock_delay_for_test() -> u64 {
 }
 
 /// Uses the established viewing-then-session lock order, without seed access.
+/// `facts` adds the native START admission check used before a setting
+/// publishes OFF; bootstrap publication passes `None`.
 pub(super) fn with_experimental_policy_update(
+    facts: Option<u32>,
     update: impl FnOnce() -> Result<(), VaultNativeStatus>,
 ) -> VaultNativeStatus {
     let viewing = match healthy_lock() {
@@ -693,6 +696,16 @@ pub(super) fn with_experimental_policy_update(
     };
     if viewing.round.worker_faulted() {
         return VaultNativeStatus::Internal;
+    }
+    if let Some(facts) = facts {
+        if facts & !admission::KNOWN_FACTS != 0 {
+            return VaultNativeStatus::InvalidInput;
+        }
+        match admission::decide_start(&viewing, facts) {
+            admission::VAULT_ADMISSION_OK => {}
+            admission::VAULT_ADMISSION_STORAGE => return VaultNativeStatus::Unavailable,
+            _ => return VaultNativeStatus::Pending,
+        }
     }
     if selection_mutation_pending(&viewing)
         || viewing.round.closing.is_some()

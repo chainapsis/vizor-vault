@@ -192,7 +192,7 @@ class WorkLogObserver {
 class WorkNativeBridge {
     @Implementation fun call(payload: ByteArray): ByteArray = LifecycleResetTestBridge().call(payload)
     @Implementation fun storageInstall(area: Int, path: ByteArray): Int = VaultStatusCode.OK
-    @Implementation fun policySetting(setting: Int, op: Int, value: Int): Long {
+    @Implementation fun policySetting(setting: Int, op: Int, value: Int, facts: Int): Long {
         if (setting == PolicySetting.AUTO_LOCK) {
             if (op == PolicyOp.SET) autoLockDelay = value
             return (VaultStatusCode.OK.toLong() shl 32) or autoLockDelay.toLong()
