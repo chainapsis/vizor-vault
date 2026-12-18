@@ -1115,12 +1115,12 @@ fn commit_refuses_changed_document_or_counter_on_disk() {
         let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
         assert_eq!(refused.code, STALE, "alter_document={alter_document}");
         assert_eq!(
-            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
             Some(disk_counter),
             "alter_document={alter_document}"
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
             Some(disk_document),
             "alter_document={alter_document}"
         );
@@ -1170,20 +1170,20 @@ fn commit_retry_covers_counter_and_document_faults_for_rename_missing_counter() 
         assert_eq!(failed.extra.as_slice(), &[UNCHANGED], "mode {mode}");
         assert_eq!(
             crate::storage::with_wallet(|files| files.document())
-                .unwrap()
+                .unwrap().map(|value| value.to_vec())
                 .as_deref(),
             Some(added.doc.as_slice()),
             "mode {mode}"
         );
         if mode == 0 {
             assert_eq!(
-                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
                 None,
                 "failure before the counter rename leaves the missing counter missing"
             );
         } else {
             assert_eq!(
-                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
                 Some(staged.counter.clone()),
                 "mode {mode}"
             );
@@ -1196,12 +1196,12 @@ fn commit_retry_covers_counter_and_document_faults_for_rename_missing_counter() 
             "mode {mode}"
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
             Some(staged.doc.clone()),
             "mode {mode}"
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
             Some(staged.counter.clone()),
             "mode {mode}"
         );
@@ -1241,7 +1241,7 @@ fn commit_retry_covers_counter_and_document_faults_for_passcode_change() {
             ],
         );
         assert_eq!(prepared.code, PENDING);
-        let before_commit = crate::storage::with_wallet(|files| files.counter()).unwrap();
+        let before_commit = crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec());
         match mode {
             0 => arm_fault(FaultStage::BeforeRename, || {
                 Err(std::io::Error::other("injected counter failure"))
@@ -1257,19 +1257,19 @@ fn commit_retry_covers_counter_and_document_faults_for_passcode_change() {
         assert_eq!(failed.code, STORAGE, "mode {mode}");
         assert_eq!(failed.extra.as_slice(), &[UNCHANGED], "mode {mode}");
         assert_eq!(
-            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
             Some(old.doc.clone()),
             "mode {mode}"
         );
         if mode == 0 {
             assert_eq!(
-                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
                 before_commit,
                 "mode 0"
             );
         } else {
             assert_eq!(
-                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
                 Some(prepared.counter.clone()),
                 "mode {mode}"
             );
@@ -1282,12 +1282,12 @@ fn commit_retry_covers_counter_and_document_faults_for_passcode_change() {
             "mode {mode}"
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
             Some(prepared.doc.clone()),
             "mode {mode}"
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
             Some(prepared.counter.clone()),
             "mode {mode}"
         );
@@ -1326,7 +1326,7 @@ fn commit_retry_covers_counter_faults_for_wrong_pin() {
             ],
         );
         assert_eq!(prepared.code, PENDING);
-        let before_commit = crate::storage::with_wallet(|files| files.counter()).unwrap();
+        let before_commit = crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec());
         match mode {
             0 => arm_fault(FaultStage::BeforeRename, || {
                 Err(std::io::Error::other("injected counter failure"))
@@ -1339,19 +1339,19 @@ fn commit_retry_covers_counter_faults_for_wrong_pin() {
         assert_eq!(failed.code, STORAGE, "mode {mode}");
         assert_eq!(failed.extra.as_slice(), &[UNCHANGED], "mode {mode}");
         assert_eq!(
-            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
             Some(added.doc.clone()),
             "mode {mode}"
         );
         if mode == 0 {
             assert_eq!(
-                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
                 before_commit,
                 "mode 0"
             );
         } else {
             assert_eq!(
-                crate::storage::with_wallet(|files| files.counter()).unwrap(),
+                crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
                 Some(prepared.counter.clone()),
                 "mode 1"
             );
@@ -1360,12 +1360,12 @@ fn commit_retry_covers_counter_faults_for_wrong_pin() {
         assert_eq!(retried.code, OK, "mode {mode}");
         assert_eq!(retried.extra.as_slice(), &[UNCHANGED], "mode {mode}");
         assert_eq!(
-            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
             Some(added.doc.clone()),
             "mode {mode}"
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
             Some(prepared.counter.clone()),
             "mode {mode}"
         );
@@ -1478,13 +1478,25 @@ fn validate_refuses_staged_entry_and_skips_missing_document_discard() {
         ],
     );
     assert_eq!(staged.code, PENDING);
-    let before = crate::storage::with_wallet(|files| Ok((files.document()?.unwrap(), files.counter()?.unwrap()))).unwrap();
+    let before = crate::storage::with_wallet(|files| {
+        Ok((
+            files.document()?.unwrap().to_vec(),
+            files.counter()?.unwrap().to_vec(),
+        ))
+    })
+    .unwrap();
     let refused = call(
         8,
         [&root, &[], &[], &[], &[], &clock(), &[], &[]],
     );
     assert_eq!(refused.code, PENDING);
-    let after = crate::storage::with_wallet(|files| Ok((files.document()?.unwrap(), files.counter()?.unwrap()))).unwrap();
+    let after = crate::storage::with_wallet(|files| {
+        Ok((
+            files.document()?.unwrap().to_vec(),
+            files.counter()?.unwrap().to_vec(),
+        ))
+    })
+    .unwrap();
     assert_eq!(before, after);
     assert!(gate().unwrap().entry.is_some());
     call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
@@ -1502,7 +1514,7 @@ fn validate_refuses_staged_entry_and_skips_missing_document_discard() {
     let validated = call(8, [&root, &[], &[], &[], &[], &clock(), &[], &[]]);
     assert_eq!(validated.code, OK);
     assert_eq!(
-        crate::storage::with_wallet(|files| files.counter()).unwrap(),
+        crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
         Some(damaged)
     );
     assert!(crate::storage::with_wallet(|files| Ok(files.is_uncertain())).unwrap());

@@ -504,7 +504,8 @@ typedef struct VaultNativeFinishResult {
  * byte: 0 unchanged, 1 committed-changed, 2 uncertain, 3 unknown handle. A cancel
  * of an unknown handle answers unknown (never proof of unchanged), while the last
  * retired handle remembers its real result. Cancel takes only token field 6 and
- * answers ok with that result byte; pending drains answer pending.
+ * answers ok with that result byte; pending drains answer pending. A commit
+ * reply without an extra result byte means uncertain.
  * Command 8 takes root field 0 and clock field 5, fields 2/3 empty; it validates
  * the stored document and counter in one storage hold, refuses/pends while an entry
  * is busy or staged, skips counter discard and latch clear when no document exists,

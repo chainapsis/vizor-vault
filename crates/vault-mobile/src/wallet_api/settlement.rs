@@ -4,6 +4,19 @@ fn settlement_response(code: u32, result: SettlementResult) -> Vec<u8> {
     response(code, 0, &EMPTY_TOKEN, &[], &[], &[result.byte()])
 }
 
+fn published_settlement(
+    epoch: u64,
+    handle: GateToken,
+    prepared: Prepared,
+    code: u32,
+    result: SettlementResult,
+) -> Result<Vec<u8>, MultiWalletError> {
+    match publish(epoch, handle, Entry::Prepared(prepared)) {
+        Ok(()) => Ok(settlement_response(code, result)),
+        Err(error) => Ok(settlement_response(outcome(&error).0, result)),
+    }
+}
+
 pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     if f.iter()
         .enumerate()
@@ -306,8 +319,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         } else {
             SettlementResult::Unchanged
         };
-        publish(epoch, handle, Entry::Prepared(prepared))?;
-        return Ok(settlement_response(OK, result));
+        return published_settlement(epoch, handle, prepared, OK, result);
     }
     let counter = prepared.counter.clone();
     let document = prepared.document.clone();
@@ -331,12 +343,13 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         WriteFailed,
     }
     let step = crate::storage::with_wallet::<CounterStep>(|files| {
-        let document_current = files.document()?.as_deref()
-            == Some(prepared.original_document.as_slice());
+        let document_current = files
+            .document()?
+            .is_some_and(|document| &document[..] == prepared.original_document.as_slice());
         let disk_counter = files.counter()?;
         let counter_current = counter_matches_staged(
-            &disk_counter,
-            &prepared.original_counter,
+            disk_counter.as_ref().map(|value| &value[..]),
+            prepared.original_counter.as_deref(),
             prepared.counter_written,
             &prepared.counter,
         );
@@ -367,21 +380,25 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         CounterStep::ReadFailed => {
             drop(held);
-            publish(epoch, handle, Entry::Prepared(prepared))?;
-            return Ok(settlement_response(
+            return published_settlement(
+                epoch,
+                handle,
+                prepared,
                 STORAGE,
                 SettlementResult::Uncertain,
-            ));
+            );
         }
         CounterStep::WriteFailed => {
             drop(held);
             // Counter replacement is not a document mutation. Return the same
             // staged owner so native may retry or produce the unchanged proof.
-            publish(epoch, handle, Entry::Prepared(prepared))?;
-            return Ok(settlement_response(
+            return published_settlement(
+                epoch,
+                handle,
+                prepared,
                 STORAGE,
                 SettlementResult::Unchanged,
-            ));
+            );
         }
         CounterStep::Written => {}
     }
@@ -418,11 +435,13 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok((true, _)) => {}
             Ok((false, false)) => {
                 drop(held);
-                publish(epoch, handle, Entry::Prepared(prepared))?;
-                return Ok(settlement_response(
+                return published_settlement(
+                    epoch,
+                    handle,
+                    prepared,
                     STORAGE,
                     SettlementResult::Unchanged,
-                ));
+                );
             }
             _ => {
                 drop(held);
@@ -444,8 +463,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     } else {
         SettlementResult::Unchanged
     };
-    publish(epoch, handle, Entry::Prepared(prepared))?;
-    Ok(settlement_response(OK, result))
+    published_settlement(epoch, handle, prepared, OK, result)
 }
 
 pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {

@@ -5,6 +5,7 @@
 use std::{ffi::CStr, io, path::PathBuf};
 
 use super::files::Directory;
+use zeroize::Zeroizing;
 
 pub(crate) const DOCUMENT_BYTES: usize = vault_store::multi_wallet::DOCUMENT_BYTES;
 pub(crate) const COUNTER_BYTES: usize = vault_store::multi_wallet::COUNTER_BYTES;
@@ -117,26 +118,29 @@ impl WalletFiles {
         Ok(())
     }
 
-    fn read(&self, name: &CStr, len: usize) -> io::Result<Option<Vec<u8>>> {
-        self.directory.read_exact(name, len)
+    fn read(&self, name: &CStr, len: usize) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        Ok(self
+            .directory
+            .read_exact(name, len)?
+            .map(Zeroizing::new))
     }
 
-    pub(crate) fn document(&self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn document(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         self.read(DOCUMENT, DOCUMENT_BYTES)
     }
 
-    pub(crate) fn document_required(&self) -> io::Result<Vec<u8>> {
+    pub(crate) fn document_required(&self) -> io::Result<Zeroizing<Vec<u8>>> {
         self.document()?.ok_or_else(invalid)
     }
 
-    pub(crate) fn counter(&self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn counter(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         self.read(COUNTER, COUNTER_BYTES)
     }
 
     /// Reads the counter once, re-reads once on failure so a transient error
     /// does not lose the checkpoint, and only then unlinks the unusable fixed
     /// name without following links. An absent counter is reported as `None`.
-    pub(crate) fn counter_or_lost(&mut self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn counter_or_lost(&mut self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         match self.counter() {
             Ok(value) => Ok(value),
             Err(first) => match self.counter() {
@@ -157,7 +161,7 @@ impl WalletFiles {
 
     fn read_back(&self, name: &CStr, expected: &[u8]) -> io::Result<()> {
         match self.read(name, expected.len())? {
-            Some(bytes) if bytes == expected => Ok(()),
+            Some(bytes) if &bytes[..] == expected => Ok(()),
             _ => Err(invalid()),
         }
     }
@@ -197,7 +201,7 @@ impl WalletFiles {
         Ok(())
     }
 
-    pub(crate) fn root_record(&self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn root_record(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         self.read(ROOT_RECORD, ROOT_RECORD_BYTES)
     }
 
@@ -214,11 +218,11 @@ impl WalletFiles {
     }
 
     /// Reads and validates the wrapped root record without following links.
-    pub(crate) fn read_root_record(&self) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn read_root_record(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         let Some(bytes) = self.root_record()? else {
             return Ok(None);
         };
-        Self::validate_root_record(&bytes)?;
+        Self::validate_root_record(&bytes[..])?;
         Ok(Some(bytes))
     }
 
@@ -232,7 +236,7 @@ impl WalletFiles {
         }
     }
 
-    fn validated_journal(&self) -> io::Result<Option<Vec<u8>>> {
+    fn validated_journal(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
         let Some(bytes) = self.read(JOURNAL, JOURNAL_BYTES)? else {
             return Ok(None);
         };

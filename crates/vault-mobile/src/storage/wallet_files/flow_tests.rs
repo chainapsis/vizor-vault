@@ -42,6 +42,22 @@ impl Fixture {
         Self { root, directory }
     }
 
+    fn reopen(&mut self) {
+        crate::storage::reset_for_test();
+        use std::os::unix::ffi::OsStrExt;
+        let path = self.directory.as_os_str().as_bytes().to_vec();
+        // SAFETY: path is live; the test keeps the same directory across a store reopen.
+        let status = unsafe {
+            crate::vault_storage_install(
+                crate::storage::VAULT_STORAGE_AREA_VAULT,
+                path.as_ptr(),
+                path.len(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(status, crate::native_api::VaultNativeStatus::Ok);
+    }
+
     fn path(&self, name: &str) -> PathBuf {
         self.directory.join(name)
     }
@@ -575,6 +591,14 @@ fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
             assert_eq!(doc, Some(empty.clone()), "{stage:?}");
             assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
         }
+        // Reopen the store as the next start does; the surviving document stays
+        // visible as an orphan rather than disappearing with the in-memory latch.
+        f.reopen();
+        assert_eq!(
+            with_wallet(|files| Ok(files.observe(RootFact::Absent).state)).unwrap(),
+            OrphanState::DocumentOnly,
+            "{stage:?}"
+        );
     }
 }
 
@@ -890,5 +914,116 @@ fn observe_and_root_record_commands_report_android_wrapped_states() {
         let f = Fixture::new();
         fs::rename(&f.directory, f.root.join("gone")).unwrap();
         assert_eq!(observe(0).extra[0], OrphanState::Unavailable.code());
+    }
+}
+
+#[test]
+fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let first = call(0, [&[]; 8]);
+    assert_eq!(first.code, crate::wallet_api::OK);
+    let first_journal = f.read("root.prepare").unwrap();
+    // Pending-only setup is cleaned through clear_prepare_only and reconciled.
+    let second = call(0, [&[]; 8]);
+    assert_eq!(second.code, crate::wallet_api::OK);
+    let second_journal = f.read("root.prepare").unwrap();
+    assert_ne!(first_journal, second_journal);
+    with_wallet(|files| {
+        files.latch_uncertainty();
+        Ok(())
+    })
+    .unwrap();
+    let third = call(0, [&[]; 8]);
+    assert_eq!(third.code, crate::wallet_api::OK);
+    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert!(with_wallet(|files| Ok(files.root_record()?.is_none())).unwrap());
+
+    // An existing wrapped root refuses command 0 and preserves its journal.
+    let f = Fixture::new();
+    let generated = call(0, [&[]; 8]).extra.to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&generated)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    assert_eq!(
+        call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]).code,
+        crate::wallet_api::OK
+    );
+    let journal = f.read("root.prepare").unwrap();
+    let refused = call(0, [&[]; 8]);
+    assert_eq!(refused.code, crate::wallet_api::STORAGE);
+    assert_eq!(f.read("root.prepare"), Some(journal));
+    assert_eq!(f.read("root.bin"), Some(record));
+
+    // A native root fact present with a pending journal also refuses unchanged.
+    let f = Fixture::new();
+    let generated = call(0, [&[]; 8]).extra.to_vec();
+    let _ = generated;
+    let journal = f.read("root.prepare").unwrap();
+    let refused = call(0, [&[], &[], &[], &[], &[], &[], &[], &[1]]);
+    assert_eq!(refused.code, crate::wallet_api::STORAGE);
+    assert_eq!(f.read("root.prepare"), Some(journal));
+
+    // A stray counter blocks empty reconciliation and is not cleared with the journal.
+    let f = Fixture::new();
+    let generated = call(0, [&[]; 8]).extra.to_vec();
+    let _ = generated;
+    let journal = f.read("root.prepare").unwrap();
+    let counter = vec![4u8; COUNTER_BYTES];
+    f.store("attempts.bin", &counter);
+    let refused = call(0, [&[]; 8]);
+    assert_eq!(refused.code, crate::wallet_api::STORAGE);
+    assert_eq!(f.read("root.prepare"), Some(journal));
+    assert_eq!(f.read("attempts.bin"), Some(counter));
+}
+
+#[test]
+fn discard_counter_unlink_stages_keep_or_remove_fixed_name_and_reopen_delayed() {
+    for stage in [
+        FaultStage::BeforeUnlink,
+        FaultStage::AfterUnlink,
+        FaultStage::BeforeCommitDirectorySync,
+    ] {
+        let _guard = crate::global_c_abi_test_guard();
+        let mut f = Fixture::new();
+        let (root, empty) = bootstrap(&f);
+        occupy(&f, &root, &empty);
+        arm_fault(stage, || Err(io::Error::other("injected unlink fault")));
+        let result = with_wallet(|files| files.discard_counter());
+        assert!(result.is_err(), "{stage:?}");
+        match stage {
+            FaultStage::BeforeUnlink => {
+                assert!(f.read("attempts.bin").is_some(), "{stage:?}");
+            }
+            FaultStage::AfterUnlink | FaultStage::BeforeCommitDirectorySync => {
+                assert_eq!(f.read("attempts.bin"), None, "{stage:?}");
+            }
+            _ => unreachable!(),
+        }
+        f.reopen();
+        if f.read("attempts.bin").is_none() {
+            let now = clock();
+            let delayed = call(
+                2,
+                [
+                    &root,
+                    &[],
+                    &[],
+                    &[],
+                    &[],
+                    &now,
+                    &[],
+                    &[crate::wallet_api::ENTRY_UNLOCK],
+                ],
+            );
+            assert_eq!(delayed.code, crate::wallet_api::DELAYED, "{stage:?}");
+            assert_eq!(
+                delayed.wait,
+                vault_store::multi_wallet::FAILURE_DECAY_MS,
+                "{stage:?}"
+            );
+            assert!(delayed.token.iter().all(|byte| *byte == 0));
+        }
     }
 }

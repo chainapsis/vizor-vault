@@ -293,7 +293,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
         let observed = files.observe(RootFact::WrappedKey);
         assert_eq!(observed.state, OrphanState::Both);
         assert_eq!(observed.flags, OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT);
-        assert_eq!(files.read_root_record().unwrap(), Some(record.clone()));
+        assert_eq!(files.read_root_record().unwrap().map(|value| value.to_vec()), Some(record.clone()));
         files.latch_uncertainty();
         let uncertain = files.observe(RootFact::WrappedKey);
         assert_eq!(uncertain.state, OrphanState::Uncertain);
@@ -418,7 +418,9 @@ fn two_nonstructural_read_failures_keep_a_healthy_counter() {
     .unwrap();
     assert_eq!(f.read("attempts.bin"), Some(counter.clone()));
     assert_eq!(
-        crate::storage::with_wallet(|files| files.counter_or_lost()).unwrap(),
+        crate::storage::with_wallet(|files| files.counter_or_lost())
+            .unwrap()
+            .map(|value| value.to_vec()),
         Some(counter)
     );
 }

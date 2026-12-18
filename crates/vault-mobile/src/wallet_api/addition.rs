@@ -76,7 +76,7 @@ pub(super) fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError>
                 return Err(MultiWalletError::InvalidDocument);
             }
         };
-        let capacity = match VaultDocument::capacity_reached_hint(&document) {
+        let capacity = match VaultDocument::capacity_reached_hint(&document[..]) {
             Ok(full) => !full,
             Err(_) => {
                 selection::renew_addition_setup(attempt, false)
@@ -136,10 +136,10 @@ pub(super) fn finish_addition(
         let (disk_document, disk_counter) =
             crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
                 .map_err(|_| MultiWalletError::StaleSelection)?;
-        if disk_document != auth.document
+        if &disk_document[..] != auth.document.as_slice()
             || !counter_matches_staged(
-                &disk_counter,
-                &auth.original_counter,
+                disk_counter.as_ref().map(|value| &value[..]),
+                auth.original_counter.as_deref(),
                 auth.counter_written,
                 &auth.counter,
             )
@@ -147,7 +147,7 @@ pub(super) fn finish_addition(
             return Err(MultiWalletError::StaleSelection);
         }
         let root = RootRecord::from_protected_record(f[0])?;
-        let mut document = VaultDocument::open(&root, &disk_document)?;
+        let mut document = VaultDocument::open(&root, &disk_document[..])?;
         let material =
             vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
                 .map_err(|_| MultiWalletError::InvalidDocument)?
@@ -172,7 +172,7 @@ pub(super) fn finish_addition(
             Prepared {
                 remaining_delay_ms: 0,
                 cleared_failures: 0,
-                original_document: disk_document,
+                original_document: disk_document.to_vec(),
                 original_counter: auth.original_counter,
                 counter_written: auth.counter_written,
                 document: bytes,

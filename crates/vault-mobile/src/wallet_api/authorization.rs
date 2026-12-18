@@ -53,14 +53,14 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     }
     let document_bytes = crate::storage::with_wallet(|files| files.document_required())
         .map_err(|_| MultiWalletError::InvalidDocument)?;
-    let document = VaultDocument::open(&root, &document_bytes)?;
+    let document = VaultDocument::open(&root, &document_bytes[..])?;
     // Only after authenticating the document, an unusable counter is treated
     // as lost. Re-read once inside the storage lock before unlinking it.
     let stored_counter = crate::storage::with_wallet(|files| files.counter_or_lost())
         .map_err(|_| MultiWalletError::InvalidDocument)?;
     let mut budget = AttemptBudget::restore(
         &root,
-        stored_counter.as_deref(),
+        stored_counter.as_ref().map(|value| &value[..]),
         document.occupied() != 0,
         now,
     )?;
@@ -218,15 +218,16 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let (stored_document, stored_counter) =
             crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-        if reserved.snapshot != stored_document {
+        if reserved.snapshot.as_slice() != &stored_document[..] {
             return Err(MultiWalletError::StaleSelection);
         }
         let stored_counter = stored_counter.ok_or(MultiWalletError::InvalidAttempt)?;
         let root = RootRecord::from_protected_record(f[0])?;
-        let (mut document, committed) = VaultDocument::open_committed(&root, &stored_document)?;
+        let (mut document, committed) =
+            VaultDocument::open_committed(&root, &stored_document[..])?;
         let mut attempt = reserved
             .budget
-            .acknowledge_reserved(reserved.reservation, &stored_counter)?;
+            .acknowledge_reserved(reserved.reservation, &stored_counter[..])?;
         let pin = Passcode::from_bytes(f[3])?;
         let publication = match reserved.operation {
             Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
@@ -350,7 +351,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let original_counter = if commits_counter_early {
             Some(counter.clone())
         } else {
-            Some(stored_counter)
+            stored_counter.as_ref().map(|value| value.to_vec())
         };
         let prepared = Prepared {
             remaining_delay_ms,

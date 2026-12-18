@@ -586,12 +586,12 @@ fn clear_claim(epoch: u64) {
 }
 
 fn counter_matches_staged(
-    disk: &Option<Vec<u8>>,
-    original: &Option<Vec<u8>>,
+    disk: Option<&[u8]>,
+    original: Option<&[u8]>,
     counter_written: bool,
     staged: &[u8],
 ) -> bool {
-    disk == original || (counter_written && disk.as_deref() == Some(staged))
+    disk == original || (counter_written && disk == Some(staged))
 }
 
 fn settlement_state(prepared: &Prepared) -> SettlementResult {
@@ -603,7 +603,7 @@ fn settlement_state(prepared: &Prepared) -> SettlementResult {
     if uncertain {
         return SettlementResult::Uncertain;
     }
-    let document = document.as_deref();
+    let document = document.as_ref().map(|value| &value[..]);
     let original = Some(prepared.original_document.as_slice());
     let matches_original = document == original && !prepared.original_document.is_empty();
     let changes_document = prepared.document != prepared.original_document;
@@ -1070,7 +1070,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let record = crate::storage::with_wallet(|files| files.read_root_record())
                 .map_err(|_| MultiWalletError::InvalidDocument)?
                 .ok_or(MultiWalletError::InvalidDocument)?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &record))
+            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &record[..]))
         }
         2 => authorization::reserve(f),
         3 => authorization::probe(f),
@@ -1087,7 +1087,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let root = RootRecord::from_protected_record(f[0])?;
             let document_bytes = crate::storage::with_wallet(|files| files.document_required())
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-            let doc = VaultDocument::open(&root, &document_bytes)?;
+            let doc = VaultDocument::open(&root, &document_bytes[..])?;
             let (read, granted) = if f[6].is_empty() {
                 let auth = {
                     let mut gate = gate()?;
@@ -1163,7 +1163,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             let document = crate::storage::with_wallet(|files| files.document_required())
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-            let hint = VaultDocument::startup_hint(&document)?;
+            let hint = VaultDocument::startup_hint(&document[..])?;
             let occupied =
                 u8::from(hint.screen() == vault_store::multi_wallet::StartupScreen::Passcode);
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[occupied]))
@@ -1174,7 +1174,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             let document = crate::storage::with_wallet(|files| files.document_required())
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-            let full = u8::from(VaultDocument::capacity_reached_hint(&document)?);
+            let full = u8::from(VaultDocument::capacity_reached_hint(&document[..])?);
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[full]))
         }
         #[cfg(test)]
@@ -1272,7 +1272,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     Ok((files.document_required()?, files.counter()?))
                 })
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-                let mut document = VaultDocument::open(&root, &stored_document)?;
+                let mut document = VaultDocument::open(&root, &stored_document[..])?;
                 let name = std::str::from_utf8(f[4]).map_err(|_| MultiWalletError::InvalidInput)?;
                 let [avatar] = f[7] else {
                     return Err(MultiWalletError::InvalidInput);
@@ -1284,7 +1284,9 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
                 let bytes = write.bytes().to_vec();
-                let counter = match &stored_counter {
+                let original_counter = stored_counter.as_ref().map(|value| value.to_vec());
+                let stored_document = stored_document.to_vec();
+                let counter = match &original_counter {
                     Some(counter) => counter.clone(),
                     None => {
                         // The auxiliary checkpoint is not custody. Rebuild only the
@@ -1306,7 +1308,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         remaining_delay_ms: 0,
                         cleared_failures: 0,
                         original_document: stored_document,
-                        original_counter: stored_counter,
+                        original_counter,
                         counter_written: false,
                         document: bytes,
                         counter,
@@ -1351,7 +1353,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     let Some(document) = document else {
                         return Ok(Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[])));
                     };
-                    let occupied = match VaultDocument::open(&root, &document) {
+                    let occupied = match VaultDocument::open(&root, &document[..]) {
                         Ok(document) => document.occupied() != 0,
                         Err(error) => return Ok(Err(error)),
                     };
@@ -1359,14 +1361,15 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         Ok(value) => value,
                         Err(_) => return Ok(Err(MultiWalletError::InvalidDocument)),
                     };
-                    if let Some(counter) = stored_counter.as_deref()
+                    if let Some(counter) = stored_counter.as_ref()
                         && !counter.is_empty()
                     {
                         let now = match clock(f[5]) {
                             Ok(now) => now,
                             Err(error) => return Ok(Err(error)),
                         };
-                        if AttemptBudget::restore(&root, Some(counter), occupied, now).is_err()
+                        if AttemptBudget::restore(&root, Some(&counter[..]), occupied, now)
+                            .is_err()
                             && files.discard_counter().is_err()
                         {
                             return Ok(Err(MultiWalletError::InvalidDocument));

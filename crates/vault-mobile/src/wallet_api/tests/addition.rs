@@ -826,7 +826,7 @@ fn addition_continuation_and_commit_refuse_a_lost_counter_with_one_rule() {
     );
     assert_eq!(lost.code, STALE);
     assert_eq!(
-        crate::storage::with_wallet(|files| files.counter()).unwrap(),
+        crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
         None
     );
     // Commit also refuses the same lost counter and leaves the document alone.
@@ -867,11 +867,11 @@ fn addition_continuation_and_commit_refuse_a_lost_counter_with_one_rule() {
     assert_eq!(refused.code, STALE);
     assert_eq!(refused.extra.as_slice(), &[UNCERTAIN]);
     assert_eq!(
-        crate::storage::with_wallet(|files| files.counter()).unwrap(),
+        crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
         None
     );
     assert_eq!(
-        crate::storage::with_wallet(|files| files.document()).unwrap(),
+        crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
         Some(empty)
     );
     call(6, [&[]; 8]);
