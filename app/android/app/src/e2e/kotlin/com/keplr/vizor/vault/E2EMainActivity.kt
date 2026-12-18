@@ -1474,9 +1474,13 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
+    private fun ensureE2EWalletStorage(): Boolean =
+        AndroidWalletStorage.ensureInstalled(testRoot.resolve("multi-wallet"))
+
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         if (multiWalletStoreMode) {
+            check(ensureE2EWalletStorage())
             return MultiWalletInventory.read(
                 AndroidVaultStorageGate.process,
                 multiWalletKeys,
@@ -1490,6 +1494,7 @@ class E2EMainActivity : MainActivity() {
     internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory {
         if (!multiWalletStoreMode) return owner.acquireUse().use { inspectNativeInventory() }
         inventoryReads.incrementAndGet()
+        check(ensureE2EWalletStorage())
         return MultiWalletInventory.readForOwner(
             owner,
             multiWalletKeys,
@@ -1650,8 +1655,11 @@ class E2EMainActivity : MainActivity() {
                 override fun clock(context: android.content.Context): ByteArray =
                     WalletNative.clock(context)
 
-                override fun cancel(token: ByteArray): Boolean =
-                    WalletNative.cancel(token)
+                override fun release(token: ByteArray): Boolean =
+                    WalletNative.release(token)
+
+                override fun cancelChange(token: ByteArray): Int? =
+                    WalletNative.cancelChange(token)
 
                 override fun lock(): Boolean = WalletNative.lock()
             }
@@ -1663,6 +1671,7 @@ class E2EMainActivity : MainActivity() {
                         multiWalletKeys,
                         native = native,
                         wallet = observedWallet,
+                        ensureStorage = ::ensureE2EWalletStorage,
                     )
                 },
                 admission,

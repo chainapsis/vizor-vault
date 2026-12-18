@@ -156,7 +156,7 @@ class MainActivityRecoveryEntryTest {
         val reply = Reply()
         activity.admitSetupFlow(SetupFlowRequest("ab".repeat(32), launch = RecoveryLaunch(
             AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.TEE)), reply)
-        shadowOf(Looper.getMainLooper()).idle()
+        await(reply)
 
         assertEquals("vault_cancelled", reply.error)
         assertEquals(1, activity.claimCalls)

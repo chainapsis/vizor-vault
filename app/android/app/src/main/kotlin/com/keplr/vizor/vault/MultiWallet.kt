@@ -23,7 +23,10 @@ internal class WalletReply(
 internal interface WalletNativeClient {
     fun call(command: Int, vararg supplied: ByteArray): WalletReply
     fun clock(context: Context): ByteArray
-    fun cancel(token: ByteArray): Boolean
+    /** The token must be gone; unchanged, committed-changed and unknown all mean released. */
+    fun release(token: ByteArray): Boolean
+    /** Null means the call failed or carried no settlement byte (never proof). */
+    fun cancelChange(token: ByteArray): Int?
     fun lock(): Boolean
 }
 
@@ -86,29 +89,35 @@ internal object WalletNative : WalletNativeClient {
             .putLong(SystemClock.elapsedRealtime()).array()
     }
 
-    override fun cancel(token: ByteArray): Boolean {
-        if (token.size != 32 || token.all { it == 0.toByte() }) return true
+    private fun cancelSettlement(token: ByteArray): Pair<Int, Int>? {
+        if (token.size != 32 || token.all { it == 0.toByte() }) return 0 to WalletSettlementResult.UNCHANGED
         val deadline = SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
-        while (SystemClock.elapsedRealtime() < deadline) {
-            call(
-                10,
-                ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                ByteArray(0),
-                token
-            ).use {
-                if (it.outcome != 7) return it.outcome == 0 && it.extra.size == 1 &&
-                    it.extra[0] == WalletSettlementResult.UNCHANGED.toByte()
+        while (true) {
+            call(10, *WalletPackets.cancel(token)).use { reply ->
+                if (reply.outcome != 7) {
+                    if (reply.outcome != 0 || reply.extra.size != 1) return null
+                    return reply.outcome to (reply.extra[0].toInt() and 255)
+                }
             }
+            if (SystemClock.elapsedRealtime() >= deadline) return null
             Thread.sleep(10)
         }
-        return false
     }
 
-    override fun lock(): Boolean = call(6).use { reply ->
+    override fun release(token: ByteArray): Boolean {
+        val settlement = try { cancelSettlement(token) } catch (_: Exception) { null } ?: return false
+        val (outcome, result) = settlement
+        return outcome == 0 && (result == WalletSettlementResult.UNCHANGED ||
+            result == WalletSettlementResult.COMMITTED_CHANGED || result == WalletSettlementResult.UNKNOWN_HANDLE)
+    }
+
+    override fun cancelChange(token: ByteArray): Int? = try {
+        cancelSettlement(token)?.takeIf { it.first == 0 }?.second
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun lock(): Boolean = call(6, *WalletPackets.lock()).use { reply ->
         when (reply.outcome) {
             0 -> true
             7 -> false
@@ -117,16 +126,18 @@ internal object WalletNative : WalletNativeClient {
     }
 }
 
-internal fun walletRefusal(reply: WalletReply): VaultFailure = when (reply.outcome) {
-    1 -> VaultFailure(VaultFailureCode.PASSCODE_MISMATCH, waitMs = reply.waitMs)
+internal fun walletRefusal(outcome: Int, waitMs: Long): VaultFailure = when (outcome) {
+    1 -> VaultFailure(VaultFailureCode.PASSCODE_MISMATCH, waitMs = waitMs)
     2 -> VaultFailure(VaultFailureCode.PASSCODE_UNAVAILABLE)
     3 -> VaultFailure(VaultFailureCode.WALLET_FULL)
-    4 -> VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = reply.waitMs)
+    4 -> VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = waitMs)
     6 -> VaultFailure(VaultFailureCode.CANCELLED)
     7 -> VaultFailure(VaultFailureCode.BUSY)
     8 -> VaultFailure(VaultFailureCode.INVALID_INPUT)
     else -> VaultFailure(VaultFailureCode.STORAGE)
 }
+
+internal fun walletRefusal(reply: WalletReply): VaultFailure = walletRefusal(reply.outcome, reply.waitMs)
 
 /**
  * Transfers the exact selected-wallet action into Rust's post-lock setup
@@ -140,7 +151,7 @@ internal fun WalletNativeClient.beginAdditionTransfer(
     val deadline = now() + VaultLimits.PROTECTED_ACTION_MS
     while (true) {
         if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
-        call(17).use { reply ->
+        call(17, *WalletPackets.additionBegin()).use { reply ->
             when (reply.outcome) {
                 0 -> return
                 7 -> if (now() >= deadline) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -153,7 +164,7 @@ internal fun WalletNativeClient.beginAdditionTransfer(
 
 /** Claims the one pending Rust permission for the first occupied recovery entry. */
 internal fun WalletNativeClient.claimAdditionRecovery(): ByteArray {
-    call(18).use { reply ->
+    call(18, *WalletPackets.additionClaim()).use { reply ->
         if (reply.outcome != 0) throw walletRefusal(reply)
         if (reply.extra.size != 8) throw VaultFailure(VaultFailureCode.STORAGE)
         return reply.extra.copyOf()

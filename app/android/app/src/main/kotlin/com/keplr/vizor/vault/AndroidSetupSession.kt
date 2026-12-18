@@ -300,9 +300,10 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                 }
             }
         }
+        scope.committed = true
+        fun performAdmission(inventoryResult: Result<AndroidVaultInventory>) {
         try {
-            scope.committed = true
-            val inventory = activity.inspectOwnedNativeInventory(scope.owner)
+            val inventory = inventoryResult.getOrThrow()
             activity.rustAdmission.transition {
                 activity.cameraAdmissions.invalidate()?.invoke()
                 when (inventory.state) {
@@ -417,6 +418,16 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
         } catch (error: Exception) {
             report(Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
         } finally { host.recoveryStarting = false }
+        }
+        try {
+            host.probeExecutor.execute {
+                val inventory = runCatching { activity.inspectOwnedNativeInventory(scope.owner) }
+                activity.runOnUiThread { performAdmission(inventory) }
+            }
+        } catch (error: Exception) {
+            report(Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
+            host.recoveryStarting = false
+        }
     }
 
     private fun setupCallFailure(result: MethodChannel.Result, error: Throwable) {

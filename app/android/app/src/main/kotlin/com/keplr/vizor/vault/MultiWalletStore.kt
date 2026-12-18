@@ -12,13 +12,14 @@ internal class AndroidMultiWalletStore(
     native: VaultNativeAccess = DirectVaultNativeAccess,
     wallet: WalletNativeClient = WalletNative,
     clock: () -> ByteArray = { wallet.clock(context) },
+    ensureStorage: () -> Boolean = { AndroidWalletStorage.ensureInstalled(context) },
     selectionAdmission: SessionSelection = AndroidSessionSelection.process,
     retireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {
         AndroidVaultBiometrics.disable(context, it.walletId)
     },
     clearedFailures: (Int) -> Unit = ClearedFailureReports::publish,
 ) : MultiWalletOperations(
-    context, owner, keys, native, wallet, clock, selectionAdmission,
+    context, owner, keys, native, wallet, clock, ensureStorage, selectionAdmission,
     retireBiometricEnrollment, clearedFailures,
 ) {
     private fun ensureDocument(
@@ -29,7 +30,7 @@ internal class AndroidMultiWalletStore(
         lifetime.requireActive(ticket)
         val (_, flags) = observeCustody()
         if ((flags and WalletObserveFlag.DOCUMENT) != 0) return
-        wallet.call(1, root).use { empty ->
+        wallet.call(1, *WalletPackets.finishRoot(root)).use { empty ->
             if (empty.outcome != 0) throw walletRefusal(empty)
         }
     }
@@ -48,22 +49,24 @@ internal class AndroidMultiWalletStore(
         try {
             lifetime.requireActive(ticket)
             reconcileAuthenticated(root)
-            val empty = ByteArray(0)
             wallet.call(
-                2, root, empty, empty, empty, empty, clock(), authorization,
-                if (interactiveSetup) byteArrayOf(6, 1) else byteArrayOf(kind.toByte()),
+                2, *WalletPackets.reserveAction(
+                    root, clock(), authorization,
+                    if (interactiveSetup) byteArrayOf(6, 1) else byteArrayOf(kind.toByte()),
+                ),
             ).use { reserved ->
                 if (reserved.outcome != 0) throw walletRefusal(reserved)
                 var finished = false
                 try {
                     lifetime.requireActive(ticket)
                     wallet.call(
-                        3, root, empty, empty, pin, empty, clock(), reserved.token, empty,
+                        3, *WalletPackets.probe(root, pin, clock(), reserved.token),
                     ).use { prepared ->
                         if (prepared.outcome != 7) throw walletRefusal(prepared)
-                        val change = commitStaged(prepared.token, lifetime, ticket)
-                        documentChanged = change == WalletSettlementResult.COMMITTED_CHANGED
+                        val settled = commitStaged(prepared.token, lifetime, ticket)
+                        documentChanged = settled.riskedWrite
                         if (documentChanged) afterDocumentCommit()
+                        settled.requireSuccess()
                         val result = acknowledge(prepared.token, lifetime, ticket)
                         if (documentChanged && result.outcome != 0) {
                             result.close()
@@ -113,10 +116,8 @@ internal class AndroidMultiWalletStore(
                 else -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
             }
             keys.requireAbsent()
-            val empty = ByteArray(0)
             val generated = wallet.call(
-                0, empty, empty, empty, empty, empty, empty, empty,
-                byteArrayOf(WalletRootFact.ABSENT.toByte()),
+                0, *WalletPackets.generate(WalletRootFact.ABSENT.toByte()),
             )
             try {
                 if (generated.outcome != 0 || generated.extra.size != 64) throw walletRefusal(generated)
@@ -238,11 +239,10 @@ internal class AndroidMultiWalletStore(
                             lifetime.commit(ticket) {
                                 if (!owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
                                 val storeId = value.copyOfRange(16, 32)
-                                val empty = ByteArray(0)
                                 try {
                                     wallet.call(
-                                        WalletCommand.ROOT_RECORD, record, empty, empty,
-                                        empty, empty, empty, empty, storeId,
+                                        WalletCommand.ROOT_RECORD,
+                                        *WalletPackets.rootRecord(record, storeId),
                                     ).use { reply ->
                                         if (reply.outcome != 0) throw walletRefusal(reply)
                                     }
@@ -286,17 +286,11 @@ internal class AndroidMultiWalletStore(
                     it.token.copyOf()
                 }
                 try {
-                    val empty = ByteArray(0)
                     wallet.call(
-                        14,
-                        root,
-                        empty,
-                        empty,
-                        answers,
-                        draftToken,
-                        empty,
-                        checked,
-                        VaultSetupMonth.setupCommand(if (restored) 2 else 1, VaultSetupMonth.local()),
+                        14, *WalletPackets.setupDraft(
+                            root, answers, draftToken, checked,
+                            VaultSetupMonth.setupCommand(if (restored) 2 else 1, VaultSetupMonth.local()),
+                        ),
                     ).use { prepared ->
                         if (prepared.outcome != 7) throw walletRefusal(prepared)
                         var acknowledged = false
@@ -307,11 +301,13 @@ internal class AndroidMultiWalletStore(
                                 binding.use { setupBiometric?.bind(it) }
                                 setupBiometricBound = true
                             }
-                            commitStaged(prepared.token, lifetime, ticket)
-                            published.set(true)
+                            val settled = commitStaged(prepared.token, lifetime, ticket)
+                            if (settled.riskedWrite) published.set(true)
+                            settled.requireSuccess()
                             acknowledge(prepared.token, lifetime, ticket).use {
                                 if (it.outcome != 0) throw walletRefusal(it)
                             }
+                            published.set(true)
                             acknowledged = true
                             setupBiometric?.commit()
                             setupBiometricBound = false
@@ -323,7 +319,7 @@ internal class AndroidMultiWalletStore(
                     }
                 } finally {
                     try {
-                        if (!wallet.cancel(checked)) throw VaultFailure(VaultFailureCode.STORAGE)
+                        if (!wallet.release(checked)) throw VaultFailure(VaultFailureCode.STORAGE)
                     } finally { checked.fill(0) }
                 }
                 completed = true
@@ -367,8 +363,6 @@ internal class AndroidMultiWalletStore(
                     ) {
                         requirePendingSetupKey(keys)
                         keys.deleteCreated(generatedKey)
-                        val empty = ByteArray(0)
-                        wallet.call(0, empty, empty, empty, empty, empty, empty, empty, byteArrayOf(0)).use { it.close() }
                     }
                 }
             }.isFailure) clean = false

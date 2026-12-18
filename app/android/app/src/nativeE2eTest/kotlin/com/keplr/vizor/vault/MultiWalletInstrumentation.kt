@@ -310,16 +310,22 @@ class MultiWalletInstrumentation : Instrumentation() {
                 Files.write(path, bytes)
                 android.system.Os.chmod(path.toString(), 0x180)
             }
-            val files = AndroidWalletFiles(directory)
-            val temporary = directory.resolve(".wallet-12345678-1234-1234-1234-123456789abc.tmp")
-            for (size in listOf(0, 1, 128, 1652)) {
-                Files.write(temporary, ByteArray(size) { 0x5a })
-                android.system.Os.chmod(temporary.toString(), 0x180)
-                files.removeAbandonedTemporaries()
-                check(!Files.exists(temporary))
-                committed.forEach { (name, bytes) ->
-                    check(Files.readAllBytes(directory.resolve(name)).contentEquals(bytes))
-                }
+            val abandoned = listOf(
+                ".wallets.bin.1234567890abcdef.tmp",
+                ".attempts.bin.abcdef0123456789.tmp",
+                ".root.bin.0123456789abcdef.tmp",
+                ".root.prepare.fedcba9876543210.tmp",
+            )
+            for (name in abandoned) {
+                val path = directory.resolve(name)
+                Files.write(path, ByteArray(64) { 0x5a })
+                android.system.Os.chmod(path.toString(), 0x180)
+            }
+            AndroidWalletStorage.resetForTest()
+            check(AndroidWalletStorage.ensureInstalled(directory))
+            abandoned.forEach { name -> check(!Files.exists(directory.resolve(name))) { "abandoned temp remained: $name" } }
+            committed.forEach { (name, bytes) ->
+                check(Files.readAllBytes(directory.resolve(name)).contentEquals(bytes))
             }
         }
     }
@@ -652,7 +658,10 @@ class MultiWalletInstrumentation : Instrumentation() {
             check(observation.securityLevel == KeyProperties.SECURITY_LEVEL_SOFTWARE)
             check(!AndroidVaultPolicy.accepts(AndroidVaultProfile.TEE, observation))
             check(activity.actualSystemKeys.load(AndroidVaultStorageForm.bound(AndroidVaultProfile.TEE, VaultNetwork.MAINNET)).key.encoded == null)
-            val root = checkNotNull(AndroidWalletFiles(activity.testRoot.resolve("multi-wallet")).rootRecord())
+            val root = WalletNative.call(36).use { reply ->
+                check(reply.outcome == 0 && reply.extra.size == 103)
+                reply.extra.copyOf()
+            }
             val retained = activity.testRoot.resolve("h1-retained-root-record.bin")
             val rootProfile: String
             try {
@@ -687,7 +696,6 @@ class MultiWalletInstrumentation : Instrumentation() {
     }
 
     private fun actualKeystoreFlow() {
-        actualFilesystemTemporaryCleanup()
         record("actual-android-keystore-create-lock-unlock-sign") {
             check(WalletNative.lock())
             check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
@@ -1019,6 +1027,7 @@ class MultiWalletInstrumentation : Instrumentation() {
     private fun nativeFlow() {
         check(WalletNative.lock())
         val directory = location.toPath().resolve("ciphertext")
+        check(AndroidWalletStorage.ensureInstalled(directory)) { "vault storage install failed" }
         var failDraftCommit = true
         var stagingDraft = false
         var clockOffsetMs = 0L
@@ -1030,20 +1039,13 @@ class MultiWalletInstrumentation : Instrumentation() {
                     bytes.putLong(16, Math.addExact(bytes.getLong(16), clockOffsetMs))
                 }
             }
-        val writer = AndroidWalletFiles(directory, stage = { stage ->
-            if (stagingDraft && failDraftCommit && stage == WalletWriteStage.WRITTEN) {
-                failDraftCommit = false
-                stagingDraft = false
-                throw java.io.IOException("injected command14 precommit failure")
-            }
-        })
         val keys = InstrumentationRootKeys()
-        var exactOldDocumentCancelProofs = 0
+        var cancelChangeCalls = 0
         var successfulSelectedPayloadReads = 0
         var successfulReauthorizationGrants = 0
         var selectedFinishDispatches = 0
         var publicFixtureRoot = ByteArray(0)
-        WalletNative.call(0).use { generated ->
+        WalletNative.call(0, *WalletPackets.generate(WalletRootFact.ABSENT.toByte())).use { generated ->
             check(generated.outcome == 0 && generated.extra.size == 64)
             val root = generated.extra
             publicFixtureRoot = root.copyOf()
@@ -1060,11 +1062,12 @@ class MultiWalletInstrumentation : Instrumentation() {
             ).use { it.encode() }
             val id = root.copyOfRange(16, 32)
             try {
-                writer.createRootRecord(record)
-                WalletNative.call(1, root).use { emptyDocument ->
-                    check(emptyDocument.outcome == 0)
-                    writer.createDocument(emptyDocument.document, id)
-                }
+                WalletNative.call(
+                    35, *WalletPackets.rootRecord(record, id),
+                ).use { written -> check(written.outcome == 0) }
+                WalletNative.call(
+                    1, *WalletPackets.finishRoot(root),
+                ).use { created -> check(created.outcome == 0) }
             } finally {
                 encrypted.fill(0)
                 record.fill(0)
@@ -1075,6 +1078,11 @@ class MultiWalletInstrumentation : Instrumentation() {
         val owner = gate.reserveOwner()
         val observedWallet = object : WalletNativeClient {
             override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
+                if (command == 33 && stagingDraft && failDraftCommit) {
+                    failDraftCommit = false
+                    stagingDraft = false
+                    throw java.io.IOException("injected precommit failure")
+                }
                 val reply = WalletNative.call(command, *supplied)
                 if (command == 14 && reply.outcome == 7) {
                     stagingDraft = true
@@ -1091,9 +1099,11 @@ class MultiWalletInstrumentation : Instrumentation() {
             override fun clock(context: android.content.Context): ByteArray =
                 shiftedClock(context)
 
-            override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean {
-                if (originalDocument != null) exactOldDocumentCancelProofs++
-                return WalletNative.cancel(token, originalDocument)
+            override fun release(token: ByteArray): Boolean = WalletNative.release(token)
+
+            override fun cancelChange(token: ByteArray): Int? {
+                cancelChangeCalls++
+                return WalletNative.cancelChange(token)
             }
 
             override fun lock(): Boolean = WalletNative.lock()
@@ -1102,7 +1112,6 @@ class MultiWalletInstrumentation : Instrumentation() {
             targetContext,
             owner,
             keys,
-            writer,
             native = object : VaultNativeAccess by DirectVaultNativeAccess {
                 override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
                     selectedFinishDispatches++
@@ -1113,6 +1122,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
             },
             wallet = observedWallet,
+            ensureStorage = { true },
             selectionAdmission = SessionSelection(),
         )
 
@@ -1217,7 +1227,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val failed = finishCreation(draft)
                 step = "draft-precommit-result"
                 check(failed.isFailure)
-                check(exactOldDocumentCancelProofs == 1)
+                check(cancelChangeCalls == 1)
                 val beforeAck = NativeBridge.vaultWords(draft)
                 try {
                     step = "draft-before-ack-live"
@@ -1447,8 +1457,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                         override fun reset(): Boolean = error("Unexpected reset")
                     }
                     val coordinator = AndroidVaultCoordinator(
-                        store = { scopedOwner -> AndroidMultiWalletStore(targetContext, scopedOwner, keys, writer,
-                            wallet = observedWallet, selectionAdmission = SessionSelection()) },
+                        store = { scopedOwner -> AndroidMultiWalletStore(targetContext, scopedOwner, keys,
+                            wallet = observedWallet, ensureStorage = { true },
+                            selectionAdmission = SessionSelection()) },
                         admission = AndroidRustAdmission(), scheduler = SystemVaultScheduler(), sessions = sessions,
                         owner = gate::reserveOwner, onCustodyAdmission = {},
                     )
@@ -1523,11 +1534,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                 } finally {
                     deleted.second.fill(0)
                 }
-                WalletNative.call(7, empty(), writer.snapshot().document!!).use { hint ->
+                WalletNative.call(7, *WalletPackets.hint()).use { hint ->
                     check(hint.outcome == 0 && hint.extra.single() == 0.toByte())
                 }
-                check(Files.isRegularFile(writer.directory.resolve("wallets.bin")))
-                check(Files.isRegularFile(writer.directory.resolve("root.bin")))
+                check(Files.isRegularFile(directory.resolve("wallets.bin")))
+                check(Files.isRegularFile(directory.resolve("root.bin")))
             }
             record("production-occupied-recovery-requires-transferred-setup-authority") {
                 step = "recovery-entry-initial-empty-replacement"
@@ -1591,11 +1602,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                     step = "recovery-entry-real-source-transfer"
                     WalletNative.beginAdditionTransfer(current = { owner.isCurrent })
                     WalletNative.call(13).use { selected -> check(selected.outcome == 6) }
-                    val source = writer.snapshot()
                     val now = WalletNative.clock(targetContext)
                     WalletNative.call(
-                        2, publicFixtureRoot, source.document!!, source.counter ?: empty(),
-                        empty(), empty(), now, empty(), byteArrayOf(6),
+                        2, *WalletPackets.reserveAction(publicFixtureRoot, now, empty(), byteArrayOf(6)),
                     ).use { unclaimed ->
                         check(unclaimed.outcome == 6) { "unclaimedAdditionOutcome=${unclaimed.outcome}" }
                         check(unclaimed.counter.isEmpty())
@@ -1603,12 +1612,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                     }
                     WalletNative.claimAdditionRecovery()
                     WalletNative.call(
-                        2, publicFixtureRoot, source.document!!, source.counter ?: empty(),
-                        empty(), empty(), now, empty(), byteArrayOf(6),
+                        2, *WalletPackets.reserveAction(publicFixtureRoot, now, empty(), byteArrayOf(6)),
                     ).use { claimed ->
                         check(claimed.outcome == 0) { "claimedAdditionOutcome=${claimed.outcome}" }
                         check(claimed.token.any { it != 0.toByte() })
-                        check(WalletNative.cancel(claimed.token, source.document))
+                        check(WalletNative.release(claimed.token))
                     }
                     val replay = runCatching { WalletNative.claimAdditionRecovery() }
                     check((replay.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
@@ -1627,12 +1635,13 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
             }
             record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
-                val originalDocument = writer.document()!!.copyOf()
-                Files.write(writer.directory.resolve("attempts.bin"), byteArrayOf(1, 2, 3))
+                val originalDocument = Files.readAllBytes(directory.resolve("wallets.bin"))
+                val attempts = directory.resolve("attempts.bin")
+                Files.write(attempts, byteArrayOf(1, 2, 3))
                 val delayed = delayedAction(1, first)
                 check(delayed.first == 4 && delayed.second == 3_600_000L)
-                check(Files.size(writer.directory.resolve("attempts.bin")) == 128L)
-                check(originalDocument.contentEquals(writer.document()))
+                check(Files.size(attempts) == 128L)
+                check(originalDocument.contentEquals(Files.readAllBytes(directory.resolve("wallets.bin"))))
                 originalDocument.fill(0)
             }
         } finally {
