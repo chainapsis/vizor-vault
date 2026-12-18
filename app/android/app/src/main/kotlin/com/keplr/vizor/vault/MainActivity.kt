@@ -597,7 +597,8 @@ open class MainActivity : FlutterActivity() {
     }
     private val appPrivacyCover by lazy {
         AppPrivacyCover(this, {
-            isForeground && autoLockOwner?.blocked() != true && nativeWindowFocused && screenIsInteractive()
+            nativeWindowFocused && screenIsInteractive() &&
+                ((isForeground && autoLockOwner?.blocked() != true) || canRetryFailedLock())
         }, {
             setupFlow?.quizDisplayActive != true && wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
@@ -817,7 +818,7 @@ open class MainActivity : FlutterActivity() {
                         val painted = PresentationRequest.lockWallet(call.arguments)
                         if (painted == null)
                             result.error("invalid_argument", "Invalid wallet lock request.", null)
-                        else if (!isForeground)
+                        else if (!isForeground && !canRetryFailedLock())
                             result.error("vault_busy", "Wallet lock is unavailable now.", null)
                         else if (!registeredLockResources()) {
                             val fault = custodyFault
@@ -890,9 +891,19 @@ open class MainActivity : FlutterActivity() {
         resumeIfAdmitted()
     }
 
+    private fun resumedHost() = !isDestroyed && !isFinishing &&
+        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+
+    // Only Rust's failed Lock can expose the public retry screen behind the
+    // fence. Its frame still needs the exact privacy proof. Signing stays closed.
+    private fun canRetryFailedLock(): Boolean {
+        if (!resumedHost() || !screenIsInteractive() || autoLockOwner?.awaitingFence() != false) return false
+        val state = sessionSelection.state()
+        return state.status == 0 && state.lockPending && state.flags and SessionCommand.LOCK_FAILURE != 0
+    }
+
     internal fun resumeAfterLifecycleLock() {
-        if (!isForeground && !isDestroyed && !isFinishing &&
-            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+        if (!isForeground && resumedHost()) {
             resumeIfAdmitted()
         }
     }

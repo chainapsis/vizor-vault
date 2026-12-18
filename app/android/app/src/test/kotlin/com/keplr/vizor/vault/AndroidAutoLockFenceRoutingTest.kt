@@ -96,10 +96,11 @@ class AndroidAutoLockFenceRoutingTest {
         }
     }
 
-    private fun routedActivity(): MainActivity {
+    private fun routedActivity(controller: org.robolectric.android.controller.ActivityController<MainActivity> =
+        testMainActivityController()): MainActivity {
         WorkNativeBridge.__staticInitializer__()
         WorkDartExecutor.messenger = WorkMessenger()
-        val activity = testMainActivityController().get()
+        val activity = controller.get()
         val driver = TestSessionDriver()
         activity.sessionSelection = driver.selection()
         TestActivityPrivateWork(activity)
@@ -117,6 +118,77 @@ class AndroidAutoLockFenceRoutingTest {
         shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         activity.configureFlutterEngine(uninitialized(FlutterEngine::class.java))
         return activity
+    }
+
+    @Test fun explicitRetryAfterExpiredReturnResumesOnlyWithTheCurrentReceiptAndFrame() {
+        val controller = testMainActivityController()
+        val activity = routedActivity(controller)
+        controller.visible()
+        (activity.lifecycle as androidx.lifecycle.LifecycleRegistry).currentState =
+            androidx.lifecycle.Lifecycle.State.RESUMED
+        val privacy = ReflectionHelpers.callInstanceMethod<AppPrivacyCover>(activity, "getAppPrivacyCover")
+        val engine = ReflectionHelpers.getField<FlutterEngine>(activity, "credentialFlutterEngine")
+        val events = mutableListOf<AppPrivacyTuple>()
+        privacy.bind(engine, events::add)
+        privacy.attach(engine) {}
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val selection = activity.sessionSelection
+        val driver = selection.driver as TestSessionDriver
+        val queue = RoundScheduler()
+        var expire = false
+        val lock = AndroidAutoLockOwner({ 30 }, { true }, queue, selection::prepareFence,
+            lockPending = selection::isDraining) { event, _, _, _, _ ->
+            AutoLockDecision(expire && event == AutoLockEvent.ACTIVE)
+        }
+        lock.attach(activity) { ReflectionHelpers.callInstanceMethod<Void>(activity, "lockWalletForLifecycle") }
+        ReflectionHelpers.setField(activity, "autoLockOwner", lock)
+        fun foreground() = ReflectionHelpers.getField<Boolean>(activity, "isForeground")
+        try {
+            lock.start(activity)
+            lock.stop(activity)
+            expire = true
+            lock.start(activity)
+            expire = false
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "resumeIfAdmitted")
+            assertFalse(foreground())
+            assertTrue(privacy.held)
+            assertNotEquals("released", privacy.ready(engine, events.last()).fields()["status"])
+
+            // Expire the first executor at its deadline, after the return.
+            driver.lockStep = { false }
+            driver.pause = { driver.clock = { 120_000L } }
+            queue.drain()
+            awaitActivityLockWorker(activity)
+            assertTrue(selection.state().flags and SessionCommand.LOCK_FAILURE != 0)
+            assertFalse(foreground())
+            assertTrue(lock.blocked())
+            val guidance = events.last()
+            assertEquals(AppPrivacyState.LOCK_UNCONFIRMED, guidance.state)
+            assertEquals("released", privacy.ready(engine, guidance).fields()["status"])
+            assertFalse(foreground())
+
+            driver.lockStep = { true }
+            val codec = StandardMethodCodec.INSTANCE
+            var reply: Any? = null
+            WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native").onMessage(
+                codec.encodeMethodCall(MethodCall("lockVaultWallet", mapOf("version" to 1))).apply { flip() },
+            ) { encoded -> reply = codec.decodeEnvelope(checkNotNull(encoded).duplicate().apply { flip() }) }
+            assertFalse(foreground())
+            assertTrue(privacy.held)
+            awaitActivityLockWorker(activity)
+            assertEquals(mapOf("version" to 1, "status" to "locked"), reply)
+            assertFalse(selection.isDraining())
+            assertTrue(foreground())
+            assertFalse(lock.blocked())
+            assertTrue(privacy.held)
+            assertNotEquals("released", privacy.ready(engine, guidance).fields()["status"])
+            assertEquals(AppPrivacyState.LOCKED, events.last().state)
+            assertEquals("released", privacy.ready(engine, events.last()).fields()["status"])
+            assertFalse(privacy.held)
+        } finally {
+            privacy.destroy()
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "shutdownLifecycleLockOwner")
+        }
     }
 
     @Test fun expiredAdmissionRefusesDisplayActionsEvenWithAStaleForegroundFlag() {

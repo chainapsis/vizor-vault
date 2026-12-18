@@ -334,6 +334,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 result.error("vault_inactive", "Wallet lock was interrupted.", null); return
             }
             if (closed.status == 0 && cleanup == true && !custodyFault) {
+                activity.resumeAfterLifecycleLock()
                 if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
                 else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
                 result.success(mapOf("version" to 1, "status" to "locked"))
