@@ -1356,7 +1356,6 @@ private enum IOSSigningRoundE2E {
   private static var selectedPINPrompts = 0
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
-  private static var coordinatorRejects: [String] = []
   private static var finalHome: [String: Any]?
   private static var finalHomeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
 
@@ -1774,16 +1773,6 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func recordCoordinatorReject(_ reason: String) {
-    guard enabled else { return }
-    precondition(["operationMismatch", "roundMismatch"].contains(reason))
-    lock.lock()
-    coordinatorRejects.append(reason)
-    NSLog("VAULT_SIGNING_ROUND_E2E coordinator_reject=%@", reason)
-    lock.unlock()
-    DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-  }
-
   private static func recordNativeResultLocked(
     stage: String, status: UInt32, usable: Bool
   ) {
@@ -1804,7 +1793,7 @@ private enum IOSSigningRoundE2E {
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
       "scanBaselines": scanBaselines, "unifiedHandoffs": IOSUnifiedScanE2E.records,
-      "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
+      "nativeResults": nativeResults,
       "selectedPINPrompts": selectedPINPrompts,
       "expectedSelectedPINPrompts": expectedSelectedPINPrompts,
       "setupProtectedReads": IOSSystemKeychainE2E.enabled
@@ -2240,10 +2229,6 @@ enum IOSAppE2E {
       status: status, outcome: outcome)
     IOSSigningRoundE2E.recordHiddenAcknowledgement(
       status: status, outcome: outcome)
-  }
-
-  static func recordSigningRoundCoordinatorReject(_ reason: String) {
-    IOSSigningRoundE2E.recordCoordinatorReject(reason)
   }
 
   static func recordSigningRoundBackgroundDrain(

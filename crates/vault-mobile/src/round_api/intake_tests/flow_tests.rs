@@ -1,7 +1,10 @@
 //! The one round as native drives it: reports, effects, worker steps and answers.
 
 use super::*;
-use crate::viewing_api::{admission::VAULT_FACT_DEVICE_SAFE, lifecycle::*};
+use crate::viewing_api::{
+    admission::{VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND},
+    lifecycle::*,
+};
 use flow::*;
 
 const NOTICE: u64 = NOW_MS + 120_000;
@@ -404,4 +407,25 @@ fn a_lost_step_is_asked_for_again() {
     );
     at(LIFECYCLE_DRAIN, NOW_MS, 0);
     assert_eq!(answer(end), LIFECYCLE_REPLY_ROUND_CLOSED);
+}
+
+#[test]
+fn a_lock_and_a_round_close_each_answer_their_own_ticket() {
+    for round_first in [true, false] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (_selection, _response, _first, _later) = with_predecessor();
+        let end = send(LIFECYCLE_ROUND_END);
+        let front = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+        let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW_MS, front, 1);
+        assert_eq!((end.reply, lock.reply), (0, 0));
+        assert_ne!(end.ticket, lock.ticket);
+        if round_first {
+            assert_eq!(answer(end), LIFECYCLE_REPLY_ROUND_CLOSED);
+            assert_eq!(answer(lock), LIFECYCLE_REPLY_LOCKED);
+        } else {
+            assert_eq!(answer(lock), LIFECYCLE_REPLY_LOCKED);
+            assert_eq!(answer(end), LIFECYCLE_REPLY_ROUND_CLOSED);
+        }
+        assert_gone();
+    }
 }
